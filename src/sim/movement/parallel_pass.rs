@@ -1997,7 +1997,7 @@ fn step_track_same_cell(
 
     call.store_residual(&mut progress);
     let current = super::ground_pose::position_world_coord(&pos);
-    if let Some(step) = progress.residual_step(family, current, head) {
+    if let Some(step) = super::track_process::residual_step(&progress, family, current, head) {
         let matches = |left: DriveCoord, right: DriveCoord| {
             if let Some(terrain) = view.resolved_terrain {
                 terrain.native_cell_identity(((left.x / 256) as i16, (left.y / 256) as i16))

@@ -222,32 +222,7 @@ fn facing_octant(entity: &GameEntity, frame: u32) -> u8 {
     crate::util::direction_tables::dir_from_facing16(entity.body_facing_current(frame))
 }
 
-/// Techno+0x1F8, constructor zero (`0x006F2CE1`). The Unit setter's
-/// Teleporter arm raises it when a Drive cannot end yet (`0x007425C6`), so
-/// the next setter call runs for an unchanged NavCom (`0x00741A88`); every
-/// setter call that passes that check clears it (`0x00741A9C`). Unlimbo's
-/// own raise and clear (`0x006F6E1B`/`0x006F6E34`) bracket one call and
-/// leave nothing behind, but Teleport Move_To reads it inside that bracket
-/// (its infantry Scatter_Objects arm `0x0071816F..0x0071819F`, not ported;
-/// reachability unproven). Only this module's setters write it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct SetterForceReassign {
-    raised: bool,
-}
-
-impl SetterForceReassign {
-    /// The next setter call runs for an unchanged NavCom.
-    pub(crate) const fn is_raised(self) -> bool {
-        self.raised
-    }
-
-    /// Install a fixture's latch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, raised: bool) {
-        self.raised = raised;
-    }
-}
+pub use vera20k_sim_world::sim::movement::state::SetterForceReassign;
 
 /// The destination the Unit setter's Dock arm leaves
 /// ([`Simulation::unit_dock_arm`]).
@@ -1403,7 +1378,7 @@ impl Simulation {
             .navigation
             .nav_com()
             .is_some_and(|held| held.same_pointer(requested, self.map.resolved_terrain.as_ref()))
-            && !actor.seldom.setter_force_reassign.raised
+            && !actor.seldom.setter_force_reassign.is_raised()
         {
             return true;
         }
@@ -1412,7 +1387,7 @@ impl Simulation {
             .entities
             .get_mut(id)
             .expect("same Unit setter");
-        actor.seldom.setter_force_reassign.raised = false;
+        actor.seldom.setter_force_reassign.clear();
         //741A96..741ACD, after the same-NavCom guard: deployment refuses
         // through Foot4DF0D0, which clears NavCom, not locomotor movement.
         if deployment_refuses_destination(actor) {
@@ -2246,7 +2221,7 @@ impl Simulation {
             .entities
             .get_mut(id)
             .expect("same setter actor");
-        timing.accept(actor);
+        super::movement_commands::accept_destination_timing(timing, actor);
         // The successful depot/bunker tail742D0B calls Foot before its
         // unconditional first path-word clear742D11 and early return.
         if dock_fast_return {
@@ -2609,7 +2584,7 @@ pub(crate) fn unit_teleporter_arm(
         let Some(actor) = substrate.entities.get_mut(id) else {
             return false;
         };
-        actor.seldom.setter_force_reassign.raised = true;
+        actor.seldom.setter_force_reassign.raise();
         let _ = substrate.mission_assign_exact(id, crate::sim::mission::MissionId::NONE, frame);
         let _ = mission_queue_exact(
             &substrate.occupancy,
@@ -2763,12 +2738,12 @@ pub(crate) fn set_unit_null_destination(
     let Some(actor) = substrate.entities.get(id) else {
         return false;
     };
-    if actor.navigation.nav_com().is_none() && !actor.seldom.setter_force_reassign.raised {
+    if actor.navigation.nav_com().is_none() && !actor.seldom.setter_force_reassign.is_raised() {
         return false;
     }
     let teleporter = teleporter_unit(&*interner, actor, rules);
     if let Some(actor) = substrate.entities.get_mut(id) {
-        actor.seldom.setter_force_reassign.raised = false;
+        actor.seldom.setter_force_reassign.clear();
         //741A96..741ACD; same native owner as the non-null setter.
         if deployment_refuses_destination(actor) {
             actor.navigation.stop_moving();

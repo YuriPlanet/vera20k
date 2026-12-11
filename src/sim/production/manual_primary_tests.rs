@@ -509,7 +509,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
             entity.seldom.selection.set_selected_for_test(false);
             append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
             if actor["primary"].as_u64() == Some(1) {
-                sim.production.set_primary_factory(id);
+                sim.production.mark_primary_factory(id);
             }
             ids.push(id);
         }

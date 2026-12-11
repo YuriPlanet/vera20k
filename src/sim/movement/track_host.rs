@@ -718,7 +718,9 @@ impl Simulation {
         else {
             return Ok(pass);
         };
-        if let Some(step) = live.residual_step(family, current, stored_head) {
+        if let Some(step) =
+            super::track_process::residual_step(&live, family, current, stored_head)
+        {
             let identity = |coord: DriveCoord| {
                 self.map.resolved_terrain.as_ref().map(|terrain| {
                     terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16))

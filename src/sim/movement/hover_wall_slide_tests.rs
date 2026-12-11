@@ -311,7 +311,7 @@ fn a_pinned_hovercraft_drops_a_head_it_coasted_away_from() {
         let id = scene.hover;
         if !destination {
             let entity = scene.sim.substrate.entities.get_mut(id).unwrap();
-            super::runtime_mut(entity).unwrap().destination = None;
+            super::runtime_mut(entity).unwrap().assign_destination(None);
         }
         let z = position_world_coord(&scene.sim.substrate.entities.get(id).unwrap().position).z;
         let hover = |sim: &Simulation| {
@@ -323,12 +323,12 @@ fn a_pinned_hovercraft_drops_a_head_it_coasted_away_from() {
         let beside = DriveCoord::cell(14, 17, z);
         super::runtime_mut(scene.sim.substrate.entities.get_mut(id).unwrap())
             .unwrap()
-            .head = Some(beside);
+            .set_head(Some(beside));
         stop(&mut scene.sim, id, &rules);
         let kept = hover(&scene.sim);
-        assert_eq!(kept.head, Some(beside));
-        assert_eq!(kept.speed_current.bits(), 0);
-        assert_eq!(kept.speed_request.bits(), 0);
+        assert_eq!(kept.head(), Some(beside));
+        assert_eq!(kept.speed_current().bits(), 0);
+        assert_eq!(kept.speed_request().bits(), 0);
         // The moving Foot holds no raw vehicle bit in its own cell (the first
         // moving frame released it, 0x00514775).
         let (cx, cy) = coord_cell(position_world_coord(
@@ -344,9 +344,9 @@ fn a_pinned_hovercraft_drops_a_head_it_coasted_away_from() {
         // A head two cells away goes.
         super::runtime_mut(scene.sim.substrate.entities.get_mut(id).unwrap())
             .unwrap()
-            .head = Some(DriveCoord::cell(13, 16, z));
+            .set_head(Some(DriveCoord::cell(13, 16, z)));
         stop(&mut scene.sim, id, &rules);
-        assert_eq!(hover(&scene.sim).head, None);
+        assert_eq!(hover(&scene.sim).head(), None);
         if destination {
             let after = run(&mut scene, &rules, &registry, 900, |_| None);
             assert!(!after.iter().any(|&coord| in_wall(coord)));

@@ -5,7 +5,7 @@
 //! landing-effect and Display transactions are separate callers, still being
 //! migrated. Native comparisons: tools/spatial_oracle/fly_height.{py,json}.
 
-use super::air_movement::{FlySpeedFacts, MIN_CREEP_SPEED, fly_may_slow};
+use super::state::{FlySpeedFacts, MIN_CREEP_SPEED, fly_may_slow};
 #[cfg(any(test, feature = "test-support"))]
 use super::locomotor::AirMovePhase;
 use crate::sim::components::DriveCoord;
@@ -22,9 +22,9 @@ const FLY_CRAWL_SPEED: NativeF64Bits = FLY_SPEED_RAMP_STEP;
 
 /// Horizontal_Step's arrival distances (`0x004CF4F1`, `0x004CF527`,
 /// `0x004CF543`) and the speeds they ask for.
-pub(crate) const ARRIVAL_STOP: i32 = 0x80;
+pub const ARRIVAL_STOP: i32 = 0x80;
 const ARRIVAL_HALF: i32 = 0x200;
-pub(crate) const ARRIVAL_THREE_QUARTERS: i32 = 0x300;
+pub const ARRIVAL_THREE_QUARTERS: i32 = 0x300;
 const HALF_SPEED: NativeF64Bits = NativeF64Bits::HALF;
 const THREE_QUARTER_SPEED: NativeF64Bits = NativeF64Bits::from_bits(0x3fe8_0000_0000_0000);
 
@@ -95,24 +95,24 @@ pub struct FlyRuntime {
 
 impl FlyRuntime {
     /// See the field.
-    pub(crate) const fn target_speed(&self) -> NativeF64Bits {
+    pub const fn target_speed(&self) -> NativeF64Bits {
         NativeF64Bits::from_bits(self.target_speed_bits)
     }
 
     /// See the field.
-    pub(crate) const fn current_speed(&self) -> NativeF64Bits {
+    pub const fn current_speed(&self) -> NativeF64Bits {
         NativeF64Bits::from_bits(self.current_speed_bits)
     }
 
-    pub(crate) fn target_speed_is_zero(&self) -> bool {
+    pub fn target_speed_is_zero(&self) -> bool {
         speed_is_zero(self.target_speed_bits)
     }
 
-    pub(crate) fn current_speed_is_positive(&self) -> bool {
+    pub fn current_speed_is_positive(&self) -> bool {
         X::compare(speed_value(self.current_speed()), X::load_i32(0)) == X87Ordering::Greater
     }
 
-    pub(crate) fn current_speed_below_landing_threshold(&self) -> bool {
+    pub fn current_speed_below_landing_threshold(&self) -> bool {
         X::compare(
             speed_value(self.current_speed()),
             speed_value(MIN_CREEP_SPEED),
@@ -121,7 +121,7 @@ impl FlyRuntime {
 
     /// Process `0x004CE441..0x004CE495`: the current speed (`+0x48`) chases
     /// the target speed (`+0x40`) by 0.1 a frame.
-    pub(crate) fn ramp_speed(&mut self) {
+    pub fn ramp_speed(&mut self) {
         let target = speed_value(self.target_speed());
         let current = speed_value(self.current_speed());
         match X::compare(current, target) {
@@ -164,7 +164,7 @@ impl FlyRuntime {
     /// The ratio remains on the PC53/chop stack across its qword target store
     /// at4CE260. The converted integer distance remains below it and supplies
     /// the current-speed clamp at4CE29A. Neither retained speed is quantized.
-    pub(crate) fn write_target_speed(&mut self, facts: &FlySpeedFacts) {
+    pub fn write_target_speed(&mut self, facts: &FlySpeedFacts) {
         let taking_off = self.taking_off;
         if facts.health <= 0
             || self.landing
@@ -226,7 +226,7 @@ impl FlyRuntime {
     /// `0x004CF543`): a stop within `ARRIVAL_STOP`, half speed within
     /// `ARRIVAL_HALF`, three quarters within `ARRIVAL_THREE_QUARTERS`; a
     /// farther Fly keeps its target speed.
-    pub(crate) fn slow_for_arrival(&mut self, distance: i32) {
+    pub fn slow_for_arrival(&mut self, distance: i32) {
         if distance < ARRIVAL_STOP {
             self.target_speed_bits = NativeF64Bits::POSITIVE_ZERO.bits();
         } else if distance < ARRIVAL_HALF {
@@ -237,39 +237,39 @@ impl FlyRuntime {
     }
 
     /// The takeoff callback (`0x004CE680`) asks full speed.
-    pub(crate) fn request_full_speed(&mut self) {
+    pub fn request_full_speed(&mut self) {
         self.target_speed_bits = NativeF64Bits::ONE.bits();
     }
 
     /// The landing callback (`0x004CE840`) asks a stop; the current speed
     /// ramps down to it.
-    pub(crate) fn request_stop(&mut self) {
+    pub fn request_stop(&mut self) {
         self.target_speed_bits = NativeF64Bits::POSITIVE_ZERO.bits();
     }
 
     /// A completed landing stands the Fly still: target and current speed 0.
-    pub(crate) fn halt(&mut self) {
+    pub fn halt(&mut self) {
         self.target_speed_bits = NativeF64Bits::POSITIVE_ZERO.bits();
         self.current_speed_bits = NativeF64Bits::POSITIVE_ZERO.bits();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_target_speed_for_test(&mut self, target_speed: SimFixed) {
+    pub fn set_target_speed_for_test(&mut self, target_speed: SimFixed) {
         self.target_speed_bits = target_speed.to_num::<f64>().to_bits();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_current_speed_for_test(&mut self, current_speed: SimFixed) {
+    pub fn set_current_speed_for_test(&mut self, current_speed: SimFixed) {
         self.current_speed_bits = current_speed.to_num::<f64>().to_bits();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_target_speed_bits_for_test(&mut self, bits: NativeF64Bits) {
+    pub fn set_target_speed_bits_for_test(&mut self, bits: NativeF64Bits) {
         self.target_speed_bits = bits.bits();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_current_speed_bits_for_test(&mut self, bits: NativeF64Bits) {
+    pub fn set_current_speed_bits_for_test(&mut self, bits: NativeF64Bits) {
         self.current_speed_bits = bits.bits();
     }
 }
@@ -278,22 +278,22 @@ impl FlyRuntime {
 /// The0.02 step rounds to1311/65536. Boundary histories are compared with the
 /// executable; differences below one fixed quantum are intentionally retained.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FlightAttitude {
+pub struct FlightAttitude {
     pitch: crate::util::fixed_math::SimFixed,
 }
 
 impl FlightAttitude {
-    pub(crate) fn blocks_landing(&self) -> bool {
+    pub fn blocks_landing(&self) -> bool {
         self.pitch > crate::util::fixed_math::SIM_ZERO
     }
 
     /// `+0x2E8 == 0.0`, as Aircraft Unload tests it (`0x0041520D`).
-    pub(crate) fn is_level(&self) -> bool {
+    pub fn is_level(&self) -> bool {
         self.pitch == crate::util::fixed_math::SIM_ZERO
     }
 
     /// Fly4CE2E5..4CE3BA. Caller owns IsDropship, health, speed and takeoff gates.
-    pub(crate) fn approach(
+    pub fn approach(
         &mut self,
         distance: i32,
         slowdown: i32,
@@ -313,7 +313,7 @@ impl FlightAttitude {
     }
 
     /// Fly4CE8D4..4CE90A, only IsDropship at sampled height exactly0.
-    pub(crate) fn settle(&mut self) {
+    pub fn settle(&mut self) {
         if self.blocks_landing() {
             self.pitch = (self.pitch - crate::util::fixed_math::SimFixed::lit("0.02"))
                 .max(crate::util::fixed_math::SIM_ZERO);
@@ -321,72 +321,72 @@ impl FlightAttitude {
     }
 }
 
-pub(crate) enum TakeoffFacing {
+pub enum TakeoffFacing {
     Unchanged,
     PrimaryToDestination,
     SecondaryToPrimaryDestination,
 }
 
 impl FlyRuntime {
-    pub(crate) fn link(&mut self, airport_bound: bool) {
+    pub fn link(&mut self, airport_bound: bool) {
         self.airport_bound = airport_bound;
     }
 
-    pub(crate) fn airport_bound(&self) -> bool {
+    pub fn airport_bound(&self) -> bool {
         self.airport_bound
     }
 
-    pub(crate) fn has_phase_callback(&self) -> bool {
+    pub fn has_phase_callback(&self) -> bool {
         self.taking_off || self.landing
     }
 
-    pub(crate) fn landing(&self) -> bool {
+    pub fn landing(&self) -> bool {
         self.landing
     }
 
-    pub(crate) fn taking_off(&self) -> bool {
+    pub fn taking_off(&self) -> bool {
         self.taking_off
     }
 
-    pub(crate) fn moving(&self) -> bool {
+    pub fn moving(&self) -> bool {
         self.moving
     }
 
     /// `Is_Moving_Now` `0x004CCAC0`: the current speed (Fly+48) is not zero.
     /// The +34 request is not asked.
-    pub(crate) fn is_moving_now(&self) -> bool {
+    pub fn is_moving_now(&self) -> bool {
         !speed_is_zero(self.current_speed_bits)
     }
 
-    pub(crate) fn landing_effect_latched(&self) -> bool {
+    pub fn landing_effect_latched(&self) -> bool {
         self.landing_effect_latched
     }
 
     /// Process `0x004CD6B1..0x004CD6E4`: an unpowered or dead Fly above the
     /// ground adds 1 a frame to its fall counter when dead, 3 when alive, and
     /// drops by the new counter. Returns the counter.
-    pub(crate) fn advance_fall(&mut self, dead: bool) -> i32 {
+    pub fn advance_fall(&mut self, dead: bool) -> i32 {
         self.fall_counter = self.fall_counter.wrapping_add(if dead { 1 } else { 3 });
         self.fall_counter
     }
 
-    pub(crate) fn fall_counter(&self) -> i32 {
+    pub fn fall_counter(&self) -> i32 {
         self.fall_counter
     }
 
     /// Power_Off for a moving Fly (`0x004CFD20`): it spins at `rate`.
-    pub(crate) fn start_spin(&mut self, rate: i32) {
+    pub fn start_spin(&mut self, rate: i32) {
         self.spinning = true;
         self.spin_rate = rate;
     }
 
     /// See the field.
-    pub(crate) fn clear_fall(&mut self) {
+    pub fn clear_fall(&mut self) {
         self.fall_counter = 0;
     }
 
     /// SpinRate while the Fly spins, else None.
-    pub(crate) fn spin(&self) -> Option<i32> {
+    pub fn spin(&self) -> Option<i32> {
         self.spinning.then_some(self.spin_rate)
     }
 
@@ -395,7 +395,7 @@ impl FlyRuntime {
     /// (`0x004CE636`). An unpowered one answers the PrimaryFacing turn,
     /// `SpinRate << 8` as a 16-bit direction, and steps SpinRate one toward
     /// 0 (`0x004CE60A..0x004CE62E`).
-    pub(crate) fn spin_step(&mut self, powered: bool) -> Option<u16> {
+    pub fn spin_step(&mut self, powered: bool) -> Option<u16> {
         if !self.spinning {
             return None;
         }
@@ -414,7 +414,7 @@ impl FlyRuntime {
     }
 
     ///4CEB53..4CEB90, once per admitted BeginLanding, strictly below300.
-    pub(crate) fn admit_landing_effect(&mut self, height: i32) -> bool {
+    pub fn admit_landing_effect(&mut self, height: i32) -> bool {
         if self.landing_effect_latched || height >= 300 {
             return false;
         }
@@ -423,7 +423,7 @@ impl FlyRuntime {
     }
 
     ///4CED0B..4CED13; destination and moving are handled later, conditionally.
-    pub(crate) fn finish_landing(&mut self) {
+    pub fn finish_landing(&mut self) {
         self.landing = false;
         self.taking_off = false;
     }
@@ -439,19 +439,19 @@ impl FlyRuntime {
     }
 
     ///4CEF5F precedes null MoveTo. Null MoveTo itself never writes+34.
-    pub(crate) fn finish_destination(&mut self) {
+    pub fn finish_destination(&mut self) {
         self.moving = false;
     }
 
     /// Destination = the empty coordinate after a C4 self-destruct: the
     /// landing retry's (`0x004CEBCD`) and Stop_Moving's (`0x004CD273`).
-    pub(crate) fn clear_destination(&mut self) {
+    pub fn clear_destination(&mut self) {
         self.destination = [0; 3];
     }
 
     /// Admitted null MoveTo4CCD6D..4CCE00. Caller performs BeginLanding if
     /// requested; its refusal leaves the copied current coordinate intact.
-    pub(crate) fn null_destination(&mut self, current: DriveCoord, height: i32, base: i32) -> bool {
+    pub fn null_destination(&mut self, current: DriveCoord, height: i32, base: i32) -> bool {
         let begin = (height > base || self.taking_off) && !self.landing;
         self.destination = if begin {
             [current.x, current.y, current.z]
@@ -463,14 +463,14 @@ impl FlyRuntime {
     }
 
     /// Phase4CD3C3 only sets this flag. It does not call BeginTakeoff.
-    pub(crate) fn reject_landing_cell(&mut self) {
+    pub fn reject_landing_cell(&mut self) {
         self.taking_off = true;
     }
 
     /// Takeoff4CE746..4CE821. Height is already bridge-normalized by the caller.
     /// Both flags clear even below either threshold; this is a callback latch,
     /// not a persistent ascending phase. No coordinate write occurs here.
-    pub(crate) fn complete_takeoff(&mut self, height: i32, landing_base: i32) -> TakeoffFacing {
+    pub fn complete_takeoff(&mut self, height: i32, landing_base: i32) -> TakeoffFacing {
         let height = height.wrapping_sub(landing_base);
         let target = self.target_height.wrapping_sub(landing_base);
         self.taking_off = false;
@@ -484,19 +484,19 @@ impl FlyRuntime {
         }
     }
 
-    pub(crate) fn destination(&self) -> DriveCoord {
+    pub fn destination(&self) -> DriveCoord {
         let [x, y, z] = self.destination;
         DriveCoord { x, y, z }
     }
 
-    pub(crate) fn cruise_mode(&self) -> bool {
+    pub fn cruise_mode(&self) -> bool {
         self.cruise_mode
     }
 
     /// Process `0x004CCB47..0x004CCB81`, first in every visit: a Fly neither
     /// landing nor taking off, with a target speed of at least 1 and no
     /// height target, takes its type's FlightLevel (type vt+0xBC) again.
-    pub(crate) fn restore_flight_level(&mut self, flight_level: i32) {
+    pub fn restore_flight_level(&mut self, flight_level: i32) {
         if !self.landing
             && !self.taking_off
             && X::compare(
@@ -511,27 +511,27 @@ impl FlyRuntime {
 
     /// Horizontal_Step's height target (`0x004CF3F6`, `0x004CF4B6`,
     /// `0x004CF4CF`), rewritten on each step.
-    pub(crate) fn set_flight_level(&mut self, flight_level: i32) {
+    pub fn set_flight_level(&mut self, flight_level: i32) {
         self.target_height = flight_level;
     }
 
     /// Ares 3.0 FlyLocomotionClass_UpdateLanding 1004D8A0 (hook 0x4CE85A):
     /// a HunterSeeker that found a target stops landing (+0x51) and climbs
     /// back to its type's flight level (+0x38).
-    pub(crate) fn resume_hunt(&mut self, flight_level: i32) {
+    pub fn resume_hunt(&mut self, flight_level: i32) {
         self.landing = false;
         self.target_height = flight_level;
     }
 
     /// Ares 3.0 1004DA90 (hook 0x4CD9C8): a HunterSeeker's
     /// MovingDestination (`+0x1C`) follows its Target every frame.
-    pub(crate) fn hunt_destination(&mut self, at: DriveCoord) {
+    pub fn hunt_destination(&mut self, at: DriveCoord) {
         self.destination = [at.x, at.y, at.z];
     }
 
     /// Process4CD664..4CD67F, before its power/health branches. The effective
     /// Mission getter5B3040 falls back to queued only when current is -1.
-    pub(crate) fn prepare_process(&mut self, mission: crate::sim::mission::MissionId) {
+    pub fn prepare_process(&mut self, mission: crate::sim::mission::MissionId) {
         if mission
             == crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Enter)
         {
@@ -542,7 +542,7 @@ impl FlyRuntime {
     /// MoveTo4CCED9..4CCFA7, after the destination and takeoff transaction.
     /// Ground is queried from the retained coordinate even when the armed or
     /// non-Landable arm will force true. Signed addition wraps like native.
-    pub(crate) fn select_destination_mode(
+    pub fn select_destination_mode(
         &mut self,
         ground: i32,
         armed: bool,
@@ -558,7 +558,7 @@ impl FlyRuntime {
     /// Phase4CD2CA..4CD2F5 precedes the ordinary callback/Display transaction.
     /// It clears both requests even when neither was set and rereads the live
     /// type FlightLevel. It does not move the owner or reset either speed.
-    pub(crate) fn force_non_landable_flight(&mut self, flight_level: i32) {
+    pub fn force_non_landable_flight(&mut self, flight_level: i32) {
         self.cruise_mode = true;
         self.landing = false;
         self.taking_off = false;
@@ -567,7 +567,7 @@ impl FlyRuntime {
 
     /// MoveTo4CCC80..4CCCE0: signed truncation, then 16-bit CellStruct equality.
     /// This refusal precedes owner disable/power gates and all ground queries.
-    pub(crate) fn ignores_destination(&self, request: DriveCoord) -> bool {
+    pub fn ignores_destination(&self, request: DriveCoord) -> bool {
         self.landing
             && (self.destination[0] / 256) as i16 == (request.x / 256) as i16
             && (self.destination[1] / 256) as i16 == (request.y / 256) as i16
@@ -577,7 +577,7 @@ impl FlyRuntime {
     /// replace Z with ground+FlightLevel; ground is read only on that arm.
     /// Moving+34 is written before destination; the caller selects mode+5C
     /// after the complete BeginTakeoff transaction.
-    pub(crate) fn retain_destination(
+    pub fn retain_destination(
         &mut self,
         request: DriveCoord,
         armed_flight_level: Option<i32>,
@@ -591,18 +591,18 @@ impl FlyRuntime {
     }
 
     /// Historical hash projection before the destination was retained (188).
-    pub(crate) fn height_hash_fields(&self) -> (i32, bool, bool) {
+    pub fn height_hash_fields(&self) -> (i32, bool, bool) {
         (self.target_height, self.taking_off, self.landing)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn target_height(&self) -> i32 {
+    pub fn target_height(&self) -> i32 {
         self.target_height
     }
 
     /// MoveTo4CCEAE..4CCED4. The caller owns admission and the Aircraft
     /// landing-base query (zero for ordinary, non-Carryall aircraft).
-    pub(crate) fn should_begin_takeoff(
+    pub fn should_begin_takeoff(
         &self,
         health: i32,
         height: impl FnOnce() -> i32,
@@ -615,7 +615,7 @@ impl FlyRuntime {
 
     /// Admitted BeginTakeoff stores4CF9A5/4CF9A8/4CF9F8. Owner refusal,
     /// facing, spatial membership and sound belong to the calling transaction.
-    pub(crate) fn begin_takeoff(&mut self, flight_level: i32) {
+    pub fn begin_takeoff(&mut self, flight_level: i32) {
         self.landing = false;
         self.taking_off = true;
         self.target_height = flight_level;
@@ -623,7 +623,7 @@ impl FlyRuntime {
 
     /// Admitted BeginLanding stores4CFADF..4CFAEB. The full native landing
     /// callback/effect transaction remains required; these are not phase names.
-    pub(crate) fn begin_landing(&mut self) {
+    pub fn begin_landing(&mut self) {
         self.taking_off = false;
         self.landing = true;
         self.landing_effect_latched = false;
@@ -633,7 +633,7 @@ impl FlyRuntime {
     /// A test projection of the flight phase. This is deliberately not the
     /// native+50/+51 flags or an independently saved FSM.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn mission_phase(&self, height: i32) -> AirMovePhase {
+    pub fn mission_phase(&self, height: i32) -> AirMovePhase {
         if height == 0 && self.target_height == 0 {
             AirMovePhase::Landed
         } else if height < self.target_height {
@@ -645,7 +645,7 @@ impl FlyRuntime {
         }
     }
 
-    pub(crate) fn step_height(&self, input: HeightInput) -> HeightOutput {
+    pub fn step_height(&self, input: HeightInput) -> HeightOutput {
         let HeightInput {
             world_z,
             ground_z,
@@ -661,7 +661,7 @@ impl FlyRuntime {
         // height step (4CDD0D..4CDFB6) also uses an unattached structural deck
         // once the aircraft's Location reaches it.
         let on_bridge_surface_z = bridge_deck_z
-            .unwrap_or_else(|| super::ground_pose::z_at_height(ground_z, 0, true));
+            .unwrap_or_else(|| crate::sim::sim_geo::z_at_height(ground_z, 0, true));
         let reached_bridge = !on_bridge && bridge_deck_z.is_some_and(|deck| world_z >= deck);
         let surface_z = if on_bridge || reached_bridge {
             on_bridge_surface_z
@@ -732,7 +732,7 @@ impl FlyRuntime {
     }
 }
 
-pub(crate) struct HeightInput {
+pub struct HeightInput {
     pub world_z: i32,
     pub ground_z: i32,
     pub on_bridge: bool,
@@ -747,7 +747,7 @@ pub(crate) struct HeightInput {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct HeightOutput {
+pub struct HeightOutput {
     pub world_z: i32,
     pub on_bridge: bool,
     pub height: i32,
@@ -758,12 +758,12 @@ pub(crate) struct HeightOutput {
 
 impl HeightOutput {
     /// The descent block ran: Process's landing drift follows.
-    pub(crate) fn descended(&self) -> bool {
+    pub fn descended(&self) -> bool {
         self.descended
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 
@@ -837,7 +837,7 @@ mod tests {
                 ground_z,
                 on_bridge: flag("on_bridge"),
                 bridge_deck_z: flag("bridge")
-                    .then(|| super::super::ground_pose::z_at_height(ground_z, 0, true)),
+                    .then(|| crate::sim::sim_geo::z_at_height(ground_z, 0, true)),
                 health: integer("health", 100),
                 has_passenger: flag("loaded") && c["kind"].as_str() != Some("unit"),
                 is_dropship: flag("dropship"),

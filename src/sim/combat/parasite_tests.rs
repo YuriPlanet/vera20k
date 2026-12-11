@@ -212,7 +212,7 @@ impl Arena {
             .substrate
             .entities
             .get(victim)
-            .and_then(|v| v.parasite.eater)
+            .and_then(|v| v.parasite.eater())
     }
 
     fn in_limbo(&self, id: u64) -> bool {
@@ -268,7 +268,7 @@ impl Arena {
             sim.substrate
                 .entities
                 .get(victim)
-                .is_some_and(|v| v.parasite.eater == Some(owner))
+                .is_some_and(|v| v.parasite.eater() == Some(owner))
         });
     }
 }
@@ -342,7 +342,7 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
         "PointerExpired unlimboes the dog at the victim's cell"
     );
     assert!(
-        dog_entity.parasite.class().unwrap().victim.is_none(),
+        dog_entity.parasite.class().unwrap().victim().is_none(),
         "the ParasiteClass forgets its victim"
     );
     assert!(
@@ -577,7 +577,7 @@ fn the_reselect_memo_stays_out_of_the_peer_hash() {
             .get(dog)
             .unwrap()
             .parasite
-            .limbo_reselect;
+            .limbo_reselect();
         (memo, arena.sim.state_hash())
     };
     let (local_memo, local_hash) = run("Russians", true);
@@ -742,7 +742,7 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
         .get_mut(plane)
         .unwrap()
         .parasite
-        .eater = Some(drone);
+        .set_eater_for_test(Some(drone));
     arena
         .sim
         .substrate
@@ -816,7 +816,7 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
         .get_mut(plane)
         .unwrap()
         .parasite
-        .eater = Some(drone);
+        .set_eater_for_test(Some(drone));
     arena
         .sim
         .substrate

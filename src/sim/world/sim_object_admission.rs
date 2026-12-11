@@ -718,64 +718,7 @@ pub(crate) struct LiveObjectWalk {
 /// tick+owner+category; NEVER writes back.
 #[cfg(debug_assertions)]
 pub(crate) fn debug_assert_factory_invariants(production: &ProductionState, tick: u64) {
-    use crate::sim::production::PRODUCTION_STEPS;
-
-    // (A) ORDER: the registry sweep order must be a TOTAL order — `iter_insertion_ordered`
-    // yields strictly-increasing `insertion_seq` with NO ties (the strict-monotonic
-    // `enqueue_order` property the hash fold + `step_all` charge order both depend on; a
-    // tie would make the sweep order ambiguous and desync lockstep). Within each factory
-    // the tail stamps strictly increase AND exceed the factory's `insertion_seq`, its
-    // construction stamp (FIFO `push_back` of a monotonic mint: every queued build was
-    // stamped after the factory was made, and a promotion keeps the factory's stamp).
-    let ordered = production.factories().iter_insertion_ordered();
-    let mut prev_seq: Option<u64> = None;
-    for f in &ordered {
-        if let Some(p) = prev_seq {
-            debug_assert!(
-                f.insertion_seq() > p,
-                "P5d (A): tick {}: insertion_seq must be strictly increasing across the sweep ({} after {})",
-                tick,
-                f.insertion_seq(),
-                p,
-            );
-        }
-        prev_seq = Some(f.insertion_seq());
-        let mut tail_prev = f.insertion_seq();
-        for e in f.queue() {
-            debug_assert!(
-                e.enqueue_order > tail_prev,
-                "P5d (A): tick {} {:?}/{:?}: tail enqueue_order must strictly exceed the active build + prior tail ({} after {})",
-                tick,
-                f.owner(),
-                f.category(),
-                e.enqueue_order,
-                tail_prev,
-            );
-            tail_prev = e.enqueue_order;
-        }
-    }
-
-    // (B) STATE: progress in 0..=54; balance >= 0 (the seed is non-negative, the
-    // per-step ladder only decrements it, and cancel resets it to 0).
-    for f in production.factories().iter_insertion_ordered() {
-        debug_assert!(
-            f.progress() <= PRODUCTION_STEPS,
-            "P5b (B): tick {} {:?}/{:?}: progress {} exceeds {}",
-            tick,
-            f.owner(),
-            f.category(),
-            f.progress(),
-            PRODUCTION_STEPS,
-        );
-        debug_assert!(
-            f.balance() >= 0,
-            "P5b (B): tick {} {:?}/{:?}: balance {} is negative",
-            tick,
-            f.owner(),
-            f.category(),
-            f.balance(),
-        );
-    }
+    production.debug_assert_invariants(tick);
 }
 
 impl Simulation {

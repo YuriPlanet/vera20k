@@ -33,7 +33,7 @@ const MAX_FRAMES: u64 = 48_000;
 fn advance(scene: &mut HeadlessScenario, command: Option<Command>) {
     let sim = scene.sim();
     assert!(
-        sim.session.tick() < MAX_FRAMES,
+        sim.test_parts().session.tick() < MAX_FRAMES,
         "paid Moon history exceeded frame bound"
     );
     let commands: Vec<_> = command
@@ -45,22 +45,22 @@ fn advance(scene: &mut HeadlessScenario, command: Option<Command>) {
             match &command {
                 Command::QueueProduction { type_id } => {
                     payload["QueueProduction"]["type_id"] =
-                        serde_json::json!(sim.interner.resolve(*type_id));
+                        serde_json::json!(sim.test_parts().interner.resolve(*type_id));
                 }
                 Command::PlaceReadyBuilding { type_id, .. } => {
                     payload["PlaceReadyBuilding"]["type_id"] =
-                        serde_json::json!(sim.interner.resolve(*type_id));
+                        serde_json::json!(sim.test_parts().interner.resolve(*type_id));
                 }
                 Command::LaunchSuperWeapon { sw_type_id, .. } => {
                     payload["LaunchSuperWeapon"]["sw_type_id"] =
-                        serde_json::json!(sim.interner.resolve(*sw_type_id));
+                        serde_json::json!(sim.test_parts().interner.resolve(*sw_type_id));
                 }
                 _ => {}
             }
-            eprintln!("MOON_INPUT tick={} payload={payload}", sim.session.tick());
+            eprintln!("MOON_INPUT tick={} payload={payload}", sim.test_parts().session.tick());
             CommandEnvelope::new(
-                sim.interner.get(OWNER).unwrap(),
-                sim.session.tick(),
+                sim.test_parts().interner.get(OWNER).unwrap(),
+                sim.test_parts().session.tick(),
                 command,
             )
         })
@@ -72,7 +72,7 @@ fn advance(scene: &mut HeadlessScenario, command: Option<Command>) {
     let visits = sim
         .production()
         .factories()
-        .strip_visits_for_test(sim.interner.get(OWNER).unwrap());
+        .strip_visits_for_test(sim.test_parts().interner.get(OWNER).unwrap());
     scene
         .runtime
         .advance_frame(
@@ -97,13 +97,13 @@ fn wait_for(
         advance(scene, None);
     }
     let sim = scene.sim();
-    let owner = sim.interner.get(OWNER).unwrap();
+    let owner = sim.test_parts().interner.get(OWNER).unwrap();
     let options: Vec<_> = build_options_for_owner(sim, &scene.runtime.resources.rules, OWNER)
         .into_iter()
-        .filter(|option| stage.starts_with(sim.interner.resolve(option.type_id)))
+        .filter(|option| stage.starts_with(sim.test_parts().interner.resolve(option.type_id)))
         .map(|option| {
             (
-                sim.interner.resolve(option.type_id).to_owned(),
+                sim.test_parts().interner.resolve(option.type_id).to_owned(),
                 option.reason,
             )
         })
@@ -112,7 +112,7 @@ fn wait_for(
         .entities()
         .iter_sorted()
         .filter(|(_, entity)| {
-            entity.owner() == owner && sim.interner.resolve(entity.type_ref()) == "AMCV"
+            entity.owner() == owner && sim.test_parts().interner.resolve(entity.type_ref()) == "AMCV"
         })
         .map(|(id, entity)| {
             (
@@ -130,9 +130,9 @@ fn wait_for(
         .collect();
     panic!(
         "{stage}: tick={} credits={} spent={} power={:?} queue={:?} options={options:?} movers={movers:?}",
-        sim.session.tick(),
-        sim.houses[&owner].economy().credits(),
-        sim.houses[&owner].economy().spent_credits(),
+        sim.test_parts().session.tick(),
+        sim.test_parts().houses[&owner].economy().credits(),
+        sim.test_parts().houses[&owner].economy().spent_credits(),
         power_balance_for_owner(sim, &scene.runtime.resources.rules, OWNER),
         queue_view_for_owner(sim, &scene.runtime.resources.rules, OWNER),
     );
@@ -141,7 +141,7 @@ fn wait_for(
 fn placed_type(sim: &Simulation, owner: InternedId, name: &str) -> Option<u64> {
     sim.entities().iter_sorted().find_map(|(id, entity)| {
         (entity.owner() == owner
-            && sim.interner.resolve(entity.type_ref()) == name
+            && sim.test_parts().interner.resolve(entity.type_ref()) == name
             && entity.is_active()
             && !entity.in_limbo()
             && !entity.building_up())
@@ -156,12 +156,12 @@ fn placement(scene: &HeadlessScenario, name: &str, anchor: (u16, u16)) -> (u16, 
     let sim = scene.sim();
     let rules = &scene.runtime.resources.rules;
     let registry = scene.runtime.resources.rules.overlay_registry();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let resources: Vec<_> = terrain
         .cells()
         .iter()
         .filter(|cell| {
-            sim.map.overlay_grid.as_ref().is_some_and(|grid| {
+            sim.test_parts().map.overlay_grid.as_ref().is_some_and(|grid| {
                 grid.cell(cell.rx, cell.ry)
                     .overlay_id
                     .and_then(|id| registry.flags(id))
@@ -199,7 +199,7 @@ fn placement(scene: &HeadlessScenario, name: &str, anchor: (u16, u16)) -> (u16, 
         .unwrap_or_else(|| {
             panic!(
                 "no ordinary legal {name} placement at tick {}",
-                sim.session.tick()
+                sim.test_parts().session.tick()
             )
         })
 }
@@ -208,15 +208,15 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
     wait_for(scene, 1200, &format!("{name} becomes buildable"), |scene| {
         build_options_for_owner(scene.sim(), &scene.runtime.resources.rules, OWNER)
             .iter()
-            .any(|option| option.enabled && scene.sim().interner.resolve(option.type_id) == name)
+            .any(|option| option.enabled && scene.sim().test_parts().interner.resolve(option.type_id) == name)
     });
     let sim = scene.sim();
-    let owner = sim.interner.get(OWNER).unwrap();
-    let type_id = sim.interner.get(name).unwrap();
-    let paid_before = sim.houses[&owner].economy().spent_credits();
+    let owner = sim.test_parts().interner.get(OWNER).unwrap();
+    let type_id = sim.test_parts().interner.get(name).unwrap();
+    let paid_before = sim.test_parts().houses[&owner].economy().spent_credits();
     let price = cost_of(
-        &sim.interner,
-        &sim.houses,
+        &sim.test_parts().interner,
+        &sim.test_parts().houses,
         owner,
         scene.runtime.resources.rules.object(name).unwrap(),
         &scene.runtime.resources.rules,
@@ -235,7 +235,7 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
     .unwrap();
     assert!(scene.sim().entities().get(held).unwrap().in_limbo());
     assert_eq!(
-        scene.sim().houses[&owner].economy().spent_credits() - paid_before,
+        scene.sim().test_parts().houses[&owner].economy().spent_credits() - paid_before,
         price
     );
     let (rx, ry) = placement(scene, name, anchor);
@@ -257,7 +257,7 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
         if name == "GAWALL" {
             scene
                 .sim()
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -330,8 +330,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .simulation
         .hash_state_every(std::num::NonZeroU64::new(MAX_FRAMES).unwrap());
     let sim = scene.sim();
-    let owner = sim.interner.get(OWNER).unwrap();
-    assert_eq!(sim.houses[&owner].economy().credits(), 10_000);
+    let owner = sim.test_parts().interner.get(OWNER).unwrap();
+    assert_eq!(sim.test_parts().houses[&owner].economy().credits(), 10_000);
     let starting: Vec<_> = sim
         .entities()
         .iter_sorted()
@@ -339,7 +339,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .collect();
     assert_eq!(starting.len(), 1);
     let initial_mcv = starting[0].0;
-    assert_eq!(sim.interner.resolve(starting[0].1.type_ref()), "AMCV");
+    assert_eq!(sim.test_parts().interner.resolve(starting[0].1.type_ref()), "AMCV");
     let anchor = (starting[0].1.position.rx(), starting[0].1.position.ry());
     advance(
         &mut scene,
@@ -362,13 +362,13 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     let wall = buy_building(&mut scene, "GAWALL", anchor);
     eprintln!("MOON_WALL real clear target={wall:?} initial_mcv={initial_mcv}");
 
-    let type_id = scene.sim().interner.get("AMCV").unwrap();
+    let type_id = scene.sim().test_parts().interner.get("AMCV").unwrap();
     assert!(
         build_options_for_owner(scene.sim(), &scene.runtime.resources.rules, OWNER)
             .iter()
             .any(|option| option.type_id == type_id && option.enabled)
     );
-    let spent = scene.sim().houses[&owner].economy().spent_credits();
+    let spent = scene.sim().test_parts().houses[&owner].economy().spent_credits();
     let price = scene.sim().cost_of(
         owner,
         scene.runtime.resources.rules.object("AMCV").unwrap(),
@@ -394,10 +394,10 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         },
     );
     assert_eq!(
-        scene.sim().houses[&owner].economy().spent_credits() - spent,
+        scene.sim().test_parts().houses[&owner].economy().spent_credits() - spent,
         price
     );
-    let wallet = scene.sim().houses[&owner].economy();
+    let wallet = scene.sim().test_parts().houses[&owner].economy();
     assert!(
         i64::from(wallet.credits()) + i64::from(wallet.spent_credits()) > 10_000,
         "normal refinery income funds the opening"
@@ -412,7 +412,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     assert!(object.primary().is_none() && object.secondary().is_none());
 
     let sim = scene.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let mut sources: Vec<_> = terrain
         .cells()
         .iter()
@@ -421,8 +421,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .filter(|&(x, y)| x.abs_diff(wall.0) + y.abs_diff(wall.1) >= 4)
         .filter(|&at| {
             cell_objects(
-                &sim.substrate.occupancy,
-                &sim.terrain_objects,
+                &sim.test_parts().substrate.occupancy,
+                &sim.test_parts().terrain_objects,
                 at,
                 MovementLayer::Ground,
             )
@@ -441,20 +441,20 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
                 && foot_can_enter(
                     sim.playfield_bounds(),
                     sim.object_placement_scope_depth(),
-                    &sim.substrate.occupancy,
-                    &sim.substrate.raw_cell_occupation,
-                    &sim.substrate.entities, &sim.substrate.slave_managers,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &sim.fog,
-                    &sim.house_alliances,
-                    &*sim.team_script_vm,
-                    &sim.houses,
-                    sim.map.resolved_terrain.as_ref(),
-                    sim.map.overlay_grid.as_ref(),
-                    &sim.ares_firestorm,
+                    &sim.test_parts().substrate.occupancy,
+                    &sim.test_parts().substrate.raw_cell_occupation,
+                    &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+                    &sim.test_parts().interner,
+                    &sim.test_parts().terrain_objects,
+                    &sim.test_parts().session,
+                    &sim.test_parts().debug_tools,
+                    &sim.test_parts().fog,
+                    &sim.test_parts().house_alliances,
+                    &*sim.test_parts().team_script_vm,
+                    &sim.test_parts().houses,
+                    sim.test_parts().map.resolved_terrain.as_ref(),
+                    sim.test_parts().map.overlay_grid.as_ref(),
+                    &sim.test_parts().ares_firestorm,
                     mover,
                     terrain.native_cell_identity((at.0 as i16, at.1 as i16)),
                     InfantryEntryArgs::REPAIR,
@@ -464,7 +464,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .expect("ordinary empty AMCV source choice");
     eprintln!(
         "MOON_STAGING tick={} mover={mover} from={from:?} source={source:?} moving={:?} mission={:?} queued={:?} nav={:?}",
-        sim.session.tick(),
+        sim.test_parts().session.tick(),
         motion_query::is_moving(sim.entities().get(mover).unwrap()),
         sim.entities().get(mover).unwrap().mission.current(),
         sim.entities().get(mover).unwrap().mission.queued(),
@@ -484,23 +484,23 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
                 && motion_query::is_moving(entity) == Some(false)
         })
     });
-    let sphere = scene.sim().interner.get("ChronoSphereSpecial").unwrap();
-    let warp = scene.sim().interner.get("ChronoWarpSpecial").unwrap();
+    let sphere = scene.sim().test_parts().interner.get("ChronoSphereSpecial").unwrap();
+    let warp = scene.sim().test_parts().interner.get("ChronoWarpSpecial").unwrap();
     wait_for(
         &mut scene,
         7000,
         "natural powered Chronosphere recharge",
         |scene| {
-            scene.sim().super_weapons[&owner][&sphere].is_active()
-                && scene.sim().super_weapons[&owner][&sphere].is_ready()
-                && !scene.sim().super_weapons[&owner][&sphere].is_suspended()
+            scene.sim().test_parts().super_weapons[&owner][&sphere].is_active()
+                && scene.sim().test_parts().super_weapons[&owner][&sphere].is_ready()
+                && !scene.sim().test_parts().super_weapons[&owner][&sphere].is_suspended()
         },
     );
     let sim = scene.sim();
     assert!(isolated_source(sim, mover, source));
     let (output, drain) = power_balance_for_owner(sim, &scene.runtime.resources.rules, OWNER);
     assert!(output >= drain && output > 0);
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let query = NativeCellQuery::canonical(terrain);
     let target_cell = query.lookup((wall.0 as i16, wall.1 as i16));
     assert_eq!(terrain.cell(wall.0, wall.1).unwrap().final_tile_index, 0);
@@ -514,8 +514,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     );
     assert!(
         cell_objects(
-            &sim.substrate.occupancy,
-            &sim.terrain_objects,
+            &sim.test_parts().substrate.occupancy,
+            &sim.test_parts().terrain_objects,
             wall,
             MovementLayer::Ground
         )
@@ -523,7 +523,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .is_none(),
         "paid wall is overlay only; no Building/Terrain retarget blocker"
     );
-    let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(wall.0, wall.1);
+    let overlay = sim.test_parts().map.overlay_grid.as_ref().unwrap().cell(wall.0, wall.1);
     assert_eq!(overlay.wall_owner, Some(owner));
     let flags = scene
         .runtime
@@ -537,20 +537,20 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         foot_can_enter(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+            &sim.test_parts().substrate.occupancy,
+            &sim.test_parts().substrate.raw_cell_occupation,
+            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+            &sim.test_parts().interner,
+            &sim.test_parts().terrain_objects,
+            &sim.test_parts().session,
+            &sim.test_parts().debug_tools,
+            &sim.test_parts().fog,
+            &sim.test_parts().house_alliances,
+            &*sim.test_parts().team_script_vm,
+            &sim.test_parts().houses,
+            sim.test_parts().map.resolved_terrain.as_ref(),
+            sim.test_parts().map.overlay_grid.as_ref(),
+            &sim.test_parts().ares_firestorm,
             mover,
             target_cell,
             InfantryEntryArgs::REPAIR,
@@ -559,7 +559,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         Ok(7)
     );
     let health = sim.entities().get(mover).unwrap().health.current();
-    let losses = sim.houses[&owner].stats().units_lost();
+    let losses = sim.test_parts().houses[&owner].stats().units_lost();
     advance(
         &mut scene,
         Some(Command::LaunchSuperWeapon {
@@ -569,7 +569,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         }),
     );
     assert_eq!(
-        scene.sim().super_weapons[&owner][&sphere].chrono_cell(),
+        scene.sim().test_parts().super_weapons[&owner][&sphere].chrono_cell(),
         source
     );
     assert_eq!(scene.sim().super_placement_anims().len(), 1);
@@ -582,9 +582,9 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         }),
     );
     let sim = scene.sim();
-    assert!(super_placement_anims(&sim.substrate.anims, &sim.super_weapons).is_empty());
-    assert!(!sim.super_weapons[&owner][&sphere].is_ready());
-    assert_eq!(sim.super_weapons[&owner][&sphere].charge_duration(), 6300);
+    assert!(super_placement_anims(&sim.test_parts().substrate.anims, &sim.test_parts().super_weapons).is_empty());
+    assert!(!sim.test_parts().super_weapons[&owner][&sphere].is_ready());
+    assert_eq!(sim.test_parts().super_weapons[&owner][&sphere].charge_duration(), 6300);
     let entity = sim.entities().get(mover).unwrap();
     assert!(entity.chrono_warp_latch());
     let locomotor = entity.locomotor.as_ref().unwrap();
@@ -620,14 +620,14 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     assert!(entity.is_object_alive() && entity.lifecycle.cell_marked());
     assert!(entity.navigation.nav_com().is_none());
     assert_eq!(
-        sim.houses[&owner].stats().units_lost(),
+        sim.test_parts().houses[&owner].stats().units_lost(),
         losses,
         "718AC2 branch does not book an immediate kill"
     );
     let sink_z = position_world_coord(&entity.position).z;
     eprintln!(
         "MOON_SINK tick={} mover={mover} source={source:?} wall={wall:?} health={health} raw_z={sink_z} losses={losses}",
-        sim.session.tick()
+        sim.test_parts().session.tick()
     );
     advance(&mut scene, None);
     assert!(position_world_coord(&scene.sim().entities().get(mover).unwrap().position).z < sink_z);
@@ -638,11 +638,11 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         |scene| !scene.sim().entities().contains(mover),
     );
     let sim = scene.sim();
-    assert_eq!(sim.houses[&owner].stats().units_lost(), losses + 1);
+    assert_eq!(sim.test_parts().houses[&owner].stats().units_lost(), losses + 1);
     assert!(!sim.occupancy().contains_entity(wall.0, wall.1, mover));
     assert!(!sim.occupancy().contains_entity(source.0, source.1, mover));
     assert_eq!(
-        sim.map
+        sim.test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()

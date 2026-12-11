@@ -16,7 +16,7 @@ use crate::rules::ruleset::RuleSet;
 /// the vtable pointer `0x007E9E64` stored at `0x00A8E390` (`0x004E6BFD`). So
 /// `NoThreat=`, `Zombie=`, `Recruitable=` and `Paralyzed=` read clear, and
 /// `Retaliate=` and `Scatter=` read set.
-pub(crate) fn current_control<'a>(
+pub fn current_control<'a>(
     rules: &'a RuleSet,
     mission: &MissionCom,
 ) -> Option<&'a MissionControlEntry> {

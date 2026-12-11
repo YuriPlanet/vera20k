@@ -638,7 +638,7 @@ fn head_on(mover: &EntryMover<'_>, blocker: &Blocker<'_>) -> bool {
 
 /// Actual Infantry+1AC. The returned quotient preserves the distinct
 /// consumers in Foot4D3920, Infantry51DAF0 and the repair receiver487A10.
-pub(crate) fn infantry_can_enter(
+pub fn infantry_can_enter(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,

@@ -256,7 +256,7 @@ fn chrono_screen_edges_publish_the_convert_rgb_without_a_relight() {
         "the start"
     );
     while sim.session.chrono_screen().active() {
-        crate::sim::replay::ScenarioServiceInput::StepChronoScreen.apply(&mut sim);
+        crate::sim::scenario_services::ScenarioServiceInput::StepChronoScreen.apply(&mut sim);
     }
     assert!(
         matches!(

@@ -40,8 +40,11 @@ fn retail_shipyard_target_offset_reaches_effect_coordinate() {
                 sim.map.resolved_terrain.as_ref(),
                 &sim.map.shared_cell_dummy,
                 &rules,
-                super::TargetKind::Entity(id)
-                    .projectile_target(&sim.terrain_objects, sim.map.resolved_terrain.as_ref())
+                crate::sim::combat::target_projectile_target(
+                    super::TargetKind::Entity(id),
+                    &sim.terrain_objects,
+                    sim.map.resolved_terrain.as_ref(),
+                ),
             ),
             Some(ProjectileCoord::new(
                 centre.x + offset[0],

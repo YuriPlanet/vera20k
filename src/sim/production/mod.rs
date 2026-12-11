@@ -14,10 +14,20 @@
 //! - `production_tech`: the player's build options and factory matching
 
 mod can_build;
-mod factory;
 mod factory_ai;
 mod factory_lifecycle;
-mod live_rules;
+mod factory_world;
+use vera20k_sim_production::sim::production::{
+    demand, live_rules, production_types, routing, scheduler,
+};
+mod factory {
+    pub(super) use super::factory_world::{
+        held_time_to_build, held_time_to_build_with_speed, object_time_to_build_with_speed,
+    };
+    #[cfg(test)]
+    pub(super) use super::factory_world::time_to_build_inputs;
+    pub use vera20k_sim_production::sim::production::factory::*;
+}
 mod per_factory;
 mod production_placement;
 mod production_queue;
@@ -27,18 +37,22 @@ pub(crate) use production_repair::{AiSellRepair, RepairByte};
 mod production_sell;
 pub(crate) mod production_spawn;
 mod production_tech;
-// The production vocabulary the client's interface reads, compiled in
-// `vera20k-sim-base` so the interface does not depend on this crate.
-use vera20k_sim_base::sim::production_types;
 mod wall_placement;
 
 // Re-export everything so external code can still use `production::X`.
+pub use self::demand::{Demand, DemandQueue};
 pub use self::factory::ALL_FACTORY_KINDS;
 pub(crate) use self::factory::AbandonedObject;
 pub use self::factory::{
-    CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView, PendingObject,
-    ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
-    category_for_object, time_to_build, type_base_build_time, type_build_time,
+    CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView,
+    PendingObject, ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
+    time_to_build, type_base_build_time, type_build_time,
+};
+pub use self::routing::category_for_object;
+pub use self::scheduler::{
+    ActiveFactoryEligibility, CompletedFactoryProduct, InstantBuildRequest, PendingStepCharge,
+    ProductionFrameSweep, ProductionSweepSummary, PublishedCompletion, QueueUpdateCategories,
+    QueueUpdateDecision, StepPayment, StripRecheckCandidate, compute_time_to_build,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::enqueue_by_type;
@@ -55,8 +69,8 @@ pub(crate) use self::factory_lifecycle::{
 pub use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub use self::per_factory::{
-    Demand, cancel_demand, factories_able_to_take, next_taker, player_factory_slots_for_owner,
-    queue_demand,
+    cancel_demand, factories_able_to_take, next_taker,
+    player_factory_slots_for_owner, queue_demand,
 };
 pub(crate) use self::per_factory::{
     deliver_completed_per_factory_mobiles, publish_completed_per_factory_buildings,

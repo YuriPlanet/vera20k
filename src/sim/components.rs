@@ -16,12 +16,12 @@
 use crate::sim::intern::InternedId;
 use crate::util::fixed_math::SimFixed;
 
-pub use crate::sim::movement::ground_pose::Position;
-pub use crate::sim::movement::navcom::NavigationState;
+pub use crate::sim::movement::position::Position;
+pub use crate::sim::movement::nav_state::NavigationState;
 
 // MissionCom, MissionLeaf and the private GameEntity body own retained
 // construction and sale state.
-pub(crate) use crate::sim::building_construction::BuildingDown;
+pub use crate::sim::building_construction::BuildingDown;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::building_construction::BuildingUp;
 
@@ -82,7 +82,7 @@ impl NavTargetRef {
     }
 
     /// The object this names; a Cell names none.
-    pub(crate) const fn object_id(self) -> Option<u64> {
+    pub const fn object_id(self) -> Option<u64> {
         match self {
             Self::Object { id } => Some(id),
             Self::Cell { .. } => None,
@@ -137,7 +137,7 @@ impl FootPathRuntime {
     /// record: `Foot+0x668` = frame, `Foot+0x66C`, and `Foot+0x670` =
     /// `Rules+0x1768`, stored only on the `Foot+0x6B7 == 0` transition of the
     /// code-2 arm, which contains no `Scatter_Objects` call at all.
-    pub(crate) const RETRY_RELOAD: u32 = 10;
+    pub const RETRY_RELOAD: u32 = 10;
 
     pub const fn at_frame(frame: u32) -> Self {
         Self {
@@ -152,7 +152,7 @@ impl FootPathRuntime {
     /// Find_Path's urgency on the code-2 ladders (Walk 0x0075B979, Drive/Ship
     /// 0x4B36BC..0x4B36EF): 2 once the latched blockage timer has expired,
     /// else 1.
-    pub(crate) fn code2_urgency(&self, frame: u32) -> u8 {
+    pub fn code2_urgency(&self, frame: u32) -> u8 {
         if self.path_blocked && self.blocked_timer.expired(frame as i32) {
             2
         } else {
@@ -179,7 +179,7 @@ impl FootPathRuntime {
     /// `0x004B3656..0x004B368D`, Hover's code 2): the first refusal stores
     /// `Foot+0x6B7` and starts the BlockagePathDelay grace (`+0x668`); a
     /// latched blockage keeps its running grace.
-    pub(crate) fn latch_blockage(&mut self, frame: u32, delay: i32) {
+    pub fn latch_blockage(&mut self, frame: u32, delay: i32) {
         if !self.path_blocked {
             self.path_blocked = true;
             self.start_blocked(frame, delay);
@@ -188,14 +188,14 @@ impl FootPathRuntime {
 
     /// Clear the blockage latch (`Foot+0x6B7 = 0`), keeping the grace timer:
     /// progress, a found path or a new command ends the blockage.
-    pub(crate) fn clear_blockage(&mut self) {
+    pub fn clear_blockage(&mut self) {
         self.path_blocked = false;
     }
 
     /// `Set_Destination_Internal` (`0x004D94B0`) tail `0x004D96C2..0x004D9707`
     /// for every accepted destination: `+0x6B7 = 0`, `+0x668 = (frame,
     /// Rules+1768)`, `+0x640 = (frame, 0)`. It never writes `+0x64C`.
-    pub(crate) fn accept_destination(&mut self, frame: u32, blockage_delay: i32) {
+    pub fn accept_destination(&mut self, frame: u32, blockage_delay: i32) {
         self.start_movement(frame, 0);
         self.start_blocked(frame, blockage_delay);
         self.path_blocked = false;
@@ -215,7 +215,7 @@ impl FootPathRuntime {
     /// Reload the path retries (`Foot+0x64C`) to [`Self::RETRY_RELOAD`]: a
     /// found path (the no-head Process FindPath success, Walk `0x0075B2E2`)
     /// restores the full budget.
-    pub(crate) fn reload_retries(&mut self) {
+    pub fn reload_retries(&mut self) {
         self.retries_left = Self::RETRY_RELOAD;
     }
 
@@ -226,7 +226,7 @@ impl FootPathRuntime {
     }
 
     /// Spend one path retry.
-    pub(crate) fn decrement_retries_left(&mut self) {
+    pub fn decrement_retries_left(&mut self) {
         self.retries_left -= 1;
     }
 
@@ -243,29 +243,29 @@ impl FootPathRuntime {
     }
 
     /// Native Foot checksum 0x004DBCFE reads the byte without normalizing it.
-    pub(crate) const fn scold_latch_raw(&self) -> u8 {
+    pub const fn scold_latch_raw(&self) -> u8 {
         self.scold_latch
     }
 
     /// Walk 0x0075B085..0x0075B0B0 tests nonzero, then clears unconditionally.
     /// Callers decide whether that branch requests a sound before clearing.
-    pub(crate) fn clear_scold_latch(&mut self) -> bool {
+    pub fn clear_scold_latch(&mut self) -> bool {
         std::mem::replace(&mut self.scold_latch, 0) != 0
     }
 
     /// Supply native retained inputs without inventing a gameplay arming edge.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_scold_latch_for_test(&mut self, raw: u8) {
+    pub fn set_scold_latch_for_test(&mut self, raw: u8) {
         self.scold_latch = raw;
     }
 
     /// Original Foot timers retain the binary frame; repeated Process calls
     /// must not consume time (Drive4B3607, Ship6A2C56, Walk75B979).
-    pub(crate) fn start_movement(&mut self, frame: u32, duration: i32) {
+    pub fn start_movement(&mut self, frame: u32, duration: i32) {
         self.movement_timer = crate::sim::timer::CdTimer::started(frame as i32, duration);
     }
 
-    pub(crate) fn start_blocked(&mut self, frame: u32, duration: i32) {
+    pub fn start_blocked(&mut self, frame: u32, duration: i32) {
         self.blocked_timer = crate::sim::timer::CdTimer::started(frame as i32, duration);
     }
 }
@@ -276,7 +276,7 @@ pub use crate::sim::sim_geo::DriveCoord;
 /// (`0x004D3E82..0x004D3EA1`): AStar returns the whole route, and a Foot
 /// requests the next window when this one runs short, so a long trip adapts
 /// to blockers found on the way.
-pub(crate) const FIND_PATH_WINDOW_WORDS: usize = 24;
+pub const FIND_PATH_WINDOW_WORDS: usize = 24;
 
 /// Foot-owned path replay. Native shifts a 24-dword queue on consumption;
 /// Rust retains the consumed prefix with an explicit cursor. Consumers must
@@ -315,19 +315,19 @@ impl FootPathQueue {
 
     /// Write the native `-1` terminator at `slot`, when there is a word there:
     /// the NavCom trim cuts the queue short.
-    pub(crate) fn terminate_at(&mut self, slot: usize) {
+    pub fn terminate_at(&mut self, slot: usize) {
         if let Some(word) = self.directions.get_mut(slot) {
             *word = u8::MAX;
         }
     }
 
     /// `Path[0] = -1`: every word consumed, the empty queue.
-    pub(crate) fn exhaust(&mut self) {
+    pub fn exhaust(&mut self) {
         self.cursor = self.directions.len().min(u16::MAX as usize) as u16;
     }
 
     /// `Foot+0x558`, the cell the remaining directions start from.
-    pub(crate) fn rebase(&mut self, reference_cell: (i16, i16)) {
+    pub fn rebase(&mut self, reference_cell: (i16, i16)) {
         self.reference_cell = Some(reference_cell);
     }
 
@@ -358,7 +358,7 @@ impl FootPathQueue {
     /// Copy up to the end of the 24-word window. A train's one retained
     /// head is the current word after the consumed prefix. The Vec's end
     /// represents the native terminator.
-    pub(crate) fn install_directions(&mut self, directions: &[i32], retain_head: bool) {
+    pub fn install_directions(&mut self, directions: &[i32], retain_head: bool) {
         let head = self.directions.get(usize::from(self.cursor)).copied();
         self.directions.clear();
         if retain_head {
@@ -375,7 +375,7 @@ impl FootPathQueue {
 
     /// Fresh acceptance (`0x004B4618`/`0x006A3C47`): `endpoint` becomes the
     /// reference and `consumed_directions` words are popped.
-    pub(crate) fn accept(&mut self, endpoint: (i16, i16), consumed_directions: usize) {
+    pub fn accept(&mut self, endpoint: (i16, i16), consumed_directions: usize) {
         self.reference_cell = Some(endpoint);
         self.consume(consumed_directions);
     }
@@ -383,7 +383,7 @@ impl FootPathQueue {
     /// Accepted chain `0x004B1DF7`/`0x006A143A` and the tube entries (Walk
     /// `0x0075B3E0..0x0075B3EB`, Drive `0x004B135D..0x004B1373`, Ship
     /// `0x006A0A25..0x006A0A3B`) pop the queue without rewriting `Foot+0x558`.
-    pub(crate) fn consume(&mut self, consumed_directions: usize) {
+    pub fn consume(&mut self, consumed_directions: usize) {
         let cursor = usize::from(self.cursor)
             .saturating_add(consumed_directions)
             .min(self.directions.len());
@@ -392,19 +392,19 @@ impl FootPathQueue {
 
     /// A fixture's cursor.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_cursor_for_test(&mut self, cursor: u16) {
+    pub fn set_cursor_for_test(&mut self, cursor: u16) {
         self.cursor = cursor;
     }
 
     /// A fixture's reference cell.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_reference_cell_for_test(&mut self, reference_cell: Option<(i16, i16)>) {
+    pub fn set_reference_cell_for_test(&mut self, reference_cell: Option<(i16, i16)>) {
         self.reference_cell = reference_cell;
     }
 
     /// A fixture's direction word at `slot`, when there is one.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_direction_for_test(&mut self, slot: usize, direction: u8) {
+    pub fn set_direction_for_test(&mut self, slot: usize, direction: u8) {
         if let Some(word) = self.directions.get_mut(slot) {
             *word = direction;
         }
@@ -572,18 +572,18 @@ impl FootSpeedState {
 
     /// Drive's straight/CrusherAll pre-entry arm (`0x004B1A2F`) sets
     /// `Foot+0x6B5`.
-    pub(crate) fn arm_crush_slowdown(&mut self) {
+    pub fn arm_crush_slowdown(&mut self) {
         self.crush_slowdown = true;
     }
 
     /// Unit's admitted overlay tail (`0x0073B067`) clears `Foot+0x6B5`.
-    pub(crate) fn clear_crush_slowdown(&mut self) {
+    pub fn clear_crush_slowdown(&mut self) {
         self.crush_slowdown = false;
     }
 
     /// A fixture's crush slowdown.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_crush_slowdown_for_test(&mut self, active: bool) {
+    pub fn set_crush_slowdown_for_test(&mut self, active: bool) {
         self.crush_slowdown = active;
     }
 
@@ -592,20 +592,20 @@ impl FootSpeedState {
     }
 
     /// Whether Ares attachments hold a derived Foot+580 in the Ares part.
-    pub(crate) fn attached(&self) -> bool {
+    pub fn attached(&self) -> bool {
         self.attached
     }
 
-    pub(crate) fn set_attached(&mut self, attached: bool) {
+    pub fn set_attached(&mut self, attached: bool) {
         self.attached = attached;
     }
 
     /// Whether `Seldom::limpets` holds limpets; `sim::limpet` keeps it.
-    pub(crate) fn limpeted(&self) -> bool {
+    pub fn limpeted(&self) -> bool {
         self.limpeted
     }
 
-    pub(crate) fn sync_limpets(&mut self, limpets: &crate::sim::limpet::Limpets) {
+    pub fn sync_limpets(&mut self, limpets: &crate::sim::limpet_state::Limpets) {
         self.limpeted = limpets.is_attached();
     }
 
@@ -638,7 +638,7 @@ impl FootSpeedState {
         self.applied_fraction
     }
 
-    pub(crate) fn speed_fraction_is_positive(&self) -> bool {
+    pub fn speed_fraction_is_positive(&self) -> bool {
         let bits = self.applied_fraction.bits();
         // Ordered FCOM > 0, including raw values restored without the setter.
         // Negative values and NaNs are outside this unsigned positive range.
@@ -664,7 +664,7 @@ impl FootSpeedState {
     /// as given. Original executable witnesses, signed zeros, NaNs,
     /// infinities and denormals included:
     /// `tools/spatial_oracle/foot_speed_owner.json`.
-    pub(crate) fn stored_speed_fraction(
+    pub fn stored_speed_fraction(
         requested: crate::util::native_x87::NativeF64Bits,
     ) -> crate::util::native_x87::NativeF64Bits {
         use crate::util::native_x87::NativeF64Bits;
@@ -689,13 +689,13 @@ impl FootSpeedState {
 
     /// Strict comparison with binary64 0.1 at7E3860, used by Infantry fire
     /// error and animation. Exclude negative and unordered raw saved values.
-    pub(crate) fn above_tenth(&self) -> bool {
+    pub fn above_tenth(&self) -> bool {
         let bits = self.applied_fraction.bits();
         bits > 0x3fb9_9999_9999_999a && bits <= 0x7ff0_0000_0000_0000
     }
 
     /// Strict comparison with binary64 0.8 at7EB5C8 (Jumpjet Fly/Hover).
-    pub(crate) fn above_eight_tenths(&self) -> bool {
+    pub fn above_eight_tenths(&self) -> bool {
         let bits = self.applied_fraction.bits();
         bits > 0x3fe9_9999_9999_999a && bits <= 0x7ff0_0000_0000_0000
     }
@@ -724,7 +724,7 @@ impl FootSpeedState {
     }
 }
 
-pub use crate::sim::movement::track_process::TrackProgress;
+pub use crate::sim::movement::track_state::TrackProgress;
 
 /// Constructor row for a generic AnimClass-like runtime spawn.
 ///
@@ -760,7 +760,7 @@ pub struct AnimClassSpawnDescriptor {
     #[serde(default)]
     pub terrain_attached: bool,
     /// Instance draw-state bytes supplied by the native producer.
-    pub draw_runtime: crate::sim::anim_class::AnimDrawRuntime,
+    pub draw_runtime: crate::sim::anim_class::runtime_state::AnimDrawRuntime,
     /// The object the producer attaches the new Anim to right after the
     /// constructor (`AnimClass::SetOwnerObject @ 0x00424B50`), if any.
     #[serde(default)]
@@ -790,7 +790,7 @@ impl AnimClassSpawnDescriptor {
             reverse: false,
             use_cell_drawer: false,
             terrain_attached: false,
-            draw_runtime: crate::sim::anim_class::AnimDrawRuntime::default(),
+            draw_runtime: crate::sim::anim_class::runtime_state::AnimDrawRuntime::default(),
             owner: None,
         }
     }
@@ -837,10 +837,10 @@ pub struct BunkerWallAnimEvent {
     pub damaged: bool,
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
-    use crate::sim::movement::DriveLocomotionRuntime;
+    use crate::sim::movement::drive_state::DriveLocomotionRuntime;
 
     #[test]
     fn test_types_are_send_sync() {
@@ -942,7 +942,7 @@ mod tests {
 
 /// The direction word of one route step; a non-adjacent step is the tube
 /// direction.
-pub(crate) fn direction_from_step(from: (i16, i16), to: (u16, u16)) -> u8 {
+pub fn direction_from_step(from: (i16, i16), to: (u16, u16)) -> u8 {
     let dx = i32::from(to.0 as i16) - i32::from(from.0);
     let dy = i32::from(to.1 as i16) - i32::from(from.1);
     crate::util::direction::direction_from_delta(dx, dy)

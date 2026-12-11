@@ -39,92 +39,7 @@ use crate::sim::world::update_object_sight_with_context;
 use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF32Bits, NativeF64Bits};
 
-/// The limpets on one Techno: Firestorm 2.0 TechnoClass+0x214 (LimpetMask)
-/// and +0x218 (the speed factor). Nothing until the first attach, and
-/// nothing again once a heal or a depot clears them.
-///
-/// Firestorm keeps one bit per house, `1 << (House->ID & 31)`, which aliases
-/// houses past 32; VERA keeps the houses themselves, so every house a game
-/// can hold has its own place. The factor is the last attacher's: each
-/// attach overwrites it (`0x00630261`). Firestorm puts the mask in the sync
-/// CRC (`Object_CRC 0x00638F4E`) and not the factor; both are hashed here.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct Limpets(Option<Box<Attached>>);
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-struct Attached {
-    /// The limpeting houses; never empty.
-    houses: BTreeSet<InternedId>,
-    /// `(float)((100 - LimpetFactor) * 0.01)`, [`speed_factor`].
-    speed_factor: NativeF32Bits,
-}
-
-impl Limpets {
-    /// Whether any house limpeted the object: Firestorm's `LimpetMask != 0`.
-    pub(crate) fn is_attached(&self) -> bool {
-        self.0.is_some()
-    }
-
-    /// Whether `house`'s bit is set.
-    pub(crate) fn attached_by(&self, house: InternedId) -> bool {
-        self.0
-            .as_ref()
-            .is_some_and(|attached| attached.houses.contains(&house))
-    }
-
-    /// `viewers` joined by each of `clients` whose house limpeted the
-    /// object, still ascending ([`sight_viewers`]).
-    fn with_viewers(
-        &self,
-        clients: &[InternedId],
-        viewers: Arc<[InternedId]>,
-    ) -> Arc<[InternedId]> {
-        let Some(attached) = &self.0 else {
-            return viewers;
-        };
-        let mut joined = viewers.to_vec();
-        joined.extend(
-            clients
-                .iter()
-                .copied()
-                .filter(|client| attached.houses.contains(client) && !viewers.contains(client)),
-        );
-        if joined.len() == viewers.len() {
-            return viewers;
-        }
-        joined.sort_unstable();
-        joined.dedup();
-        joined.into()
-    }
-
-    /// `TechnoClass::Fire_At`'s limpet arm on the target, Firestorm 2.0
-    /// `0x00630213..0x00630261`: `house`'s bit joins the mask and the factor
-    /// becomes `limpet_factor`'s. The caller has tested the bit
-    /// (`0x0063022B`).
-    fn attach(&mut self, house: InternedId, limpet_factor: i32) {
-        let speed_factor = speed_factor(limpet_factor);
-        match &mut self.0 {
-            Some(attached) => {
-                attached.houses.insert(house);
-                attached.speed_factor = speed_factor;
-            }
-            None => {
-                self.0 = Some(Box::new(Attached {
-                    houses: BTreeSet::from([house]),
-                    speed_factor,
-                }));
-            }
-        }
-    }
-
-    /// Mask and factor zeroed: a heal (`TechnoClass::Take_Damage`
-    /// `0x006326EE`) or a depot repair (`TechnoClass::Receive_Message`
-    /// `0x0062ABE5`). Factor 0.0 is never read while the mask is zero.
-    fn clear(&mut self) {
-        self.0 = None;
-    }
-}
+pub use vera20k_sim_world::sim::limpet_state::{Limpets, speed_factor};
 
 /// Whether `house` limpeted `entity`, so its map sees through it: the sight
 /// gates of `world::shroud_refresh` admit it beside the owner's reveal
@@ -166,26 +81,7 @@ pub(crate) fn carry(from: &GameEntity, to: &mut GameEntity) {
     to.foot_speed.sync_limpets(&to.seldom.limpets);
 }
 
-/// The limpet's speed factor, Firestorm 2.0 `0x00630241..0x00630261`:
-/// `100 - LimpetFactor` as a 32-bit subtraction, zero-extended into a qword
-/// for `FILD`, times the double 0.01 (`0x006CBD78`), stored as a float. 35
-/// gives `0x3F266666` (0.64999998), and a negative factor speeds the vehicle
-/// up as in Firestorm.
-///
-/// VERA deviation: a `LimpetFactor=` above 100 gives 0 and stops the vehicle.
-/// Firestorm wraps the subtraction to about 4.29e9 there and drives the
-/// vehicle at an absurd speed; outside data must not break the game.
-pub(crate) fn speed_factor(limpet_factor: i32) -> NativeF32Bits {
-    if limpet_factor > 100 {
-        return NativeF32Bits::POSITIVE_ZERO;
-    }
-    // At most 100 - i32::MIN, which a double holds exactly, as FILD does.
-    let remaining = (100 - i64::from(limpet_factor)) as f64;
-    X::store_f32_masked_chop(X::mul(
-        X::load_f64(NativeF64Bits::from_bits(remaining.to_bits())),
-        X::load_f64(NativeF64Bits::from_bits(0.01_f64.to_bits())),
-    ))
-}
+
 
 /// The max speed a Techno's movers read (gamemd vt+0x38C, Firestorm 2.0
 /// vt+0x2A8) for a `type_speed` in leptons per frame (TechnoType+0x678):
@@ -209,12 +105,9 @@ pub(crate) fn max_speed(entity: &GameEntity, type_speed: i32) -> i32 {
     if !entity.foot_speed.limpeted() {
         return type_speed;
     }
-    match &entity.seldom.limpets.0 {
-        Some(attached) if entity.category() == crate::map::entities::EntityCategory::Unit => {
-            X::ftol_i32_low_masked(X::mul(
-                X::load_i32(type_speed),
-                X::load_f32(attached.speed_factor),
-            ))
+    match entity.seldom.limpets.current_speed_factor() {
+        Some(factor) if entity.category() == crate::map::entities::EntityCategory::Unit => {
+            X::ftol_i32_low_masked(X::mul(X::load_i32(type_speed), X::load_f32(factor)))
         }
         _ => type_speed,
     }

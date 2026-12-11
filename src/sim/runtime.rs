@@ -21,10 +21,6 @@ use crate::sim::campaign_carry_over::restore_stage_carry_over;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::native_identity::next_native_load_id;
 use crate::sim::native_identity::take_native_map_tubes_receipt;
-use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::ore_growth::OreGrowthConfig;
-use crate::sim::ore_growth::OreGrowthState;
-use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
@@ -1294,64 +1290,7 @@ where
 /// `TiberiumClass::InitSpreadQueues_All @ 0x00722240`, each freeing and
 /// rebuilding every TiberiumClass's queue from the current cell state.
 /// Returns `None` when no overlay grid exists (queues reset empty).
-pub(crate) fn initialize_native_tiberium_queues(
-    occupancy: &OccupancyGrid,
-    terrain_objects: &TerrainObjectStore,
-    ore_growth_config: &mut OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &crate::sim::scenario_session::ScenarioSession,
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
-    basic: &crate::map::basic::BasicSection,
-    rules: &RuleSet,
-    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-    native_rect: (u16, u16),
-) -> Result<
-    Option<crate::sim::ore_growth::NativeTiberiumRebuildStats>,
-    crate::rules::overlay_types::TiberiumImageError,
-> {
-    ore_growth_config.reload_for_scenario(basic, session);
-    let overlay_grid = overlays;
-    let (width, height) = overlay_grid
-        .map(|grid| (grid.width(), grid.height()))
-        .or_else(|| resolved_terrain.map(|terrain| (terrain.width(), terrain.height())))
-        .unwrap_or((0, 0));
-    ore_growth_state.reset_for_cell_array(width, height);
-    // `CellClass+0xE4 FirstObject != 0` at this point: terrain objects plus
-    // every ground-list Techno already constructed (none on an authored load,
-    // the generator's own Technos on a generated one).
-    let mut source_object_cells = terrain_objects
-        .cell_index()
-        .keys()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    source_object_cells.extend(
-        occupancy.occupied_cells_on_layer(crate::sim::movement::locomotor::MovementLayer::Ground),
-    );
-    let Some(overlay_grid) = overlay_grid else {
-        // No overlay grid: no stores to seed, but keep the `[Map] Size` rect
-        // so a later snapshot restore rebuilds from it, not the storage dims.
-        ore_growth_state.reset_native_tiberium_classes_for_rect(
-            native_rect,
-            0,
-            session.binary_frame(),
-        );
-        return Ok(None);
-    };
-    Ok(Some(
-        ore_growth_state.rebuild_native_tiberium_queues_from_overlays(
-            overlay_grid,
-            overlay_registry,
-            &rules.tiberium_types,
-            resolved_terrain,
-            &source_object_cells,
-            ore_growth_config.grows(),
-            ore_growth_config.spreads(),
-            session.binary_frame(),
-            native_rect,
-        )?,
-    ))
-}
+pub use crate::sim::ore_growth::initialize_native_tiberium_queues;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthoredScenarioLoadError {

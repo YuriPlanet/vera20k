@@ -1,4 +1,6 @@
-use super::*;
+use super::airstrike_tint::*;
+use crate::sim::rng::SimRng;
+use crate::sim::timer::CdTimer;
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
 use serde_json::Value;
 
@@ -52,9 +54,9 @@ fn tint_histories_and_shared_scenario_draws_match_native() {
                 }
                 assert_eq!(
                     [
-                        i32::from(air.tint_stage),
-                        air.tint_timer.start_frame(),
-                        air.tint_timer.duration()
+                        i32::from(air.tint_stage_for_test()),
+                        air.tint_timer_for_test().start_frame(),
+                        air.tint_timer_for_test().duration()
                     ],
                     [int(&expected[0]), int(&expected[1]), int(&expected[2])],
                     "{} frame {offset}",
@@ -76,7 +78,7 @@ fn tint_histories_and_shared_scenario_draws_match_native() {
             row["name"]
         );
         assert_eq!(
-            [air.timer.start_frame(), air.timer.duration()],
+            [air.timer_for_test().start_frame(), air.timer_for_test().duration()],
             [int(&row["outer_final"][0]), int(&row["outer_final"][1])]
         );
     }

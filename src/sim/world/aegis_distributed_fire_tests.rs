@@ -245,7 +245,7 @@ fn distributed_guard_normal_and_elite_cycle_live_targets_and_reset_only_burst() 
                 .find(|bullet| {
                     bullet.source_id() == scene.aegis
                         && bullet.target()
-                            == shot.target.projectile_target(
+                            == crate::sim::combat::target_projectile_target(shot.target,
                                 &scene.sim.terrain_objects,
                                 scene.sim.map.resolved_terrain.as_ref(),
                             )

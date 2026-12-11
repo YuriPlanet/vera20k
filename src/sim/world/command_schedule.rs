@@ -1482,7 +1482,7 @@ pub(super) fn issue_generated_frame_commands(
 }
 
 impl Simulation {
-    pub(crate) fn take_due_replay_commands(
+    pub fn take_due_replay_commands(
         &mut self,
         commands: impl IntoIterator<Item = CommandEnvelope>,
     ) -> Vec<CommandEnvelope> {

@@ -1860,7 +1860,7 @@ pub(crate) fn initialize_factory_primary(
             })
     });
     if !keep {
-        production.set_primary_factory(id);
+        production.mark_primary_factory(id);
     }
     if ty.factory_type() == Some(FactoryType::BuildingType) {
         determine_house_edge(
@@ -1946,7 +1946,7 @@ pub(crate) fn toggle_factory_primary(
         for peer in peers {
             production.clear_primary_factory(peer);
         }
-        production.set_primary_factory(id);
+        production.mark_primary_factory(id);
         if house_is_human_player(session, &*houses, owner) {
             sounds.emit(SimSoundEvent::HouseEva {
                 owner,

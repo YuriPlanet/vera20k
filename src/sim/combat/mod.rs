@@ -29,7 +29,9 @@ mod airburst;
 mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
-pub mod burst;
+pub use vera20k_sim_world::sim::combat::burst;
+#[cfg(all(test, tests_sim_combat_a_c))]
+mod burst_tests;
 pub mod cell_spread;
 pub mod combat_aoe;
 pub(crate) mod combat_targeting;
@@ -52,7 +54,7 @@ mod fire_plan;
 pub mod gattling;
 pub(crate) mod greatest_threat;
 pub mod in_range;
-pub(crate) mod inviso_scatter;
+pub(crate) use vera20k_sim_world::sim::combat::inviso_scatter;
 pub mod laser;
 pub mod line_of_fire;
 mod object_health;
@@ -66,11 +68,11 @@ pub(crate) mod railgun;
 mod receiver_call;
 mod receiver_health;
 mod record_kill;
-pub(crate) mod rof;
+pub(crate) use vera20k_sim_world::sim::combat::rof;
 mod shrapnel;
 pub mod smudge_dispatch;
 mod techno_death;
-mod threat_mask;
+use vera20k_sim_world::sim::combat::threat_mask;
 pub use threat_mask::quarry_mask;
 mod threat_posed;
 pub(crate) mod threat_range;
@@ -154,7 +156,10 @@ mod walk_attack_tests;
 
 pub use attack_target::object_distance_to;
 pub use attack_target::{TarCom, TargetKind};
-pub(crate) use attack_target::{resolve_target_coords, resolved_target_coords, target_present};
+pub(crate) use attack_target::{
+    resolve_target_coords, resolved_target_coords, target_cell_target_coord, target_present,
+    target_projectile_target,
+};
 pub(crate) use combat_targeting::build_attacker_snapshot;
 pub(crate) use detonation_anim::projectile_impact_cell;
 pub(crate) use effects::DeathEffects;

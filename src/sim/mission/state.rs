@@ -86,7 +86,7 @@ pub struct MissionCom {
 
 impl MissionCom {
     /// Construct native Mission state at the entity's construction frame.
-    pub(crate) const fn at_frame(frame: u32) -> Self {
+    pub const fn at_frame(frame: u32) -> Self {
         Self {
             current: MissionId::NONE,
             suspended: MissionId::NONE,
@@ -140,7 +140,7 @@ impl MissionCom {
         }
     }
 
-    pub(super) fn assign_transition(&mut self, requested: MissionId, now: u32) {
+    pub fn assign_transition(&mut self, requested: MissionId, now: u32) {
         self.current = requested;
         self.queued = MissionId::NONE;
         self.movement_bypass_latch = 0;
@@ -150,12 +150,12 @@ impl MissionCom {
         self.dispatch_timer = MissionDispatchTimer::at_frame(now);
     }
 
-    pub(super) fn write_queue_and_clear_b8(&mut self, requested: MissionId) {
+    pub fn write_queue_and_clear_b8(&mut self, requested: MissionId) {
         self.queued = requested;
         self.movement_bypass_latch = 0;
     }
 
-    pub(super) fn promote_queue(&mut self, now: u32) {
+    pub fn promote_queue(&mut self, now: u32) {
         self.current = self.queued;
         self.queued = MissionId::NONE;
         self.movement_bypass_latch = 0;
@@ -165,7 +165,7 @@ impl MissionCom {
         self.dispatch_timer = MissionDispatchTimer::at_frame(now);
     }
 
-    pub(super) fn override_transition(&mut self, requested: MissionId) {
+    pub fn override_transition(&mut self, requested: MissionId) {
         self.suspended = if self.queued == MissionId::NONE {
             self.current
         } else {
@@ -177,25 +177,25 @@ impl MissionCom {
 
     /// `+0xB0 = -1` outside a Restore: an object leaving its team drops its
     /// suspended mission (`TeamClass::Remove_Member @ 0x006EA9A3`).
-    pub(crate) fn clear_suspended(&mut self) {
+    pub fn clear_suspended(&mut self) {
         self.suspended = MissionId::NONE;
     }
 
-    pub(super) fn restore_transition(&mut self) {
+    pub fn restore_transition(&mut self) {
         self.current = self.suspended;
         self.suspended = MissionId::NONE;
         self.movement_bypass_latch = 0;
     }
 
     /// `+0xC4 += 1`, wrapping, for one AI visit (`0x006FA646..0x006FA64F`).
-    #[cfg(test)]
-    pub(crate) fn count_ai_visit(&mut self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn count_ai_visit(&mut self) {
         self.ai_counter = self.ai_counter.wrapping_add(1);
     }
 
     /// The `visits` increments a sleeping object was owed
     /// (`GameEntity::settle_sleep`).
-    pub(crate) fn add_owed_ai_visits(&mut self, visits: u32) {
+    pub fn add_owed_ai_visits(&mut self, visits: u32) {
         self.ai_counter = self.ai_counter.wrapping_add(visits);
     }
 
@@ -205,7 +205,7 @@ impl MissionCom {
     /// and Mission_Guard zero it after their Gattling calls and on
     /// Mission_Attack's drop, CLOAKED and aim-only arms
     /// (`world::techno_ai::building_missions`).
-    pub(crate) fn clear_ai_counter(&mut self) {
+    pub fn clear_ai_counter(&mut self) {
         self.ai_counter = 0;
     }
 
@@ -214,7 +214,7 @@ impl MissionCom {
         self.write_dispatch_epilogue(start_frame, delay)
     }
 
-    pub(crate) fn write_dispatch_epilogue(&mut self, start_frame: i32, delay: i32) {
+    pub fn write_dispatch_epilogue(&mut self, start_frame: i32, delay: i32) {
         self.dispatch_timer = MissionDispatchTimer::from_raw(start_frame, delay);
     }
 
@@ -226,20 +226,20 @@ impl MissionCom {
     /// Handler-owned FSM cursor write at the dispatch commit. Native mission
     /// handlers write the handler-state dword directly while executing; this is
     /// that write, performed by the host when it commits a handler step.
-    pub(crate) fn set_handler_state(&mut self, value: u32) {
+    pub fn set_handler_state(&mut self, value: u32) {
         self.handler_state = value;
     }
 
     /// Handler-owned `+0xB8 = 1` write. `UnitClass::Mission_Unload` state 4
     /// (`0x0073DCC7`) sets it immediately after its `Queue_Mission(Guard)`
     /// cleared it, so the queued Guard promotes past the moving-defer gate.
-    pub(crate) fn set_movement_bypass_latch(&mut self) {
+    pub fn set_movement_bypass_latch(&mut self) {
         self.movement_bypass_latch = 1;
     }
 
     /// `+0xB8 = 1` after an exact `Queue_Mission` its caller verified
     /// (`JumpjetLocomotionClass::Move_To`'s lift tail, `0x0054B496`).
-    pub(super) fn set_movement_bypass_after_verified_queue(&mut self) {
+    pub fn set_movement_bypass_after_verified_queue(&mut self) {
         self.set_movement_bypass_latch();
     }
 }
@@ -278,7 +278,7 @@ impl MissionCom {
     }
 }
 
-#[cfg(all(test, tests_sim_h_o))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

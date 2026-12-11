@@ -136,8 +136,8 @@ pub(super) fn candidate_admitted(
         || teams
             .team_for_member(candidate.stable_id())
             .is_some_and(|(_, is_base_defense)| !is_base_defense)
-        || !candidate.seldom.base_defense_response.recruitable_a
-        || !candidate.seldom.base_defense_response.recruitable_b
+        || !candidate.seldom.base_defense_response.recruitable_a()
+        || !candidate.seldom.base_defense_response.recruitable_b()
         || !is_armed(candidate, candidate_object, entities, rules, interner)
         || (requires_recruitable_mission
             && !crate::sim::mission::control::current_control(rules, &candidate.mission)

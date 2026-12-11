@@ -185,7 +185,7 @@ pub(crate) fn fired(
         shared_cell_dummy,
         rules,
         source_id,
-        target.projectile_target(terrain_objects, terrain),
+        crate::sim::combat::target_projectile_target(target, terrain_objects, terrain),
         weapon_index,
         weapon,
         None,

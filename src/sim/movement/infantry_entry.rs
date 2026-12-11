@@ -6,7 +6,7 @@ use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::map::resolved_terrain::NativeCellQuery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InfantryEntryClass {
+pub enum InfantryEntryClass {
     Clear,
     SoftOther,
     Obstructed6,
@@ -14,7 +14,7 @@ pub(crate) enum InfantryEntryClass {
 }
 
 impl InfantryEntryClass {
-    pub(crate) fn from_raw(code: u8) -> Self {
+    pub fn from_raw(code: u8) -> Self {
         match code {
             0 => Self::Clear,
             1..=5 => Self::SoftOther,
@@ -24,7 +24,7 @@ impl InfantryEntryClass {
         }
     }
 
-    pub(crate) fn is_nonzero(self) -> bool {
+    pub fn is_nonzero(self) -> bool {
         self != Self::Clear
     }
 }
@@ -59,7 +59,7 @@ pub enum EntryQueryMode {
 /// the map stamps the shared Dummy, whose fields are read at each use; a real
 /// cell's do not change while Can_Enter_Cell runs, so a caller may read them
 /// from an earlier copy.
-pub(crate) trait PreludeCells {
+pub trait PreludeCells {
     fn coord(&self, cell: Cell) -> (i16, i16);
     fn lookup(&self, coord: (i16, i16)) -> Cell;
     /// The signed level and the slope.
@@ -115,7 +115,7 @@ impl PreludeCells for NativeCellQuery<'_> {
     }
 }
 
-pub(crate) fn backstep_cell(cells: &impl PreludeCells, target: Cell, direction: i32) -> Cell {
+pub fn backstep_cell(cells: &impl PreludeCells, target: Cell, direction: i32) -> Cell {
     let coord = cells.coord(target);
     let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[((direction - 4) & 7) as usize];
     cells.lookup((
@@ -127,7 +127,7 @@ pub(crate) fn backstep_cell(cells: &impl PreludeCells, target: Cell, direction: 
 /// Foot+1B0. The caller has already performed its separate GetNeighbour /
 /// GetTube query. A NULL previous Cell performs this second lookup, preserving
 /// retained Dummy aliases and the exact mutable height/object-list outputs.
-pub(crate) fn adjust_height_and_list(
+pub fn adjust_height_and_list(
     cells: &impl PreludeCells,
     target: Cell,
     direction: i32,
@@ -212,7 +212,7 @@ pub(crate) fn adjust_height_and_list(
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

@@ -51,11 +51,11 @@ fn native_cliff_collisions_match_full_original_bounce_update() {
     for case in cases {
         let sim = fixture(&case["input"]);
         let terrain = ResolvedBounceTerrain {
-            occupancy: &sim.substrate.occupancy,
-            entities: &sim.substrate.entities,
-            interner: &sim.interner,
-            terrain: sim.map.resolved_terrain.as_ref(),
-            overlays: sim.map.overlay_grid.as_ref(),
+            occupancy: &sim.test_parts().substrate.occupancy,
+            entities: &sim.test_parts().substrate.entities,
+            interner: &sim.test_parts().interner,
+            terrain: sim.test_parts().map.resolved_terrain.as_ref(),
+            overlays: sim.test_parts().map.overlay_grid.as_ref(),
             rules: &rules,
         };
         let mut state = native_body(case["initial_body_hex"].as_str().unwrap());
@@ -68,7 +68,7 @@ fn native_cliff_collisions_match_full_original_bounce_update() {
         };
         let expected_body = native_body(case["final_body_hex"].as_str().unwrap());
         let dummy = sim
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -103,7 +103,7 @@ fn native_cliff_directions_keep_corner_and_shared_dummy_semantics() {
     for case in corpus["direction_cases"].as_array().unwrap() {
         let input = &case["input"];
         let sim = fixture(input);
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
         let receiver = cells.lookup((
             input["receiver"][0].as_i64().unwrap() as i16,
@@ -149,7 +149,7 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
     let terrain = loaded
         .runtime
         .simulation
-        .map
+        .test_parts_mut().map
         .resolved_terrain
         .take()
         .unwrap();
@@ -185,7 +185,7 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
         Simulation::with_seed(native["input"]["constructor_entry_seed"].as_u64().unwrap());
     sim.install_resolved_terrain_for_new_map(terrain);
     assert_eq!(
-        sim.scenario_rng.native_state_hex(),
+        sim.test_parts().scenario_rng.native_state_hex(),
         native["constructor_rng_before"]["scenario"]
             .as_str()
             .unwrap()
@@ -193,18 +193,18 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
     let kind = rules.voxel_anim_type_id_by_name("TIRE").unwrap();
     let origin = &native["input"]["source_coord"];
     let (_, draws) = crate::sim::rng::trace_draws(|| {
-        emit_debris_voxel(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.map.resolved_terrain,
-            sim.map.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+        { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); emit_debris_voxel(
+            __tp.substrate,
+            &*__tp.interner,
+            __tp.terrain_objects,
+            __tp.scenario_rng,
+            __tp.native_unique_ids,
+            __tp.lifecycle_test_events,
+            __tp.projectiles,
+            __tp.waves,
+            &*__tp_map.resolved_terrain,
+            __tp_map.smudge_grid.as_ref(),
+            __tp.alpha_shapes,
             kind,
             rules.voxel_anim_type(kind),
             None,
@@ -216,7 +216,7 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
             true,
             &mut Vec::new(),
             rules,
-        )
+        ) }
         .unwrap();
     });
     let raw: Vec<_> = draws.iter().map(|draw| draw["value"].clone()).collect();
@@ -228,12 +228,12 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
         .collect();
     assert_eq!(raw, expected_raw);
     assert_eq!(
-        sim.scenario_rng.native_state_hex(),
+        sim.test_parts().scenario_rng.native_state_hex(),
         native["constructor_rng_after"]["scenario"]
             .as_str()
             .unwrap()
     );
-    let rng_after_constructor = sim.scenario_rng.native_state_hex();
+    let rng_after_constructor = sim.test_parts().scenario_rng.native_state_hex();
     let ids = sim.voxel_anims().ids();
     assert_eq!(ids.len(), 1);
     let id = ids[0];
@@ -311,7 +311,7 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
             }
         }
     }
-    assert_eq!(sim.scenario_rng.native_state_hex(), rng_after_constructor);
+    assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng_after_constructor);
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
     let terrain = loaded
         .runtime
         .simulation
-        .map
+        .test_parts_mut().map
         .resolved_terrain
         .take()
         .unwrap();
@@ -348,8 +348,8 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
     // This is a pre-death component seed, independent of native ctor Seed5.
     let mut sim = Simulation::with_seed(46);
     sim.install_resolved_terrain_for_new_map(terrain);
-    let miner = sim.substrate.allocate_stable_id();
-    sim.substrate
+    let miner = sim.substrate_mut_for_test().allocate_stable_id();
+    sim.test_parts_mut().substrate
         .entities
         .insert(crate::sim::game_entity::GameEntity::test_default(
             miner,
@@ -358,7 +358,7 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
             102,
             63,
         ));
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.test_parts_mut().interner = crate::sim::intern::test_interner();
     assert!(matches!(
         sim.reveal(miner),
         crate::sim::world::RevealOutcome::Revealed { .. }
@@ -367,13 +367,13 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
         &sim.entities().get(miner).unwrap().position,
     );
     assert_eq!((source.x, source.y, source.z), (26240, 16256, 208));
-    receive_own_health_c4(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &mut sim.interner,
+    { let __tp = sim.test_parts_mut(); receive_own_health_c4(
+        &*__tp.substrate.entities,
+        __tp.substrate.call_follow_ups,
+        __tp.interner,
         miner,
         rules,
-    );
+    ) };
     sim.apply_call_follow_ups_for_test(rules);
     let ids = sim.voxel_anims().ids();
     assert!(!ids.is_empty(), "stock HARV death must admit its TIREs");

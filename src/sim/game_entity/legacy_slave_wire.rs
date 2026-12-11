@@ -117,8 +117,13 @@ mod tests {
     /// the same stable id must not inherit it.
     #[test]
     fn an_old_writer_emits_a_seeded_manager_once() {
-        let previous =
-            crate::sim::snapshot::migration::previous_layout(0xE033_4F41).expect("old layout");
+        let previous = save_codec::PreviousLayout {
+            absent_fields: &[],
+            common_absent_fields: &[],
+            absent_fills: &[],
+            removed_fields: &[("GameEntity", &["bomb", "miner", "slave_manager"])],
+            absent_variants: &[],
+        };
         let slave_type = crate::sim::intern::test_intern("SLAV");
         seed(7, SlaveManager::new(slave_type, [None; 1], 0, 0, 0));
 

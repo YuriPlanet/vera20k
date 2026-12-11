@@ -35,7 +35,7 @@ fn a_due_overload_component_replaces_its_rate_without_erasing_natural_roll() {
     let rules = scene.rules().clone();
     let mind = scene.mind();
     for _ in 0..=rules.mind_control.overload_frames[1] {
-        scene.simulation_mut().capture_manager_update(
+        scene.simulation_mut_for_test().capture_manager_update_for_test(
             mind,
             &rules,
             None,
@@ -64,9 +64,10 @@ fn a_due_overload_component_replaces_its_rate_without_erasing_natural_roll() {
             return;
         }
         assert_eq!(scene.words(), before);
-        let frame = scene.simulation_mut().session.binary_frame() + 1;
+        let frame = scene.simulation().test_parts().session.binary_frame() + 1;
         scene
-            .simulation_mut()
+            .simulation_mut_for_test()
+            .test_parts_mut()
             .session
             .set_binary_frame_for_test(frame);
     }

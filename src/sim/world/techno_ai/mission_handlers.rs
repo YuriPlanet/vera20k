@@ -1357,7 +1357,7 @@ pub(crate) fn dispatch_foot_mission(
         },
     };
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if infantry_guard_handled {
         crate::sim::combat::receiver_fixture::observe_fire_visit(sim, id, "guard-shim-return");
     }

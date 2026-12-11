@@ -66,7 +66,7 @@ pub struct RearmTimer {
 
 impl RearmTimer {
     /// The constructor's start: the current frame, no duration (`0x006F2E81`).
-    pub(crate) const fn new(frame: i32) -> Self {
+    pub const fn new(frame: i32) -> Self {
         Self {
             timer: crate::sim::timer::CdTimer::started(frame, 0),
         }
@@ -108,7 +108,7 @@ impl RearmTimer {
 /// FireAt creates the fired weapon's systems (`0x006FF15B..0x006FF26E`) before
 /// it calls GetROF, so inside FireAt a flagged weapon always has its own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct LiveParticles {
+pub struct LiveParticles {
     /// `+0x308`, tested with `UseSparkParticles=` (WeaponType `+0x12A`).
     pub spark: bool,
     /// `+0x304`, tested with `UseFireParticles=` (`+0x129`).
@@ -119,7 +119,7 @@ pub(crate) struct LiveParticles {
 
 /// Everything GetROF reads besides the Scenario RNG.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct RofQuery<'a> {
+pub struct RofQuery<'a> {
     /// [`RuleSet::npatch`](crate::rules::ruleset::RuleSet::npatch).
     pub npatch: bool,
     /// A building's `Ammo` (`+0x2FC`); `None` for every other class.
@@ -182,7 +182,7 @@ pub(crate) struct RofQuery<'a> {
 ///
 /// Every draw is Scenario `RandomRanged`; all x87 steps run under the
 /// process control word (53-bit, chop).
-pub(crate) fn get_rof(query: &RofQuery<'_>, rng: &mut SimRng) -> i32 {
+pub fn get_rof(query: &RofQuery<'_>, rng: &mut SimRng) -> i32 {
     let stock_building_shortcut =
         query.building_ammo.is_some_and(|ammo| ammo > 1) && query.attached_rof.is_none();
     if stock_building_shortcut {
@@ -276,7 +276,7 @@ pub(crate) fn get_rof(query: &RofQuery<'_>, rng: &mut SimRng) -> i32 {
     rof
 }
 
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -371,7 +371,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_world))]
 mod npatch_tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

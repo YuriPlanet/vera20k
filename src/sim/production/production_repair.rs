@@ -93,112 +93,7 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 /// `BuildingClass::ChangeOwner` stops it without a sound (`0x00448CE8`,
 /// [`Self::stop_on_capture`]). The other reader is the wrench
 /// `TechnoClass::DrawExtras` draws over a repairing building.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct RepairByte {
-    on: bool,
-}
-
-impl RepairByte {
-    /// The building is repairing.
-    pub const fn is_on(self) -> bool {
-        self.on
-    }
-
-    /// `BuildingClass::ChangeOwner`'s silent stop (`0x00448CE8`).
-    pub(crate) fn stop_on_capture(&mut self) {
-        self.on = false;
-    }
-
-    /// Install a fixture's byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, on: bool) {
-        self.on = on;
-    }
-}
-
-/// The computer's building sale and repair inputs, which
-/// [`update_repair_and_power`] reads:
-/// - `TechnoClass+0x3D1`, hit by an enemy: the constructor clears it
-///   (`0x006F2F43`) and `TechnoClass::ReceiveDamage` sets it after a hostile
-///   hit the object survives (`0x00702812`, [`Self::hit_by_enemy`]). It is
-///   independent of retaliation's transient attacker pointer; the
-///   low-credit sale reads it.
-/// - `BuildingClass+0x6DC`, AI sellable, which the computer's low-credit sale
-///   requires in a campaign (`0x00450781`). The constructor sets it
-///   (`0x0043B93D`) and Init_Managers clears it for a type without a Buildup
-///   (`0x00442CBC`, [`Self::construct`]); the map's `[Structures]` reader then
-///   writes its AI Sellable field (`0x0044FB5B`, [`Self::read_map_line`]).
-/// - `BuildingClass+0x6CB`, AI repairable, which lets the computer's
-///   auto-repair start repair it (`0x004506DE`). The constructor clears it
-///   (`0x0043B91F`); the map's `[Structures]` reader writes its AI Repairable
-///   field (`0x0044FB70`), then the building's Unlimbo sets it outside a
-///   campaign for a house no human controls (`0x00440B7A`), and so does an
-///   MCV deploy for a computer house (`0x007397F4`, [`Self::make_repairable`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AiSellRepair {
-    was_attacked_by_enemy: bool,
-    ai_sellable: bool,
-    ai_repairable: bool,
-}
-
-impl AiSellRepair {
-    /// `+0x3D1`: a hostile hit landed and the object survived.
-    pub const fn was_attacked_by_enemy(self) -> bool {
-        self.was_attacked_by_enemy
-    }
-
-    /// `+0x6DC`: the computer may sell the building for credits.
-    pub(crate) const fn ai_sellable(self) -> bool {
-        self.ai_sellable
-    }
-
-    /// `+0x6CB`: the computer's auto-repair may start on the building.
-    pub(crate) const fn ai_repairable(self) -> bool {
-        self.ai_repairable
-    }
-
-    /// `TechnoClass::ReceiveDamage`'s latch (`0x00702812`).
-    pub(crate) fn hit_by_enemy(&mut self) {
-        self.was_attacked_by_enemy = true;
-    }
-
-    /// The constructor's sale byte after Init_Managers: set for a building
-    /// whose type has a Buildup (`0x0043B93D`, `0x00442CBC`).
-    pub(crate) fn construct(&mut self, sellable: bool) {
-        self.ai_sellable = sellable;
-    }
-
-    /// The map line's AI Sellable and AI Repairable (`0x0044FB5B`,
-    /// `0x0044FB70`).
-    pub(crate) fn read_map_line(&mut self, sellable: bool, repairable: bool) {
-        self.ai_sellable = sellable;
-        self.ai_repairable = repairable;
-    }
-
-    /// Unlimbo's (`0x00440B7A`) and an MCV deploy's (`0x007397F4`) grant.
-    pub(crate) fn make_repairable(&mut self) {
-        self.ai_repairable = true;
-    }
-
-    /// Install a fixture's `+0x3D1`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_was_attacked_by_enemy_for_test(&mut self, value: bool) {
-        self.was_attacked_by_enemy = value;
-    }
-
-    /// Install a fixture's `+0x6DC`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_ai_sellable_for_test(&mut self, value: bool) {
-        self.ai_sellable = value;
-    }
-
-    /// Install a fixture's `+0x6CB`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_ai_repairable_for_test(&mut self, value: bool) {
-        self.ai_repairable = value;
-    }
-}
+pub use vera20k_sim_world::sim::production::{AiSellRepair, RepairByte};
 
 /// ToggleRepair's control argument. No caller passes any other value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,21 +144,21 @@ pub(crate) fn toggle_repair(
         return false;
     }
     match control {
-        RepairControl::Toggle => entity.building.repairing.on = !entity.building.repairing.on,
-        RepairControl::Stop if !entity.building.repairing.on => return true,
-        RepairControl::Stop => entity.building.repairing.on = false,
-        RepairControl::Start if entity.building.repairing.on => return true,
-        RepairControl::Start => entity.building.repairing.on = true,
+        RepairControl::Toggle => entity.building.repairing.toggle(),
+        RepairControl::Stop if !entity.building.repairing.is_on() => return true,
+        RepairControl::Stop => entity.building.repairing.stop(),
+        RepairControl::Start if entity.building.repairing.is_on() => return true,
+        RepairControl::Start => entity.building.repairing.start(),
     }
     let owner = entity.owner();
     // The building being repaired is already resolved here; carry its type
     // out so the EVA line can name it without a second lookup.
     let type_id = entity.type_ref();
     let position = entity.position;
-    let sound = if entity.building.repairing.on && entity.health.current() == strength {
+    let sound = if entity.building.repairing.is_on() && entity.health.current() == strength {
         rules.general.scold_sound.as_deref()
     } else {
-        if entity.building.repairing.on {
+        if entity.building.repairing.is_on() {
             // ToggleRepair447082..447091: House50B6F0 admits Building
             // vt+148 Flash(7), before EVA/GenericClick. Reuse the shared
             // disguise/countdown owner, not a separate repair flash timer.
@@ -467,7 +362,7 @@ pub fn buildings_wanting_repair(
         .filter(|&&id| {
             entities
                 .get(id)
-                .is_some_and(|entity| entity.building.repairing.on)
+                .is_some_and(|entity| entity.building.repairing.is_on())
         })
         .filter_map(|&id| step_cost(id))
         .sum();
@@ -479,7 +374,7 @@ pub fn buildings_wanting_repair(
             let Some(entity) = entities.get(id) else {
                 return false;
             };
-            if entity.building.repairing.on
+            if entity.building.repairing.is_on()
                 || entity.constructing_or_selling()
                 || !can_repair_building(entity_store, interner, rules, id)
             {
@@ -537,7 +432,7 @@ pub fn repair_remaining(
     let period =
         crate::sim::combat::veterancy::self_heal_interval_frames(rules.general.repair_rate_minutes);
     let missing = object.strength.saturating_sub(entity.health.current());
-    if !entity.building.repairing.on || step <= 0 || period <= 0 || missing <= 0 {
+    if !entity.building.repairing.is_on() || step <= 0 || period <= 0 || missing <= 0 {
         return None;
     }
     let steps = (missing - 1) / step + 1;
@@ -792,7 +687,7 @@ fn auto_repair_start(
     let Some(house) = houses.get(&owner) else {
         return;
     };
-    if house.repair_start_latch() || entity.building.repairing.on {
+    if house.repair_start_latch() || entity.building.repairing.is_on() {
         return;
     }
     let controlled = house.is_controlled_by_human(session.rule_policy());
@@ -874,7 +769,7 @@ pub(crate) fn repair_step(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    if !entity.building.repairing.on {
+    if !entity.building.repairing.is_on() {
         return;
     }
     let period =
@@ -893,7 +788,7 @@ pub(crate) fn repair_step(
     // no health would drain the house.
     if rules.general.repair_step == 0 {
         if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.building.repairing.on = false;
+            entity.building.repairing.stop();
         }
         return;
     }
@@ -909,7 +804,7 @@ pub(crate) fn repair_step(
                 .get(&owner)
                 .is_some_and(|house| house.uses_player_rules(session.rule_policy()));
         if !keeps_repairing && let Some(entity) = substrate.entities.get_mut(id) {
-            entity.building.repairing.on = false;
+            entity.building.repairing.stop();
         }
         return;
     }
@@ -922,7 +817,7 @@ pub(crate) fn repair_step(
     let full = entity.health.current() >= strength;
     if full {
         entity.health.set(strength);
-        entity.building.repairing.on = false;
+        entity.building.repairing.stop();
     }
     if let Some(est) = substrate.entities.estimated_health_mut(id) {
         est.add_repair(step);

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::object_type::ObjectCategory;
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::trace_draws;
 use crate::sim::temporal::TemporalState;

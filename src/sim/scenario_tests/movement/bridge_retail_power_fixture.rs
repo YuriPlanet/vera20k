@@ -37,9 +37,9 @@ pub(super) fn prepare_powered_mover(
             Some(unit_type),
             "this fixture establishes the retail Robot Tank prerequisite"
         );
-        let owner = simulation.interner.get(owner_name).unwrap();
+        let owner = simulation.test_parts().interner.get(owner_name).unwrap();
         let sites: Vec<_> = simulation
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .expect("retail terrain")
@@ -57,16 +57,16 @@ pub(super) fn prepare_powered_mover(
                     crate::sim::build_site::can_place_building_at(
                         simulation.playfield_bounds(),
                         simulation.object_placement_scope_depth(),
-                        &simulation.substrate.occupancy,
-                        &simulation.substrate.raw_cell_occupation,
-                        &simulation.substrate.entities,
-                        &simulation.interner,
-                        &simulation.terrain_objects,
-                        &simulation.session,
-                        &simulation.debug_tools,
-                        &simulation.houses,
-                        simulation.map.resolved_terrain.as_ref(),
-                        simulation.map.overlay_grid.as_ref(),
+                        &simulation.test_parts().substrate.occupancy,
+                        &simulation.test_parts().substrate.raw_cell_occupation,
+                        &simulation.test_parts().substrate.entities,
+                        &simulation.test_parts().interner,
+                        &simulation.test_parts().terrain_objects,
+                        &simulation.test_parts().session,
+                        &simulation.test_parts().debug_tools,
+                        &simulation.test_parts().houses,
+                        simulation.test_parts().map.resolved_terrain.as_ref(),
+                        simulation.test_parts().map.overlay_grid.as_ref(),
                         rules,
                         Some(resources.rules.overlay_registry()),
                         object,
@@ -93,11 +93,11 @@ pub(super) fn prepare_powered_mover(
     for _ in 0..300 {
         scenario.tick();
         let sim = scenario.sim();
-        if has_powered_center(&sim.houses, owner)
+        if has_powered_center(&sim.test_parts().houses, owner)
             && sim
                 .entities()
                 .get(center)
-                .is_some_and(|building| building.building.building_powered_center.is_counted())
+                .is_some_and(|building| building.building.building_powered_center_for_test().is_counted())
         {
             return;
         }

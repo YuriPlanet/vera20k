@@ -13,7 +13,7 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 
 fn paid_building_head(sim: &Simulation, owner: crate::sim::intern::InternedId) -> Option<Factory> {
-    sim.production
+    sim.test_parts().production
         .factories()
         .iter_insertion_ordered()
         .into_iter()
@@ -89,14 +89,14 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
         let plant_cost = plant_type.cost;
         let sim = scene.sim();
         let initial_hash = sim.state_hash();
-        let local = sim.session.current_house().unwrap();
-        let computer = Simulation::scenario_house_named(&sim.houses, "Computer").unwrap();
+        let local = sim.test_parts().session.current_house().unwrap();
+        let computer = Simulation::scenario_house_named(&sim.test_parts().houses, "Computer").unwrap();
         let actor = |kind: &str, owner, cell| {
             sim.entities()
                 .values()
                 .find(|entity| {
                     entity.owner() == owner
-                        && sim.interner.resolve(entity.type_ref()) == kind
+                        && sim.test_parts().interner.resolve(entity.type_ref()) == kind
                         && (entity.position.rx(), entity.position.ry()) == cell
                 })
                 .unwrap()
@@ -106,11 +106,11 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
         let plant = actor("NAPOWR", computer, (31, 89));
         let plant_health = sim.entities().get(plant).unwrap().health;
         assert!(infiltrator_building_action(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
+            &sim.test_parts().substrate.entities,
+            &sim.test_parts().interner,
+            &sim.test_parts().session,
+            &sim.test_parts().house_alliances,
+            &sim.test_parts().houses,
             spy,
             plant,
             rules
@@ -124,26 +124,26 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
         let mut power_events = 0;
         for _ in 0..1600 {
             let sim = scene.sim();
-            let native_frame = sim.session.binary_frame();
+            let native_frame = sim.test_parts().session.binary_frame();
             let before = paid_building_head(sim, computer);
-            let before_power = sim.power_states[&computer].blackout_remaining(native_frame);
+            let before_power = sim.test_parts().power_states[&computer].blackout_remaining(native_frame);
             if first_product.is_none()
                 && let Some(factory) = before.as_ref()
                 && factory.progress() > 0
                 && factory.progress() < crate::sim::production::PRODUCTION_STEPS
             {
                 let object = factory.object().unwrap();
-                assert_eq!(sim.interner.resolve(object.type_id), "NAPOWR");
+                assert_eq!(sim.test_parts().interner.resolve(object.type_id), "NAPOWR");
                 let id = object
                     .entity_id
                     .expect("AI constructed the actual paid head");
                 assert!(sim.entities().get(id).unwrap().in_limbo());
                 assert!(!factory.on_hold() && !factory.suspended());
-                assert!(sim.houses[&computer].economy().spent_credits() > 0);
+                assert!(sim.test_parts().houses[&computer].economy().spent_credits() > 0);
                 assert!(factory.balance() > 0 && factory.balance() < plant_cost);
                 first_product = Some(id);
                 if infiltrate {
-                    let execute_tick = sim.session.tick() + 1;
+                    let execute_tick = sim.test_parts().session.tick() + 1;
                     scene.runtime.simulation.queue_command(CommandEnvelope::new(
                         local,
                         execute_tick,
@@ -169,8 +169,8 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
                     if *owner == computer && *infiltrator == local
             )).count();
             let sim = scene.sim();
-            let power = &sim.power_states[&computer];
-            let remaining = power.blackout_remaining(sim.session.binary_frame());
+            let power = &sim.test_parts().power_states[&computer];
+            let remaining = power.blackout_remaining(sim.test_parts().session.binary_frame());
             let after = paid_building_head(sim, computer);
             if entry.is_none() && remaining > 0 {
                 assert!(infiltrate);
@@ -185,7 +185,7 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
                 assert_eq!(timer.start_frame(), native_frame as i32);
                 assert_eq!(timer.duration(), 1000);
                 assert!(sim.entities().get(spy).is_none());
-                entry = Some(sim.session.binary_frame());
+                entry = Some(sim.test_parts().session.binary_frame());
             }
             if entry.is_some() && recovery.is_none() {
                 if remaining > 0 {
@@ -206,7 +206,7 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
                     );
                     recovery_product = after.object().unwrap().entity_id;
                     assert!(recovery_product.is_some());
-                    recovery = Some(sim.session.binary_frame());
+                    recovery = Some(sim.test_parts().session.binary_frame());
                 }
             }
             for (product, delivered) in [
@@ -223,7 +223,7 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
                         })
                     })
                 {
-                    *delivered = Some(sim.session.binary_frame());
+                    *delivered = Some(sim.test_parts().session.binary_frame());
                 }
             }
         }
@@ -243,7 +243,7 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
             assert!(recovery_delivery.unwrap() > recovery.unwrap());
         }
         let sim = scene.sim();
-        let power = &sim.power_states[&computer];
+        let power = &sim.test_parts().power_states[&computer];
         assert!(power.total_output() > power.total_drain() && !power.is_low_power());
         assert_eq!(sim.entities().get(spy).is_none(), infiltrate);
         let plant = sim.entities().get(plant).unwrap();

@@ -45,10 +45,10 @@ fn stock_scene() -> (HeadlessScenario, InternedId, InternedId) {
     let sim = &mut scene.runtime.simulation;
     sim.hash_state_every(std::num::NonZeroU64::new(10_000).unwrap(),
     );
-    let human = sim.session.current_house().unwrap();
-    assert!(sim.houses[&human].is_human());
+    let human = sim.test_parts().session.current_house().unwrap();
+    assert!(sim.test_parts().houses[&human].is_human());
     let computers: Vec<_> = sim
-        .houses
+        .test_parts().houses
         .iter()
         .filter_map(|(&id, house)| {
             (!house.is_human() && !house.player_control() && !house.multiplay_passive())
@@ -57,15 +57,15 @@ fn stock_scene() -> (HeadlessScenario, InternedId, InternedId) {
         .collect();
     assert_eq!(computers.len(), 1, "one genuine launch computer House");
     let computer = computers[0];
-    let country = sim.houses[&computer].country().unwrap();
-    assert_eq!(sim.interner.resolve(country), "Russians");
-    assert!(!sim.houses[&computer].is_human());
+    let country = sim.test_parts().houses[&computer].country().unwrap();
+    assert_eq!(sim.test_parts().interner.resolve(country), "Russians");
+    assert!(!sim.test_parts().houses[&computer].is_human());
     // This explicit AI prior prevents an unrelated base rollout or no-factory
     // fire sale. It changes none of the human/player/passive capture-sale gates.
     // Both actual starting MCVs remain alive, so neither House is eliminated.
     assert!(scene.runtime.resources.rules.general.iq_production > 0);
-    let frame = sim.session.binary_frame() as i32;
-    let house = sim.houses.get_mut(&computer).unwrap();
+    let frame = sim.test_parts_mut().session.binary_frame() as i32;
+    let house = sim.test_parts_mut().houses.get_mut(&computer).unwrap();
     house.set_current_iq_for_test(0);
     house.set_ai_activation_for_test(HouseAiActivationLatches::default());
     house.set_strategy_timer_for_test(CdTimer::started(frame, 20_000));
@@ -77,7 +77,7 @@ fn stock_scene() -> (HeadlessScenario, InternedId, InternedId) {
             .collect();
         assert_eq!(starters.len(), 1, "only the lobby's MCV is supplied");
         assert!(matches!(
-            sim.interner.resolve(starters[0].1.type_ref()),
+            sim.test_parts().interner.resolve(starters[0].1.type_ref()),
             "AMCV" | "SMCV"
         ));
     }
@@ -95,16 +95,16 @@ fn place_plant(scene: &mut HeadlessScenario, owner: InternedId) -> u64 {
     assert!(crate::sim::build_site::can_place_building_at(
         runtime.simulation.playfield_bounds(),
         runtime.simulation.object_placement_scope_depth(),
-        &runtime.simulation.substrate.occupancy,
-        &runtime.simulation.substrate.raw_cell_occupation,
-        &runtime.simulation.substrate.entities,
-        &runtime.simulation.interner,
-        &runtime.simulation.terrain_objects,
-        &runtime.simulation.session,
-        &runtime.simulation.debug_tools,
-        &runtime.simulation.houses,
-        runtime.simulation.map.resolved_terrain.as_ref(),
-        runtime.simulation.map.overlay_grid.as_ref(),
+        &runtime.simulation.test_parts().substrate.occupancy,
+        &runtime.simulation.test_parts().substrate.raw_cell_occupation,
+        &runtime.simulation.test_parts().substrate.entities,
+        &runtime.simulation.test_parts().interner,
+        &runtime.simulation.test_parts().terrain_objects,
+        &runtime.simulation.test_parts().session,
+        &runtime.simulation.test_parts().debug_tools,
+        &runtime.simulation.test_parts().houses,
+        runtime.simulation.test_parts().map.resolved_terrain.as_ref(),
+        runtime.simulation.test_parts().map.overlay_grid.as_ref(),
         rules,
         Some(runtime.resources.rules.overlay_registry()),
         rules.object("GAPOWR").unwrap(),
@@ -113,7 +113,7 @@ fn place_plant(scene: &mut HeadlessScenario, owner: InternedId) -> u64 {
         None,
         None,
     ));
-    let name = runtime.simulation.interner.resolve(owner).to_owned();
+    let name = runtime.simulation.test_parts().interner.resolve(owner).to_owned();
     let plant = runtime
         .simulation
         .spawn_object_with_overlay_registry(
@@ -139,8 +139,8 @@ fn advance(scene: &mut HeadlessScenario) {
 
 fn capture_by_walking(scene: &mut HeadlessScenario, owner: InternedId, plant: u64) {
     let runtime = &mut scene.runtime;
-    let human = runtime.simulation.houses[&owner].is_human();
-    let name = runtime.simulation.interner.resolve(owner).to_owned();
+    let human = runtime.simulation.test_parts().houses[&owner].is_human();
+    let name = runtime.simulation.test_parts().interner.resolve(owner).to_owned();
     let engineer = runtime
         .simulation
         .spawn_object_with_overlay_registry(
@@ -172,7 +172,7 @@ fn capture_by_walking(scene: &mut HeadlessScenario, owner: InternedId, plant: u6
     if human {
         runtime.simulation.queue_command(CommandEnvelope::new(
             owner,
-            runtime.simulation.session.tick(),
+            runtime.simulation.test_parts().session.tick(),
             command,
         ));
     } else {
@@ -229,7 +229,7 @@ fn stock_computer_capture_walks_then_sells_and_refunds_the_new_owner() {
     let (mut scene, human, computer) = stock_scene();
     let plant = place_plant(&mut scene, human);
     let credits_before =
-        [human, computer].map(|owner| scene.sim().houses[&owner].economy().credits());
+        [human, computer].map(|owner| scene.sim().test_parts().houses[&owner].economy().credits());
     capture_by_walking(&mut scene, computer, plant);
     let captured = scene.sim().entities().get(plant).unwrap();
     assert_eq!(captured.initial_owner(), human);
@@ -254,20 +254,20 @@ fn stock_computer_capture_walks_then_sells_and_refunds_the_new_owner() {
         "build-down must finish and remove the plant"
     );
     assert_eq!(
-        scene.sim().houses[&human].economy().credits(),
+        scene.sim().test_parts().houses[&human].economy().credits(),
         credits_before[0]
     );
     // Computer GetRefund does not apply the human RefundPercent. GAPOWR has
     // Cost=800, Soylent=0, and this Russia House has no Industrial Plant.
     assert_eq!(
-        scene.sim().houses[&computer].economy().credits(),
+        scene.sim().test_parts().houses[&computer].economy().credits(),
         credits_before[1] + 800
     );
     for _ in 0..30 {
         advance(&mut scene);
     }
     assert_eq!(
-        scene.sim().houses[&computer].economy().credits(),
+        scene.sim().test_parts().houses[&computer].economy().credits(),
         credits_before[1] + 800,
         "sale settlement is not repeated after retirement"
     );
@@ -277,10 +277,10 @@ fn stock_computer_capture_walks_then_sells_and_refunds_the_new_owner() {
 #[ignore = "physical retail capture history, validated save/load and computer recapture"]
 fn stock_computer_recapture_after_load_keeps_its_original_building() {
     let (mut scene, human, computer) = stock_scene();
-    let restore_terrain = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
+    let restore_terrain = scene.sim().test_parts().map.resolved_terrain.as_ref().unwrap().clone();
     let plant = place_plant(&mut scene, computer);
     let credits_before =
-        [human, computer].map(|owner| scene.sim().houses[&owner].economy().credits());
+        [human, computer].map(|owner| scene.sim().test_parts().houses[&owner].economy().credits());
     capture_by_walking(&mut scene, human, plant);
     let captured = scene.sim().entities().get(plant).unwrap();
     assert_eq!(
@@ -309,33 +309,33 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
         &bytes,
         map_hash,
         rules.simulation_config_hash(),
-        runtime.simulation.session.map_name(),
+        runtime.simulation.test_parts().session.map_name(),
     )
     .unwrap()
     .sim;
-    retain_process_state_for_load(
-        &mut restored.substrate.raw_cell_occupation,
-        &mut restored.session,
-        &mut restored.main_rng,
-        &mut restored.mapgen_rng,
-        &mut restored.map.resolved_terrain,
-        &mut restored.map.shared_cell_dummy,
+    { let __tp = restored.test_parts_mut(); retain_process_state_for_load(
+        __tp.substrate.raw_cell_occupation,
+        __tp.session,
+        __tp.main_rng,
+        __tp.mapgen_rng,
+        __tp.map.resolved_terrain,
+        __tp.map.shared_cell_dummy,
         SnapshotProcessState::Live(&runtime.simulation),
-    );
+    ) };
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    reconstruct_cellclass_dummy_for_map_resize(
-        &mut restored.substrate.raw_cell_occupation,
-        &mut restored.substrate.base_reservations,
-        restored.map.resolved_terrain.as_ref(),
-        &restored.map.shared_cell_dummy,
-        &mut restored.trigger_runtime,
-    );
+    { let __tp = restored.test_parts_mut(); reconstruct_cellclass_dummy_for_map_resize(
+        __tp.substrate.raw_cell_occupation,
+        __tp.substrate.base_reservations,
+        __tp.map.resolved_terrain.as_ref(),
+        &*__tp.map.shared_cell_dummy,
+        __tp.trigger_runtime,
+    ) };
     restored.restore_after_snapshot_load().unwrap();
     crate::sim::production::validate_restored_factory_state(
-        &restored.substrate.entities,
-        &restored.substrate.slave_managers,
-        &restored.interner,
-        &restored.production,
+        &restored.test_parts().substrate.entities,
+        &restored.test_parts().substrate.slave_managers,
+        &restored.test_parts().interner,
+        &restored.test_parts().production,
         rules,
     )
     .unwrap();
@@ -351,29 +351,29 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
             None,
         )
         .unwrap();
-    intern_rule_type_ids(&mut restored.interner, rules);
+    intern_rule_type_ids(&mut restored.test_parts_mut().interner, rules);
     restored.resolve_type_handles(rules);
-    rebuild_lighting_sources_after_load(
-        &restored.substrate.entities,
-        &restored.interner,
-        &restored.session,
-        &mut restored.lighting_sources,
+    { let __tp = restored.test_parts_mut(); rebuild_lighting_sources_after_load(
+        &*__tp.substrate.entities,
+        &*__tp.interner,
+        &*__tp.session,
+        __tp.lighting_sources,
         rules,
-    );
+    ) };
     // PreparedLoad commits the candidate's dummy fields onto the retained
     // identity, then resumes Main and publishes the scenario-started latch.
-    let live_dummy = effective_shared_cell_dummy(
-        runtime.simulation.map.resolved_terrain.as_ref(),
-        &runtime.simulation.map.shared_cell_dummy,
-    );
-    live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
-        restored.map.resolved_terrain.as_ref(),
-        &restored.map.shared_cell_dummy,
-    ));
+    let live_dummy = { let __tp = runtime.simulation.test_parts_mut(); effective_shared_cell_dummy(
+        __tp.map.resolved_terrain.as_ref(),
+        &*__tp.map.shared_cell_dummy,
+    ) };
+    { let __tp = restored.test_parts_mut(); live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
+        __tp.map.resolved_terrain.as_ref(),
+        &*__tp.map.shared_cell_dummy,
+    )) };
     restored.bind_shared_cell_dummy(live_dummy);
     // No app process cell here: the install writes a stand-in nothing reads.
-    install_fresh_process_main(&restored.main_rng, &crate::sim::rng::MainRng::new(0));
-    publish_scenario_started(&mut restored.session);
+    install_fresh_process_main(&restored.test_parts_mut().main_rng, &crate::sim::rng::MainRng::new(0));
+    publish_scenario_started(&mut restored.test_parts_mut().session);
     let plant_after_load = restored.entities().get(plant).unwrap();
     assert_eq!(
         (plant_after_load.owner(), plant_after_load.initial_owner()),
@@ -400,7 +400,7 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
     );
     assert_eq!(recaptured.health.current(), 750);
     assert_eq!(
-        [human, computer].map(|owner| scene.sim().houses[&owner].economy().credits()),
+        [human, computer].map(|owner| scene.sim().test_parts().houses[&owner].economy().credits()),
         credits_before,
         "neither capture of the retained plant pays a sale refund"
     );

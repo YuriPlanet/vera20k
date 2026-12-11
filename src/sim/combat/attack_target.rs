@@ -5,177 +5,53 @@ use super::*;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::terrain_object::TerrainObjectStore;
 
-/// What a [`TarCom`] points at: an Object stable ID or a ground cell.
-///
-/// Force-fire on empty terrain (Ctrl + click cell) sets the `Cell` variant.
-/// Object orders and blocker Overrides retain their Object ID as `Entity`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum TargetKind {
-    /// Object-targeted attack. `Entity` is the retained Rust/wire spelling;
-    /// the ID can name a Techno or Terrain in its authoritative store.
-    Entity(u64),
-    /// Ground-targeted attack (force-fire on a cell). Cell coord in map space.
-    Cell(u16, u16),
-}
+pub use vera20k_sim_world::sim::combat::TargetKind;
 
-impl From<crate::sim::components::NavTargetRef> for TargetKind {
-    /// A NavCom (`Foot+0x5A4`) as a target: its cell, or the object it names.
-    fn from(target: crate::sim::components::NavTargetRef) -> Self {
-        use crate::sim::components::NavTargetRef;
-        match target {
-            NavTargetRef::Cell { rx, ry } => Self::Cell(rx, ry),
-            NavTargetRef::Object { id } => Self::Entity(id),
+/// Techno FireAt passes the actual Object pointer to CreateBullet.
+/// Terrain reaches its existing Terrain receiver at impact.
+pub(crate) fn target_projectile_target(
+    target: TargetKind,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> crate::sim::projectile::ProjectileTarget {
+    use crate::sim::projectile::ProjectileTarget;
+    match target {
+        TargetKind::Entity(id) if terrain_objects.objects().contains_key(&id) => {
+            ProjectileTarget::Terrain(id)
         }
-    }
-}
-
-impl From<TargetKind> for crate::sim::components::NavTargetRef {
-    /// A target as a destination (a Target handed to `Assign_Destination`).
-    fn from(target: TargetKind) -> Self {
-        match target {
-            TargetKind::Entity(id) => Self::Object { id },
-            TargetKind::Cell(rx, ry) => Self::cell(rx, ry),
-        }
-    }
-}
-
-impl TargetKind {
-    /// The object's id; `None` for a cell.
-    pub(crate) const fn object_id(self) -> Option<u64> {
-        match self {
-            Self::Entity(id) => Some(id),
-            Self::Cell(..) => None,
-        }
-    }
-
-    /// Techno FireAt6FE55D passes the actual Object pointer to CreateBullet
-    /// 46B050. Terrain reaches its existing Terrain receiver at impact.
-    pub(crate) fn projectile_target(
-        self,
-        terrain_objects: &TerrainObjectStore,
-        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    ) -> crate::sim::projectile::ProjectileTarget {
-        use crate::sim::projectile::ProjectileTarget;
-        match self {
-            Self::Entity(id) if terrain_objects.objects().contains_key(&id) => {
-                ProjectileTarget::Terrain(id)
-            }
-            Self::Entity(id) => ProjectileTarget::Entity(id),
-            // The TarCom is a CellClass pointer: the shared dummy for a cell
-            // off the map ([`Self::cell_identity`]).
-            Self::Cell(rx, ry) => {
-                match resolved_terrain.and_then(|terrain| self.cell_identity(terrain)) {
-                    Some(crate::map::cell_index::NativeCellIdentity::Dummy) => {
-                        ProjectileTarget::DummyCell
-                    }
-                    _ => ProjectileTarget::Cell { rx, ry },
+        TargetKind::Entity(id) => ProjectileTarget::Entity(id),
+        TargetKind::Cell(rx, ry) => {
+            match resolved_terrain.and_then(|terrain| target.cell_identity(terrain)) {
+                Some(crate::map::cell_index::NativeCellIdentity::Dummy) => {
+                    ProjectileTarget::DummyCell
                 }
+                _ => ProjectileTarget::Cell { rx, ry },
             }
         }
     }
-
-    /// Recover an already-retained native Cell allocation without a map lookup.
-    /// A Cell TarCom is a pointer: later queries may have changed Dummy.coord,
-    /// so reading the target must not restamp it with the command coordinate.
-    /// GetFireError6FC197 and CanFireAt6F77B0 share this identity authority.
-    pub fn cell_identity(
-        self,
-        terrain: &ResolvedTerrainGrid,
-    ) -> Option<crate::map::cell_index::NativeCellIdentity> {
-        let Self::Cell(x, y) = self else {
-            return None;
-        };
-        Some(terrain.native_fixed_cell_index(x as i16, y as i16).map_or(
-            crate::map::cell_index::NativeCellIdentity::Dummy,
-            crate::map::cell_index::NativeCellIdentity::Real,
-        ))
-    }
-
-    /// The cell a Cell TarCom's GetCoords (+0x48) centres on, read through
-    /// [`Self::cell_identity`]: one off the map is wherever the shared dummy
-    /// was last stamped, with no lookup to restamp it. `None` for an Object.
-    pub fn tarcom_cell(self, terrain: Option<&ResolvedTerrainGrid>) -> Option<(u16, u16)> {
-        let Self::Cell(rx, ry) = self else {
-            return None;
-        };
-        Some(
-            match terrain.filter(|terrain| {
-                self.cell_identity(terrain)
-                    == Some(crate::map::cell_index::NativeCellIdentity::Dummy)
-            }) {
-                Some(terrain) => {
-                    let (x, y) = terrain.shared_cell_dummy().snapshot().coord;
-                    (x as u16, y as u16)
-                }
-                None => (rx, ry),
-            },
-        )
-    }
-
-    /// A Cell TarCom's +0x58 (`CellClass::GetTargetCoords @ 0x00486890`),
-    /// read through [`Self::cell_identity`]: one off the map reads the shared
-    /// dummy as it stands, with no lookup to restamp it. `None` for an Object.
-    pub(crate) fn cell_target_coord(
-        self,
-        terrain: Option<&ResolvedTerrainGrid>,
-    ) -> Option<crate::sim::projectile::ProjectileCoord> {
-        let Self::Cell(rx, ry) = self else {
-            return None;
-        };
-        let off_map = terrain.filter(|terrain| {
-            self.cell_identity(terrain) == Some(crate::map::cell_index::NativeCellIdentity::Dummy)
-        });
-        Some(match off_map {
-            Some(terrain) => {
-                crate::sim::projectile::dummy_cell_target_coord(&terrain.shared_cell_dummy())
-            }
-            None => crate::sim::projectile::cell_target_coord(terrain, rx, ry),
-        })
-    }
 }
 
-/// `TechnoClass+0x2B4`, TarCom: the object or cell this Techno attacks, or
-/// nothing (the constructor's NULL, `0x006F2E39`).
-///
-/// The class target setter (`TechnoClass::Assign_Target @ 0x006FCDB0` and its
-/// class overrides) writes it; `sim::mission::concrete_effects` represents
-/// that setter. The combat system fires the attacker's weapon at the held
-/// target; the reload between shots is the object's own
-/// `GameEntity::rearm_timer`, not the target's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TarCom {
-    target: Option<TargetKind>,
+/// A cell target's world target coordinate, reading the shared dummy when
+/// off-map without restamping it. `None` for an Object.
+pub(crate) fn target_cell_target_coord(
+    target: TargetKind,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> Option<crate::sim::projectile::ProjectileCoord> {
+    let TargetKind::Cell(rx, ry) = target else {
+        return None;
+    };
+    let off_map = terrain.filter(|terrain| {
+        target.cell_identity(terrain) == Some(crate::map::cell_index::NativeCellIdentity::Dummy)
+    });
+    Some(match off_map {
+        Some(terrain) => {
+            crate::sim::projectile::dummy_cell_target_coord(&terrain.shared_cell_dummy())
+        }
+        None => crate::sim::projectile::cell_target_coord(terrain, rx, ry),
+    })
 }
 
-impl TarCom {
-    /// The held target: an object by stable id, or a cell.
-    pub const fn target(self) -> Option<TargetKind> {
-        self.target
-    }
-
-    /// Store `target`. The writers:
-    /// - the class setter's store (`0x006FCF3E`), after its same-target
-    ///   early-out and admission (`represented_assign_target_admitted`);
-    /// - `FootClass::Arrival_Target_Handler @ 0x004DF3A0`, which stores NULL
-    ///   and its MegaTarget without the setter, so the passive flag, burst
-    ///   index and SpawnManager keep their state.
-    ///
-    /// An object that dies or is UnInit is dropped by its attackers:
-    /// PointerExpired's TarCom arm (`0x007077C0`) calls the class setter with
-    /// NULL (`0x00707A33`) in the killing hit's announcement
-    /// (`Simulation::detach_all`) and in UnInit's. An
-    /// infantryman deployed without `DeployFire=` refuses that write
-    /// (`0x0051B273..0x0051B299`) and keeps the target.
-    pub(crate) fn set(&mut self, target: Option<TargetKind>, _: crate::sim::game_entity::NameNote) {
-        self.target = target;
-    }
-
-    /// Install a fixture's target without the setter's effects.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, target: Option<TargetKind>) {
-        self.set(target, crate::sim::game_entity::NameNote::fixture());
-    }
-}
+pub use vera20k_sim_world::sim::combat::tar_com::TarCom;
 
 /// An entity's GetCoords XY ([`object_center_xy`]) as a cell and in-cell
 /// leptons: a structure's foundation centre, any other object's Location.
@@ -440,7 +316,7 @@ pub(super) fn attack_world_z_leptons(
         // FireAt6FE1FF and Get_Led_Target_Coords70BCB0 read Cell+58;
         // Bullet::Fire468707 freezes that same unled aim. The flight/impact
         // owners separately resolve ground contact and the final detonation.
-        TargetKind::Cell(..) => target.cell_target_coord(terrain).map_or(0, |coord| coord.z),
+        TargetKind::Cell(..) => crate::sim::combat::target_cell_target_coord(target, terrain).map_or(0, |coord| coord.z),
     }
 }
 
@@ -467,12 +343,15 @@ mod tests {
         ));
         let target = TargetKind::Cell(40, 41);
         assert_eq!(
-            target.projectile_target(&sim.terrain_objects, sim.map.resolved_terrain.as_ref()),
+            crate::sim::combat::target_projectile_target(target, &sim.terrain_objects, sim.map.resolved_terrain.as_ref()),
             ProjectileTarget::DummyCell
         );
         assert_eq!(
-            TargetKind::Cell(3, 4)
-                .projectile_target(&sim.terrain_objects, sim.map.resolved_terrain.as_ref()),
+            crate::sim::combat::target_projectile_target(
+                TargetKind::Cell(3, 4),
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+            ),
             ProjectileTarget::Cell { rx: 3, ry: 4 }
         );
 
@@ -492,7 +371,7 @@ mod tests {
         // Another lookup restamps it; every TarCom read follows, as native's
         // pointer reads do.
         crate::sim::projectile::cell_ground_coord(Some(terrain), 45, 46);
-        let coord = target.cell_target_coord(Some(terrain)).unwrap();
+        let coord = crate::sim::combat::target_cell_target_coord(target, Some(terrain)).unwrap();
         assert_eq!((coord.x, coord.y), (45 * 256 + 128, 46 * 256 + 128));
         assert_eq!(
             resolve_target_coords(
@@ -521,8 +400,10 @@ mod tests {
             Some(TargetKind::Cell(1, 2)),
         ] {
             let before = target.map(|target| AttackTargetBefore { target });
+            let mut tar_com = TarCom::default();
+            tar_com.set_for_test(target);
             assert_eq!(
-                crate::util::save_codec::serialize(&TarCom { target }).unwrap(),
+                crate::util::save_codec::serialize(&tar_com).unwrap(),
                 crate::util::save_codec::serialize(&before).unwrap(),
                 "{target:?}"
             );

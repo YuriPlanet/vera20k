@@ -55,7 +55,7 @@ pub(super) fn restore_object_timers_after_player_load(
 /// a pending unit delivery, a paid superweapon selection) loads only into
 /// a game Ares plays in; the player load checks it with the loading
 /// game's switch before restoring.
-pub(crate) fn validate_ares_state_for_load(
+pub fn validate_ares_state_for_load(
     entities: &EntityStore,
     super_weapons: &SuperWeapons,
     unit_deliveries: &UnitDeliveryState,
