@@ -412,8 +412,8 @@ impl TacticalCaptureSession {
             (startup, accepted_random_map)
         };
         let reply = host.dispatch(TacticalCaptureCommand::BeginAcceptedSkirmishLoading {
-            startup,
-            accepted_random_map,
+            startup: Box::new(startup),
+            accepted_random_map: accepted_random_map.map(Box::new),
         })?;
         ensure!(
             matches!(reply, TacticalCaptureReply::Done),
@@ -1254,8 +1254,8 @@ impl TacticalCaptureSession {
             platform,
             renderer,
             frontend.chrome.screen(),
-            &match_state.sim_runtime,
-            &match_state.match_presentation,
+            match_state.sim_runtime,
+            match_state.match_presentation,
             rules,
             settings,
         );
@@ -1263,7 +1263,7 @@ impl TacticalCaptureSession {
             .match_presentation
             .radar().radar_content_insets()
             .context("radar content insets are absent")?;
-        let drawn_sidebar = output.drawn_sidebar_view(&match_state.match_presentation);
+        let drawn_sidebar = output.drawn_sidebar_view(match_state.match_presentation);
         let render_evidence = SidebarRenderEvidence::from_render_output(
             output,
             drawn_sidebar,
@@ -1276,7 +1276,7 @@ impl TacticalCaptureSession {
         )?;
         let sidebar = drawn_sidebar.context("production render emitted no SidebarView")?;
         let spec = match_state.match_presentation.sidebar_layout_spec();
-        let top_of = |part: SidebarPart| sidebar.layout.origin(&spec, part)[1];
+        let top_of = |part: SidebarPart| sidebar.layout.origin(spec, part)[1];
         let panel_contains_aperture = aperture.x >= sidebar.panel_rect.x
             && aperture.y >= 0.0
             && aperture.x + aperture.w <= sidebar.panel_rect.x + sidebar.panel_rect.w
@@ -1312,7 +1312,7 @@ impl TacticalCaptureSession {
         });
         let radar_authority =
             rules.is_some_and(|rules| crate::sim::radar::has_radar_for_owner(sim, rules, owner));
-        let bound_structures_ready = self.bound_structures_ready(&match_state.sim_runtime)?;
+        let bound_structures_ready = self.bound_structures_ready(match_state.sim_runtime)?;
         let no_modal_or_debug = !match_state.paused()
             && !frontend.main_menu_dialog_open()
             && !overlays.shows(DebugOverlay::TerrainCosts)
@@ -1486,7 +1486,7 @@ impl TacticalCaptureSession {
         settings: &RetailOptionsProfile,
     ) -> Result<Value> {
         if self.request.map_profile().is_some() {
-            return self.map_fingerprint(&match_state.sim_runtime);
+            return self.map_fingerprint(match_state.sim_runtime);
         }
         let profile = self.request.profile()?;
         let owner = &profile.launch.player_name;
@@ -1633,7 +1633,7 @@ impl TacticalCaptureSession {
         if self.request.map_profile().is_some() {
             self.publish_map_observation(
                 platform,
-                &match_state.sim_runtime,
+                match_state.sim_runtime,
                 surface_format,
                 pixels,
             )?;

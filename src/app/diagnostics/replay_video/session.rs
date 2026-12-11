@@ -26,12 +26,12 @@ use crate::sim::replay::ReplayStartup;
 use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
 
-/// Startup data returned by [`ReplayVideoSession::validate_and_startup`] so
-/// the Entry shell can begin replay loading without coupling this session to
-/// `AppState`.
-pub struct ReplayVideoStartup {
-    pub startup: ReplayStartup,
-    pub map_beside: Option<String>,
+/// Borrowed startup data returned by [`ReplayVideoSession::validate_and_startup`]
+/// so the Entry shell can begin replay loading without cloning or coupling this
+/// session to `AppState`.
+pub struct ReplayVideoStartup<'a> {
+    pub startup: &'a ReplayStartup,
+    pub map_beside: Option<&'a str>,
 }
 
 pub struct ReplayVideoSession {
@@ -86,7 +86,7 @@ impl ReplayVideoSession {
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
-    ) -> Result<ReplayVideoStartup> {
+    ) -> Result<ReplayVideoStartup<'_>> {
         ensure!(
             platform.window.is_visible() == Some(false),
             "replay video window is not observably hidden"
@@ -113,10 +113,10 @@ impl ReplayVideoSession {
         self.every = self.request.every;
         self.fps = output_fps(hz, self.every)?;
 
-        let startup = self.request.replay.standalone_startup()?.clone();
+        let startup = self.request.replay.standalone_startup()?;
         Ok(ReplayVideoStartup {
             startup,
-            map_beside: self.request.map_beside.clone(),
+            map_beside: self.request.map_beside.as_deref(),
         })
     }
 
@@ -130,6 +130,7 @@ impl ReplayVideoSession {
 
     pub fn start_capture(
         &mut self,
+        platform: &PlatformState,
         renderer: &mut RendererState,
         audio: &mut AppAudioRuntime,
         input: &mut MatchInputState,
@@ -139,7 +140,11 @@ impl ReplayVideoSession {
             .video
             .hide(self.request.hide_ui, self.request.hide_cursor);
 
-        let watermark = ReplayWatermark::new(&self.request.replay_name, self.request.height)?;
+        let watermark = ReplayWatermark::new(
+            platform.client_version(),
+            &self.request.replay_name,
+            self.request.height,
+        )?;
         self.encoder = Some(ReplayVideoEncoder::start(
             &self.request.output,
             &self.request.ffmpeg,
@@ -244,7 +249,7 @@ impl ReplayVideoSession {
         if let Some(error) = playback_failure {
             bail!("replay video playback failed: {error}");
         }
-        if self.advanced % u64::from(self.every) == 0 {
+        if self.advanced.is_multiple_of(u64::from(self.every)) {
             self.capture_due = true;
         }
         Ok(())

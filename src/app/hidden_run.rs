@@ -119,14 +119,18 @@ impl HiddenRun {
             }
             #[cfg(feature = "video")]
             Self::ReplayVideo(session) => {
-                let prepared = session.validate_and_startup(&state.platform, &state.renderer)?;
-                let loading = crate::app::loading::pump::LoadingRequest::replay(
-                    &prepared.startup,
-                    prepared.map_beside.as_deref(),
-                )?;
+                let loading = {
+                    let prepared =
+                        session.validate_and_startup(&state.platform, &state.renderer)?;
+                    crate::app::loading::pump::LoadingRequest::replay(
+                        prepared.startup,
+                        prepared.map_beside,
+                    )?
+                };
                 session.begin_playback(&mut state.match_state.match_diagnostics);
                 crate::app::loading::pump::begin_loading(state, loading);
                 session.start_capture(
+                    &state.platform,
                     &mut state.renderer,
                     &mut state.audio,
                     &mut state.match_state.input,
@@ -452,20 +456,14 @@ impl TacticalCaptureHost for EntryTacticalCaptureHost<'_> {
         let state = &*self.0;
         TacticalCaptureOwners {
             platform: &state.platform,
-            config: &state.config,
             renderer: &state.renderer,
-            diag: &state.diag,
-            shell_art: &state.shell_art,
             frontend: tactical_frontend_view(&state.frontend),
             skirmish_shell_state: &state.frontend.skirmish_shell_state,
             skirmish_aux: &state.frontend.skirmish_aux,
-            maps: &state.maps,
             shell_rules: &state.shell_rules,
             process_assets: &state.process_assets,
-            strings: &state.strings,
             settings: &state.settings,
             audio: &state.audio,
-            random: &state.random,
             match_state: tactical_match_view(&state.match_state),
         }
     }
@@ -506,8 +504,8 @@ impl TacticalCaptureHost for EntryTacticalCaptureHost<'_> {
                 accepted_random_map,
             } => {
                 let request =
-                    crate::app::loading::pump::LoadingRequest::accepted_skirmish(startup)
-                        .with_accepted_random_map(accepted_random_map);
+                    crate::app::loading::pump::LoadingRequest::accepted_skirmish(*startup)
+                        .with_accepted_random_map(accepted_random_map.map(|map| *map));
                 crate::app::loading::pump::begin_loading(state, request);
                 Ok(TacticalCaptureReply::Done)
             }

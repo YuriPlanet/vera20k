@@ -472,19 +472,27 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
 
-    def test_real_repo_tactical_capture_edit_runs_capture_and_root_app_group(self):
+    def test_real_repo_tactical_capture_edit_runs_capture_and_frontend_parser_groups(self):
         plan = pr_fast_plan.plan_for_files(
             REPO_ROOT,
-            [
-                'src/app/diagnostics/tactical_capture/session.rs',
-                'src/app/diagnostics/replay_video/session.rs',
-            ],
+            ['src/app/diagnostics/tactical_capture/request.rs'],
         )
-        self.assertEqual(
-            {run.package: run.groups for run in plan.crate_runs},
-            {'vera20k-app-tactical-capture': ('app-tactical-capture',)},
+        run = plan.run_for('vera20k-app-tactical-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-tactical-capture',))
+        self.assertNotIn('video', run.features.split(','))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
+    def test_real_repo_replay_video_edit_enables_video_feature_and_frontend_group(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/diagnostics/replay_video/session.rs'],
         )
-        self.assertEqual(plan.client_groups, ('app',))
+        run = plan.run_for('vera20k-app-tactical-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-replay-video',))
+        self.assertIn('video', run.features.split(','))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
 
     def test_real_repo_rules_change_also_runs_the_rules_tests_that_need_the_engine(self):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])

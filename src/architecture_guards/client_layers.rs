@@ -1870,3 +1870,37 @@ fn layer_scan_exempts_closures_over_app_state() {
         "{direct:?}"
     );
 }
+
+/// `vera20k-app-tactical-capture` stays independent of `vera20k-app-services`,
+/// `vera20k-app-online`, and the full `vera20k-core` facade (its layer ranks
+/// above `Navigation` and `Services`, so the upward layer check alone would not
+/// block a future dependency on them).
+#[test]
+fn tactical_capture_manifest_excludes_services_online_and_core() {
+    let manifest_path = super::src_root().join("app/tactical_capture_layer/Cargo.toml");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let mut section = "";
+    for (idx, raw) in manifest.lines().enumerate() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line;
+            continue;
+        }
+        if section == "[dependencies]" || section.ends_with(".dependencies]") {
+            let key = line.split('=').next().unwrap_or("").trim();
+            assert!(
+                !matches!(
+                    key,
+                    "vera20k-app-services" | "vera20k-app-online" | "vera20k-core"
+                ),
+                "{}:{} declares forbidden dependency `{key}` in {section}",
+                manifest_path.display(),
+                idx + 1,
+            );
+        }
+    }
+}

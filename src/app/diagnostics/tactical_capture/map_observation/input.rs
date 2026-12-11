@@ -598,7 +598,7 @@ impl MapCommandBarThumbState {
         handle: vera20k_gui::NodeId,
     ) -> Result<Self> {
         let presentation = &match_state.match_presentation;
-        let (gui, nodes) = crate::app::input::chrome_input::chrome(&match_state.match_presentation)
+        let (gui, nodes) = crate::app::input::chrome_input::chrome(match_state.match_presentation)
             .context("thumb control disappeared")?;
         let control = ChromeControl::read(gui, handle).context("thumb control disappeared")?;
         let sim = &match_state
@@ -743,7 +743,7 @@ impl MapCommandBarGestureReceipt {
                 settings,
             )
             .context("command-bar layout is absent")?;
-        let (gui, nodes) = crate::app::input::chrome_input::chrome(&match_state.match_presentation)
+        let (gui, nodes) = crate::app::input::chrome_input::chrome(match_state.match_presentation)
             .context("command-bar controls are absent")?;
         let (mut receipt, handle) = Self::resolve(
             command,

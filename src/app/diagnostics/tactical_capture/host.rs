@@ -337,20 +337,14 @@ impl TacticalMatchMut<'_> {
 /// Read-only bundle of lower-layer owners lent to `tactical_capture`.
 pub struct TacticalCaptureOwners<'a> {
     pub platform: &'a PlatformState,
-    pub config: &'a Config,
     pub renderer: &'a RendererState,
-    pub diag: &'a DiagnosticsState,
-    pub shell_art: &'a ShellArt,
     pub frontend: TacticalFrontendView<'a>,
     pub skirmish_shell_state: &'a SkirmishShellState,
     pub skirmish_aux: &'a SkirmishAuxOwner,
-    pub maps: &'a Maps,
     pub shell_rules: &'a ShellRules,
     pub process_assets: &'a ProcessAssets,
-    pub strings: &'a Strings,
     pub settings: &'a RetailOptionsProfile,
     pub audio: &'a AppAudioRuntime,
-    pub random: &'a ProcessRandom,
     pub match_state: TacticalMatchView<'a>,
 }
 
@@ -393,8 +387,8 @@ impl TacticalCaptureOwnersMut<'_> {
 /// Plain Entry commands issued by `tactical_capture` to the root shell.
 pub enum TacticalCaptureCommand {
     BeginAcceptedSkirmishLoading {
-        startup: crate::app::match_bootstrap::PreparedMatchStartup,
-        accepted_random_map: Option<AcceptedRandomMapLaunch>,
+        startup: Box<crate::app::match_bootstrap::PreparedMatchStartup>,
+        accepted_random_map: Option<Box<AcceptedRandomMapLaunch>>,
     },
     PollRandomMapGeneration,
     AcceptRandomMapSetup,

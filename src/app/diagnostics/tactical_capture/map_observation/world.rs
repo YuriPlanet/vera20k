@@ -60,7 +60,7 @@ pub(super) fn disguise_inputs(
         // The record the draw reads (`presentation::frame`).
         let frame = match_state
             .match_presentation
-            .frame(&match_state.sim_runtime)
+            .frame(match_state.sim_runtime)
             .context("presentation frame absent")?;
         let entity = frame
             .object(entity.stable_id())

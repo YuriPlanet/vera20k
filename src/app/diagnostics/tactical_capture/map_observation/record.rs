@@ -372,7 +372,7 @@ impl TacticalCaptureSession {
             })
             .collect();
         let local_owner =
-            crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
+            crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime);
         let local_visibility_owner = local_owner
             .as_deref()
             .and_then(|owner| sim.interner().get(owner).map(|id| (owner, id)));
@@ -454,7 +454,7 @@ impl TacticalCaptureSession {
             audio_state: profile
                 .observe_audio
                 .as_ref()
-                .map(|_| sound_state(&match_state.sim_runtime, sfx_player, profile))
+                .map(|_| sound_state(match_state.sim_runtime, sfx_player, profile))
                 .transpose()?,
             actors,
             houses,
@@ -492,7 +492,7 @@ impl TacticalCaptureSession {
         };
         let sidebar = profile
             .observes_sidebar_step(&frame)
-            .then(|| MapSidebarObservation::capture(&match_state.match_presentation))
+            .then(|| MapSidebarObservation::capture(match_state.match_presentation))
             .transpose()?;
         let completed_steps = frame.completed_steps;
         let map = self.map_state_mut()?;
@@ -637,7 +637,7 @@ impl TacticalCaptureSession {
         {
             let rendered = MapSidebarObservation::from_view(
                 output
-                    .drawn_sidebar_view(&match_state.match_presentation)
+                    .drawn_sidebar_view(match_state.match_presentation)
                     .context("requested sidebar draw is absent")?,
             )?;
             ensure!(
@@ -728,7 +728,7 @@ impl TacticalCaptureSession {
         let camera_input_idle = crate::app::input::camera::camera_input_idle(
             renderer,
             frontend.chrome.screen(),
-            &match_state.input,
+            match_state.input,
         );
         let cursor_position = [match_state.input.cursor_x(), match_state.input.cursor_y()];
         let match_view = match_state.as_view();

@@ -148,7 +148,11 @@ app = [
     "vera20k-app-online",
     "vera20k-app-tactical-capture",
 ]
-app-frontend = ["vera20k-app-frontend:app-frontend-render", "vera20k-app-online:app-online"]
+app-frontend = [
+    "vera20k-app-frontend:app-frontend-render",
+    "vera20k-app-online:app-online",
+    "vera20k-app-tactical-capture",
+]
 app-input-a-c = ["vera20k-app-input:app-input-a-c"]
 app-input-d-z = [
     "vera20k-app-input:app-input-d-z",

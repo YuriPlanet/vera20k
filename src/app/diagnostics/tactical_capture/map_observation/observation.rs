@@ -133,9 +133,9 @@ pub(super) fn capture_tooltip(match_state: &TacticalMatchView<'_>) -> Result<Val
         .session()
         .current_house()
         .context("tooltip observation lost current House")?;
-    let input = &match_state.input;
+    let input = match_state.input;
     let world = crate::app::input::camera::screen_point_to_world(
-        &match_state.input,
+        input,
         input.cursor_x(),
         input.cursor_y(),
     );
