@@ -1843,7 +1843,7 @@ pub(crate) fn think(
         .and_then(|reach| reach_cell(sim, reach, rally_goal, 6))
         .unwrap_or(rally_goal);
     let rally = orders.snap_rally_cell(rally, home_reach);
-    if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, false) {
+    if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true) {
         state.rally = rally;
     }
     let producers: Vec<u64> = view

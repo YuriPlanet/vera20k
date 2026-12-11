@@ -397,7 +397,7 @@ fn landing_cell(
                 if land_map.zone_at(cell.0, cell.1, MovementLayer::Ground) != land.component
                     || carrier_map.zone_at(cell.0, cell.1, MovementLayer::Ground)
                         != carrier.component
-                    || orders.blocks_ground_cell(cell, false)
+                    || orders.blocks_ground_cell(cell, true)
                 {
                     continue;
                 }

@@ -4675,15 +4675,17 @@ fn structure_avoidance_handles_special_buildings_water_and_halts() {
              [Sides]\nAllied=Americans\nSoviet=Russians\nCivilian=Neutral\n\
              [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
              [Neutral]\nSide=Civilian\nMultiplayPassive=yes\n\
-             [BuildingTypes]\n0=NABNKR\n1=NEGLAMP\n2=GAGATE_A\n3=NADEPT\n4=NAWEAP\n\
+             [BuildingTypes]\n0=NABNKR\n1=NEGLAMP\n2=GAGATE_A\n3=NADEPT\n4=NAWEAP\n5=NADEPT_SOLID\n\
              [NABNKR]\nStrength=600\nCost=500\nOwner=Neutral\nSight=4\n\
              [NEGLAMP]\nStrength=600\nOwner=Neutral\nInvisibleInGame=yes\n\
              [GAGATE_A]\nStrength=600\nOwner=Russians\nGate=yes\n\
              [NADEPT]\nStrength=800\nOwner=Russians\nUnitRepair=yes\nNumberImpassableRows=0\n\
+             [NADEPT_SOLID]\nStrength=800\nOwner=Russians\nSight=4\nUnitRepair=yes\n\
              [NAWEAP]\nStrength=1000\nOwner=Russians\nFactory=UnitType\nBib=yes\n\
-             [VehicleTypes]\n0=MTNK\n1=SAPC\n\
+             [VehicleTypes]\n0=MTNK\n1=SAPC\n2=CRUSH\n\
              [MTNK]\nStrength=300\nCost=700\nSpeed=6\nOwner=Russians\nSight=12\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
              [SAPC]\nStrength=200\nCost=900\nSpeed=8\nOwner=Russians\nSight=12\nLocomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Amphibious\n\
+             [CRUSH]\nStrength=300\nCost=1000\nSpeed=6\nOwner=Russians\nSight=12\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=AmphibiousCrusher\n\
              [AircraftTypes]\n0=ORCA\n\
              [ORCA]\nStrength=150\nCost=1200\nSpeed=12\nOwner=Russians\nSight=12\nLocomotor={4A582746-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Fly\n",
         ),
@@ -4693,13 +4695,15 @@ fn structure_avoidance_handles_special_buildings_water_and_halts() {
     )
     .unwrap();
 
-    // 32x32 map: x < 16 is water, x >= 16 is land; coastal neutral bunker at (16, 16).
+    // 32x32 map: x < 16 is water (except a 2-cell island at (4, 4) and (5, 4)
+    // for the surrounded-passive refusal check), x >= 16 is land; coastal
+    // neutral bunker at (16, 16).
     let (w, h) = (32u16, 32u16);
     let mut cells = Vec::with_capacity(usize::from(w) * usize::from(h));
     for y in 0..h {
         for x in 0..w {
             let mut c = ResolvedTerrainCell::clear_for_test(x, y);
-            let water = x < 16;
+            let water = x < 16 && !((x == 4 || x == 5) && y == 4);
             c.zone_type = if water {
                 zone_class::WATER
             } else {
@@ -4738,18 +4742,30 @@ fn structure_avoidance_handles_special_buildings_water_and_halts() {
         .unwrap();
     sim.spawn_object("NEGLAMP", "Neutral", 18, 16, 0, &rules)
         .unwrap();
-    // Own gate, service depot pad, and bibbed factory.
+    // Own gate, service depot pad, solid depot (default NumberImpassableRows=-1),
+    // and bibbed factory.
     sim.spawn_object("GAGATE_A", "Russians", 20, 16, 0, &rules)
         .unwrap();
     sim.spawn_object("NADEPT", "Russians", 22, 16, 0, &rules)
         .unwrap();
+    sim.spawn_object("NADEPT_SOLID", "Russians", 25, 16, 0, &rules)
+        .unwrap();
     sim.spawn_object("NAWEAP", "Russians", 22, 20, 0, &rules)
+        .unwrap();
+    // 2-cell island: own building on (4, 4) + neutral bunker on (5, 4) leaves
+    // zero clear reachable cells in that component.
+    sim.spawn_object("NADEPT_SOLID", "Russians", 4, 4, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NABNKR", "Neutral", 5, 4, 0, &rules)
         .unwrap();
     let tank_id = sim
         .spawn_object("MTNK", "Russians", 19, 16, 0, &rules)
         .unwrap();
     let apc_id = sim
         .spawn_object("SAPC", "Russians", 14, 16, 0, &rules)
+        .unwrap();
+    let crusher_id = sim
+        .spawn_object("CRUSH", "Russians", 14, 17, 0, &rules)
         .unwrap();
     let orca_id = sim
         .spawn_object("ORCA", "Russians", 19, 14, 0, &rules)
@@ -4761,42 +4777,67 @@ fn structure_avoidance_handles_special_buildings_water_and_halts() {
     let mem = view::Memory::default();
     let avoid = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
 
-    // Standalone InvisibleInGame lamp is clear; lamp sharing a cell with a
-    // real neutral bunker does NOT hide the bunker.
+    // Standalone InvisibleInGame lamp at (18, 16) is clear; real neutral
+    // bunker at (16, 16) classifies as PassiveStructure.
     assert_eq!(avoid.classify_cell(18, 16, false), GroundCellBlock::Clear);
     assert_eq!(
         avoid.classify_cell(16, 16, false),
         GroundCellBlock::PassiveStructure
     );
-    // Own gate, Service Depot pad, and War Factory bib exit row (x = 23) stay
-    // clear for vehicles, while the War Factory body row (x = 22) blocks.
+    // Own gate, Service Depot pad (`NumberImpassableRows=0`), and War Factory
+    // bib exit row (x = 23) stay clear for vehicles; a `UnitRepair=yes`
+    // building with default `NumberImpassableRows=-1` and the War Factory body
+    // row (x = 22) block vehicles, and `Bib=yes` exit rows block infantry and
+    // shared rally points.
     assert_eq!(avoid.classify_cell(20, 16, false), GroundCellBlock::Clear);
     assert_eq!(avoid.classify_cell(22, 16, false), GroundCellBlock::Clear);
+    assert_eq!(
+        avoid.classify_cell(25, 16, false),
+        GroundCellBlock::FriendlyStructure
+    );
     assert_eq!(avoid.classify_cell(23, 20, false), GroundCellBlock::Clear);
+    assert_eq!(
+        avoid.classify_cell(23, 20, true),
+        GroundCellBlock::FriendlyStructure
+    );
     assert_eq!(
         avoid.classify_cell(22, 20, false),
         GroundCellBlock::FriendlyStructure
     );
 
-    // Amphibious transport heading to coastal neutral bunker (16, 16) on land
-    // must snap to an adjacent LAND cell (x >= 16), never back into water (x < 16).
-    let apc_own = view.own.iter().find(|u| u.id == apc_id).unwrap();
-    let apc_snapped = avoid
-        .snap_cell_for_unit(apc_own, (16, 16))
-        .expect("coastal land cell");
-    assert!(
-        apc_snapped.0 >= 16,
-        "amphibious land destination must not snap into water: {apc_snapped:?}"
-    );
-    assert_ne!(apc_snapped, (16, 16));
+    // Amphibious and AmphibiousCrusher units heading to coastal neutral bunker
+    // (16, 16) on land must snap to an adjacent LAND cell (x >= 16), never
+    // back into water (x < 16).
+    for unit_id in [apc_id, crusher_id] {
+        let unit_own = view.own.iter().find(|u| u.id == unit_id).unwrap();
+        let snapped = avoid
+            .snap_cell_for_unit(unit_own, (16, 16))
+            .expect("coastal land cell");
+        assert!(
+            snapped.0 >= 16 && snapped != (16, 16),
+            "amphibious land destination must stay on land: {snapped:?}"
+        );
+    }
 
-    // Rally snapping with home_reach = None next to water still refuses water
-    // cells (zone != ZONE_INVALID).
+    // Rally snapping with home_reach = None stays on land and moves off
+    // vehicle-only `Bib=yes` rows (infantry = true).
     let rally_snapped = avoid.snap_rally_cell((16, 16), None);
     assert!(
         rally_snapped.0 >= 16 && rally_snapped != (16, 16),
         "rally with home_reach=None must stay on land: {rally_snapped:?}"
     );
+    let bib_rally = avoid.snap_rally_cell((23, 20), None);
+    assert_ne!(
+        bib_rally,
+        (23, 20),
+        "shared land rally must snap off vehicle-only factory bib row"
+    );
+
+    // A tank trapped on an island whose only reachable cells are occupied
+    // buildings receives `None` rather than marching onto the passive bunker.
+    let mut trapped_tank = view.own.iter().find(|u| u.id == tank_id).unwrap().clone();
+    trapped_tank.cell = (4, 4);
+    assert_eq!(avoid.snap_cell_for_unit(&trapped_tank, (5, 4)), None);
 
     // Self-halt (unit.cell == cell) is preserved even on a blocking cell.
     let mut halted_tank = view.own.iter().find(|u| u.id == tank_id).unwrap().clone();

@@ -205,8 +205,10 @@ impl<'a> StructureAvoidance<'a> {
                 }
                 if !infantry {
                     // Own/allied Service Depot & Tank Bunker pad rows
-                    // (`object_entry.rs:2260-2275`).
+                    // (`object_entry.rs:2260-2275`). `number_impassable_rows`
+                    // defaults to `-1` (all rows impassable), so require `>= 0`.
                     if (bt.unit_repair || bt.bunker)
+                        && bt.number_impassable_rows >= 0
                         && (!bt.bunker || building.bunker.occupant().is_none())
                         && i32::from(x)
                             >= i32::from(building.position.rx())
@@ -273,13 +275,17 @@ impl<'a> StructureAvoidance<'a> {
         // Preserve land landings for amphibious transports: if the requested
         // cell sits on land (`MovementZone::Normal`), snapping must stay on
         // land rather than sliding back into deep water.
-        let keep_on_land = zone == MovementZone::Amphibious
-            && self
-                .zone_grid
-                .and_then(|grid| grid.map_for(MovementZone::Normal))
-                .is_some_and(|map| {
-                    map.zone_at(cell.0, cell.1, MovementLayer::Ground) != ZONE_INVALID
-                });
+        let keep_on_land = matches!(
+            zone,
+            MovementZone::Amphibious
+                | MovementZone::AmphibiousCrusher
+                | MovementZone::AmphibiousDestroyer
+        ) && self
+            .zone_grid
+            .and_then(|grid| grid.map_for(MovementZone::Normal))
+            .is_some_and(|map| {
+                map.zone_at(cell.0, cell.1, MovementLayer::Ground) != ZONE_INVALID
+            });
         if let Some(snapped) = self.find_nearest_clear(
             zone,
             unit_reach,
@@ -304,16 +310,18 @@ impl<'a> StructureAvoidance<'a> {
     }
 
     /// Snap a land rally point off any known blocking building cell.
+    /// Uses infantry passability (`infantry = true`) so shared land rallies
+    /// avoid vehicle-only `Bib=yes` / `UnitRepair` / `Bunker` rows too.
     pub(crate) fn snap_rally_cell(
         &self,
         cell: (u16, u16),
         home_reach: Option<Reach>,
     ) -> (u16, u16) {
-        if !self.cell_blocks_ground_move(cell, false) {
+        if !self.cell_blocks_ground_move(cell, true) {
             return cell;
         }
         let zone = home_reach.map_or(MovementZone::Normal, Reach::zone);
-        self.find_nearest_clear(zone, home_reach, cell, None, false, false, SNAP_RADIUS)
+        self.find_nearest_clear(zone, home_reach, cell, None, true, false, SNAP_RADIUS)
             .unwrap_or(cell)
     }
 
