@@ -875,7 +875,7 @@ pub(crate) fn main_tick_owns_audio_pump(
         *screen == GameScreen::InGame
             && simulation_allowed
             && match_state.startup.admits_ordinary_tick(),
-        match_state.match_presentation.in_game_menu.is_open()
+        match_state.menus.is_open()
             || match_state.debug_pause
             || match_state.scenario_exit.is_some()
             || match_state.scenario_outcome.is_some()
@@ -1101,7 +1101,7 @@ fn advance_in_game_runtime_mode(
     let frame_start_ms = paced_frame_start_ms.unwrap_or(wall_ms);
     let service_live = matches!(mode, RuntimeAdvanceMode::WallClock { .. })
         && !replaying
-        && !state.match_state.match_presentation.in_game_menu.is_open()
+        && !state.match_state.menus.is_open()
         && !state.match_state.debug_pause
         && !crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
     if service_live {
@@ -1174,7 +1174,7 @@ fn advance_in_game_runtime_mode(
         frame_stepping,
         paused: state.match_state.paused(),
         scenario_paused: scenario_paused && !replaying,
-        menu_open: state.match_state.match_presentation.in_game_menu.is_open(),
+        menu_open: state.match_state.menus.is_open(),
         session_mode: state.match_state.session_mode(),
         pacer_timing_admits,
         network_wait: state.match_state.network_wait.waiting(),
@@ -1628,7 +1628,7 @@ pub(crate) fn service_beside_tick<R>(
         frame_stepping: false,
         paused: match_state.paused(),
         scenario_paused: scenario_paused && !replaying,
-        menu_open: match_state.match_presentation.in_game_menu.is_open(),
+        menu_open: match_state.menus.is_open(),
         session_mode: match_state.session_mode(),
         pacer_timing_admits: false,
         network_wait: match_state.network_wait.waiting(),
@@ -2998,8 +2998,7 @@ fn finish_simulation_frame(
         // follow's SetView (0x55B6F3) overwrites both requested/current view.
         // Applying here also uses any LocalSize changes from this frame.
         if let Some(frame) = camera_logic_frame {
-            let briefing_open = state.match_state.match_presentation.in_game_menu
-                == crate::ui::pause_menu::InGameMenuState::MissionBriefing;
+            let briefing_open = state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::MissionBriefing;
             let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::advance_camera_ai(
                 &state.platform,

@@ -147,7 +147,7 @@ pub(crate) fn native_in_game_shell_active(
 ) -> bool {
     frontend.screen == crate::app::GameScreen::InGame
         && matches!(
-            match_state.match_presentation.in_game_menu,
+            match_state.menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
                 | crate::ui::pause_menu::InGameMenuState::Sound
@@ -157,7 +157,7 @@ pub(crate) fn native_in_game_shell_active(
                 | crate::ui::pause_menu::InGameMenuState::MissionBriefing
         )
         && (matches!(
-            match_state.match_presentation.in_game_menu,
+            match_state.menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
         ) || shell_art.skirmish_chrome().is_some())
@@ -186,7 +186,7 @@ pub(crate) fn current_in_game_shell_layout(
     );
     // Phobos `[Sidebar] CenterPauseMenuBackground`; its default leaves the
     // native top-left placement.
-    let center_background = match_state.match_presentation.center_pause_menu_background;
+    let center_background = match_state.menus.center_pause_menu_background();
     Some(InGameShellGeometry {
         width,
         height,
@@ -399,7 +399,9 @@ pub(super) fn paint_dialog(
     extras: impl FnOnce(&mut InGamePaint<'_>, &DialogController),
 ) -> InGameShellFrame {
     use crate::ui::shell::in_game_shell::{FOOTER, TITLE};
-    let ui = (dialog.ui)(&match_state.match_presentation).expect("the open dialog's controls");
+    let ui = dialog
+        .ui(&match_state.match_presentation, &match_state.menus)
+        .expect("the open dialog's controls");
     let mut paint = InGamePaint::new(
         platform,
         renderer,

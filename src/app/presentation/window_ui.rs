@@ -82,7 +82,7 @@ pub(crate) fn battlefield_raster(
     match_state: &MatchState,
 ) -> Option<TextRaster> {
     use crate::ui::pause_menu::InGameMenuState;
-    if match_state.match_presentation.in_game_menu == InGameMenuState::Surrender {
+    if match_state.menus.in_game_menu() == InGameMenuState::Surrender {
         return None;
     }
     zoom_raster(renderer, screen, &match_state.input)

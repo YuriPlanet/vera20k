@@ -20,13 +20,11 @@ use crate::app::presentation::ui_overlays::software_cursor_texture;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
-use crate::app::strings::Strings;
 use crate::render::batch::{BatchRenderer, BatchTexture, InstanceBufferPool, SpriteInstance};
 use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::overlay_atlas::OverlayAtlas;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::ui::game_screen::GameScreen;
-use crate::ui::shell::controller::DialogController;
 
 use super::merge_passes;
 use crate::app::terrain_picture::{
@@ -392,21 +390,27 @@ fn encode_radar_pictures(
 /// Tactical submission: terrain, the cell body sweep, overlay shadows and
 /// railings, native Ground parents, particles and upper-layer bodies, then
 /// debug and UI. World blitters sample the shared ABuffer. A bridge body split stays within its unit parent.
-pub(super) fn dispatch_draw_passes(
+pub(super) fn dispatch_draw_passes<S>(
     platform: &PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
     frontend: &FrontendState,
-    dialogs: &DialogController,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    strings: &Strings,
     settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     data: &DrawPassData<'_>,
+    prepare_surrender: impl FnOnce(&mut RendererState, &MatchState) -> S,
+    draw_surrender: impl for<'a> FnOnce(
+        &'a S,
+        &mut wgpu::RenderPass<'a>,
+        &'a RendererState,
+        &'a ShellArt,
+        &GameScreen,
+    ),
 ) {
     #[cfg(feature = "video")]
     let replay_hide_ui = renderer.video.hides_ui();
@@ -439,12 +443,6 @@ pub(super) fn dispatch_draw_passes(
         settings,
         encoder,
         data,
-    );
-    // The Surrender box paints from its nodes, kept on its layout.
-    crate::app::input::surrender::sync(
-        renderer,
-        &frontend.screen,
-        &mut match_state.match_presentation,
     );
     let pool: &InstanceBufferPool = &renderer.instance_pool;
     let pose_cache = renderer.unit_frame.poses().borrow();
@@ -1348,22 +1346,10 @@ pub(super) fn dispatch_draw_passes(
     if replay_hide_ui {
         return;
     }
-    let (surrender_draw, surrender_texts) =
-        crate::app::frontend::skirmish_shell_render::surrender_draw(
-            &platform.ime,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-            strings,
-        );
-    renderer.window_ui.set_surrender_texts(surrender_texts);
+    drop(pose_cache);
+    let surrender_overlay = prepare_surrender(renderer, match_state);
+    let frame_depth = renderer.depth_target.view();
+    let pool: &InstanceBufferPool = &renderer.instance_pool;
     let mut pass = begin_main_load_pass(encoder, view, frame_depth);
 
     // --- Screen-fixed UI: sidebar, messages, tooltips, cursor — UI camera (zoom=1.0) ---
@@ -1746,10 +1732,8 @@ pub(super) fn dispatch_draw_passes(
         }
     }
     // Tournament surrender confirmation over the live battlefield.
-    if let Some(dialog) = surrender_draw.as_ref() {
-        dialog.draw(&mut pass, renderer, shell_art, frontend);
-        pass.set_scissor_rect(0, 0, target_width, target_height);
-    }
+    draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, &frontend.screen);
+    pass.set_scissor_rect(0, 0, target_width, target_height);
 
     // --- Step 10.7: build description ---
     // Original4F4480's tail: MessageListClass::Draw `0x4F455D`(->`0x5D49A0`),

@@ -1122,7 +1122,7 @@ impl MoviesCapture {
                 {
                     if check_sidebar {
                         // Start with the process state a confirmed Abort leaves behind.
-                        state.match_state.match_presentation.modal_latch = false;
+                        state.match_state.menus.set_modal_latch(false);
                         let layout = crate::app::frontend::shell_layout::load_saved_game_layout(
                             &state.renderer.gpu,
                             &state.saved_games,
@@ -2850,7 +2850,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
         if index == 1 && !state.match_state.paused() {
             crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         }
-        *dialog = state.match_state.match_presentation.in_game_menu;
+        *dialog = state.match_state.menus.in_game_menu();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
             &state.frontend.screen,
@@ -3000,8 +3000,7 @@ fn campaign_abort_cleanup_receipt(
             && !movie_player.is_playing()
             && match_state.scenario_exit.is_none()
             && match_state.scenario_outcome.is_none()
-            && match_state.match_presentation.in_game_menu
-                == crate::ui::pause_menu::InGameMenuState::Closed,
+            && match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Closed,
         "campaign abort retained a modal/movie/outcome transition"
     );
     let sim = &match_state
@@ -3035,7 +3034,7 @@ fn campaign_abort_cleanup_receipt(
         "asset_manager_leased": process_assets.is_leased(), "asset_manager_available": process_assets.is_available(),
         "campaign_page_present": frontend.campaign.is_some(), "fullscreen_movie_present": movie_player.is_playing(),
         "scenario_exit_present": match_state.scenario_exit.is_some(), "scenario_outcome_present": match_state.scenario_outcome.is_some(),
-        "in_game_menu": format!("{:?}", match_state.match_presentation.in_game_menu),
+        "in_game_menu": format!("{:?}", match_state.menus.in_game_menu()),
         "retained_runtime_present": match_state.sim_runtime.is_installed(), "retained_tick": sim.session().tick(),
         "retained_quit_requested": sim.quit_requested(),
         "retained_scenario_started": sim.session().started(),

@@ -90,12 +90,8 @@ fn play_radar_sound_loop(
 
 /// The radar modal parks the clip (EnterPause 0x00683F4D and ExitPause
 /// 0x0068403C). Its own action-117 scenario hold leaves playback running.
-fn activity(
-    platform: &PlatformState,
-    session: SessionMode,
-    presentation: &MatchPresentationState,
-) -> MovieActivity {
-    if presentation.in_game_menu.is_open() {
+fn activity(platform: &PlatformState, session: SessionMode, menu_open: bool) -> MovieActivity {
+    if menu_open {
         MovieActivity::Paused
     } else {
         platform.focus.movie_activity(Some(session))
@@ -105,9 +101,10 @@ fn activity(
 pub(crate) fn sync_activity(
     platform: &PlatformState,
     session: SessionMode,
+    menu_open: bool,
     presentation: &mut MatchPresentationState,
 ) {
-    let activity = activity(platform, session, presentation);
+    let activity = activity(platform, session, menu_open);
     if let Some(player) = presentation.radar_movies.playing.as_mut() {
         player.set_activity(activity);
     }
@@ -357,7 +354,7 @@ fn radar_ai_runs(
 
 fn ai_runs(match_state: &MatchState) -> bool {
     radar_ai_runs(
-        match_state.match_presentation.in_game_menu.is_open(),
+        match_state.menus.is_open(),
         match_state.session_mode(),
         match_state
             .sim_runtime
@@ -645,7 +642,7 @@ fn play_head(
     let activity = activity(
         platform,
         match_state.session_mode(),
-        &match_state.match_presentation,
+        match_state.menus.is_open(),
     );
     if match_state
         .match_presentation

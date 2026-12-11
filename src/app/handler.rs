@@ -13,7 +13,6 @@ use super::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use super::input::state::MatchInputState;
 use super::match_runtime::state::MatchState;
 use super::persistence::options_profile::RetailOptionsProfile;
-use super::presentation::state::MatchPresentationState;
 use super::process_assets::ProcessAssets;
 use super::renderer_state::RendererState;
 use super::saved_games_page::SavedGamesPage;
@@ -202,16 +201,15 @@ impl App {
         ))]
         crate::app::mobile_hud::cancel_aim_radar_touch();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
-        let presentation = &mut match_state.match_presentation;
-        presentation.dialog_ui.gui_mut().cancel_pointer();
-        presentation.diplomacy_page = Default::default();
-        if let Some(page) = presentation.options_page.as_mut() {
+        match_state.match_presentation.dialog_ui.gui_mut().cancel_pointer();
+        match_state.menus.reset_diplomacy_page();
+        if let Some(page) = match_state.menus.options_page_mut() {
             page.dialog.shell_cancel_pointer_gesture();
         }
-        if let Some(dialog) = presentation.sound_dialog.as_mut() {
+        if let Some(dialog) = match_state.menus.sound_dialog_mut() {
             dialog.ui.gui_mut().cancel_pointer();
         }
-        if let Some(browser) = match_state.match_presentation.saved_game_browser.as_mut() {
+        if let Some(browser) = match_state.menus.saved_game_browser_mut() {
             browser.reset_interaction();
         }
     }
@@ -347,7 +345,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         frontend: &mut FrontendState,
-        presentation: &mut MatchPresentationState,
+        menus: &mut crate::app::input::menus_state::MatchMenusState,
         settings: &mut RetailOptionsProfile,
     ) {
         if platform.capture.running() {
@@ -363,7 +361,7 @@ impl App {
         if let Some(dialog) = frontend.options_dialog.as_mut() {
             dialog.sync_full_screen(full_screen);
         }
-        if let Some(page) = presentation.options_page.as_mut() {
+        if let Some(page) = menus.options_page_mut() {
             page.dialog.sync_full_screen(full_screen);
         }
         Self::shell_menu_follow_full_screen(
@@ -1613,7 +1611,7 @@ impl App {
     /// left over when the match ends is dropped (`input::android_back`).
     #[cfg(any(target_os = "android", target_os = "macos"))]
     fn escape_press_in_game(state: &mut AppState) {
-        if Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
+        if Self::in_game_menu_owns_escape(&state.match_state.menus) {
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -2009,7 +2007,7 @@ impl App {
                 return;
             }
         }
-        let menu = state.match_state.match_presentation.in_game_menu;
+        let menu = state.match_state.menus.in_game_menu();
         match screen {
             ScreenPage::Wol => {
                 return Self::handle_wol_key(state, Some(code), pressed, event.text.as_deref());
@@ -2134,7 +2132,7 @@ impl App {
         // An existing modal handles Escape before tactical input. World
         // Escape goes through the bindings below; Options opens B5 only if
         // selected, or as the native fallback.
-        if is_escape && Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
+        if is_escape && Self::in_game_menu_owns_escape(&state.match_state.menus) {
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -2260,10 +2258,7 @@ impl App {
             }
             ScreenPage::InGameShell(_)
                 if state
-                    .match_state
-                    .match_presentation
-                    .options_page
-                    .as_ref()
+                    .match_state.menus.options_page()
                     .is_some_and(|page| page.dialog.shell_list_open()) =>
             {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2290,7 +2285,7 @@ impl App {
                         &state.match_state,
                         &state.settings,
                     );
-                    if let Some(page) = state.match_state.match_presentation.options_page.as_mut() {
+                    if let Some(page) = state.match_state.menus.options_page_mut() {
                         page.dialog.shell_mouse_wheel(lines, x, y, &layout);
                     }
                 }
@@ -3034,7 +3029,7 @@ impl ApplicationHandler for App {
                     // clamp keeps the view on the playable area.
                     let blocked = state.match_state.paused()
                         || state.match_state.is_input_locked()
-                        || state.match_state.match_presentation.in_game_menu.is_open();
+                        || state.match_state.menus.is_open();
                     let (input, world) = state.match_state.camera_mut();
                     crate::app::input::camera::apply_touch_pinch(
                         &state.platform,
@@ -3612,6 +3607,7 @@ impl ApplicationHandler for App {
                     &mut state.frontend,
                     &mut state.movie_player,
                     state.match_state.session_mode(),
+                    state.match_state.menus.is_open(),
                     &mut state.match_state.match_presentation,
                     hidden,
                 );
@@ -3798,6 +3794,7 @@ impl ApplicationHandler for App {
                     &mut state.frontend,
                     &mut state.movie_player,
                     state.match_state.session_mode(),
+                    state.match_state.menus.is_open(),
                     &mut state.match_state.match_presentation,
                     occluded && !invisible_spawn,
                 );
@@ -4055,7 +4052,7 @@ impl ApplicationHandler for App {
                 &mut state.platform,
                 &state.config,
                 &mut state.frontend,
-                &mut state.match_state.match_presentation,
+                &mut state.match_state.menus,
                 &mut state.settings,
             );
             // cursor lock: the OS drops the clip on focus loss /
@@ -4173,7 +4170,7 @@ impl ApplicationHandler for App {
                 |state| {
                     crate::app::input::sound::poll_scroll_repeat(
                         &state.platform.window,
-                        &mut state.match_state.match_presentation,
+                        &mut state.match_state.menus,
                     )
                 },
                 |state| {

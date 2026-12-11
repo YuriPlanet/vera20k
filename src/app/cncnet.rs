@@ -951,7 +951,7 @@ impl App {
                     &mut state.settings,
                     crate::ui::pause_menu::InGameMenuState::AbortConfirm,
                 );
-                let secondary = state.match_state.match_presentation.abort_secondary;
+                let secondary = state.match_state.menus.abort_secondary();
                 match action {
                     SpawnAction::Leave => {
                         log::info!(

@@ -528,20 +528,20 @@ impl RestartCapture {
                 pressed,
             );
         }
-        let presentation = &state.match_state.match_presentation;
+        let menus = &state.match_state.menus;
         ensure!(
-            presentation.in_game_menu == crate::ui::pause_menu::InGameMenuState::MissionBriefing,
+            menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::MissionBriefing,
             "the 0xF2 tab did not open the restate briefing"
         );
         // ALL01UMD.MAP's MISSIONMD Briefing key.
         let expected = state.strings.text("Brief:ALL01md");
         ensure!(
-            presentation.restate_text == expected,
+            menus.restate_text() == expected,
             "the restate briefing did not resolve Brief:ALL01md"
         );
         route.push(
             json!({"frame": frame, "action": "0xF2 tab press and release",
-            "point": point, "text_chars": presentation.restate_text.chars().count()}),
+            "point": point, "text_chars": menus.restate_text().chars().count()}),
         );
         Ok(())
     }
@@ -758,7 +758,7 @@ impl RestartCapture {
                         .context("B5 Resume")?;
                     let point = click_in_game(state, rect);
                     ensure!(
-                        !state.match_state.match_presentation.in_game_menu.is_open(),
+                        !state.match_state.menus.is_open(),
                         "Resume did not close B5"
                     );
                     route.push(json!({"frame": frame, "action": "Resume press and release", "point": point}));
@@ -1316,8 +1316,7 @@ impl RestartCapture {
         Ok(match self.target {
             RestartTarget::AbortShown => {
                 self.step == Step::Settling(0)
-                    && match_state.match_presentation.in_game_menu
-                        == crate::ui::pause_menu::InGameMenuState::AbortConfirm
+                    && match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::AbortConfirm
                     && crate::app::input::abort::current_abort_layout(
                         platform,
                         renderer,
@@ -1340,7 +1339,7 @@ impl RestartCapture {
             }
             RestartTarget::Restate => {
                 self.step == Step::Settling(0)
-                    && match_state.match_presentation.in_game_menu
+                    && match_state.menus.in_game_menu()
                         == crate::ui::pause_menu::InGameMenuState::MissionBriefing
             }
             RestartTarget::AbortRestarted

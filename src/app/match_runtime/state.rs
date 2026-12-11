@@ -43,6 +43,8 @@ pub(crate) struct MatchState {
     pub(crate) messages: crate::app::input::messages::MatchMessagesState,
     /// Match presentation owner (F12), part 1: per-match atlases + cursor.
     pub(crate) match_presentation: crate::app::presentation::state::MatchPresentationState,
+    /// Closed owner for in-match menus and modal dialogs (`Layer::Menus`).
+    pub(crate) menus: crate::app::input::menus_state::MatchMenusState,
     /// Per-match audio owner (F11): sound event queue + EVA latches; resets
     /// on every match install and on leaving a match for the shell.
     pub(crate) match_audio: crate::app::match_audio::MatchAudioState,
@@ -134,7 +136,7 @@ impl MatchState {
             || elapsed_clock_pause_for_screen(
                 screen,
                 self.session_mode(),
-                self.match_presentation.in_game_menu.is_open(),
+                self.menus.is_open(),
                 self.match_presentation
                     .radar_anim
                     .as_ref()
@@ -156,7 +158,7 @@ impl MatchState {
 
     fn local_paused_excluding_debug_pause(&self) -> bool {
         local_pause_excluding_debug_pause(
-            self.match_presentation.in_game_menu.is_open(),
+            self.menus.is_open(),
             self.match_presentation.narrative_sync.pending(),
             self.spectate_hold,
             self.spectate_pause,
@@ -213,7 +215,7 @@ impl MatchState {
                     .runtime()
                     .is_some_and(|rt| rt.simulation.session().scenario_paused()),
             )
-            || (self.match_presentation.in_game_menu.is_open() && !self.session_mode().is_network())
+            || (self.menus.is_open() && !self.session_mode().is_network())
     }
 
     /// `GameMode` (`0x00A8B238`) from whichever side holds it: the installed
@@ -989,7 +991,7 @@ impl MatchState {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
-        let in_game_menu_open = self.match_presentation.in_game_menu.is_open();
+        let in_game_menu_open = self.menus.is_open();
         let over_radar_top_button =
             crate::app::presentation::sidebar_render::current_sidebar_view(&self.match_presentation)
                 .is_some_and(|view| {

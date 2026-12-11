@@ -2305,7 +2305,7 @@ pub(crate) fn handle_options_hotkey(
 ) {
     // Only Escape reaches a hotkey while paused, and the in-game menu takes
     // Escape whenever it is open, so the only pause seen here is the debug one.
-    debug_assert!(!match_state.match_presentation.in_game_menu.is_open());
+    debug_assert!(!match_state.menus.is_open());
     if match_state.debug_pause {
         match_state.debug_pause = false;
         platform.frame_pacer.reset_for_immediate_frame();

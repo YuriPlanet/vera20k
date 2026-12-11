@@ -144,8 +144,10 @@ fn refit_match(
 }
 
 /// The template the open in-game menu was created from.
-pub(crate) fn current_template(presentation: &MatchPresentationState) -> PauseMenuTemplate {
-    presentation.pause_menu_template
+pub(crate) fn current_template(
+    menus: &crate::app::input::menus_state::MatchMenusState,
+) -> PauseMenuTemplate {
+    menus.pause_menu_template()
 }
 
 /// `0x004F10E1..0x004F1130` for the running session.
@@ -183,15 +185,12 @@ pub(crate) fn current_layout(
         shell.height,
         shell.layout,
         shell.button_size,
-        current_template(&match_state.match_presentation),
+        current_template(&match_state.menus),
     );
     if multiplayer_control(match_state).is_some() {
         layout.enable_shared_pause();
     }
-    let category = match_state
-        .match_presentation
-        .options_page
-        .as_ref()
+    let category = match_state.menus.options_page()
         .map(|page| page.dialog.category());
     // Game Controls has Options under it; the other pages have the main
     // menu's column in place of the menu's buttons.
@@ -221,7 +220,7 @@ pub(crate) fn options_page_layout(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<LauncherOptionsLayout> {
-    let page = match_state.match_presentation.options_page.as_ref()?;
+    let page = match_state.menus.options_page()?;
     let shell = crate::app::frontend::skirmish_shell_render::current_in_game_shell_layout(
         platform,
         renderer,
@@ -237,7 +236,7 @@ pub(crate) fn options_page_layout(
             (shell.width, shell.height),
             menu.page_column(),
             page.dialog.category(),
-            current_template(&match_state.match_presentation) == PauseMenuTemplate::Internet,
+            current_template(&match_state.menus) == PauseMenuTemplate::Internet,
             menu.internet.is_some(),
             page.game_speed_shown,
             menu.button(PauseMenuButton::Keyboard).is_none(),
@@ -269,7 +268,7 @@ fn run_options_page(
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
 ) {
-    let Some(page) = match_state.match_presentation.options_page.as_mut() else {
+    let Some(page) = match_state.menus.options_page_mut() else {
         return;
     };
     let output = page.dialog.drain_output();
@@ -347,7 +346,7 @@ fn run_options_page(
         let in_game_options = &match_state.match_presentation.in_game_options;
         let (speed_caption, speed_names, sound_label) =
             in_game_options_labels(in_game_options, strings);
-        if let Some(page) = match_state.match_presentation.options_page.as_mut() {
+        if let Some(page) = match_state.menus.options_page_mut() {
             page.dialog.set_labels(labels);
             page.dialog.set_languages(choices, selected);
             page.dialog
@@ -497,7 +496,7 @@ fn options_page_pointer(
         match_state,
         settings,
     );
-    let Some(page) = match_state.match_presentation.options_page.as_mut() else {
+    let Some(page) = match_state.menus.options_page_mut() else {
         return false;
     };
     let was_taken = page.dialog.shell_pointer_taken();
@@ -525,13 +524,15 @@ fn options_page_pointer(
         persistence,
         settings,
     );
-    was_taken || match_state.match_presentation.options_page.is_none()
+    was_taken || match_state.menus.options_page().is_none()
 }
 
 /// Esc on a page of the Options column goes back to Game Controls and the
 /// menu's own buttons, as the column's Back does. False on Game Controls.
-pub(crate) fn back_from_options(presentation: &mut MatchPresentationState) -> bool {
-    let Some(page) = presentation.options_page.as_mut() else {
+pub(crate) fn back_from_options(
+    menus: &mut crate::app::input::menus_state::MatchMenusState,
+) -> bool {
+    let Some(page) = menus.options_page_mut() else {
         return false;
     };
     if page.dialog.category() == Category::GameControls {
@@ -561,10 +562,7 @@ pub(crate) fn close_options_list(
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
 ) -> bool {
-    let closed = match_state
-        .match_presentation
-        .options_page
-        .as_mut()
+    let closed = match_state.menus.options_page_mut()
         .is_some_and(|page| page.dialog.shell_close_list());
     if closed {
         run_options_page(
@@ -773,17 +771,15 @@ pub(crate) fn on_open(
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
 ) {
-    match_state.match_presentation.pause_menu_template = select_template(match_state);
-    match_state.match_presentation.internet_pause = InternetPauseControls::open(
+    match_state.menus.set_pause_menu_template(select_template(match_state));
+    match_state.menus.set_internet_pause(InternetPauseControls::open(
         match_state.session.latency_fudge(),
         current_game_speed(&match_state.sim_runtime),
-    );
+    ));
     // Escape opens on Game Controls, the settings a player most often reaches
     // for mid-match. Back from one of the menu's dialogs shows the page it
     // left (`App::enter_in_game_menu_state` forgets it on the way to play).
-    let category = match_state
-        .match_presentation
-        .options_page_category
+    let category = match_state.menus.options_page_category()
         .unwrap_or(Category::GameControls);
     // BBB's init (4E1FE0, message 0x497) decides the Game Speed row and
     // reads the speed in effect.
@@ -804,13 +800,13 @@ pub(crate) fn on_open(
     dialog.select_category(category);
     let opened = dialog.pack();
     let opened_profile = options_profile.clone();
-    match_state.match_presentation.options_page = Some(InGameOptionsPage {
+    match_state.menus.set_options_page(Some(InGameOptionsPage {
         opened_speed_position: dialog.trackbar_position(LauncherTrackbarId::GameSpeed),
         dialog,
         opened,
         opened_profile,
         game_speed_shown,
-    });
+    }));
 }
 
 /// The menu is closing: what its page holds applies and is saved before the
@@ -911,10 +907,10 @@ fn close_page(
     settings: &mut RetailOptionsProfile,
     apply_speed: bool,
 ) {
-    let Some(page) = match_state.match_presentation.options_page.take() else {
+    let Some(page) = match_state.menus.take_options_page() else {
         return;
     };
-    match_state.match_presentation.options_page_category = Some(page.dialog.category());
+    match_state.menus.set_options_page_category(Some(page.dialog.category()));
     // A moved Game Speed is BBB's accepted speed (4E1DE0): the profile and
     // the match take it, and the commit below writes the profile once.
     // VERA: under the relay's clock it is the match's speed, which the relay
@@ -988,14 +984,11 @@ fn request_relay_speed(match_state: &mut MatchState, stored: i32) {
 
 pub(crate) fn button_states(match_state: &MatchState) -> [PauseMenuButtonState; 8] {
     let ui = &match_state.match_presentation.dialog_ui;
-    let template = current_template(&match_state.match_presentation);
+    let template = current_template(&match_state.menus);
     // Native4F17D9..4F1832 applies559C20 eligibility to Load/Delete only, and
     // only in modes0/5; BBA/FF have neither control.
-    let has_saves = match_state.match_presentation.pause_menu_has_saves;
-    let controls_page = match_state
-        .match_presentation
-        .options_page
-        .as_ref()
+    let has_saves = match_state.menus.pause_menu_has_saves();
+    let controls_page = match_state.menus.options_page()
         .is_some_and(|page| page.dialog.category() == Category::GameControls);
     PauseMenuButton::ALL.map(|button| PauseMenuButtonState {
         pressed: super::dialog_page::pressed(ui, template.id(button)),
@@ -1014,10 +1007,12 @@ pub(crate) fn button_states(match_state: &MatchState) -> [PauseMenuButtonState; 
 /// page's, else the menu's ([`super::dialog_page::help`]; a held trackbar
 /// keeps the help it showed at the press, FF's pointer moves going only to
 /// it until the release). A string-table or `VERA:` key.
-pub(crate) fn hovered_help(presentation: &MatchPresentationState) -> Option<&str> {
-    if let Some(help) = presentation
-        .options_page
-        .as_ref()
+pub(crate) fn hovered_help<'a>(
+    presentation: &'a MatchPresentationState,
+    menus: &'a crate::app::input::menus_state::MatchMenusState,
+) -> Option<&'a str> {
+    if let Some(help) = menus
+        .options_page()
         .and_then(|page| page.dialog.shell_status_help())
     {
         return Some(help);
@@ -1085,12 +1080,12 @@ pub(crate) fn sync(
     );
     if let (Some(page_layout), Some(page)) = (
         &page_layout,
-        match_state.match_presentation.options_page.as_mut(),
+        match_state.menus.options_page_mut(),
     ) {
         page.dialog.shell_sync(page_layout);
     }
     let template = layout.template;
-    let positions = match_state.match_presentation.internet_pause.positions;
+    let positions = (*match_state.menus.internet_pause()).positions;
     super::dialog_page::sync_dialog(
         &mut match_state.match_presentation.dialog_ui,
         template.dialog(),
@@ -1157,7 +1152,7 @@ pub(super) fn pointer(
     }
     let states = button_states(match_state);
     let template = layout.template;
-    let positions = match_state.match_presentation.internet_pause.positions;
+    let positions = (*match_state.menus.internet_pause()).positions;
     let event = super::dialog_page::shell_event(
         platform,
         renderer,
@@ -1223,10 +1218,7 @@ pub(super) fn pointer(
                 final_: false,
             } => {
                 if let Some(slider) = InternetSlider::from_id(id)
-                    && match_state
-                        .match_presentation
-                        .internet_pause
-                        .set(slider, value)
+                    && match_state.menus.internet_pause_mut().set(slider, value)
                 {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
@@ -1268,7 +1260,7 @@ fn activate(
         // gamemd's 4F11B0 writes state 5 here and BBB opens as its own
         // dialog. VERA shows BBB's settings as the menu's first page.
         PauseMenuButton::GameControls => {
-            if let Some(page) = match_state.match_presentation.options_page.as_mut() {
+            if let Some(page) = match_state.menus.options_page_mut() {
                 page.dialog.select_category(Category::GameControls);
             }
         }
@@ -1511,13 +1503,13 @@ fn resume_internet_events(
         .sim_runtime
         .runtime()
         .is_some_and(|runtime| runtime.simulation.local_player_defeated());
-    if current_template(&match_state.match_presentation) != PauseMenuTemplate::Internet
+    if current_template(&match_state.menus) != PauseMenuTemplate::Internet
         || match_state.session_mode() != SessionMode::Wol
         || local_defeated
     {
         return;
     }
-    let controls = match_state.match_presentation.internet_pause;
+    let controls = *match_state.menus.internet_pause();
     let latency_fudge = match_state.session.latency_fudge();
     let game_speed = current_game_speed(&match_state.sim_runtime);
     let now_bucket = crate::app::match_runtime::frame_pacer::wall_clock_bucket();

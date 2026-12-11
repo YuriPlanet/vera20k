@@ -432,7 +432,7 @@ pub(crate) fn surrender_draw(
     Option<SurrenderDraw>,
     crate::app::window_ui_surface::SurrenderTexts,
 ) {
-    if match_state.match_presentation.in_game_menu
+    if match_state.menus.in_game_menu()
         != crate::ui::pause_menu::InGameMenuState::Surrender
     {
         return (None, Vec::new());
@@ -502,12 +502,12 @@ impl SurrenderDraw {
         pass: &mut wgpu::RenderPass<'a>,
         renderer: &'a RendererState,
         shell_art: &'a ShellArt,
-        frontend: &'a FrontendState,
+        screen: &crate::ui::game_screen::GameScreen,
     ) {
         let batch = &renderer.batch_renderer;
         let (width, height) = (
-            renderer.window_chrome_width(&frontend.screen),
-            renderer.window_chrome_height(&frontend.screen),
+            renderer.window_chrome_width(screen),
+            renderer.window_chrome_height(screen),
         );
         if let (Some((buffer, count)), Some(atlas)) = (&self.controls, shell_art.skirmish_chrome())
         {

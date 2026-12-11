@@ -117,9 +117,9 @@ pub(crate) fn still_frame<R>(
                 shake_px,
                 tooltip,
                 caret: matches!(menu, InGameMenuState::SavedGame(_))
-                    && presentation
-                        .saved_game_browser
-                        .as_ref()
+                    && match_state
+                        .menus
+                        .saved_game_browser()
                         .is_some_and(|browser| browser.caret_visible()),
                 panel_due,
                 fonts,

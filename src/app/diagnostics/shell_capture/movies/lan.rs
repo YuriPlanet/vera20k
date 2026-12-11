@@ -3204,7 +3204,7 @@ impl LanCapture {
                     );
                     self.route.push(
                         json!({"frame":frame,"action":"local House defeated after DESTRUCT",
-                        "tick":tick,"latch":state.match_state.match_presentation.modal_latch,
+                        "tick":tick,"latch":state.match_state.menus.modal_latch(),
                         "message_rows":rows}),
                     );
                     self.abort_input = Some(abort_return::AbortReturnInput::begin(
@@ -3577,8 +3577,7 @@ impl LanCapture {
                         state.match_state.session_mode() == SessionMode::Lan
                             && !state.loading.is_loading()
                             && state.match_state.scenario_exit.is_none()
-                            && state.match_state.match_presentation.in_game_menu
-                                == crate::ui::pause_menu::InGameMenuState::Closed,
+                            && state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Closed,
                         "LAN abort cleanup incomplete"
                     );
                     // Reuse the same fresh-BB cleanup checks as other session returns.
@@ -3916,8 +3915,7 @@ impl LanCapture {
             }
             2 => {
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu
-                        == crate::ui::pause_menu::InGameMenuState::Closed,
+                    state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Closed,
                     "0x73 did not close"
                 );
                 let line = |state: &mut AppState, open: Key, text: &str, send: bool| {

@@ -514,7 +514,7 @@ impl App {
                 .map(|rt| rt.simulation.session().binary_frame())
         });
         let screen_shake_offset = if in_game {
-            let paused_render_path = state.match_state.match_presentation.in_game_menu.is_open();
+            let paused_render_path = state.match_state.menus.is_open();
             Some(
                 state
                     .match_state
@@ -1521,7 +1521,7 @@ impl App {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         crate::app::shell_main_menu::follow_audio_outputs(
             &mut state.frontend,
-            &mut state.match_state.match_presentation,
+            &mut state.match_state.menus,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
         // The glyph atlas empties or grows only between frames, while no
@@ -2079,7 +2079,7 @@ impl App {
         let mut game_render_output: Option<crate::app::presentation::render::GameRenderOutput> =
             None;
 
-        if state.match_state.match_presentation.in_game_menu.is_open()
+        if state.match_state.menus.is_open()
             || state.match_state.network_wait.dialog_open()
             || crate::app::match_runtime::network_failure::pending(
                 &state.frontend.screen,
@@ -2762,8 +2762,7 @@ impl App {
                 painted?;
             }
             _ if screen_page == ScreenPage::InGameCard => {
-                let abort = state.match_state.match_presentation.in_game_menu
-                    == crate::ui::pause_menu::InGameMenuState::AbortConfirm;
+                let abort = state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::AbortConfirm;
                 crate::app::frontend::status_screen::render(
                     &state.renderer,
                     &state.frontend.screen,
@@ -2854,6 +2853,13 @@ impl App {
                 );
                 #[cfg(not(feature = "video"))]
                 let (hide_ui, hide_cursor) = (false, false);
+                // The Surrender box paints from its nodes, kept on its layout.
+                crate::app::input::surrender::sync(
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.match_state.menus,
+                    &mut state.match_state.match_presentation.dialog_ui,
+                );
                 let game_output = if let Some(up) = state.renderer.upscale_pass.as_ref() {
                     // The frame's rect in the window: the game draws its
                     // composition at the window's pixels with that rect's
@@ -2861,7 +2867,25 @@ impl App {
                     // then puts between the bars.
                     let game_depth = up.depth_view().clone();
                     state.renderer.depth_target.begin_zoomed_frame(game_depth);
-                    let result = render::render_game(state, &mut encoder, times, cadence);
+                    let result = render_game_with_surrender(
+                        &state.platform,
+                        &state.config,
+                        &mut state.renderer,
+                        &state.diag,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.dialogs,
+                        &mut state.match_state,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.settings,
+                        &state.random,
+                        &mut encoder,
+                        times,
+                        cadence,
+                    );
                     state.renderer.depth_target.end_zoomed_frame();
                     let render_output = result?;
                     let renderer = &state.renderer;
@@ -2888,7 +2912,25 @@ impl App {
                     }
                     render_output
                 } else {
-                    let render_output = render::render_game(state, &mut encoder, times, cadence)?;
+                    let render_output = render_game_with_surrender(
+                        &state.platform,
+                        &state.config,
+                        &mut state.renderer,
+                        &state.diag,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.dialogs,
+                        &mut state.match_state,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.settings,
+                        &state.random,
+                        &mut encoder,
+                        times,
+                        cadence,
+                    )?;
                     // A subscribed whole-map viewer reads the composed frame
                     // back for the dashboard. That frame is the map's own
                     // resolution, not the window's, so the window cannot show
@@ -3754,6 +3796,78 @@ fn performance_match_panel(
             })
             .flatten(),
     })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "entry bridge forwards disjoint owners into presentation::render::render_game"
+)]
+fn render_game_with_surrender(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    shell_art: &ShellArt,
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &Strings,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    random: &crate::app::process_random::ProcessRandom,
+    encoder: &mut wgpu::CommandEncoder,
+    times: render::GameRenderTimes,
+    cadence: crate::app::presentation::tactical_composite::CompositeCadence,
+) -> anyhow::Result<render::GameRenderOutput> {
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    let mut ctx = render::GameRenderCtx {
+        platform,
+        config,
+        renderer,
+        diag,
+        shell_art,
+        frontend,
+        match_state,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        settings,
+        random,
+    };
+    render::render_game(
+        &mut ctx,
+        encoder,
+        times,
+        cadence,
+        |renderer, match_state| {
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let (draw, texts) = crate::app::frontend::skirmish_shell_render::surrender_draw(
+                &platform.ime,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                match_state,
+                rules,
+                strings,
+            );
+            renderer.window_ui.set_surrender_texts(texts);
+            draw
+        },
+        |draw, pass, renderer, shell_art, screen| {
+            if let Some(dialog) = draw.as_ref() {
+                dialog.draw(pass, renderer, shell_art, screen);
+            }
+        },
+    )
 }
 
 #[cfg(all(test, tests_app))]

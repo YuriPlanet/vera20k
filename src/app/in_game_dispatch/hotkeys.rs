@@ -1373,13 +1373,13 @@ pub(crate) fn dispatch_retail_hotkey(
 /// The Performance Stats boxes follow the panel the keys showed or hid.
 fn follow_performance_stats(
     frontend: &mut FrontendState,
-    presentation: &mut MatchPresentationState,
+    menus: &mut crate::app::input::menus_state::MatchMenusState,
     shown: bool,
 ) {
     if let Some(dialog) = frontend.options_dialog.as_mut() {
         dialog.sync_performance_stats(shown);
     }
-    if let Some(page) = presentation.options_page.as_mut() {
+    if let Some(page) = menus.options_page_mut() {
         page.dialog.sync_performance_stats(shown);
     }
     crate::app::App::shell_menu_follow_performance_stats(&mut frontend.shell_message_box, shown);
@@ -1413,7 +1413,7 @@ pub(crate) fn run_window_command(
         }
         HotkeyCommand::PerformanceStats => {
             let shown = performance_overlay.toggle();
-            follow_performance_stats(frontend, &mut match_state.match_presentation, shown);
+            follow_performance_stats(frontend, &mut match_state.menus, shown);
         }
         // The rows are the panel's: asking for them while it is hidden
         // shows it.
@@ -1421,7 +1421,7 @@ pub(crate) fn run_window_command(
             let rows = performance_overlay.toggle_thread_rows();
             if rows && !performance_overlay.is_visible() {
                 performance_overlay.set_visible(true);
-                follow_performance_stats(frontend, &mut match_state.match_presentation, true);
+                follow_performance_stats(frontend, &mut match_state.menus, true);
             }
             log::info!("Thread stats: {}", if rows { "shown" } else { "hidden" });
         }

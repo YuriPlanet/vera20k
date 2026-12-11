@@ -406,7 +406,7 @@ pub(crate) fn view(
             )
         },
     );
-    let paging = match_state.match_presentation.diplomacy_page;
+    let paging = match_state.menus.diplomacy_page();
     let range = paging.range(resolved.rows.len(), DIPLOMACY_ROWS);
     view.first_row = range.start;
     view.page_index = paging.index(resolved.rows.len(), DIPLOMACY_ROWS);
@@ -442,8 +442,7 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
     title: Some(diplomacy::TITLE_LABEL),
     lower: (0x423, diplomacy::RETURN_LABEL),
     label: "Active Diplomacy Shell 73",
-    ui: super::dialog_page::shared_ui,
-    ui_mut: super::dialog_page::shared_ui_mut,
+    controller: super::dialog_page::InGameDialogController::Shared,
     // The boxes play GUICheckboxSound where their proc cases do, below.
     own_checkbox_sound: true,
     help_under_held: false,
@@ -502,6 +501,7 @@ pub(crate) fn sync(
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
     DIALOG.sync(
         &mut match_state.match_presentation,
+        &mut match_state.menus,
         diplomacy::spec,
         rect,
         sync,
@@ -595,7 +595,7 @@ pub(super) fn pointer(
                 );
             }
             Some(control @ (DiplomacyControl::PreviousPage | DiplomacyControl::NextPage)) => {
-                match_state.match_presentation.diplomacy_page.change(
+                match_state.menus.diplomacy_page_mut().change(
                     control == DiplomacyControl::NextPage,
                     view.page_count * DIPLOMACY_ROWS,
                     DIPLOMACY_ROWS,

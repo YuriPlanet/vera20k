@@ -275,9 +275,7 @@ pub(crate) fn use_software_cursor(
                     || in_game_shell())))
         && (!match_state.paused()
             || in_game_shell()
-            || match_state
-                .match_presentation
-                .in_game_menu
+            || match_state.menus.in_game_menu()
                 .draws_over_battlefield())
 }
 

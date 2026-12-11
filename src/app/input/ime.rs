@@ -129,7 +129,7 @@ fn edit_target<R>(
     // underneath it; a prompt over the name keeps the IME closed.
     let saved_browser = match frontend.screen {
         GameScreen::MainMenu => saved_games.browser(),
-        GameScreen::InGame => match_state.match_presentation.saved_game_browser.as_ref(),
+        GameScreen::InGame => match_state.menus.saved_game_browser(),
         _ => None,
     };
     if let Some(browser) = saved_browser.filter(|browser| browser.is_naming_conversion()) {
@@ -469,10 +469,7 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         InputLayer::Screen(ScreenPage::InGameShell(InGameMenuState::SavedGame(_))) => Some((
             GuiScreen::InGameSavedGame,
             state
-                .match_state
-                .match_presentation
-                .saved_game_browser
-                .as_ref()?
+                .match_state.menus.saved_game_browser()?
                 .ui
                 .gui(),
         )),

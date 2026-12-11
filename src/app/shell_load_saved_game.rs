@@ -156,7 +156,7 @@ impl App {
     pub(crate) fn finish_load_saved_game_from_menu(
         screen: &GameScreen,
         saved_games: &mut SavedGamesPage,
-        presentation: &mut MatchPresentationState,
+        menus: &mut crate::app::input::menus_state::MatchMenusState,
         strings: &Strings,
         path: &Path,
         result: Result<(), crate::app::persistence::PreparedLoadError>,
@@ -165,14 +165,7 @@ impl App {
             saved_games.close();
             return;
         };
-        Self::report_saved_game_load_error(
-            screen,
-            saved_games,
-            presentation,
-            strings,
-            path,
-            &error,
-        );
+        Self::report_saved_game_load_error(screen, saved_games, menus, strings, path, &error);
     }
 
     /// Status help of the control under the cursor (`0x006040B0`): the list,

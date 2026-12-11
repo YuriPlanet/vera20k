@@ -228,9 +228,6 @@ pub(crate) struct MatchPresentationState {
     /// `[AudioVisual] SelectionFlashDuration` on each local selection.
     #[cfg(feature = "phobos")]
     pub(crate) show_flash_on_selecting: bool,
-    /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground` (default no),
-    /// applied to the active-game shell's background rectangle.
-    pub(crate) center_pause_menu_background: bool,
     /// Phobos `[Phobos] ShowPowerPlantEnhancerRange` (source default false):
     /// the client half of the placement-time enhancer ring switch.
     pub(crate) show_power_plant_enhancer_range: bool,
@@ -320,40 +317,9 @@ pub(crate) struct MatchPresentationState {
     /// The client's `BeaconManagerClass` (`0x0089C3B0`): placed and received
     /// multiplayer beacons, outside the world hash and saved games.
     pub(crate) beacons: crate::app::match_runtime::beacons::BeaconManager,
-    /// In-scenario modal state — the port of gamemd's in-scenario state
-    /// variable. Owns the in-game menu, the abort-mission confirmation and the
-    /// menu's child dialogs (Sound, Keyboard, Surrender, Diplomacy).
-    pub(crate) in_game_menu: crate::ui::pause_menu::InGameMenuState,
-    /// `[0x822CFC]`, State_Machine's admission latch: `Main_Game` sets it at
-    /// each scenario start (`0x0048CE7E`) and a confirmed Abort clears it
-    /// (`0x0048CAA1`); see `App::state_machine_admission`.
-    pub(crate) modal_latch: bool,
-    pub(crate) pause_menu_has_saves: bool,
-    /// The controls of the open scenario modal (B5/BBA/FF, B6, 0x73, 0x10C
-    /// and the Surrender box), rebuilt at every in-scenario state change.
+    /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
+    /// scenario modal dialogs that share it).
     pub(crate) dialog_ui: crate::ui::shell::controller::DialogController,
-    /// The connection dialog 0xEA's controls, over whatever modal is open.
-    pub(crate) connection_ui: crate::ui::shell::controller::DialogController,
-    /// The template 4F10E0 chose when state 1 last opened; it stays for that
-    /// dialog's lifetime.
-    pub(crate) pause_menu_template: crate::ui::shell::pause_menu::PauseMenuTemplate,
-    /// FF's trackbars (WOL in-game menu), recreated on every state-1 entry.
-    pub(crate) internet_pause: crate::app::input::pause_menu::InternetPauseControls,
-    /// VERA's Options pages on the in-game menu, while it is open.
-    pub(crate) options_page: Option<crate::app::input::pause_menu::InGameOptionsPage>,
-    /// The page the menu showed when it left for one of its dialogs, which it
-    /// returns to. `None` from play: Escape opens on Game Controls.
-    pub(crate) options_page_category: Option<crate::ui::main_menu_dialogs::options::Category>,
-    /// What B6 init (4F1840) made of control712 when the dialog last opened;
-    /// its stored results stay for that dialog's lifetime.
-    pub(crate) abort_secondary: crate::ui::shell::abort::AbortSecondary,
-    pub(crate) sound_dialog: Option<crate::ui::shell::sound::SoundState>,
-    /// The page 0x73 shows of VERA's paged rows.
-    pub(crate) diplomacy_page: crate::ui::shell::paging::RowPage,
-    /// `[0xB04CA0]`: the briefing text 0x10C shows, resolved once at open.
-    pub(crate) restate_text: String,
-    pub(crate) saved_game_browser:
-        Option<crate::ui::skirmish_shell::SavedSeedBrowserState<std::path::PathBuf>>,
     /// What BBB's init (4E1FE0) reads when the menu opens: the [Options]
     /// values, the speed context and whether the Game Speed row shows.
     /// `game_speed` mirrors the world's speed, which BBB's init reads again

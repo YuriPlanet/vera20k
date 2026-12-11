@@ -283,7 +283,7 @@ fn draw(
                     .first_key(crate::app::input::hotkeys::HotkeyCommand::FireTacticalSw(
                         entry.column_button,
                     ))
-                    .map(crate::app::input::keyboard::key_name)
+                    .map(crate::app::input::hotkeys::key_name)
             })
             .flatten()
             .filter(|name| !name.is_empty());

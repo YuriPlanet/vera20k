@@ -31,8 +31,8 @@ use super::helpers::compute_sprite_depth;
 use super::units::{
     CompositeDrawBounds, animation_frames_with, body_sort_depth, unit_body_draw_state,
 };
-use crate::app::AppState;
 use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, ObjectTexture};
+use crate::app::renderer_state::RendererState;
 use crate::assets::model_file::{Model, ModelPart};
 use crate::map::voxel_pose::VxlSlopeBlend;
 use crate::render::batch::SpriteInstance;
@@ -144,21 +144,16 @@ pub(super) enum ShadowDepth {
 /// ([`crate::render::model_draw::ModelFrame::begin_frame`]). Nothing happens
 /// while no type declares a model, so retail data allocates and walks
 /// nothing here.
-pub(crate) fn begin_model_frame(state: &mut AppState, camera_zoom: f32) {
-    if !crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    )
-    .is_some_and(|rules| rules.declares_models())
-    {
+pub(crate) fn begin_model_frame(
+    renderer: &mut RendererState,
+    sprite_atlas: &mut Option<crate::render::sprite_atlas::SpriteAtlas>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    camera_zoom: f32,
+) {
+    if !rules.is_some_and(|rules| rules.declares_models()) {
         return;
     }
-    let renderer = &mut state.renderer;
-    let Some(atlas) = state.match_state.match_presentation.sprite_atlas.as_mut() else {
+    let Some(atlas) = sprite_atlas.as_mut() else {
         return;
     };
     renderer.unit_frame.begin_models(

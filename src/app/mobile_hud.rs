@@ -98,7 +98,7 @@ pub(crate) fn active() -> bool {
 pub(crate) fn gestures(state: &AppState) -> bool {
     active()
         && state.frontend.screen == GameScreen::InGame
-        && !state.match_state.match_presentation.in_game_menu.is_open()
+        && !state.match_state.menus.is_open()
 }
 
 /// The match layout while the overlay is mounted, in place of the mod's and
@@ -1570,7 +1570,7 @@ fn snapshot(state: &mut AppState) -> Value {
         "lang": crate::i18n::selected_language(),
         "side": side,
         "inGame": true,
-        "menu": presentation.in_game_menu.is_open(),
+        "menu": state.match_state.menus.is_open(),
         "aim": aim,
         "orderLock": lock,
         "attackMove": input.queued_order_mode() == crate::app::types::OrderMode::AttackMove,

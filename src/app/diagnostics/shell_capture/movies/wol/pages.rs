@@ -102,8 +102,7 @@ impl WolCapture {
     pub(super) fn ingame_page(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let on_battlefield = |state: &AppState| {
             state.frontend.screen == GameScreen::InGame
-                && state.match_state.match_presentation.in_game_menu
-                    == crate::ui::pause_menu::InGameMenuState::Closed
+                && state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Closed
                 && !crate::app::shell_wol::page::open(state.frontend.wol.as_ref())
         };
         let before = state

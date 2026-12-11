@@ -159,15 +159,15 @@ fn rect_of(layout: &BoxParts, id: u16) -> Option<RectPx> {
 pub(crate) fn sync(
     renderer: &RendererState,
     screen: &GameScreen,
-    presentation: &mut MatchPresentationState,
+    menus: &crate::app::input::menus_state::MatchMenusState,
+    dialog_ui: &mut DialogController,
 ) {
-    if presentation.in_game_menu != InGameMenuState::Surrender {
+    if menus.in_game_menu() != InGameMenuState::Surrender {
         return;
     }
     let layout = layout(renderer, screen);
-    let ui = &mut presentation.dialog_ui;
     let rect = |id| rect_of(&layout, id);
-    super::dialog_page::sync_dialog(ui, DIALOG, nodes, rect, super::dialog_page::no_sync);
+    super::dialog_page::sync_dialog(dialog_ui, DIALOG, nodes, rect, super::dialog_page::no_sync);
 }
 
 /// The box's widgets under its live dialog.

@@ -75,9 +75,25 @@ use anyhow::Result;
 // New code should import from `crate::app::types` directly.
 pub(crate) use crate::app::types::*;
 
-use crate::app::AppState;
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::ui::sidebar::SidebarView;
+
+/// Disjoint owner borrows for one battlefield render pass (`render_game`).
+pub(crate) struct GameRenderCtx<'a> {
+    pub(crate) platform: &'a PlatformState,
+    pub(crate) config: &'a crate::app::config::Config,
+    pub(crate) renderer: &'a mut RendererState,
+    pub(crate) diag: &'a crate::app::diagnostics::state::DiagnosticsState,
+    pub(crate) shell_art: &'a crate::app::frontend::shell_art::ShellArt,
+    pub(crate) frontend: &'a crate::app::frontend::state::FrontendState,
+    pub(crate) match_state: &'a mut crate::app::match_runtime::state::MatchState,
+    pub(crate) shell_rules: &'a crate::app::shell_rules::ShellRules,
+    pub(crate) process_assets: &'a crate::app::process_assets::ProcessAssets,
+    pub(crate) strings: &'a crate::app::strings::Strings,
+    pub(crate) audio: &'a mut crate::app::audio_runtime::AppAudioRuntime,
+    pub(crate) settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
+    pub(crate) random: &'a crate::app::process_random::ProcessRandom,
+}
 
 pub(crate) use build_instances::tactical_world_view;
 #[cfg(test)]
@@ -177,11 +193,22 @@ fn render_phases_wanted(performance_overlay: &PerformanceOverlay, diag: &Diagnos
 ///
 /// Orchestrates the 7-phase pipeline described in the module doc.
 /// Each phase is a named function call — see `build_instances` for details.
-pub(crate) fn render_game(
-    state: &mut AppState,
+pub(crate) fn render_game<S>(
+    state: &mut GameRenderCtx<'_>,
     encoder: &mut wgpu::CommandEncoder,
     times: GameRenderTimes,
     cadence: crate::app::presentation::tactical_composite::CompositeCadence,
+    prepare_surrender: impl FnOnce(
+        &mut RendererState,
+        &crate::app::match_runtime::state::MatchState,
+    ) -> S,
+    draw_surrender: impl for<'a> FnOnce(
+        &'a S,
+        &mut wgpu::RenderPass<'a>,
+        &'a RendererState,
+        &'a crate::app::frontend::shell_art::ShellArt,
+        &GameScreen,
+    ),
 ) -> Result<GameRenderOutput> {
     // Phase accounting for the dashboard's render breakdown and the performance panel's
     // Most CPU row. One clock read per phase boundary; the spans are handed
@@ -371,9 +398,29 @@ pub(crate) fn render_game(
     });
     // VERA-only, experimental: the page declared models draw on this frame,
     // at the camera's scale.
-    crate::app::presentation::instances::begin_model_frame(state, world_camera.zoom);
+    let active_rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        state.shell_rules,
+        state.match_state.sim_runtime.rules(),
+    );
+    crate::app::presentation::instances::begin_model_frame(
+        state.renderer,
+        &mut state.match_state.match_presentation.sprite_atlas,
+        active_rules,
+        world_camera.zoom,
+    );
     // HD art's pictures of voxel units.
-    crate::app::presentation::instances::load_hd_voxels(state, world_camera.zoom, hd_art_on);
+    crate::app::presentation::instances::load_hd_voxels(
+        state.renderer,
+        &mut state.match_state.match_presentation.sprite_atlas,
+        active_rules,
+        state.process_assets,
+        world_camera.zoom,
+        hd_art_on,
+    );
     let presentation = &mut state.match_state.match_presentation;
     let (device, batch) = (state.renderer.gpu.device(), &state.renderer.batch_renderer);
     // VERA's HD art (`render::hd_switch`) is sampled inside the ordinary
@@ -975,17 +1022,15 @@ pub(crate) fn render_game(
         &state.frontend.screen,
     );
     draw_passes::dispatch_draw_passes(
-        &state.platform,
-        &mut state.renderer,
-        &state.shell_art,
-        &state.frontend,
-        &state.dialogs,
-        &mut state.match_state,
+        state.platform,
+        state.renderer,
+        state.shell_art,
+        state.frontend,
+        state.match_state,
         rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.strings,
-        &state.settings,
+        state.shell_rules,
+        state.process_assets,
+        state.settings,
         encoder,
         &composition_view,
         &draw_passes::DrawPassData {
@@ -1009,6 +1054,8 @@ pub(crate) fn render_game(
             smooth_command_bar: sidebar.smooth_command_bar,
             module_field_sheets: &world.module_field.sheet_runs,
         },
+        prepare_surrender,
+        draw_surrender,
     );
     let finished = render_started.map(|_| Instant::now());
     // The bounded submissions made while recording belong to the hand-off;
@@ -1185,7 +1232,7 @@ pub(crate) fn surface_line_camera(camera: [f32; 2], tactical: [u32; 4], zoom: f3
 /// The pool reuses GPU buffers across frames to avoid per-frame allocation.
 /// Buffer names here must match the keys used in `draw_passes::dispatch_draw_passes`.
 fn upload_to_gpu(
-    state: &mut AppState,
+    state: &mut GameRenderCtx<'_>,
     encoder: &mut wgpu::CommandEncoder,
     world: &WorldInstances,
     debug: &DebugInstances,
@@ -1479,7 +1526,19 @@ fn upload_to_gpu(
     // The client modules' panels and the map's overlay (`ui.wasm`, map
     // `[VeraUI]`): laid out and painted at the frame's pixels, as the
     // sidebar's text is.
-    crate::app::ui_modules::paint::build(state);
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    crate::app::ui_modules::paint::build(
+        state.renderer,
+        &state.frontend.screen,
+        state.match_state,
+        rules_source,
+        state.shell_rules,
+        state.process_assets,
+        state.strings,
+    );
     let [
         message_fill,
         tooltip_fill,

@@ -1265,7 +1265,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             state.match_state.input.cancel_tactical_drag();
             crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
         }
-        match state.match_state.match_presentation.in_game_menu {
+        match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
                 if button == MouseButton::Left {
                     crate::app::App::saved_game_mouse(state, pressed);
@@ -1693,7 +1693,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // cadence applies on close, KD-8) and swallow the move so it can't begin a
     // selection drag or camera pan behind the overlay.
     if state.match_state.paused() {
-        match state.match_state.match_presentation.in_game_menu {
+        match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
                 crate::app::App::update_saved_game_browser(state, true);
             }

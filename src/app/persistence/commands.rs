@@ -624,17 +624,13 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
         return Some(presented);
     };
     let from_menu = state.frontend.screen == crate::ui::game_screen::GameScreen::MainMenu;
-    let from_browser = state
-        .match_state
-        .match_presentation
-        .saved_game_browser
-        .is_some();
+    let from_browser = state.match_state.menus.saved_game_browser().is_some();
     let result = restore_save_file(state, path);
     if from_menu {
         crate::app::App::finish_load_saved_game_from_menu(
             &state.frontend.screen,
             &mut state.saved_games,
-            &mut state.match_state.match_presentation,
+            &mut state.match_state.menus,
             &state.strings,
             path,
             result,

@@ -260,7 +260,7 @@ impl Buttons {
             }
             InputLayer::Screen(ScreenPage::ResultCard) => Some(Self::for_result(frontend)),
             InputLayer::Screen(ScreenPage::InGameCard) => Some(
-                if match_state.match_presentation.in_game_menu == InGameMenuState::AbortConfirm {
+                if match_state.menus.in_game_menu() == InGameMenuState::AbortConfirm {
                     Self::ABORT_CONFIRM
                 } else {
                     Self::MISSING_MENU

@@ -259,8 +259,7 @@ pub(crate) fn install_world_presentation(
         settings,
         assets.match_layout_ini,
     );
-    match_state.match_presentation.center_pause_menu_background =
-        assets.center_pause_menu_background;
+    match_state.menus.set_center_pause_menu_background(assets.center_pause_menu_background);
     match_state.match_presentation.sw_sidebar_art = assets.sw_sidebar_art;
     let significance = match_state
         .match_presentation
@@ -1170,7 +1169,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
             state.match_state.scenario_elapsed_clock.start(now_ms);
             // Main_Game 0x0048CE7E: State_Machine's admission latch.
-            state.match_state.match_presentation.modal_latch = true;
+            state.match_state.menus.set_modal_latch(true);
             state.frontend.screen = GameScreen::InGame;
             if state.frontend.replays.playing() {
                 let rules_source = crate::app::shell_rules::RulesSource::of(

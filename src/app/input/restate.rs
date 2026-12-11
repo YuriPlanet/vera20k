@@ -78,7 +78,7 @@ pub(crate) fn open(
     };
     let key = crate::rules::campaign_loading::restate_briefing_key(&selected.ini, &file_name);
     let text = strings.text(&key);
-    match_state.match_presentation.restate_text = text;
+    match_state.menus.set_restate_text(text);
     App::enter_in_game_menu_state(
         platform,
         config,
@@ -105,8 +105,7 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
     title: Some(restate::TITLE_LABEL),
     lower: (0x423, restate::RETURN_LABEL),
     label: "Active Restate Shell 10C",
-    ui: super::dialog_page::shared_ui,
-    ui_mut: super::dialog_page::shared_ui_mut,
+    controller: super::dialog_page::InGameDialogController::Shared,
     own_checkbox_sound: false,
     help_under_held: false,
     help_fallback: |_| "",
@@ -133,12 +132,10 @@ pub(crate) fn sync(
         restate::restate_layout,
     )?;
     let rect = |id| layout.rect(id);
-    // The briefing 0x6E7 into its node, copied only when it changes; the
-    // text steps out of the state while the dialog's controller is borrowed.
-    let presentation = &mut match_state.match_presentation;
-    let briefing = std::mem::take(&mut presentation.restate_text);
+    let briefing = match_state.menus.restate_text().to_owned();
     DIALOG.sync(
         &mut match_state.match_presentation,
+        &mut match_state.menus,
         restate::spec,
         rect,
         |gui, root| {
@@ -152,7 +149,6 @@ pub(crate) fn sync(
             );
         },
     );
-    match_state.match_presentation.restate_text = briefing;
     Some(layout)
 }
 

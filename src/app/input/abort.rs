@@ -71,7 +71,8 @@ fn secondary_for(
 /// B6 init runs once per dialog: its stored results and control712 stay
 /// fixed until the dialog closes, whatever the match does meanwhile.
 pub(crate) fn on_open(match_state: &mut MatchState) {
-    match_state.match_presentation.abort_secondary = select_abort_secondary(match_state);
+    let secondary = select_abort_secondary(match_state);
+    match_state.menus.set_abort_secondary(secondary);
 }
 
 /// B6: no title, Resume 0x686 as the lower right-panel button.
@@ -80,8 +81,7 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
     title: None,
     lower: (0x686, ("GUI:ResumeMission", "Resume Mission")),
     label: "Active Abort Shell B6",
-    ui: super::dialog_page::shared_ui,
-    ui_mut: super::dialog_page::shared_ui_mut,
+    controller: super::dialog_page::InGameDialogController::Shared,
     own_checkbox_sound: false,
     help_under_held: false,
     help_fallback: |_| "",
@@ -96,7 +96,7 @@ pub(crate) fn current_abort_layout(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
-    let secondary = match_state.match_presentation.abort_secondary;
+    let secondary = match_state.menus.abort_secondary();
     super::dialog_page::layout(
         platform,
         renderer,
@@ -131,6 +131,7 @@ pub(crate) fn sync(
     let rect_of = |id| layout.rect(id);
     DIALOG.sync(
         &mut match_state.match_presentation,
+        &mut match_state.menus,
         nodes,
         rect_of,
         super::dialog_page::no_sync,

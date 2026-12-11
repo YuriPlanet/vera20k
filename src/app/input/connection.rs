@@ -21,8 +21,7 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
     title: None,
     lower: (0x2, connection::QUIT_LABEL),
     label: "Active Connection Shell EA",
-    ui: |presentation| Some(&presentation.connection_ui),
-    ui_mut: |presentation| Some(&mut presentation.connection_ui),
+    controller: super::dialog_page::InGameDialogController::Connection,
     own_checkbox_sound: false,
     help_under_held: false,
     help_fallback: |_| "",
@@ -34,7 +33,7 @@ fn open_controls(match_state: &mut MatchState) -> bool {
         return false;
     };
     if !std::mem::replace(&mut page.controls_built, true) {
-        match_state.match_presentation.connection_ui = Default::default();
+        match_state.menus.reset_connection_ui();
     }
     true
 }
@@ -65,7 +64,7 @@ pub(crate) fn sync(
     let match_state = match_state;
     let wait = &match_state.network_wait;
     let page = wait.page()?;
-    let ui = &mut match_state.match_presentation.connection_ui;
+    let ui = match_state.menus.connection_ui_mut();
     super::dialog_page::sync_dialog(
         ui,
         connection::DIALOG,
@@ -116,7 +115,7 @@ fn pointer(
     let Some(page) = wait.page() else {
         return;
     };
-    let ui = &mut match_state.match_presentation.connection_ui;
+    let ui = match_state.menus.connection_ui_mut();
     let events = super::dialog_page::route(
         ui,
         connection::DIALOG,
@@ -156,7 +155,7 @@ fn pointer(
                 if let Some(page) = match_state.network_wait.page_mut()
                     && page.change_page(button == ConnectionButton::NextPage)
                 {
-                    let ui = &mut match_state.match_presentation.connection_ui;
+                    let ui = match_state.menus.connection_ui_mut();
                     ui.restart_instance(connection::DIALOG);
                 }
                 platform.window.request_redraw();

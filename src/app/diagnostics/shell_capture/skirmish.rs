@@ -681,7 +681,7 @@ impl SkirmishCapture {
                     | Phase::InGameMenu
             ),
             (rest.0 as f32, rest.1 as f32),
-            self.keyboard_open(&match_state.match_presentation),
+            self.keyboard_open(&match_state.menus),
             self.window,
         )
     }
@@ -689,10 +689,10 @@ impl SkirmishCapture {
     /// The Keyboard route's A3 is up over the running game: the one shell
     /// dialog the guard admits, only on that route and only while the
     /// in-game menu state is A3's.
-    fn keyboard_open(&self, match_presentation: &MatchPresentationState) -> bool {
+    fn keyboard_open(&self, menus: &crate::app::input::menus_state::MatchMenusState) -> bool {
         self.loading == Some(LoadingTarget::InGameMenu(InGameMenuTarget::Keyboard))
             && self.phase == Phase::InGameMenu
-            && match_presentation.in_game_menu == crate::ui::pause_menu::InGameMenuState::Keyboard
+            && menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Keyboard
     }
 
     /// Track press above the map list's thumb (scrolls to the top), a press
@@ -2241,8 +2241,7 @@ impl SkirmishCapture {
                     state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu
-                        == crate::ui::pause_menu::InGameMenuState::Diplomacy
+                    state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Diplomacy
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
@@ -2543,7 +2542,7 @@ impl SkirmishCapture {
                 state.match_state.sim_runtime.rules(),
             );
             ensure!(
-                state.match_state.match_presentation.in_game_menu == target.state()
+                state.match_state.menus.in_game_menu() == target.state()
                     && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                         &state.platform,
                         &state.renderer,
@@ -2595,10 +2594,7 @@ impl SkirmishCapture {
                 );
                 ensure!(
                     state
-                        .match_state
-                        .match_presentation
-                        .options_page
-                        .as_ref()
+                        .match_state.menus.options_page()
                         .is_some_and(|page| page.dialog.category() != Category::GameControls),
                     "B5's Options did not show the Options column"
                 );
@@ -2668,7 +2664,7 @@ impl SkirmishCapture {
             }
         }
         ensure!(
-            state.match_state.match_presentation.in_game_menu == target.state(),
+            state.match_state.menus.in_game_menu() == target.state(),
             "{target:?} did not open through its button (Sound needs launcher audio)"
         );
         super::movies::MoviesCapture::restore_neutral_pointer(
@@ -3184,8 +3180,7 @@ pub(super) fn press_diplomacy_tab(state: &mut AppState) -> Result<()> {
         );
     }
     ensure!(
-        state.match_state.match_presentation.in_game_menu
-            == crate::ui::pause_menu::InGameMenuState::Diplomacy,
+        state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Diplomacy,
         "Tab did not open the Diplomacy dialog"
     );
     Ok(())
