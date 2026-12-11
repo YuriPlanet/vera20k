@@ -101,6 +101,7 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
         deformation_tiles: Vec::new(),
         ice_tiles: Vec::new(),
     };
+    let grid = crate::render::terrain_instances::TerrainDrawGrid::new(grid);
     let mut lighting = MatchLighting::default();
     lighting.install(
         CellLightGrid::new(),
@@ -133,7 +134,7 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
         tile.height as f32,
         Some(&lookup),
         None,
-        Vec::new(),
+        Default::default(),
     )
     .normal
     .remove(0);
@@ -180,7 +181,7 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
         tile.height as f32,
         Some(&lookup),
         None,
-        Vec::new(),
+        Default::default(),
     )
     .normal
     .remove(0);
