@@ -1092,14 +1092,20 @@ fn dispatch_retail_hotkey(
         ),
         // `TauntCommandClass::Execute 0x00536350`; the command's +4
         // parameter is the catalog's `n + 1`.
-        HotkeyCommand::Taunt(n) => crate::app::input::taunt::execute(
-            &mut frontend.multiplayer_shell_runtime,
-            match_state,
-            process_assets,
-            audio,
-            n as u8 + 1,
-            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-        ),
+        HotkeyCommand::Taunt(n) => {
+            let mode = match_state.session_mode();
+            crate::app::input::taunt::execute(
+                &mut frontend.multiplayer_shell_runtime,
+                mode,
+                &mut match_state.session,
+                &match_state.sim_runtime,
+                &match_state.match_presentation.chat,
+                process_assets,
+                audio,
+                n as u8 + 1,
+                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+            );
+        }
         HotkeyCommand::PlaceBeacon => crate::app::input::beacon::execute_command(
             platform,
             renderer,
@@ -1393,7 +1399,7 @@ fn dispatch_retail_hotkey(
                 );
                 return;
             }
-            let on = !crate::app::state::hd_art_on(settings).0;
+            let on = !crate::app::presentation::sidebar_surface::hd_art_on(settings).0;
             settings.show_hd_art(on);
             crate::app::persistence::options::persist_options_profile(config, settings);
             let mut sounds = UiSounds::default();

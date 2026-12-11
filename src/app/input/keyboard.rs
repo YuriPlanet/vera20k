@@ -32,16 +32,7 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 /// A keyboard edge after the front-end/dialog admission gates. Both a window
 /// event and a literal-key production capture enter this same binding owner.
-pub(crate) struct InGameKeyEdge<'a> {
-    pub physical: KeyCode,
-    pub logical: &'a Key,
-    pub unmodified: &'a Key,
-    pub location: KeyLocation,
-    pub state: ElementState,
-    pub repeat: bool,
-    /// The characters the press types (WM_CHAR), for the chat edit.
-    pub text: Option<&'a str>,
-}
+pub(crate) use crate::app::types::InGameKeyEdge;
 
 /// VERA improvement (`[General] ClearHeldScrollKeysOnPause=`, default true)
 /// and NPatch (NPExt item 95, #2941): whether a key release clears held scroll

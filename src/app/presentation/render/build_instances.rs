@@ -1320,7 +1320,7 @@ pub(super) fn prepare_minimap(
     let hd_scale = settings
         .draws_hd_radar(platform.capture.choices())
         .then(|| {
-            crate::app::state::sidebar_frame(
+            crate::app::presentation::sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
@@ -1872,7 +1872,7 @@ pub(super) fn build_sidebar_instances(
                     > 2
             })
             .and_then(|chrome| chrome.accent());
-        let frame = crate::app::state::sidebar_frame(
+        let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,

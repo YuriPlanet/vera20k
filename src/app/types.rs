@@ -11,7 +11,25 @@
 
 use crate::util::time::{Duration, Instant};
 
-use winit::keyboard::KeyCode;
+use winit::event::ElementState;
+use winit::keyboard::{Key, KeyCode, KeyLocation};
+
+/// IME state/target vocabulary re-exported at the Leaf vocabulary path so
+/// layers below `Entry` never reach through `app::state` or `input::ime`.
+pub use crate::app::state::platform::ime::{COMPOSITION_RGB, ImeState, ImeTarget};
+
+/// One in-game keyboard edge (press or release) delivered to chat, menus, and
+/// hotkey dispatch.
+pub struct InGameKeyEdge<'a> {
+    pub physical: KeyCode,
+    pub logical: &'a Key,
+    pub unmodified: &'a Key,
+    pub location: KeyLocation,
+    pub state: ElementState,
+    pub repeat: bool,
+    /// The characters the press types (WM_CHAR), for the chat edit.
+    pub text: Option<&'a str>,
+}
 
 /// Background clear color — black, matching the shroud/fog of war in RA2.
 /// Areas outside the isometric terrain diamond are not visible in the original game.

@@ -74,8 +74,8 @@ use dev_tools::handle_dev_hotkey_pressed;
 pub(crate) use dev_tools::report_black_cell_causes;
 #[cfg(feature = "debug-tools")]
 pub(crate) use dev_tools::{
-    cycle_terrain_cost_speed_type, request_debug_frame_step, toggle_debug_overlay,
-    toggle_debug_pause,
+    cycle_terrain_cost_speed_type, request_debug_frame_step, request_debug_frame_step_if_paused,
+    toggle_debug_overlay, toggle_debug_pause, toggle_debug_pause_flags,
 };
 use hotkey_dispatch::{
     centre_placement_on_factory, open_pause_menu, press_super_weapon, press_super_weapon_slot,

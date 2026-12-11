@@ -763,7 +763,7 @@ impl SkirmishCapture {
         if last == 0 {
             return Ok(0);
         }
-        let sidebar_frame = crate::app::state::sidebar_frame(
+        let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
             &state.platform,
             &state.settings,
             &state.renderer,

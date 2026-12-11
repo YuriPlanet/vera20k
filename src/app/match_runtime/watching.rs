@@ -17,14 +17,36 @@ use winit::keyboard::KeyCode;
 
 /// Whether this game watches its match instead of playing in it.
 pub(crate) fn active(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
-    match_state.session.local_connection_watches() && match_state.live_network.is_some()
+    active_parts(&match_state.session, match_state.live_network.is_some())
+}
+
+/// Narrow-borrow form of [`active`] for layers below `Entry`.
+pub(crate) fn active_parts(
+    session: &crate::app::match_runtime::session::MatchSession,
+    live_network_present: bool,
+) -> bool {
+    session.local_connection_watches() && live_network_present
 }
 
 /// Whether the viewer sees the whole map in the observer's view.
 pub(crate) fn whole_map(match_state: &MatchState) -> bool {
-    match_state.sim_runtime.runtime().is_some_and(|runtime| {
-        let session = runtime.simulation.session();
-        session.replay_observer() || (active(match_state) && session.watcher_observes())
+    whole_map_parts(
+        &match_state.sim_runtime,
+        &match_state.session,
+        match_state.live_network.is_some(),
+    )
+}
+
+/// Narrow-borrow form of [`whole_map`] for layers below `Entry`.
+pub(crate) fn whole_map_parts(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    session: &crate::app::match_runtime::session::MatchSession,
+    live_network_present: bool,
+) -> bool {
+    sim_runtime.runtime().is_some_and(|runtime| {
+        let sim_session = runtime.simulation.session();
+        sim_session.replay_observer()
+            || (active_parts(session, live_network_present) && sim_session.watcher_observes())
     })
 }
 

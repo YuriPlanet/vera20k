@@ -584,8 +584,8 @@ fn build_score_screen_model(
     let rows = resolve_score_rows(
         sim,
         raw_snapshot,
-        &crate::app::presentation::house_ui::HouseUiSources::from_state(
-            match_state,
+        &crate::app::match_protocol::house_ui::HouseUiSources::new(
+            &match_state.match_presentation.house_color_map,
             rules,
             strings.table(),
             &computer,

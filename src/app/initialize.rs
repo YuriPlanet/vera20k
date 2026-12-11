@@ -1314,7 +1314,6 @@ impl App {
                                 minimap_hud: Default::default(),
                                 added_grid_scroll: Vec::new(),
                                 tooltips: startup_tooltips,
-                                tooltip_epoch: Instant::now(),
                                 // The Constructor `0x005D39D0` (from Session's static
                                 // constructor `0x00697256`) leaves an empty list that
                                 // nothing posts to before Read_Scenario's Init.

@@ -7,7 +7,7 @@ use super::gui_paint::{ButtonArt, GuiStyle, HostRows, paint_gui_styled};
 use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;

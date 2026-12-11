@@ -495,7 +495,7 @@ impl RestartCapture {
             &state.match_state.match_presentation,
         )
         .context("no sidebar view")?;
-        let rect = crate::app::state::sidebar_frame(
+        let rect = crate::app::presentation::sidebar_surface::sidebar_frame(
             &state.platform,
             &state.settings,
             &state.renderer,

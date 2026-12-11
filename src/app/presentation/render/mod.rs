@@ -227,7 +227,7 @@ pub(crate) fn render_game(
     // their 2x picture once the camera has zoomed in or HD art has been on
     // during this run, so they show at once when it zooms in
     // (`UnitAtlas::set_hd_voxels`). A match starts at 100% with HD art on too.
-    let hd_art_on = crate::app::state::hd_art_on(&state.settings).0;
+    let hd_art_on = crate::app::presentation::sidebar_surface::hd_art_on(&state.settings).0;
     // The camera's zoom: the wheel's times the Options zoom's.
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
@@ -666,7 +666,7 @@ pub(crate) fn render_game(
     let composition_view = state.renderer.combat_light_renderer.composition_view();
     // The sidebar and its bar draw into their own surfaces at the Sidebar
     // size.
-    let sidebar_frame = crate::app::state::sidebar_frame(
+    let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         &state.platform,
         &state.settings,
         &state.renderer,

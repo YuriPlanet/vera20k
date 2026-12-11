@@ -61,7 +61,7 @@ pub(crate) fn places(
     places_for(
         layout.as_ref(),
         closed,
-        crate::app::state::sidebar_frame(
+        crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,

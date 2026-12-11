@@ -34,7 +34,7 @@ use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::keyboard::InGameKeyEdge;
+use crate::app::types::InGameKeyEdge;
 use crate::app::match_runtime::beacons::{self, BeaconTarget};
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimHost;
@@ -346,7 +346,7 @@ pub(crate) fn commit_text(state: &mut AppState, text: &str) {
 /// input-method composition is open, the selected beacon's label follows
 /// the line and the composition.
 pub(crate) fn composition_changed(
-    ime: &crate::app::input::ime::ImeState,
+    ime: &crate::app::types::ImeState,
     match_state: &mut MatchState,
 ) {
     if match_state.match_presentation.chat.target != ChatTarget::Skirmish
@@ -358,8 +358,8 @@ pub(crate) fn composition_changed(
 }
 
 /// The open composition `0x00B73318` the label appends.
-fn composition(ime: &crate::app::input::ime::ImeState) -> Option<Vec<u16>> {
-    ime.composition(crate::app::input::ime::ImeTarget::InGameChat)
+fn composition(ime: &crate::app::types::ImeState) -> Option<Vec<u16>> {
+    ime.composition(crate::app::types::ImeTarget::InGameChat)
         .map(|(units, _)| units.to_vec())
 }
 
@@ -367,7 +367,7 @@ fn composition(ime: &crate::app::input::ime::ImeState) -> Option<Vec<u16>> {
 /// written into the first selected beacon without sending it. `typed`
 /// stands in for the list's buffer once Input has ended the edit.
 fn follow_label(
-    ime: &crate::app::input::ime::ImeState,
+    ime: &crate::app::types::ImeState,
     match_state: &mut MatchState,
     typed: Option<Vec<u16>>,
 ) {
@@ -546,8 +546,8 @@ fn open_edit(
             crate::app::match_runtime::network_match::shared_house_player_name(session, source)
         })
         .or_else(|| {
-            crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -645,8 +645,8 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                     state.match_state.sim_runtime.rules(),
                 );
                 if let Some(local) = local_house(&state.match_state.sim_runtime)
-                    && let Some(name) = crate::app::presentation::house_ui::house_ui_name(
-                        &state.match_state,
+                    && let Some(name) = crate::app::match_protocol::house_ui::house_ui_name(
+                        &state.match_state.sim_runtime,
                         rules,
                         &state.strings,
                         local,
@@ -1273,7 +1273,13 @@ fn send(
     let Some(local) = local_house(&match_state.sim_runtime) else {
         return;
     };
-    let Some((recipients, refused)) = route(match_state, local, target) else {
+    let Some((recipients, refused)) = route(
+        &match_state.session,
+        &match_state.sim_runtime,
+        &match_state.match_presentation.chat,
+        local,
+        target,
+    ) else {
         return;
     };
     if refused {
@@ -1331,14 +1337,15 @@ fn send(
 /// participant-to-House map stands in for that match. AI Houses and the
 /// local House have no connection.
 fn route(
-    match_state: &MatchState,
+    session: &crate::app::match_runtime::session::MatchSession,
+    sim_runtime: &SimHost,
+    chat: &ChatState,
     local: InternedId,
     target: ChatTarget,
 ) -> Option<(Vec<usize>, bool)> {
-    let runtime = match_state.sim_runtime.runtime()?;
+    let runtime = sim_runtime.runtime()?;
     let sim = &runtime.simulation;
     let rules = &runtime.resources.rules;
-    let session = &match_state.session;
     let connected = session.network_connected_source_indices();
     let local_source = crate::app::match_runtime::network_match::local_source(session);
     let houses: Vec<ChatHouse> = sim
@@ -1371,7 +1378,7 @@ fn route(
     Some(route_houses(
         target,
         sim.local_player_defeated(),
-        &match_state.match_presentation.chat,
+        chat,
         &houses,
     ))
 }
@@ -1380,8 +1387,13 @@ fn route(
 /// the Multiplay Houses whose chat-mask byte is set. The taunt command has
 /// already refused a local player who is out, so the observer gate never
 /// refuses here.
-pub(crate) fn listener_peers(match_state: &MatchState, local: InternedId) -> Vec<usize> {
-    route(match_state, local, ChatTarget::Listeners)
+pub(crate) fn listener_peers(
+    session: &crate::app::match_runtime::session::MatchSession,
+    sim_runtime: &SimHost,
+    chat: &ChatState,
+    local: InternedId,
+) -> Vec<usize> {
+    route(session, sim_runtime, chat, local, ChatTarget::Listeners)
         .map_or_else(Vec::new, |(recipients, _)| recipients)
 }
 

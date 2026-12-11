@@ -7,7 +7,6 @@
 //! allocated while the shell is active.
 //! Process-lifetime GPU objects live in `app::renderer_state::RendererState`.
 
-use crate::util::time::Instant;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::app::strings::Strings;
@@ -316,9 +315,6 @@ pub(crate) struct MatchPresentationState {
     /// Shared tooltip service (study S1) — the model is clock-injected; only
     /// `input::tooltips` reads the wall clock.
     pub(crate) tooltips: crate::ui::tooltips::TooltipService,
-    /// Epoch for the tooltip/message wall-clock (`now_ms` = elapsed since
-    /// app construction).
-    pub(crate) tooltip_epoch: Instant,
     /// In-game chat/system message surface (study §3.1) — re-anchored to the
     /// tactical viewport per frame by `input::messages`.
     pub(crate) message_list: crate::ui::messages::MessageList,

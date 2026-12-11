@@ -57,7 +57,7 @@ pub(crate) fn current_sidebar_layout(
         Some(view) => view.layout,
         None => sidebar::compute_layout_with_spec(
             presentation.sidebar_layout_spec,
-            crate::app::state::sidebar_frame(
+            crate::app::presentation::sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
@@ -359,7 +359,7 @@ fn added_grids(
 ) -> Vec<sidebar::AddedGrid> {
     use crate::ui::added_parts::{AddedKind, Holder};
     let spec = presentation.sidebar_layout_spec;
-    let side = crate::app::state::sidebar_frame(
+    let side = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -483,7 +483,7 @@ fn refresh_projection(
     match_state.match_presentation.sidebar_layout_spec = spec;
     refresh_added_parts(platform, match_state, rules_source, shell_rules);
     // The sidebar lays out on its own surface (`ui::sidebar::SidebarFrame`).
-    let sidebar_frame = crate::app::state::sidebar_frame(
+    let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -1344,7 +1344,7 @@ pub(crate) fn minimap_object_click_position(
         active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
     let minimap = match_state.match_presentation.minimap.as_ref()?;
     let (x, y) = minimap.native_object_click_point_in_rect(id, [rect.x, rect.y, rect.w, rect.h])?;
-    let [x, y, ..] = crate::app::state::sidebar_frame(
+    let [x, y, ..] = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -1454,7 +1454,7 @@ fn sidebar_cursor(
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> (f32, f32) {
-    crate::app::state::sidebar_frame(
+    crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -1478,7 +1478,7 @@ fn sidebar_cursor_centre(
         / renderer
             .match_zoom_pass(screen)
             .map_or(1.0, |pass| pass.geometry().scale());
-    crate::app::state::sidebar_frame(
+    crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -1513,7 +1513,7 @@ pub(crate) fn active_minimap_screen_rect(
     } else {
         // Archives without any sidebar art (`build_sidebar_chrome_set`'s
         // `None`) still draw the map, in the battlefield's corner.
-        let (_, sh) = crate::app::state::sidebar_frame(
+        let (_, sh) = crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
@@ -1565,10 +1565,10 @@ pub(crate) fn prepare_smooth_sidebar(
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
-    let hd_art = crate::app::state::hd_art_on(settings).0;
+    let hd_art = crate::app::presentation::sidebar_surface::hd_art_on(settings).0;
     let scale = (settings.draws_smooth_sidebar(platform.capture.choices()) || hd_art)
         .then(|| {
-            crate::app::state::sidebar_frame(
+            crate::app::presentation::sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,

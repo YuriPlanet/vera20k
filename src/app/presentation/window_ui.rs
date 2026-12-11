@@ -46,7 +46,7 @@ pub(crate) fn sidebar_column_text(
 ) -> ColumnText {
     let input = &match_state.input;
     place_column_text(
-        crate::app::state::sidebar_frame(
+        crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
@@ -118,7 +118,7 @@ pub(crate) fn shell_raster(
         return None;
     }
     let ((left, top), scale) = if sidebar {
-        let frame = crate::app::state::sidebar_frame(
+        let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
@@ -191,7 +191,7 @@ pub(crate) fn draw_battlefield(
         {
             let column = window_rect(
                 zoom,
-                crate::app::state::sidebar_frame(
+                crate::app::presentation::sidebar_surface::sidebar_frame(
                     platform,
                     settings,
                     renderer,

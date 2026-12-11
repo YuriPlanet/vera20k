@@ -872,7 +872,8 @@ fn receive(
         if let Some(taunt) = message.in_game_taunt_fields() {
             crate::app::input::taunt::receive(
                 &state.frontend.multiplayer_shell_runtime,
-                &state.match_state,
+                state.match_state.session_mode(),
+                &state.match_state.sim_runtime,
                 &state.process_assets,
                 &mut state.audio,
                 taunt.byte,

@@ -511,7 +511,7 @@ fn places(
     settings: &RetailOptionsProfile,
     view: &SidebarView,
 ) -> Places {
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -728,7 +728,7 @@ fn sync_key(
     SyncKey {
         sw: sw_places(&match_state.match_presentation),
         placement_revision: presentation.sidebar_projection.placement_revision(),
-        frame: crate::app::state::sidebar_frame(
+        frame: crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,

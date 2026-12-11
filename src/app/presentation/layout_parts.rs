@@ -289,7 +289,7 @@ pub(crate) fn placed(
         return Vec::new();
     }
     let font = &renderer.bit_font;
-    let side = crate::app::state::sidebar_frame(
+    let side = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -484,7 +484,7 @@ pub(crate) fn click_rect(
     let [x, y, width, height] = placed.rect;
     match placed.holder {
         Holder::Field | Holder::Group(_) => placed.rect,
-        Holder::Side => crate::app::state::sidebar_frame(
+        Holder::Side => crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,

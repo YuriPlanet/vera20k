@@ -149,10 +149,14 @@ pub(crate) fn cycle_terrain_cost_speed_type(
 }
 
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn request_debug_frame_step(frame_step: &mut DebugFrameStep, match_state: &MatchState) {
-    if match_state.paused() {
+pub(crate) fn request_debug_frame_step_if_paused(frame_step: &mut DebugFrameStep, paused: bool) {
+    if paused {
         frame_step.request();
     }
+}
+
+pub(crate) fn request_debug_frame_step(frame_step: &mut DebugFrameStep, match_state: &MatchState) {
+    request_debug_frame_step_if_paused(frame_step, match_state.paused());
 }
 
 /// Toggle debug pause (J hotkey).
@@ -160,15 +164,24 @@ pub(crate) fn request_debug_frame_step(frame_step: &mut DebugFrameStep, match_st
 /// On resume, local frame admission is re-anchored so elapsed modal time
 /// cannot cause a catch-up frame.
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn toggle_debug_pause(frame_pacer: &mut LocalFramePacer, match_state: &mut MatchState) {
-    match_state.debug_pause = !match_state.paused();
-    if !match_state.paused() {
+pub(crate) fn toggle_debug_pause_flags(
+    frame_pacer: &mut LocalFramePacer,
+    debug_pause: &mut bool,
+    other_paused: bool,
+) {
+    let was_paused = *debug_pause || other_paused;
+    *debug_pause = !was_paused;
+    let now_paused = *debug_pause || other_paused;
+    if !now_paused {
         frame_pacer.reset_for_immediate_frame();
     }
-    log::info!(
-        "Debug pause: {}",
-        if match_state.paused() { "ON" } else { "OFF" }
-    );
+    log::info!("Debug pause: {}", if now_paused { "ON" } else { "OFF" });
+}
+
+#[cfg(feature = "dev-overlays")]
+pub(crate) fn toggle_debug_pause(frame_pacer: &mut LocalFramePacer, match_state: &mut MatchState) {
+    let other_paused = match_state.paused() && !match_state.debug_pause;
+    toggle_debug_pause_flags(frame_pacer, &mut match_state.debug_pause, other_paused);
 }
 
 /// Dev/debug hotkeys require Ctrl+Shift, a chord stock binds to no command.
@@ -256,7 +269,18 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
         }
         KeyCode::F10 | KeyCode::KeyV => {
             #[cfg(feature = "debug-tools")]
-            crate::app::debug_tools::toggle_reveal(state);
+            {
+                let live_network_present = state.match_state.live_network.is_some();
+                let frame_stopped = state.match_state.frame_stopped;
+                crate::app::debug_tools::toggle_reveal(
+                    &state.match_state.session,
+                    live_network_present,
+                    &mut state.match_state.sim_runtime,
+                    &mut state.match_state.match_diagnostics,
+                    frame_stopped,
+                    &mut state.match_state.sandbox_full_visibility,
+                );
+            }
             #[cfg(not(feature = "debug-tools"))]
             {
                 state.match_state.sandbox_full_visibility =

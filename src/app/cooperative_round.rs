@@ -93,8 +93,8 @@ pub(crate) fn mission_ended(
         .cooperative_score_rows()
         .into_iter()
         .map(|row| CooperativeMissionRow {
-            name: crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            name: crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -349,8 +349,8 @@ fn build_model(
 ) -> Option<CoopScoreModel> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        &match_state.match_presentation.house_color_map,
         rules,
         strings.table(),
         &computer,
@@ -359,8 +359,8 @@ fn build_model(
         .cooperative_score_rows()
         .into_iter()
         .map(|row| crate::ui::score_shell::ScoreRow {
-            name: crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            name: crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 rules,
                 strings,
                 row.owner,
@@ -447,8 +447,8 @@ fn build_campaign_end(
     use crate::assets::csf_file::{CsfArg, format_csf};
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        &match_state.match_presentation.house_color_map,
         rules,
         strings.table(),
         &computer,
@@ -459,8 +459,8 @@ fn build_campaign_end(
         .take(2)
         .map(|row| {
             (
-                crate::app::presentation::house_ui::house_ui_name(
-                    match_state,
+                crate::app::match_protocol::house_ui::house_ui_name(
+                    &match_state.sim_runtime,
                     rules,
                     strings,
                     row.owner,

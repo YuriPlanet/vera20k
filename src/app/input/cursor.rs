@@ -223,7 +223,7 @@ fn find_cursor_feedback_kind(
     if let Some(kind) = scroll_or_arrow_cursor(
         over_radar_top_button(platform, renderer, &frontend.screen, match_state, settings)
             || command_bar_arrow_hit(
-                crate::app::state::sidebar_frame(
+                crate::app::presentation::sidebar_surface::sidebar_frame(
                     platform,
                     settings,
                     renderer,
@@ -2417,7 +2417,7 @@ fn over_radar_top_button(
     crate::app::presentation::sidebar_render::current_sidebar_view(&match_state.match_presentation)
         .is_some_and(|view| {
             top_button_hit(
-                crate::app::state::sidebar_frame(
+                crate::app::presentation::sidebar_surface::sidebar_frame(
                     platform,
                     settings,
                     renderer,
@@ -2451,7 +2451,7 @@ pub(crate) fn current_sidebar_view_hit(
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,

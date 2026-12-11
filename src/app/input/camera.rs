@@ -2193,7 +2193,7 @@ pub(crate) fn spawn_pointer_world_point(
     let (x, y) = match_state.input.cursor_position();
     // A floating sidebar (including its radar) can cover the tactical rectangle.
     if viewport_contains(
-        crate::app::state::sidebar_frame(
+        crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
@@ -2328,7 +2328,7 @@ pub(crate) fn tactical_viewport_px(
     {
         return (0, 0, width, height);
     }
-    crate::app::state::sidebar_frame(
+    crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -2376,7 +2376,7 @@ pub(crate) fn tactical_viewport_size(
     {
         return size;
     }
-    crate::app::state::sidebar_frame(
+    crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -2887,7 +2887,7 @@ fn clamp_camera_point_for_state(
         return point;
     }
     let (frame_w, frame_h) = (sw.max(0.0) as u32, sh.max(0.0) as u32);
-    let (origin_x, origin_y, viewport_w, viewport_h) = crate::app::state::sidebar_frame_for(
+    let (origin_x, origin_y, viewport_w, viewport_h) = crate::app::presentation::sidebar_surface::sidebar_frame_for(
         platform,
         settings,
         &match_state.match_presentation.sidebar_layout_spec,

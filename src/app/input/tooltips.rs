@@ -99,19 +99,9 @@ const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
 pub(crate) const TIP_TEXT_INSET: [f32; 2] = [4.0, 2.0];
 
 pub(crate) fn now_ms(diag: &DiagnosticsState, match_state: &MatchState) -> u64 {
-    crate::app::diagnostics::state::diagnostic_presentation_ms(
-        diag,
-        match_state.sim_runtime.committed_tick(),
-    )
-    .unwrap_or_else(
-        || {
-            match_state
-                .match_presentation
-                .tooltip_epoch
-                .elapsed()
-                .as_millis() as u64
-        },
-    )
+    match_state
+        .match_diagnostics
+        .presentation_now_ms(diag, &match_state.sim_runtime)
 }
 
 /// CursorMoved feed (all screens).
@@ -857,7 +847,7 @@ fn in_game_regions(
             String::new()
         },
     };
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,

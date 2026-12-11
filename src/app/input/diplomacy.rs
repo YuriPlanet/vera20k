@@ -391,7 +391,12 @@ pub(crate) fn view(
         sim,
         rules,
         switches,
-        &HouseUiSources::from_state(match_state, Some(rules), strings.table(), &computer),
+        &HouseUiSources::new(
+            &match_state.match_presentation.house_color_map,
+            Some(rules),
+            strings.table(),
+            &computer,
+        ),
         |country| {
             crate::app::presentation::house_ui::country_display_name(
                 Some(rules),

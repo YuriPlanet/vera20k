@@ -21,7 +21,9 @@
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::chat::ChatState;
+use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::process_assets::ProcessAssets;
 
 // TauntClock lives in `crate::app::types`.
@@ -41,17 +43,19 @@ fn taunt_byte(country: u16, number: u8) -> u8 {
 /// (`0x0053645A..0x0053652B`); alliance does not matter.
 pub(crate) fn execute(
     shell_runtime: &mut MultiplayerShellRuntime,
-    match_state: &mut MatchState,
+    mode: SessionMode,
+    session: &mut MatchSession,
+    sim_runtime: &SimHost,
+    chat: &ChatState,
     process_assets: &ProcessAssets,
     audio: &mut AppAudioRuntime,
     number: u8,
     now_ms: u64,
 ) {
-    let mode = match_state.session_mode();
     if !mode.is_network() {
         return;
     }
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
+    let Some(runtime) = sim_runtime.runtime() else {
         return;
     };
     let sim = &runtime.simulation;
@@ -83,9 +87,9 @@ pub(crate) fn execute(
         .country_taunt_pattern_by_index(u16::from(byte >> 4))
         .map(str::to_owned);
     play(process_assets, audio, byte, pattern.as_deref());
-    let recipients = crate::app::input::chat::listener_peers(match_state, local);
+    let recipients = crate::app::input::chat::listener_peers(session, sim_runtime, chat, local);
     if !recipients.is_empty() {
-        match_state.session.request_taunt(recipients, byte);
+        session.request_taunt(recipients, byte);
     }
 }
 
@@ -94,15 +98,14 @@ pub(crate) fn execute(
 /// and whatever the receiver's chat mask, alliances or defeat.
 pub(crate) fn receive(
     shell_runtime: &MultiplayerShellRuntime,
-    match_state: &MatchState,
+    mode: SessionMode,
+    sim_runtime: &SimHost,
     process_assets: &ProcessAssets,
     audio: &mut AppAudioRuntime,
     byte: u8,
 ) {
-    let mode = match_state.session_mode();
     if shell_runtime.taunts_on(mode) == Some(true) {
-        let pattern = match_state
-            .sim_runtime
+        let pattern = sim_runtime
             .runtime()
             .and_then(|runtime| {
                 runtime

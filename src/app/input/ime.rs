@@ -43,15 +43,19 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::AppState;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::movies_page::MoviesPage;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::shell_art::ShellArt;
+#[cfg(not(target_os = "android"))]
 use crate::app::maps::Maps;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::Ime;
 
-pub(crate) use crate::app::state::platform::ime::{COMPOSITION_RGB, ImeState, ImeTarget};
+pub(crate) use crate::app::types::{COMPOSITION_RGB, ImeState, ImeTarget};
 
 /// The edit that takes keys now, with its rectangle in window pixels.
 /// The dialogs the key dispatch serves first leave none.

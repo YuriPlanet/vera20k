@@ -40,7 +40,9 @@ const TYPE_SELECT_FALLBACK_SCHEME_ENTRY: crate::rules::house_colors::HouseColorI
 /// ExitPause683FB0 only stop/rearm the separate Scenario614 score clock.
 /// Source: original gamemd.exe instructions and message-pause native controls.
 pub(crate) fn message_now_ms(diag: &DiagnosticsState, match_state: &MatchState) -> u64 {
-    crate::app::input::tooltips::now_ms(diag, match_state)
+    match_state
+        .match_diagnostics
+        .presentation_now_ms(diag, &match_state.sim_runtime)
 }
 
 /// Original TAction11 6DE0B0..6DE122 resolves its CSF label, selects the
@@ -1266,8 +1268,8 @@ fn post_house_names_line(
     let Some(names) = houses
         .iter()
         .map(|&house| {
-            crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -2422,7 +2424,9 @@ pub(crate) fn advance_messages(
     if frontend.screen != GameScreen::InGame {
         return;
     }
-    let wall_ms = crate::app::input::tooltips::now_ms(diag, match_state) as u32;
+    let wall_ms = match_state
+        .match_diagnostics
+        .presentation_now_ms(diag, &match_state.sim_runtime) as u32;
     let requests = match_state
         .match_presentation
         .message_list
@@ -2437,7 +2441,7 @@ pub(crate) fn advance_messages(
 /// The message lines as they stand after this frame's
 /// [`advance_messages`], drawn through `hud`.
 pub(crate) fn build_message_instances(
-    ime: &crate::app::input::ime::ImeState,
+    ime: &crate::app::types::ImeState,
     bit_font: &crate::render::bit_font::BitFont,
     screen: &GameScreen,
     match_state: &MatchState,
@@ -2456,7 +2460,7 @@ pub(crate) fn build_message_instances(
     let rows = message_rows(
         bit_font,
         &match_state.match_presentation.message_list,
-        ime.composition(crate::app::input::ime::ImeTarget::InGameChat)
+        ime.composition(crate::app::types::ImeTarget::InGameChat)
             .map(|(units, _)| units),
     );
     draw_message_rows(
@@ -2525,7 +2529,7 @@ fn message_rows(
     let composition = edit.as_ref().zip(composition).map(|(row, units)| {
         let mut row = row.clone();
         row.text = String::from_utf16_lossy(units);
-        row.rgb = crate::app::input::ime::COMPOSITION_RGB.map(|c| f32::from(c) / 255.0);
+        row.rgb = crate::app::types::COMPOSITION_RGB.map(|c| f32::from(c) / 255.0);
         row
     });
     let composition_x = edit

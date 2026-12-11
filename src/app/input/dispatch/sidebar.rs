@@ -103,7 +103,7 @@ pub(crate) fn sidebar_scroll_command(
     // VERA: over a grid of build pictures the side's layout added, the wheel
     // scrolls that grid, a row a notch; anywhere else it scrolls the
     // sidebar's own strip as the original does.
-    let (x, y) = crate::app::state::sidebar_frame(
+    let (x, y) = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -193,7 +193,7 @@ pub(crate) fn sidebar_cameo_wheel(
     {
         return false;
     }
-    let (x, y) = crate::app::state::sidebar_frame(
+    let (x, y) = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,

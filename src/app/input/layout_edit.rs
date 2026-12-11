@@ -444,7 +444,7 @@ pub(crate) fn targets(
 ) -> Vec<Target> {
     let presentation = &match_state.match_presentation;
     let spec = presentation.sidebar_layout_spec;
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,

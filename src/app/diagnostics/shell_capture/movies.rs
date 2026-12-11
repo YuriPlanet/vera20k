@@ -2849,7 +2849,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &state.match_state.match_presentation,
         )
         .context("loaded match has no sidebar view")?;
-        let rect = crate::app::state::sidebar_frame(
+        let rect = crate::app::presentation::sidebar_surface::sidebar_frame(
             &state.platform,
             &state.settings,
             &state.renderer,

@@ -3752,8 +3752,8 @@ impl LanCapture {
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
                     );
-                    crate::app::presentation::house_ui::house_ui_name(
-                        &state.match_state,
+                    crate::app::match_protocol::house_ui::house_ui_name(
+                        &state.match_state.sim_runtime,
                         rules,
                         &state.strings,
                         order[index],
@@ -4075,7 +4075,8 @@ impl LanCapture {
             1 => {
                 crate::app::input::taunt::receive(
                     &state.frontend.multiplayer_shell_runtime,
-                    &state.match_state,
+                    state.match_state.session_mode(),
+                    &state.match_state.sim_runtime,
                     &state.process_assets,
                     &mut state.audio,
                     0x82,
@@ -4169,7 +4170,8 @@ impl LanCapture {
                 }
                 crate::app::input::taunt::receive(
                     &state.frontend.multiplayer_shell_runtime,
-                    &state.match_state,
+                    state.match_state.session_mode(),
+                    &state.match_state.sim_runtime,
                     &state.process_assets,
                     &mut state.audio,
                     0x83,
@@ -4180,9 +4182,13 @@ impl LanCapture {
                 );
                 // A send past the 5 s clock is refused by the player's own
                 // TauntsOn.
+                let mode = state.match_state.session_mode();
                 crate::app::input::taunt::execute(
                     &mut state.frontend.multiplayer_shell_runtime,
-                    &mut state.match_state,
+                    mode,
+                    &mut state.match_state.session,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation.chat,
                     &state.process_assets,
                     &mut state.audio,
                     2,

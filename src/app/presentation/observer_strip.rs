@@ -120,8 +120,8 @@ pub(crate) fn observer_entries(
         return Vec::new();
     };
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        &match_state.match_presentation.house_color_map,
         Some(rules),
         strings.table(),
         &computer,

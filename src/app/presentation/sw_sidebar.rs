@@ -193,7 +193,7 @@ pub(crate) fn plan(
     // layout that moves the sidebar or the bar centres it on the battlefield,
     // and the column starts at the battlefield's corner plus the layout's
     // offset.
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,

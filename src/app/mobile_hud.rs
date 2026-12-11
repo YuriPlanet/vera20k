@@ -54,13 +54,9 @@ const MESSAGES_DESIGN: [f64; 4] = [270.0, 100.0, 500.0, 160.0];
 
 /// The overlay's own stage: it scales itself to the canvas by the smaller of
 /// the two ratios, kept within `0.5..=1.25` (`touchHud.ts`).
-const DESIGN_W: f64 = 1280.0;
-const DESIGN_H: f64 = 590.0;
-const DESIGN_SCALE: (f64, f64) = (0.5, 1.25);
-/// How wide the radar's frame is in the overlay's pixels.
-const RADAR_DESIGN_W: f64 = 190.0;
-/// The radar frame's width in the original sidebar's pixels.
-const RADAR_SIDEBAR_W: f64 = 168.0;
+const DESIGN_W: f64 = crate::app::presentation::sidebar_surface::TOUCH_HUD_DESIGN_W;
+const DESIGN_H: f64 = crate::app::presentation::sidebar_surface::TOUCH_HUD_DESIGN_H;
+const DESIGN_SCALE: (f64, f64) = crate::app::presentation::sidebar_surface::TOUCH_HUD_DESIGN_SCALE;
 
 /// The sidebar's size (frame pixels per 100 sidebar pixels) that draws the
 /// radar as large as the overlay around it, on a frame `frame_width` wide:
@@ -70,21 +66,7 @@ pub(crate) fn sidebar_percent(
     platform: &crate::app::PlatformState,
     frame_width: u32,
 ) -> Option<u32> {
-    if !active() {
-        return None;
-    }
-    let window = platform.window.inner_size();
-    let dpr = platform.window.scale_factor().max(0.5);
-    let (css_w, css_h) = (
-        f64::from(window.width.max(1)) / dpr,
-        f64::from(window.height.max(1)) / dpr,
-    );
-    let scale = (css_w / DESIGN_W)
-        .min(css_h / DESIGN_H)
-        .clamp(DESIGN_SCALE.0, DESIGN_SCALE.1);
-    let window_px = RADAR_DESIGN_W * scale * dpr;
-    let frame_px = window_px * f64::from(frame_width.max(1)) / f64::from(window.width.max(1));
-    Some(((frame_px / RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
+    crate::app::presentation::sidebar_surface::touch_hud_sidebar_percent(platform, frame_width)
 }
 
 /// The bottom of the touch HUD's dock in frame pixels: the timer lines stack
@@ -1410,7 +1392,7 @@ fn attack_fraction(state: &AppState) -> Option<[f32; 2]> {
 pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
     let presentation = &state.match_state.match_presentation;
     let spec = &presentation.sidebar_layout_spec;
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         &state.platform,
         &state.settings,
         &state.renderer,

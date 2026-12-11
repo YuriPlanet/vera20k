@@ -120,7 +120,7 @@ fn shake_central_rect(
     let source_height = renderer.render_height(screen);
     // The strip spans what the column leaves: left of it, right of a column
     // on the left, or the whole frame under a floating one.
-    let sidebar_frame = crate::app::state::sidebar_frame(
+    let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -532,7 +532,28 @@ impl App {
             &mut state.match_state,
         );
         #[cfg(feature = "debug-tools")]
-        crate::app::debug_tools::service(state);
+        {
+            let scenario_exit_or_outcome = state.match_state.scenario_exit.is_some()
+                || state.match_state.scenario_outcome.is_some();
+            let live_network_present = state.match_state.live_network.is_some();
+            let frame_stopped = state.match_state.frame_stopped;
+            let other_paused = state.match_state.paused() && !state.match_state.debug_pause;
+            let mut ctx = crate::app::debug_tools::DebugToolsContext {
+                frame_pacer: &mut state.platform.frame_pacer,
+                diag: &mut state.diag,
+                screen: &state.frontend.screen,
+                session: &state.match_state.session,
+                live_network_present,
+                sim_runtime: &mut state.match_state.sim_runtime,
+                match_diagnostics: &mut state.match_state.match_diagnostics,
+                scenario_exit_or_outcome,
+                frame_stopped,
+                sandbox_full_visibility: &mut state.match_state.sandbox_full_visibility,
+                debug_pause: &mut state.match_state.debug_pause,
+                other_paused,
+            };
+            crate::app::debug_tools::service(&mut ctx);
+        }
         // HouseClass keeps simulating for SavourDelay, then blocks on the
         // current outcome Vox before it raises the victory/defeat exit global.
         // Drive that gate before deciding whether another sim frame is legal.
