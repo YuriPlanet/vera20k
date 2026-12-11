@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-11",
+  "generated": "2026-12-12",
   "files": {
     "en/npatch.md": {
       "status": "ok",
@@ -197,9 +197,9 @@
     },
     "en/phobos-ai-dehardcode.md": {
       "status": "ok",
-      "note": "AI review after Phobos AI dehardcoding implementation",
-      "hash": "f9f9b2dfe40ed26f384ae9fe62fbf7ab925cb6a1076760ab6230ab0153952d92",
-      "updated": "2026-12-06T16:01:13Z",
+      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
+      "hash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
+      "updated": "2026-12-11T16:04:22Z",
       "ai": true,
       "human": false
     },
@@ -776,6 +776,22 @@
       "note": "AI review: the chain matches Phobos and the stored implementation, but that code is still behind cfg(feature = phobos), which is not a Cargo feature; marked the page not-ported and corrected the Ares patch target to SWTypeExt::IsAvailable",
       "hash": "4aa15e698837a366638b0f3425aa5141bd224510d1d63ad71ece839199e8db4f",
       "updated": "2026-12-11T15:57:44Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-ai-dehardcode.md": {
+      "status": "ok",
+      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
+      "hash": "9bbfee276a3d8dce3b0aaf42d93caccf6a8816fbf3bf6ff287a678d4a79d0e7b",
+      "updated": "2026-12-11T16:04:22Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ai-dehardcode.md": {
+      "status": "ok",
+      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
+      "hash": "1185ab27095cf96913ada06846839f80487170e9e88bcf4e59a3fc85f861c5be",
+      "updated": "2026-12-11T16:04:22Z",
       "ai": true,
       "human": false
     }
