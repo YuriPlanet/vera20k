@@ -53,7 +53,7 @@ ClusterScatter.Max=2.0
 
 BallisticScatter.Min=0.0          ; cells; FlakScatter= + Inviso= only
 BallisticScatter.Max=              ; defaults to [CombatDamage] BallisticScatter
-Gravity=6.5                       ; ballistic gravity; ignored when Phobos is off
+Gravity=6.5                       ; ballistic gravity; ignored only with Phobos=no
 ```
 
 `ClusterScatter` replaces the native `RandomRanged(0x100, 0x200)` after each
@@ -62,12 +62,13 @@ bounds of Fire's flak placement; the native `*2` conversion still applies to
 both bounds.
 
 `Gravity=` is a Phobos-only override of the projectile's ballistic gravity.
-The key is retained when Phobos is off, but the native `[General] Gravity=`
-path is used then; the override applies only while `rules.phobos()` is on.
-Phobos parses the value through binary32, so `1e39` becomes infinity and is
-accepted. VERA keeps those authored bits for configuration identity but treats
-a non-finite value as unset at run time, because its deterministic x87 subset
-has no infinity; the stock `[General] Gravity=` then applies.
+The key turns Phobos on; an explicit `[General] Phobos=no` keeps it off, and
+then the native `[AudioVisual] Gravity=` path is used. The override applies
+only while `rules.phobos()` is on. Phobos parses the value through binary32, so
+`1e39` becomes infinity and is accepted. VERA keeps those authored bits for
+configuration identity but treats a non-finite value as unset at run time,
+because its deterministic x87 subset has no infinity; the stock
+`[AudioVisual] Gravity=` then applies.
 
 ## Laser tracking
 
@@ -144,5 +145,5 @@ the warhead body; failing them jumps to the impact extras (`0x469AA4`).
   the child weapon.
 - A `Gravity=` whose binary32 cast is infinite (for example `1e39`) is accepted
   and hashed as authored data, but VERA's finite x87 subset refuses it at run
-  time and falls back to `[General] Gravity=`. Phobos would carry the infinity
+  time and falls back to `[AudioVisual] Gravity=`. Phobos would carry the infinity
   into its launch arithmetic.

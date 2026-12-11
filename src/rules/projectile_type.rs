@@ -380,11 +380,14 @@ impl ProjectileArtState {
 /// bits, shared by the type reader and the weapon speed pass. Phobos parses
 /// through binary32, so `1e39` becomes infinity and is accepted; the bits stay
 /// here for configuration identity. The finite simulation paths refuse a
-/// non-finite value at [`ProjectileType::gravity`].
+/// non-finite value at [`ProjectileType::gravity`]. The read runs in a Phobos
+/// scope, so a mod that ships only `Gravity=` turns the switch on.
 pub(crate) fn read_phobos_gravity(section: &IniSection) -> Option<NativeF64Bits> {
-    section
-        .read_phobos_nullable_double("Gravity", None)
-        .map(|value| NativeF64Bits::from_bits(value.to_bits()))
+    crate::rules::phobos_switch::phobos_read(|| {
+        section
+            .read_phobos_nullable_double("Gravity", None)
+            .map(|value| NativeF64Bits::from_bits(value.to_bits()))
+    })
 }
 
 impl ProjectileType {

@@ -1106,7 +1106,6 @@ mod tests {
     /// Phobos `WeaponTypeClass_GetSpeed_ApplyGravity` 0x773087: a type
     /// `Gravity` feeds the same square-root arm, while the type value equal to
     /// the Rules value reproduces the stock result.
-    #[cfg(feature = "phobos")]
     #[test]
     fn phobos_type_gravity_changes_the_derived_launch_speed() {
         let projectile = |gravity| LaunchSpeedProjectile {
