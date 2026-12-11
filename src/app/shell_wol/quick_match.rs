@@ -606,7 +606,7 @@ fn open_dialog(
         dot_at: Instant::now() + DOT_PERIOD,
         help: None,
     }));
-    frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
+    frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::Wol);
     let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
@@ -630,8 +630,8 @@ pub(super) fn advance(state: &mut AppState) {
         return;
     };
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let step = lobby::quick_match_join(
         &mut state.shell_art,
@@ -656,8 +656,8 @@ pub(super) fn advance(state: &mut AppState) {
     set_stage(state.frontend.wol.as_mut(), stage::IN_LOBBY, Some(20));
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -1709,8 +1709,8 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
             .unwrap_or_default();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1732,8 +1732,8 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
     } else {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1799,8 +1799,8 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
             globals.search = None;
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         return lobby::quick_match_join_game(
             &mut state.shell_art,
@@ -1833,8 +1833,8 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
     let host = search.name.trim_end_matches("'s_game").to_owned();
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -2190,8 +2190,8 @@ fn pump(state: &mut AppState) {
         _ => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),

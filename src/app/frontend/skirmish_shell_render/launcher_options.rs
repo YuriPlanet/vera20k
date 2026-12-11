@@ -229,18 +229,17 @@ pub(crate) fn render_launcher_options<R>(
     use crate::app::frontend::shell_transition::ShellSlideKind;
     let now = Instant::now();
     let category = frontend
-        .options_dialog
-        .as_ref()
+        .main_menu.options_dialog()
         .expect("launcher active")
         .category();
     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         settings,
         category,
     );
-    if let Some(dialog) = frontend.options_dialog.as_mut() {
+    if let Some(dialog) = frontend.main_menu.options_dialog_mut() {
         dialog.shell_sync(&layout);
     }
     let scale = layout.scale;
@@ -254,7 +253,7 @@ pub(crate) fn render_launcher_options<R>(
     )
     .cloned();
     let leaving = exit_wave.is_some();
-    let wave = exit_wave.or_else(|| frontend.shell_first_paint_slide.clone());
+    let wave = exit_wave.or_else(|| frontend.chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
     // Like the sibling family pages, the monitor shows its current frame
     // with no timer while the entry slide runs.
@@ -264,39 +263,37 @@ pub(crate) fn render_launcher_options<R>(
     let monitor_frame = if leaving {
         None
     } else {
-        frontend.shell_monitor.paint(now, frames, !sliding)
+        frontend.chrome.monitor_mut().paint(now, frames, !sliding)
     };
     let (title, status_label) = if sliding {
         (None, None)
     } else {
         let title_text = frontend
-            .options_dialog
-            .as_ref()
+            .main_menu.options_dialog()
             .expect("launcher active")
             .shell_title_text()
             .to_owned();
         let title = crate::app::frontend::menu_page_render::paint_shell_page_title(
-            &mut frontend.shell_page_title,
+            frontend.chrome.page_title_mut(),
             &title_text,
             now,
         );
         let status_text = frontend
-            .options_dialog
-            .as_ref()
+            .main_menu.options_dialog()
             .and_then(|dialog| dialog.shell_status_help())
             .map(|key| strings.text(key))
             .unwrap_or_default();
         let status = crate::app::frontend::menu_page_render::paint_shell_status_line(
-            &mut frontend.shell_status_line,
+            frontend.chrome.status_line_mut(),
             status_text,
             layout.status_help,
         );
         (title, status)
     };
-    let dialog = frontend.options_dialog.as_ref().expect("launcher active");
+    let dialog = frontend.main_menu.options_dialog().expect("launcher active");
     let atlas = shell_art.skirmish_chrome().expect("launcher atlas");
-    let width = renderer.window_chrome_width(&frontend.screen);
-    let height = renderer.window_chrome_height(&frontend.screen);
+    let width = renderer.window_chrome_width(frontend.chrome.screen());
+    let height = renderer.window_chrome_height(frontend.chrome.screen());
     let wide_panel = layout
         .is_wide()
         .then(|| crate::ui::skirmish_shell::compute_layout_on(scale, width, height));
@@ -317,8 +314,8 @@ pub(crate) fn render_launcher_options<R>(
     if let Some(wave) = wave.as_ref() {
         let common = crate::ui::skirmish_shell::compute_layout_on(
             scale,
-            renderer.window_chrome_width(&frontend.screen),
-            renderer.window_chrome_height(&frontend.screen),
+            renderer.window_chrome_width(frontend.chrome.screen()),
+            renderer.window_chrome_height(frontend.chrome.screen()),
         );
         push_slide_column(
             &mut instances,
@@ -341,7 +338,7 @@ pub(crate) fn render_launcher_options<R>(
         &platform.ime,
         &renderer.bit_font,
         shell_art,
-        frontend,
+        frontend.chrome.panel_statics_mut(),
         dialogs,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,

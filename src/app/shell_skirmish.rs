@@ -55,7 +55,7 @@ impl App {
             return Vec::new();
         };
         if crate::app::frontend::skirmish_shell_render::is_random_map_sentinel_entry(entry) {
-            let header = frontend.random_map_retention.generated_header();
+            let header = frontend.skirmish_aux.random_map_retention().generated_header();
             let count = usize::try_from(header.count).unwrap_or(0);
             return header
                 .cells
@@ -171,8 +171,8 @@ impl App {
             .filter(|modal| modal.message_box.is_none() && !modal.is_hidden())?;
         let layout = choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         Some(
@@ -191,8 +191,8 @@ impl App {
     pub(crate) fn choose_map_search_backspace(state: &mut AppState) -> bool {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -290,8 +290,8 @@ impl App {
         }
         let layout = choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() else {
@@ -315,7 +315,7 @@ impl App {
         frontend: &mut FrontendState,
         file_name: &str,
     ) {
-        frontend.random_map_retention.select_map(file_name);
+        frontend.skirmish_aux.random_map_retention_mut().select_map(file_name);
         shell_art.clear_map_preview();
     }
 
@@ -401,8 +401,8 @@ impl App {
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
     ) {
-        frontend.shell_route = ShellRoute::MainMenu;
-        frontend.shell_first_paint_slide = None;
+        frontend.chrome.set_shell_route(ShellRoute::MainMenu);
+        frontend.chrome.set_first_paint_slide(None);
         frontend.skirmish_shell_state.set_choose_map_modal(None);
         frontend.skirmish_shell_state.set_validation_modal(None);
         frontend.skirmish_shell_state.set_game_options(None);
@@ -422,7 +422,7 @@ impl App {
     ) -> anyhow::Result<()> {
         let accepted_random_map = state
             .frontend
-            .random_map_retention
+            .skirmish_aux.random_map_retention_mut()
             .take_acceptance_for_loading(session.selected_map_file.as_deref());
         // A rematch of the same random map: the first launch consumed the
         // accepted setup, so the shell's retained staging supplies the starts.
@@ -457,8 +457,8 @@ impl App {
         .with_start_staging(rematch_staging);
         // GameMode stays 5 through the game, so the shell resumes on a new
         // `0x102` afterwards (`App::resume_shell_after_match`).
-        state.frontend.shell_route = ShellRoute::Skirmish;
-        state.frontend.shell_first_paint_slide = None;
+        state.frontend.chrome.set_shell_route(ShellRoute::Skirmish);
+        state.frontend.chrome.set_first_paint_slide(None);
         state.shell_art.clear_map_preview();
         crate::app::loading::pump::begin_loading(state, request);
         state.match_state.input.set_zoom_immediate(1.0);
@@ -600,8 +600,8 @@ impl App {
         // The next press already finds the new page.
         crate::app::frontend::shell_layout::sync_skirmish_wide(
             &state.renderer,
-            &state.frontend.screen,
-            state.frontend.shell_route,
+            state.frontend.chrome.screen(),
+            state.frontend.chrome.shell_route(),
             &mut state.frontend.skirmish_shell_state,
             &state.maps,
             &state.settings,
@@ -706,7 +706,7 @@ impl App {
         use crate::ui::skirmish_shell::{game_options, superweapons};
         let page = skirmish_layout(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &frontend.skirmish_shell_state,
             maps,
         );
@@ -816,7 +816,7 @@ impl App {
         use crate::ui::skirmish_shell::{game_options, superweapons};
         let page = skirmish_layout(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &frontend.skirmish_shell_state,
             maps,
         );
@@ -1059,12 +1059,12 @@ impl App {
         };
         let layout = choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let session = &match_state.session;
-        let context = if frontend.shell_route == ShellRoute::NetworkSetup {
+        let context = if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
             let room = session.network_room();
             crate::ui::skirmish_shell::ChooseMapContext::Network {
                 observer: (session.network_setup())
@@ -1117,8 +1117,8 @@ impl App {
         let dir = Self::random_map_dir(game_config);
         let layout = crate::app::frontend::shell_layout::choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         if let Some(modal) = frontend
@@ -1238,8 +1238,8 @@ impl App {
         };
         let layout = choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
@@ -1300,7 +1300,7 @@ impl App {
             return false;
         };
         let file_name = catalog.shell_maps()[map_idx].file_name.clone();
-        if frontend.shell_route == ShellRoute::NetworkSetup {
+        if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
             // `+0x18` reads the list's selected row (`0x005E66D0`).
             let row = chooser(&mut frontend.skirmish_shell_state)
                 .and_then(|modal| modal.highlighted_filtered_index);
@@ -1391,8 +1391,8 @@ impl App {
     ) -> Option<ClientStep> {
         let layout = choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let (x, y) = match_state.input.cursor_px();
@@ -1402,7 +1402,7 @@ impl App {
             modal,
             &layout,
             (maps.modes(), maps.catalog().records()),
-            &mut frontend.choose_map_last_mode_row,
+            &mut frontend.skirmish_aux.choose_map_last_mode_row(),
             at,
             x,
             y,
@@ -1442,8 +1442,8 @@ impl App {
     ) -> Option<Instant> {
         let layout = choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let modal = frontend.skirmish_shell_state.choose_map_modal_mut()?;
@@ -1538,8 +1538,8 @@ impl App {
     ) -> Option<ClientStep> {
         let layout = choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let modal = frontend.skirmish_shell_state.choose_map_modal_mut()?;
@@ -1654,7 +1654,7 @@ impl App {
         else {
             return false;
         };
-        if frontend.shell_route == ShellRoute::NetworkSetup {
+        if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
             return session.network_setup().is_some_and(|launch| {
                 launch
                     .opponents
@@ -1689,8 +1689,8 @@ impl App {
         let prompt = chooser(&mut frontend.skirmish_shell_state)?.message_box?;
         let shell_box = prompt.shell_box(String::new(), String::new(), String::new());
         let (w, h) = (
-            renderer.render_width(&frontend.screen) as i32,
-            renderer.render_height(&frontend.screen) as i32,
+            renderer.render_width(frontend.chrome.screen()) as i32,
+            renderer.render_height(frontend.chrome.screen()) as i32,
         );
         let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
         let controller = dialogs;
@@ -1734,8 +1734,8 @@ impl App {
             return false;
         };
         let (w, h) = (
-            state.renderer.render_width(&state.frontend.screen) as i32,
-            state.renderer.render_height(&state.frontend.screen) as i32,
+            state.renderer.render_width(state.frontend.chrome.screen()) as i32,
+            state.renderer.render_height(state.frontend.chrome.screen()) as i32,
         );
         let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
         let mut sounds = UiSounds::default();
@@ -1751,8 +1751,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -2075,7 +2075,7 @@ impl App {
             Some(previous),
             available,
         );
-        if frontend.shell_route == ShellRoute::NetworkSetup {
+        if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
             modal.use_network_player_limit();
         }
         modal.ares = ares;
@@ -2238,8 +2238,8 @@ impl App {
             return false;
         };
         let (w, h) = (
-            renderer.render_width(&frontend.screen) as i32,
-            renderer.render_height(&frontend.screen) as i32,
+            renderer.render_width(frontend.chrome.screen()) as i32,
+            renderer.render_height(frontend.chrome.screen()) as i32,
         );
         let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
         dialogs.ensure_active(VALIDATION_BOX);
@@ -2269,8 +2269,8 @@ impl App {
             return false;
         };
         let (w, h) = (
-            renderer.render_width(&frontend.screen) as i32,
-            renderer.render_height(&frontend.screen) as i32,
+            renderer.render_width(frontend.chrome.screen()) as i32,
+            renderer.render_height(frontend.chrome.screen()) as i32,
         );
         let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
         dialogs.ensure_active(shell_box.dialog);
@@ -2302,7 +2302,7 @@ impl App {
     ) -> Option<vera20k_gui::NodeId> {
         let layout = skirmish_layout(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &frontend.skirmish_shell_state,
             maps,
         );
@@ -2340,7 +2340,7 @@ impl App {
     ) -> Option<ClientStep> {
         let layout = skirmish_layout(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &frontend.skirmish_shell_state,
             maps,
         );
@@ -2414,8 +2414,8 @@ impl App {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -2444,8 +2444,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2472,8 +2472,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2501,8 +2501,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2527,8 +2527,8 @@ impl App {
                         play_ui_sounds(
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -2555,8 +2555,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2582,8 +2582,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2612,8 +2612,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2640,8 +2640,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2670,8 +2670,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2700,8 +2700,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2731,8 +2731,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2775,8 +2775,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -2799,8 +2799,8 @@ impl App {
             let mut sounds = UiSounds::default();
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -2824,8 +2824,8 @@ impl App {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -2854,8 +2854,8 @@ impl App {
         let mut sounds = UiSounds::default();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -2879,8 +2879,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -2917,8 +2917,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -2940,8 +2940,8 @@ impl App {
         let mut sounds = UiSounds::default();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -2965,8 +2965,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -3010,8 +3010,8 @@ impl App {
             let mut sounds = UiSounds::default();
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -3035,8 +3035,8 @@ impl App {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -3083,7 +3083,7 @@ impl App {
         }
         let layout = skirmish_layout(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &frontend.skirmish_shell_state,
             maps,
         );

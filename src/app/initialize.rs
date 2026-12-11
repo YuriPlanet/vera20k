@@ -1002,7 +1002,7 @@ impl App {
                 startup_audio.load_audio_indices,
             )
             .with_resources(resources)
-            .with_mod_name(mods.active.as_ref().map(|active| active.folder.clone()))
+            .with_mod_name(mods.active().map(|active| active.folder.clone()))
             .with_personal_rules(personal_rules)
             .with_ares_setting(ares_setting)
             .with_kratos_setting(kratos_setting)
@@ -1332,47 +1332,24 @@ impl App {
                     },
 
                     frontend: crate::app::frontend::state::FrontendState {
-                        screen: GameScreen::default(),
-                        random_map_generation: None,
-                        random_map_retention: RandomMapGenerationRetention::default(),
-                        preview_zoom: None,
+                        chrome: crate::app::frontend::shell_chrome::ShellChromeOwner::new(
+                            GameScreen::default(),
+                            Default::default(),
+                        ),
+                        main_menu: crate::app::frontend::frontend_owners::MainMenuOwner::new(
+                            main_menu_shell_error,
+                        ),
+                        campaign_shell: Default::default(),
+                        scores: Default::default(),
+                        skirmish_aux: Default::default(),
                         login_info: Default::default(),
                         mods,
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         updater: Default::default(),
                         skirmish_shell_state,
-                        choose_map_last_mode_row: None,
                         multiplayer_shell_runtime,
-                        main_menu_shell_state:
-                            crate::ui::main_menu_shell::MainMenuShellState::default(),
-                        single_player_shell_state:
-                            crate::ui::single_player_shell::SinglePlayerShellState::default(),
-
-                        main_menu_movie: None,
-                        main_menu_movie_identity: None,
-                        main_menu_movie_clock: Default::default(),
-                        main_menu_shell_error,
-
-                        shell_first_paint_slide: None,
-                        shell_slide_active_shell: None,
-                        shell_monitor: Default::default(),
-                        shell_page_title:
-                            crate::ui::shell::static_reveal::PresentedKind1Static::new(
-                                crate::ui::shell::static_reveal::HEADING_KIND1,
-                            ),
-                        shell_status_line:
-                            crate::ui::shell::static_reveal::PresentedKind1Static::new(
-                                crate::ui::shell::static_reveal::STATUS_LINE_KIND1,
-                            ),
-                        panel_statics: Default::default(),
                         shell_exit: None,
                         quit_cascade: None,
-                        shell_message_box: None,
-                        options_dialog: None,
-                        options_reopen_at: None,
-                        keyboard_dialog: None,
-                        campaign: None,
-                        campaign_art: None,
                         wol: None,
                         online_cleanup: Default::default(),
                         launcher_sign_in,
@@ -1392,13 +1369,7 @@ impl App {
                         wol_test_guest: Default::default(),
                         wol_lobby_globals: Default::default(),
                         wol_preferences: Default::default(),
-                        score_page: None,
                         replays: Default::default(),
-                        campaign_score_page: None,
-                        coop_score_page: None,
-                        score_art: None,
-                        campaign_score_art: None,
-                        shell_route: Default::default(),
                     },
                     renderer: crate::app::renderer_state::RendererState::assemble(
                         gpu,
@@ -1471,7 +1442,7 @@ impl App {
                 // `Init_Game` plays the logo through Play_Movie (`0x0052C5E2`),
                 // then presents the splash (`0x0052C5F3`); the frame loop
                 // starts the first-run intro once the splash hold ends.
-                if process_movies && state.frontend.screen == GameScreen::MainMenu {
+                if process_movies && *state.frontend.chrome.screen() == GameScreen::MainMenu {
                     state.startup.queue_intro(play_intro);
                     if play_startup {
                         Self::start_fullscreen_movie(
@@ -1507,9 +1478,9 @@ impl App {
                 }
 
                 state.frontend.mods.finish_start(
-                    state.frontend.main_menu_shell_error.is_some(),
+                    state.frontend.main_menu.shell_error().is_some(),
                     state.process_assets.has_native_rules(),
-                    external_launch || state.frontend.screen != GameScreen::MainMenu,
+                    external_launch || *state.frontend.chrome.screen() != GameScreen::MainMenu,
                 );
                 Ok(InitializationStep::Ready(Box::new(state), Vec::new()))
             })

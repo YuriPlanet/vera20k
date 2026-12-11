@@ -32,7 +32,7 @@ pub(crate) fn menu_cursor_scale<R>(
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
 ) -> f32 {
-    if frontend.screen == crate::ui::game_screen::GameScreen::InGame {
+    if *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame {
         return 1.0;
     }
     let fitted = shell_scale_for_screen(shell_screen_size(&renderer.gpu)).factor();
@@ -53,7 +53,7 @@ pub(crate) fn menu_cursor_scale<R>(
         return fitted;
     }
 
-    let route = frontend.shell_route;
+    let route = frontend.chrome.shell_route();
     if route == ShellRoute::WolLobby
         && let Some(visit) = frontend.wol.as_ref()
     {
@@ -82,6 +82,104 @@ fn wol_lobby_cursor_scale(fitted: f32, page: &WolPage, visible: bool, dialog: bo
     } else {
         fitted
     }
+}
+
+/// Precomputed shell cursor scale and message-box suppression flag.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ShellCursorContext {
+    pub(crate) scale: f32,
+    pub(crate) suppressed_by_message_box: bool,
+}
+
+/// Computes the shell cursor scale and suppression state for the current frame.
+pub(crate) fn cursor_context<R>(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    shell_layout: &ShellLayout,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
+) -> ShellCursorContext {
+    let suppressed_by_message_box = crate::app::input::precedence::modal_page(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        rules,
+        settings,
+        saved_games,
+    ) == Some(crate::app::input::precedence::ModalPage::ShellMessageBox);
+    let scale = menu_cursor_scale(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+        rules,
+        settings,
+        saved_games,
+    );
+    ShellCursorContext {
+        scale,
+        suppressed_by_message_box,
+    }
+}
+
+/// Software cursor sprite using a precomputed [`ShellCursorContext`], without
+/// requiring `FrontendState` or `MatchState`.
+pub(crate) fn shell_cursor_sprite<'a>(
+    platform: &mut PlatformState,
+    renderer: &RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    input: &mut crate::app::input::state::MatchInputState,
+    presentation: &'a crate::app::presentation::state::MatchPresentationState,
+    cursor_ctx: ShellCursorContext,
+    ignore_message_box_suppression: bool,
+    depth: f32,
+) -> Option<(&'a BatchTexture, SpriteInstance)> {
+    if !ignore_message_box_suppression && cursor_ctx.suppressed_by_message_box {
+        return None;
+    }
+    if !platform.owns_pointer() {
+        return None;
+    }
+    let cursor = presentation.shell_cursor()?;
+    let sequence = cursor.get(crate::app::types::CursorId::Default)?;
+    let frame = sequence
+        .frames
+        .get(input.software_cursor_frame_index(crate::app::types::CursorId::Default, sequence)?)?;
+    if crate::app::input::hardware_cursor::takes_shell_cursor(platform, renderer, screen, input) {
+        return None;
+    }
+    let texture = &sequence.frames.first()?.texture;
+    let scale = cursor_ctx.scale;
+    Some((
+        texture,
+        SpriteInstance {
+            position: [
+                input.cursor_x() - sequence.hotspot[0] * scale,
+                input.cursor_y() - sequence.hotspot[1] * scale,
+            ],
+            size: [frame.width * scale, frame.height * scale],
+            uv_origin: [0.0, 0.0],
+            uv_size: [1.0, 1.0],
+            depth,
+            tint: [1.0, 1.0, 1.0],
+            alpha: 1.0,
+            ..Default::default()
+        },
+    ))
 }
 
 /// The cursor a page draws. A message box over the page draws it above itself
@@ -170,7 +268,7 @@ pub(crate) fn top_software_cursor<'a, R>(
     if crate::app::input::hardware_cursor::takes_shell_cursor(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.input,
     ) {
         return None;

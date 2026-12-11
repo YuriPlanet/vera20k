@@ -81,9 +81,9 @@ pub(crate) fn press_on_box(
     if !over || !available(shell_art) {
         return false;
     }
-    frontend.preview_zoom = Some(PreviewZoom {
+    frontend.skirmish_aux.set_preview_zoom(Some(PreviewZoom {
         opened_at: Some((x, y)),
-    });
+    }));
     // The press that opened it was the page's: its release finds nothing
     // held here and closes nothing.
     let controller = dialogs;
@@ -125,7 +125,7 @@ pub(crate) fn close(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
 ) {
-    if frontend.preview_zoom.take().is_some() {
+    if frontend.skirmish_aux.take_preview_zoom().is_some() {
         dialogs.close(DIALOG);
         window.request_redraw();
     }
@@ -160,8 +160,7 @@ pub(crate) fn shows_briefing(
     let over = controller.hovered_node_in(DIALOG).is_some()
         && controller.hovered_node_in(DIALOG) == controller.control(DIALOG, BRIEFING);
     frontend
-        .preview_zoom
-        .as_mut()
+        .skirmish_aux.preview_zoom_mut()
         .is_some_and(|zoom| zoom.briefing_shown(over, pointer))
 }
 
@@ -173,7 +172,7 @@ fn input(
     dialogs: &mut DialogController,
     event: Option<InputEvent>,
 ) -> bool {
-    if frontend.preview_zoom.is_none() {
+    if frontend.skirmish_aux.preview_zoom().is_none() {
         return false;
     }
     let controller = &mut *dialogs;
@@ -242,7 +241,7 @@ pub(crate) fn wheel(
 }
 
 pub(crate) fn is_open(
-    preview_zoom: &Option<crate::app::frontend::preview_zoom::PreviewZoom>,
+    preview_zoom: Option<&crate::app::frontend::preview_zoom::PreviewZoom>,
 ) -> bool {
     preview_zoom.is_some()
 }

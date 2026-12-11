@@ -66,7 +66,7 @@ pub(crate) fn native_in_game_shell_active(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    frontend.screen == crate::app::GameScreen::InGame
+    *frontend.chrome.screen() == crate::app::GameScreen::InGame
         && matches!(
             match_state.menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
@@ -102,7 +102,7 @@ pub(crate) fn current_in_game_shell_layout(
     crate::app::input::in_game_shell_layout::current_in_game_shell_layout(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.sim_runtime,
         &match_state.match_presentation,
         &match_state.menus,
@@ -331,7 +331,7 @@ pub(super) fn paint_dialog(
     let (lower, (key, fallback)) = dialog.lower;
     let under = dialog
         .help_under_held
-        .then(|| in_game_shell_cursor(platform, renderer, &frontend.screen, match_state, settings));
+        .then(|| in_game_shell_cursor(platform, renderer, frontend.chrome.screen(), match_state, settings));
     let text_of = |id: i32| -> Option<String> {
         match u16::try_from(id).ok()? {
             TITLE => dialog
@@ -668,8 +668,8 @@ pub(super) fn render_shell_frame<R>(
     // spectator frame is larger than the window, and the menu the player
     // clicks must fit the window, not the streamed picture.
     let (width, height) = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(frontend.chrome.screen()),
+        renderer.window_chrome_height(frontend.chrome.screen()),
     );
     let window_raster = Some(renderer.bit_font.raster())
         .filter(|raster| *raster != crate::render::bit_font::TextRaster::NATIVE);
@@ -678,7 +678,7 @@ pub(super) fn render_shell_frame<R>(
             platform,
             settings,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             match_state.match_presentation.sidebar_layout_spec(),
             (width, height),
         )
@@ -711,7 +711,7 @@ pub(super) fn render_shell_frame<R>(
     let cursor_raster = window_raster.map(|_| {
         crate::app::presentation::window_ui::dialog_raster(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &match_state.input,
         )
         .unwrap_or(crate::render::bit_font::TextRaster::NATIVE)
@@ -786,8 +786,7 @@ pub(super) fn render_shell_frame<R>(
     let blurred_score = || {
         overlay.wide_score?;
         let background = frontend
-            .campaign_score_art
-            .as_ref()?
+            .scores.campaign_score_art()?
             .wide_background
             .as_ref()?;
         let quad = background.instance(screen, super::SHELL_PARENT_BACKGROUND_DEPTH);
@@ -904,7 +903,7 @@ pub(super) fn render_shell_frame<R>(
         );
     }
     if let (Some((buffer, count)), Some(art)) =
-        (&backdrop_buffer, frontend.campaign_score_art.as_ref())
+        (&backdrop_buffer, frontend.scores.campaign_score_art())
     {
         batch.draw_with_buffer_passthrough(&mut pass, &art.texture, buffer, *count);
     }
@@ -1003,7 +1002,7 @@ pub(super) fn render_shell_frame<R>(
         pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
         batch.draw_with_buffer_passthrough(&mut pass, texture, buffer, *count);
     }
-    match renderer.match_zoom_pass(&frontend.screen) {
+    match renderer.match_zoom_pass(frontend.chrome.screen()) {
         Some(zoom) => {
             presenter.encode_present(encoder, zoom.color_texture());
             zoom.draw(encoder, &destination.create_view(&Default::default()));
@@ -1039,7 +1038,7 @@ pub(super) fn render_shell_frame<R>(
         if let (Some((buffer, count)), Some(texture)) = (&cursor_buffer, cursor_texture) {
             let frame = crate::app::presentation::window_ui::frame_rect(
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &match_state.input,
             );
             pass.draw_cursor(texture, buffer, *count, frame);

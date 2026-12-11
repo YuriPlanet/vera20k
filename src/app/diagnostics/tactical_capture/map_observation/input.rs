@@ -731,7 +731,7 @@ impl MapCommandBarGestureReceipt {
             crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.presentation_view(),
                 rules,
                 settings,
@@ -745,15 +745,15 @@ impl MapCommandBarGestureReceipt {
             &slots,
             (gui, nodes.command_bar),
             [
-                renderer.render_width(&frontend.screen),
-                renderer.render_height(&frontend.screen),
+                renderer.render_width(frontend.chrome.screen()),
+                renderer.render_height(frontend.chrome.screen()),
             ],
         )?;
         if command == "Thumb" {
             ensure!(
-                frontend.screen == crate::ui::game_screen::GameScreen::InGame
+                *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
                     && !match_state.paused()
-                    && frontend.keyboard_dialog.is_none(),
+                    && frontend.main_menu.keyboard_dialog().is_none(),
                 "thumb gesture requires ordinary unpaused in-game input"
             );
             receipt.thumb = Some(MapCommandBarThumbReceipt {
@@ -859,9 +859,9 @@ impl MapKeyboardGestureReceipt {
         use winit::event::ElementState;
         use winit::keyboard::KeyLocation;
         ensure!(
-            state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
+            *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
                 && !state.match_state.paused()
-                && state.frontend.keyboard_dialog.is_none(),
+                && state.frontend.main_menu.keyboard_dialog().is_none(),
             "key gesture requires ordinary unpaused in-game input"
         );
         let (physical, logical) = literal_key(key)?;
@@ -936,9 +936,9 @@ impl MapKeyboardGestureReceipt {
             "key gesture did not traverse ordinary held-key edges"
         );
         ensure!(
-            state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
+            *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
                 && !state.match_state.paused()
-                && state.frontend.keyboard_dialog.is_none(),
+                && state.frontend.main_menu.keyboard_dialog().is_none(),
             "key gesture left ordinary unpaused in-game input"
         );
         Ok(Self {

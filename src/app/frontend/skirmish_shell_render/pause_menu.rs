@@ -58,7 +58,7 @@ pub(crate) fn render_pause_menu_shell<R>(
     let (layout, page_layout) = crate::app::input::pause_menu::sync(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.sim_runtime,
         &mut match_state.match_presentation,
         match_state.live_network.as_ref(),

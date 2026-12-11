@@ -451,7 +451,7 @@ pub(crate) fn render_wol_page<R>(
         crate::app::frontend::shell_transition::shell_exit_wave(&frontend.shell_exit, kind).cloned()
     });
     let leaving = exit_wave.is_some();
-    let wave = exit_wave.or_else(|| kind.and_then(|_| frontend.shell_first_paint_slide.clone()));
+    let wave = exit_wave.or_else(|| kind.and_then(|_| frontend.chrome.first_paint_slide().cloned()));
     let page_statics = kind.is_some() && !leaving;
     let body = painted.as_ref().map(|painted| &painted.body);
     // The chat lobby 0x113 has no warning monitor (template static 0x71C;
@@ -475,12 +475,12 @@ pub(crate) fn render_wol_page<R>(
             Some(key) => {
                 let heading = strings.text(key);
                 crate::app::frontend::menu_page_render::paint_shell_page_title(
-                    &mut frontend.shell_page_title,
+                    frontend.chrome.page_title_mut(),
                     &heading,
                     now,
                 )
             }
-            None => frontend.shell_page_title.paint(now),
+            None => frontend.chrome.page_title_mut().paint(now),
         };
         use crate::app::shell_wol::{leaf, options, quick_match};
         let status_rect = painted
@@ -512,7 +512,7 @@ pub(crate) fn render_wol_page<R>(
             _ => status_key.map(|key| strings.text(key)).unwrap_or_default(),
         };
         let status_label = crate::app::frontend::menu_page_render::paint_shell_status_line(
-            &mut frontend.shell_status_line,
+            frontend.chrome.status_line_mut(),
             status_text,
             status_rect,
         );
@@ -530,7 +530,15 @@ pub(crate) fn render_wol_page<R>(
     // VERA: a wide page's picture, or its blurred background, takes the
     // place of the background below.
     let wide_page = painted.as_ref().map_or(WidePage::OnlineWait, Painted::wide_page);
-    let wide = main_menu::wide_still_draws(renderer, shell_art, frontend, &page, wide_page);
+    let own_wide_background = match wide_page {
+        WidePage::OnlineLogin => crate::app::shell_wol::leaf::art(&frontend.wol_art, crate::ui::wol_login::DIALOG),
+        WidePage::OnlineLobby => crate::app::shell_wol::leaf::art(&frontend.wol_art, crate::ui::wol_lobby::DIALOG),
+        WidePage::OnlineOptions => crate::app::shell_wol::leaf::art(&frontend.wol_art, crate::ui::wol_options::DIALOG),
+        WidePage::OnlineQuickMatch => crate::app::shell_wol::leaf::art(&frontend.wol_art, crate::ui::wol_quick_match::DIALOG),
+        _ => None,
+    }
+    .and_then(|art| art.wide_background.as_ref());
+    let wide = main_menu::wide_still_draws(renderer, shell_art, own_wide_background, &page, wide_page);
     let is_wide = wide.is_some();
     let ground = (painted.as_ref())
         .filter(|_| is_wide && page_statics)
@@ -1036,7 +1044,7 @@ pub(crate) fn render_wol_page<R>(
         &platform.ime,
         &renderer.bit_font,
         shell_art,
-        frontend,
+        frontend.chrome.panel_statics_mut(),
         dialogs,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,

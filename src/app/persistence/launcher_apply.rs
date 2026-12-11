@@ -193,7 +193,7 @@ fn apply_box(
             crate::app::input::camera::reset_view_distance(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &mut match_state.input,
                 match_state.match_presentation.sidebar_layout_spec(),
                 settings,
@@ -395,7 +395,7 @@ pub(crate) fn dispatch_launcher_parent_result(
             );
             // Native caller blocks in A3. Our asynchronous child resumes this
             // continuation when it closes (after its teardown slide).
-            if frontend.keyboard_dialog.is_none() {
+            if frontend.main_menu.keyboard_dialog().is_none() {
                 App::open_launcher_options_dialog(
                     platform,
                     renderer,

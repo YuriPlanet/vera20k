@@ -48,7 +48,7 @@ pub(crate) fn render_restate_shell<R>(
     crate::app::input::restate::sync(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.sim_runtime,
         &mut match_state.match_presentation,
         &mut match_state.menus,

@@ -40,8 +40,8 @@ pub(crate) fn render_network_failure<R>(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let (width, height) = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(frontend.chrome.screen()),
+        renderer.window_chrome_height(frontend.chrome.screen()),
     );
     let (body, button) = labels(&match_state.sim_runtime);
     let shell_box = crate::ui::shell::modal::ShellBox::notice(

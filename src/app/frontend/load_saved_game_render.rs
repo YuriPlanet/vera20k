@@ -64,7 +64,7 @@ pub(crate) fn render_load_saved_game_page<R>(
     if let Some(browser) = saved_games.browser() {
         let heading = strings.text(browser.game_title_label().0);
         frontend
-            .shell_page_title
+            .chrome.page_title_mut()
             .set_text(&heading, crate::util::time::Instant::now());
     }
     let panel = page_panel_state(
@@ -90,7 +90,7 @@ pub(crate) fn render_load_saved_game_page<R>(
     frame.wide = main_menu::wide_still_draws(
         renderer,
         shell_art,
-        frontend,
+        None,
         &layout.page,
         WidePage::LoadGame,
     );
@@ -144,21 +144,35 @@ pub(crate) fn render_load_saved_game_page<R>(
         )
     });
     frame.over = over;
-    encode_family_page(
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
         platform,
         renderer,
         shell_art,
         frontend,
         movie_player,
         movies,
-        dialogs,
         shell_layout,
         match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        rules,
         settings,
         saved_games,
+    );
+    encode_family_page(
+        platform,
+        renderer,
+        shell_art,
+        &mut frontend.chrome,
+        dialogs,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        cursor_ctx,
+        rules,
+        strings,
         encoder,
         destination,
         frame,

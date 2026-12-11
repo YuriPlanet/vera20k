@@ -111,8 +111,8 @@ impl LiveRoundFlow {
             }
             Step::Playing => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 self.play_watched_match(
                     &mut run,
@@ -129,8 +129,8 @@ impl LiveRoundFlow {
             }
             Step::Panning => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 self.pan_watched_view(
                     &mut run,
@@ -146,8 +146,8 @@ impl LiveRoundFlow {
             }
             Step::Followed => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 self.leave_watched_match(
                     &mut run,
@@ -241,7 +241,7 @@ impl LiveRoundFlow {
         {
             bail!("the watch did not start: {}", message.body);
         }
-        if frontend.screen != GameScreen::InGame {
+        if *frontend.chrome.screen() != GameScreen::InGame {
             return Ok(());
         }
         let delay = match_state
@@ -291,7 +291,7 @@ impl LiveRoundFlow {
         frame: u32,
     ) -> Result<()> {
         ensure!(
-            frontend.screen == GameScreen::InGame && match_state.is_watching(),
+            *frontend.chrome.screen() == GameScreen::InGame && match_state.is_watching(),
             "the watched match ended {} frames after its catch-up, before {FRAMES_AFTER_CATCH_UP}",
             run.frames_after
         );
@@ -610,7 +610,7 @@ fn begin_pan(
         crate::app::input::camera::cursor_over_battlefield(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &match_state.input,
             match_state.match_presentation.sidebar_layout_spec(),
             settings,
@@ -646,7 +646,7 @@ fn press(
     code: KeyCode,
 ) -> Result<()> {
     ensure!(
-        frontend.screen == GameScreen::InGame && match_state.is_watching(),
+        *frontend.chrome.screen() == GameScreen::InGame && match_state.is_watching(),
         "{code:?} reached no watched match"
     );
     for pressed in [true, false] {

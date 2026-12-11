@@ -78,7 +78,7 @@ fn save_match(state: &mut AppState) -> Option<String> {
     match crate::app::persistence::commands::save_game(
         &state.platform,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &mut state.match_state,
         &state.persistence,
         &state.settings,

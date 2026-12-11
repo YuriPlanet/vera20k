@@ -55,7 +55,7 @@ pub(crate) fn still_frame<R>(
         saved_games,
     );
     // A shell page has no match behind it: its own clock owners decide.
-    if frontend.screen != GameScreen::InGame {
+    if *frontend.chrome.screen() != GameScreen::InGame {
         return shell_still_frame(
             platform,
             renderer,
@@ -78,7 +78,7 @@ pub(crate) fn still_frame<R>(
         .map(|runtime| &runtime.simulation);
     let still = !capture
         && modal.is_none()
-        && frontend.screen == GameScreen::InGame
+        && *frontend.chrome.screen() == GameScreen::InGame
         && !network_picture_moves(match_state, simulation, clock)
         // A running replay samples the same picture inputs as local play.
         // When it ends or fails, draw the verdict and any requested capture.
@@ -204,14 +204,13 @@ fn shell_still_frame(
     }
     let sliding = frontend.shell_exit.is_some()
         || frontend
-            .shell_first_paint_slide
-            .as_ref()
+            .chrome.first_paint_slide()
             .is_some_and(|wave| !wave.is_complete());
     if sliding
         // Heading and status line repaint on their own timers until the
         // reveal ends; a static that never started cannot repaint.
-        || !frontend.shell_page_title.is_settled()
-        || !frontend.shell_status_line.is_settled()
+        || !frontend.chrome.page_title().is_settled()
+        || !frontend.chrome.status_line().is_settled()
         // The browser's prompt box runs its own statics, and a software
         // cursor moves without input.
         || browser.prompt.is_some()

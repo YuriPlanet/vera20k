@@ -732,7 +732,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
@@ -773,7 +773,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
@@ -839,7 +839,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             parts.sidebar_layout_spec,
             &self.match_diagnostics,
@@ -889,7 +889,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             parts.sidebar_layout_spec,
             &self.match_diagnostics,
@@ -940,7 +940,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
@@ -1033,7 +1033,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
@@ -1087,7 +1087,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             sidebar_layout_spec,
             &self.match_diagnostics,
@@ -1145,7 +1145,7 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::radar::RadarCursorSnapshot {
         self.presentation_view()
-            .radar_cursor_snapshot(platform, renderer, &frontend.screen, rules, settings)
+            .radar_cursor_snapshot(platform, renderer, frontend.chrome.screen(), rules, settings)
     }
 
     /// Centre the camera on the minimap pixel under the cursor (if over the
@@ -1164,7 +1164,7 @@ impl MatchState {
         self.presentation_mut().centre_view_from_minimap_cursor(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             rules_source,
             shell_rules,
             settings,
@@ -1180,8 +1180,8 @@ impl MatchState {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
-        self.presentation_view_for_cursor(renderer, &frontend.screen)
-            .cursor_presentation_facts(platform, renderer, &frontend.screen, rules, settings)
+        self.presentation_view_for_cursor(renderer, frontend.chrome.screen())
+            .cursor_presentation_facts(platform, renderer, frontend.chrome.screen(), rules, settings)
     }
 
     /// Read or reuse the kept cursor selection and hover targets (`sim_host::home_answer`).
@@ -1207,12 +1207,12 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         targets: &crate::app::input::cursor::CursorTargets,
     ) -> Option<crate::app::types::CursorFeedbackKind> {
-        self.presentation_view_for_cursor(renderer, &frontend.screen)
+        self.presentation_view_for_cursor(renderer, frontend.chrome.screen())
             .current_cursor_feedback_kind(
             platform,
             config,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             rules,
             overlay_registry,
             settings,
@@ -1251,7 +1251,7 @@ impl MatchState {
         crate::app::input::planning_mode::hover_node(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &self.input,
             &self.sim_runtime,
             self.match_presentation.sidebar_layout_spec(),
@@ -1283,7 +1283,7 @@ impl MatchState {
         crate::app::presentation::sidebar_render::is_cursor_over_minimap(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &self.sim_runtime,
             &self.input,
             &self.match_presentation,
@@ -1296,7 +1296,7 @@ impl MatchState {
         ) || crate::app::input::cursor::current_sidebar_view_hit(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &self.input,
             self.match_presentation.sidebar_layout_spec(),
             |frame| self.radar_aperture_for_hit(frame),
@@ -1446,7 +1446,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
@@ -1475,7 +1475,7 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,

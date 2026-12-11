@@ -57,8 +57,8 @@ impl App {
         let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
         let visible_rows = saved_browser_rows(&setups_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         ));
         let mut browser = SavedSeedBrowserState::open_rows(
@@ -240,8 +240,8 @@ impl App {
             SetupPurpose::Delete { file_name } if affirmative => {
                 let rows = saved_browser_rows(&setups_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         ));
                 (frontend.multiplayer_shell_runtime).delete_named_setup(&file_name);
@@ -338,13 +338,13 @@ impl App {
         }
         let layout = setups_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let extent = (
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.render_width(frontend.chrome.screen()),
+            renderer.render_height(frontend.chrome.screen()),
         );
         let font = &renderer.bit_font;
         if let Some(browser) = frontend.skirmish_shell_state.setups_browser_mut() {
@@ -365,13 +365,13 @@ impl App {
     ) {
         let layout = setups_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let extent = (
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.render_width(frontend.chrome.screen()),
+            renderer.render_height(frontend.chrome.screen()),
         );
         let pointer = match_state.input.cursor_px();
         let Some(browser) = frontend.skirmish_shell_state.setups_browser_mut() else {

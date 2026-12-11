@@ -168,8 +168,8 @@ impl AbortReturnInput {
             AbortInputPhase::Menu => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -211,8 +211,8 @@ impl AbortReturnInput {
                 );
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -220,7 +220,7 @@ impl AbortReturnInput {
                 let mut layout = crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state.sim_runtime,
                     &state.match_state.match_presentation,
                     state.match_state.live_network.as_ref(),
@@ -248,8 +248,8 @@ impl AbortReturnInput {
                             let point = click_in_game(state, rect);
                             let rules = crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -257,7 +257,7 @@ impl AbortReturnInput {
                             layout = crate::app::input::pause_menu::current_layout(
                                 &state.platform,
                                 &state.renderer,
-                                &state.frontend.screen,
+                                state.frontend.chrome.screen(),
                                 &state.match_state.sim_runtime,
                                 &state.match_state.match_presentation,
                                 state.match_state.live_network.as_ref(),
@@ -359,8 +359,8 @@ impl AbortReturnInput {
             AbortInputPhase::Modal => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -380,8 +380,8 @@ impl AbortReturnInput {
                 );
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -389,7 +389,7 @@ impl AbortReturnInput {
                 let layout = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state.sim_runtime,
                     &state.match_state.match_presentation,
                     &state.match_state.menus,
@@ -436,7 +436,7 @@ impl AbortReturnInput {
                     "the Surrender box did not present with its loaded artwork"
                 );
                 let layout =
-                    crate::app::input::surrender::layout(&state.renderer, &state.frontend.screen);
+                    crate::app::input::surrender::layout(&state.renderer, state.frontend.chrome.screen());
                 route.push(json!({"frame": frame, "action": "Surrender box presented",
                     "dialog": 0x120, "rect": [layout.dialog.x, layout.dialog.y,
                     layout.dialog.w, layout.dialog.h]}));
@@ -509,8 +509,8 @@ impl AbortReturnInput {
                 );
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -518,7 +518,7 @@ impl AbortReturnInput {
                 let secondary = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state.sim_runtime,
                     &state.match_state.match_presentation,
                     &state.match_state.menus,
@@ -602,8 +602,8 @@ impl AbortReturnInput {
                 );
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -611,7 +611,7 @@ impl AbortReturnInput {
                 let destructs = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state.sim_runtime,
                     &state.match_state.match_presentation,
                     &state.match_state.menus,

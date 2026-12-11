@@ -280,8 +280,8 @@ impl BattleOpening {
         self.observe_fighters(&state.match_state)?;
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -290,8 +290,8 @@ impl BattleOpening {
         self.observe_due_orders(&state.match_state.sim_runtime, frame)?;
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -300,8 +300,8 @@ impl BattleOpening {
         if self.sale_enabled {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -348,8 +348,8 @@ impl BattleOpening {
                     self.yard = Some(id);
                     self.starting_credits = Some(credits(&state.match_state)?);
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -382,8 +382,8 @@ impl BattleOpening {
                 {
                     self.first_product = factory.id;
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -436,8 +436,8 @@ impl BattleOpening {
                 );
                 if frame >= held_at + 30 {
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -472,8 +472,8 @@ impl BattleOpening {
                         "resume replaced the paid product"
                     );
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -504,8 +504,8 @@ impl BattleOpening {
                     && !factory.running
                 {
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -540,8 +540,8 @@ impl BattleOpening {
                         "Abandon did not refund the paid production cost"
                     );
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -577,8 +577,8 @@ impl BattleOpening {
                     );
                     self.placed_product = factory.id;
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -610,8 +610,8 @@ impl BattleOpening {
                     );
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -628,8 +628,8 @@ impl BattleOpening {
                     )?;
                     let mut sounds = UiSounds::default();
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     let (input, match_audio, mut bus) = state.match_state.input_command_bus(
                         &state.platform,
@@ -658,8 +658,8 @@ impl BattleOpening {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -685,8 +685,8 @@ impl BattleOpening {
                         "PLACE replaced the paid product identity"
                     );
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -730,8 +730,8 @@ impl BattleOpening {
                         "GAPILE completion replaced its paid identity"
                     );
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -763,8 +763,8 @@ impl BattleOpening {
                     );
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -781,8 +781,8 @@ impl BattleOpening {
                     )?;
                     let mut sounds = UiSounds::default();
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     let (input, match_audio, mut bus) = state.match_state.input_command_bus(
                         &state.platform,
@@ -811,8 +811,8 @@ impl BattleOpening {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -839,8 +839,8 @@ impl BattleOpening {
                     );
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -879,8 +879,8 @@ impl BattleOpening {
                     let sim = simulation(&state.match_state.sim_runtime)?;
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -894,8 +894,8 @@ impl BattleOpening {
                         Some(sim.cost_of(owner, rules.object("E1").context("retail E1")?, rules));
                     self.gi_wallet = Some(wallet(&state.match_state)?);
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -931,8 +931,8 @@ impl BattleOpening {
                         "first E1 was not retained before queueing successor"
                     );
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -1004,8 +1004,8 @@ impl BattleOpening {
                     );
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1038,8 +1038,8 @@ impl BattleOpening {
                     let approach = offset_toward(target_cell, host_cell, 3);
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1054,8 +1054,8 @@ impl BattleOpening {
                 let [actor, target] = self.fighter_ids()?;
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1094,8 +1094,8 @@ impl BattleOpening {
                 };
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1139,8 +1139,8 @@ impl BattleOpening {
                     );
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1176,8 +1176,8 @@ impl BattleOpening {
                 let index = usize::from(!host);
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1203,8 +1203,8 @@ impl BattleOpening {
                 let observation = &self.repair[usize::from(!host)];
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1237,8 +1237,8 @@ impl BattleOpening {
                 if self.sale_enabled {
                     repair_mode_key(state, false)?;
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     cameo(
                         &mut state.platform,
@@ -1275,8 +1275,8 @@ impl BattleOpening {
             Step::SaleStarting if self.sale[usize::from(!host)].first_charge.is_some() => {
                 let producer = self.barracks_product.context("original paid sale GAPILE")?;
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 cameo(
                     &mut state.platform,
@@ -1312,7 +1312,7 @@ impl BattleOpening {
                 select_entity(state, producer)?;
                 self.sale_local_input = Some(json!({"native_frame":frame,"producer":producer,
                     "sell_mode_after_click":true,"sell_mode_after_key_release":false,
-                    "selected_before_execution":projected_selection(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, state.match_state.sim_runtime.rules()))==[producer]}));
+                    "selected_before_execution":projected_selection(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()), &state.shell_rules, state.match_state.sim_runtime.rules()))==[producer]}));
                 self.step = Step::SalePending;
                 action = Some(
                     "real E1 successor then Sell key/GAPILE click; leave mode and select pending seller",
@@ -1328,8 +1328,8 @@ impl BattleOpening {
                     let sim = simulation(&state.match_state.sim_runtime)?;
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -3614,7 +3614,7 @@ pub(super) fn prepare_latency_view(state: &mut AppState) -> Result<(u64, (u16, u
         crate::app::input::camera::center_camera_on_cell(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             input,
             world,
             &state.settings,
@@ -3637,8 +3637,8 @@ pub(super) fn latency_move_with_mouse(
 ) -> Result<((u16, u16), LatencyInput)> {
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -3660,7 +3660,7 @@ pub(super) fn latency_move_with_mouse(
     let viewport = crate::app::input::camera::tactical_viewport_px(
         &state.platform,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
     );
@@ -3676,8 +3676,8 @@ pub(super) fn latency_move_with_mouse(
             let desired = latency_waypoint(origin, (dx, dy))?;
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -3719,7 +3719,7 @@ pub(super) fn latency_move_with_mouse(
         crate::app::input::camera::tactical_viewport_px(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             state.match_state.match_presentation.sidebar_layout_spec(),
             &state.settings,
         ),
@@ -3784,8 +3784,8 @@ pub(super) fn mobile_move_with_mouse(
             );
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -3795,8 +3795,8 @@ pub(super) fn mobile_move_with_mouse(
                 .filter(|cell| {
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -3850,8 +3850,8 @@ pub(super) fn selected_stop_with_keyboard(state: &mut AppState) -> Result<()> {
 pub(super) fn latency_stop_with_keyboard(state: &mut AppState, actor: u64) -> Result<LatencyInput> {
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -3942,8 +3942,8 @@ pub(super) fn selected_move_with_mouse(
             };
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -3962,8 +3962,8 @@ pub(super) fn selected_move_with_mouse(
                 crate::app::input::camera::cell_centre_world_point(cell.0, cell.1, terrain.level);
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -4050,8 +4050,8 @@ fn repair_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
     if enabled {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -4097,8 +4097,8 @@ fn sell_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
     if enabled {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -4205,7 +4205,7 @@ fn point_at_ground(state: &mut AppState, cell: (u16, u16)) -> Result<()> {
         crate::app::input::camera::center_camera_on_cell(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             input,
             world,
             &state.settings,
@@ -4273,8 +4273,8 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
         &state.match_state,
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -4290,8 +4290,8 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -4307,8 +4307,8 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -4460,8 +4460,8 @@ fn click_entity(state: &mut AppState, id: u64) -> Result<()> {
     let picked = point_at_entity(state, id)?;
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -4488,8 +4488,8 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
     let cell = (entity.position.rx(), entity.position.ry());
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -4507,7 +4507,7 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
         crate::app::input::camera::center_camera_on_cell(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             input,
             world,
             &state.settings,
@@ -4519,8 +4519,8 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
     let sim = simulation(&state.match_state.sim_runtime)?;
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),

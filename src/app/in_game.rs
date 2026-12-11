@@ -67,7 +67,7 @@ impl App {
                 .reset_campaign_mission_counter_on_shell_exit();
         }
         Self::retire_running_scenario(state);
-        state.frontend.screen = GameScreen::MainMenu;
+        state.frontend.chrome.set_screen(GameScreen::MainMenu);
         Self::resume_shell_after_match(state);
         log::info!("Returned to the shell");
     }
@@ -131,8 +131,8 @@ impl App {
         state.match_state.input.planning_mut().reset();
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         let frontend_view = state
             .frontend
@@ -153,7 +153,7 @@ impl App {
         );
         crate::app::commander_feedback::retire(&mut state.match_state.match_presentation);
         crate::app::chrono_screen::retire(
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &mut state.match_state.presentation_mut(),
             &mut state.audio,
             wall_ms,
@@ -168,8 +168,8 @@ impl App {
         }
         state.match_state.control.clear_match_pauses();
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         crate::app::menus_driver::close_pause_menu(
             &mut state.platform,
@@ -276,7 +276,7 @@ impl App {
         Self::retire_running_scenario(state);
         // No tactical frame runs again: the Intro/Brief movie or loading owns
         // the screen until the restarted mission is installed.
-        state.frontend.screen = GameScreen::MainMenu;
+        state.frontend.chrome.set_screen(GameScreen::MainMenu);
         Self::start_campaign_scenario(
             state,
             crate::app::loading::pump::LoadingRequest::campaign(startup),
@@ -449,7 +449,7 @@ impl App {
         presentation: &mut MatchPresentationState,
     ) {
         if !platform.focus.movie_activity(None).runs() {
-            frontend.main_menu_movie_clock.pause();
+            frontend.main_menu.movie_clock_mut().pause();
         }
         if let Some(return_to) = movie_player.return_to() {
             let activity = return_to.activity(platform, session);
@@ -702,7 +702,7 @@ impl App {
             crate::app::input::pause_menu::on_open(
                 platform,
                 &renderer.performance_overlay,
-                frontend.shell_route,
+                frontend.chrome.shell_route(),
                 &match_state.session,
                 &match_state.sim_runtime,
                 match_state.live_network.as_ref(),
@@ -1205,7 +1205,7 @@ impl App {
         );
         crate::app::commander_feedback::retire(&mut match_state.match_presentation);
         crate::app::chrono_screen::retire(
-            &frontend.screen,
+            frontend.chrome.screen(),
             &mut match_state.presentation_mut(),
             audio,
             wall_ms,
@@ -1350,7 +1350,7 @@ impl App {
         );
         crate::app::commander_feedback::retire(&mut match_state.match_presentation);
         crate::app::chrono_screen::retire(
-            &frontend.screen,
+            frontend.chrome.screen(),
             &mut match_state.presentation_mut(),
             audio,
             wall_ms,
@@ -1431,7 +1431,7 @@ impl App {
         if let Some(movie) = movie {
             // Keep the stopped world and its campaign identity until the movie
             // returns. The shared movie presenter runs on the shell screen.
-            state.frontend.screen = GameScreen::MainMenu;
+            state.frontend.chrome.set_screen(GameScreen::MainMenu);
             Self::start_fullscreen_movie(
                 state,
                 &movie,

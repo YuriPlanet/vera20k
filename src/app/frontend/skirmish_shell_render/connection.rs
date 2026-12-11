@@ -36,7 +36,7 @@ pub(crate) fn connection_shell_drawable(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    frontend.screen == crate::app::GameScreen::InGame
+    *frontend.chrome.screen() == crate::app::GameScreen::InGame
         && match_state.network_wait.dialog_open()
         && shell_art.skirmish_chrome().is_some()
         && crate::app::presentation::sidebar_render::current_sidebar_chrome(
@@ -81,7 +81,7 @@ pub(crate) fn render_connection_shell<R>(
     crate::app::input::connection::sync(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.sim_runtime,
         &match_state.match_presentation,
         &mut match_state.network_wait,

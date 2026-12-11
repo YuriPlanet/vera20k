@@ -159,8 +159,8 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
                 // through ProcessAssets before K1/Ready acknowledges the host identity.
                 super::verify_setup_agreement(state)?;
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 setup::accept_network_map_source(
                     &state.renderer,

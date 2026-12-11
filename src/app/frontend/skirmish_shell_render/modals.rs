@@ -66,8 +66,8 @@ pub(crate) fn render_saved_game_loading<R>(
     // An in-match load paints over the match frame at its source size and
     // zooms with it; a menu load paints over the menu at the window's size.
     let frame = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(frontend.chrome.screen()),
+        renderer.window_chrome_height(frontend.chrome.screen()),
     );
     let restored = renderer
         .shell_surface_presenter
@@ -89,7 +89,7 @@ pub(crate) fn render_saved_game_loading<R>(
     let atlas = shell_art.skirmish_chrome().expect("loading shell chrome");
     // 559D60 shows F0 before 69BB40 clears Session+30D8. An active load thus
     // starts with its current side; a menu load starts with the neutral assets.
-    let in_match = frontend.screen == crate::ui::game_screen::GameScreen::InGame;
+    let in_match = *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame;
     let side = in_match.then(|| {
         crate::app::presentation::sidebar_render::current_sidebar_theme(
             match_state.presentation_view(),
@@ -118,7 +118,7 @@ pub(crate) fn render_saved_game_loading<R>(
     let raster = crate::app::presentation::window_ui::shell_raster(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.match_presentation,
         settings,
         false,

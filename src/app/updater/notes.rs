@@ -130,7 +130,7 @@ fn open_list<'a>(
     gpu: &crate::render::gpu::GpuContext,
     frontend: &'a crate::app::frontend::state::FrontendState,
 ) -> Option<(&'a ReleaseNotes, BoxParts, DialogResourceId)> {
-    let message_box = frontend.shell_message_box.as_ref()?;
+    let message_box = frontend.main_menu.shell_message_box()?;
     let shell_box = &message_box.shell_box;
     let layout = crate::app::frontend::shell_layout::shell_box_parts(gpu, shell_box);
     match &message_box.purpose {
@@ -200,7 +200,7 @@ pub(crate) fn sync(
     let node = list_node(dialogs, dialog);
     // The rows' text goes into the list once, when it is built.
     let items = node.is_none().then(|| notes.items());
-    let shell_box = &frontend.shell_message_box.as_ref()?.shell_box;
+    let shell_box = &frontend.main_menu.shell_message_box()?.shell_box;
     let controller = dialogs;
     // The list's metrics follow the box's scale, as its paint does.
     controller.set_scale_in(dialog, scale);

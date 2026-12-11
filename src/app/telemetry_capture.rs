@@ -369,8 +369,8 @@ pub(crate) fn service_match_end(state: &mut crate::app::state::AppState) {
     }
     log::info!("Dashboard end: leaving the match through the Abort outcome");
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     crate::app::App::apply_in_game_modal_outcome(
         &mut state.platform,

@@ -315,7 +315,7 @@ fn select_scenario(
     frontend.multiplayer_shell_runtime.set_scenario_index(index);
     let metadata = super::local_map_metadata(game_config, maps.catalog(), process_assets, &file)?;
     session.accept_network_map_metadata(metadata, None, true)?;
-    frontend.random_map_retention.select_map(&file);
+    frontend.skirmish_aux.random_map_retention_mut().select_map(&file);
     Ok(())
 }
 

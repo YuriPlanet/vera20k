@@ -25,7 +25,6 @@ use crate::app::frontend::main_menu_shell_render::{
 };
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::shell_cursor::software_cursor;
 use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass,
 };
@@ -74,14 +73,14 @@ impl FamilyPage {
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
     ) -> Option<Self> {
-        if frontend.screen != crate::ui::game_screen::GameScreen::MainMenu {
+        if *frontend.chrome.screen() != crate::ui::game_screen::GameScreen::MainMenu {
             return None;
         }
         // Play_Movie and Show_Credits run after the page is destroyed.
         if movie_player.is_playing() || movies.credits_rolling() {
             return None;
         }
-        match frontend.shell_route {
+        match frontend.chrome.shell_route() {
             ShellRoute::SinglePlayer => Some(Self::SinglePlayer),
             ShellRoute::MoviesAndCredits => Some(Self::MoviesAndCredits),
             _ => None,
@@ -195,14 +194,14 @@ impl FamilyPage {
         let campaign = (self == Self::Campaign)
             .then(|| shell_layout::campaign_layout(gpu, wide_main_menu));
         let stock = CampaignMenu::Stock;
-        let menu = (frontend.campaign.as_ref()).map_or(&stock, CampaignShellState::menu);
+        let menu = (frontend.campaign_shell.state()).map_or(&stock, CampaignShellState::menu);
         let rect_of = |id| match &campaign {
             Some(campaign) => campaign.control_rect(menu, id),
             None => layout.button_rect(id),
         };
         let enabled = self.enabled(
-            &frontend.single_player_shell_state,
-            frontend.campaign.as_ref(),
+            frontend.main_menu.single_player_shell_state(),
+            frontend.campaign_shell.state(),
         );
         page_tree(
             dialogs,
@@ -286,8 +285,7 @@ pub(crate) fn page_panel_state(
         };
     }
     let column = frontend
-        .shell_first_paint_slide
-        .as_ref()
+        .chrome.first_paint_slide()
         .map(|wave| wave.button_draws());
     let monitor = if monitor {
         paint_shell_monitor(shell_art, frontend)
@@ -296,11 +294,11 @@ pub(crate) fn page_panel_state(
     };
     let now = Instant::now();
     let title = match static_page_title_text(frontend, strings, kind) {
-        Some(heading) => paint_shell_page_title(&mut frontend.shell_page_title, &heading, now),
-        None => frontend.shell_page_title.paint(now),
+        Some(heading) => paint_shell_page_title(frontend.chrome.page_title_mut(), &heading, now),
+        None => frontend.chrome.page_title_mut().paint(now),
     };
     let text = help_text(strings, status_key(frontend).as_deref());
-    let status = paint_shell_status_line(&mut frontend.shell_status_line, text, status_rect);
+    let status = paint_shell_status_line(frontend.chrome.status_line_mut(), text, status_rect);
     PanelState {
         leaving: false,
         column,
@@ -385,7 +383,7 @@ pub(crate) fn paint_panel_statics(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    panel: &mut PanelStatics,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -393,10 +391,7 @@ pub(crate) fn paint_panel_statics(
     scale: crate::ui::shell::geom::ShellScale,
     strip: RectPx,
 ) -> Vec<crate::render::shell_text::ShellTextDraw> {
-    // The render holds `frontend` shared; the panel's tree is the one piece it
-    // writes (a borrow flag, no lock).
-    let mut panel = frontend.panel_statics.borrow_mut();
-    let PanelStatics { gui, root } = &mut *panel;
+    let PanelStatics { gui, root } = panel;
     let root = *root;
     let mut reveals = [None; 2];
     for (index, shown) in statics.into_iter().enumerate() {
@@ -475,7 +470,7 @@ pub(crate) fn paint_shell_monitor(
         .main_menu_chrome()
         .map_or(0, |chrome| chrome.warning_monitor_frames.len());
     let timers = !crate::app::frontend::shell_transition::shell_slide_running(frontend);
-    frontend.shell_monitor.paint(Instant::now(), frames, timers)
+    frontend.chrome.monitor_mut().paint(Instant::now(), frames, timers)
 }
 
 /// Heading `0x694` for this recomposition: keep the static's reveal window
@@ -558,8 +553,7 @@ fn static_page_title_text(
         ShellSlideKind::Options => {
             return Some(
                 frontend
-                    .options_dialog
-                    .as_ref()
+                    .main_menu.options_dialog()
                     .map(|dialog| dialog.shell_title_text().to_owned())
                     .unwrap_or_default(),
             );
@@ -674,12 +668,12 @@ pub(crate) fn render_menu_page<R>(
         settings,
         page.movie_owner(),
     )?;
-    if frontend.main_menu_shell_error.is_some()
+    if frontend.main_menu.shell_error().is_some()
         || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         frontend
-            .main_menu_shell_error
-            .get_or_insert_with(|| crate::i18n::tr("VERA:MenuResourcesMissing"));
+            .main_menu
+            .ensure_shell_error(|| crate::i18n::tr("VERA:MenuResourcesMissing"));
         return Ok(MenuPageRenderResult::Fallback);
     }
     // While either slide runs the RA2TS static shows no movie and gets no
@@ -690,7 +684,7 @@ pub(crate) fn render_menu_page<R>(
         page.slide_kind(),
     )
     .is_some()
-        || frontend.shell_first_paint_slide.is_some();
+        || frontend.chrome.first_paint_slide().is_some();
     if !movie::step_ra2ts_movie(platform, &renderer.gpu, frontend, !sliding) {
         return Ok(MenuPageRenderResult::Fallback);
     }
@@ -712,27 +706,46 @@ pub(crate) fn render_menu_page<R>(
     // Menu pages have no parent background under the movie; while a slide
     // runs the RA2TS area shows the shell background instead.
     frame.backdrop = sliding;
-    frame.wide =
-        movie::wide_backdrop_draws(renderer, shell_art, frontend, &layout, page.wide_page());
-    frame
-        .under
-        .extend(movie::movie_draw(&frontend.main_menu_movie, layout.movie).filter(|_| !sliding));
-    let frame = frame.on(dialogs, page.dialog(), &tree);
-    encode_family_page(
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
         platform,
         renderer,
         shell_art,
         frontend,
         movie_player,
         movies,
-        dialogs,
         shell_layout,
         match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        rules,
         settings,
         saved_games,
+    );
+    frame.wide = movie::wide_backdrop_draws(
+        renderer,
+        shell_art,
+        frontend.main_menu.movie(),
+        &layout,
+        page.wide_page(),
+    );
+    frame
+        .under
+        .extend(movie::movie_draw(frontend.main_menu.movie(), layout.movie).filter(|_| !sliding));
+    let frame = frame.on(dialogs, page.dialog(), &tree);
+    encode_family_page(
+        platform,
+        renderer,
+        shell_art,
+        &mut frontend.chrome,
+        dialogs,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        cursor_ctx,
+        rules,
+        strings,
         encoder,
         destination,
         frame,
@@ -842,26 +855,23 @@ impl<'a> FamilyFrame<'a> {
 /// strip with the monitor, the button column (owner-draw buttons with their
 /// captions, or the slide's tiles), the page's text, heading and status line,
 /// what it draws over them, and the cursor.
-pub(crate) fn encode_family_page<R>(
+pub(crate) fn encode_family_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    chrome: &mut crate::app::frontend::shell_chrome::ShellChromeOwner,
     dialogs: &DialogController,
-    shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut crate::app::input::state::MatchInputState,
+    presentation: &crate::app::presentation::state::MatchPresentationState,
+    cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: FamilyFrame<'_>,
 ) {
-    let (Some(chrome), Some(atlas)) = (shell_art.main_menu_chrome(), shell_art.skirmish_chrome())
+    let (Some(menu_chrome), Some(atlas)) =
+        (shell_art.main_menu_chrome(), shell_art.skirmish_chrome())
     else {
         return;
     };
@@ -888,40 +898,40 @@ pub(crate) fn encode_family_page<R>(
     if backdrop {
         let placed = if is_wide { scale.centred() } else { scale };
         draws.push(TexturedDraw {
-            texture: &chrome.texture,
-            instances: shell_parent_background_instances(chrome, screen.w, screen.h, placed),
+            texture: &menu_chrome.texture,
+            instances: shell_parent_background_instances(menu_chrome, screen.w, screen.h, placed),
         });
         let mut backings = Vec::new();
         for (window, bar) in list_boxes {
             let size = (screen.w, screen.h);
-            push_family_list_backing(&mut backings, chrome, size, scale, window, bar);
+            push_family_list_backing(&mut backings, menu_chrome, size, scale, window, bar);
         }
         draws.push(TexturedDraw {
-            texture: &chrome.texture,
+            texture: &menu_chrome.texture,
             instances: backings,
         });
     }
     draws.extend(under);
     let mut panel_sprites = shell_paint::paint_chrome(
-        chrome,
+        menu_chrome,
         layout.right_panel,
         (!is_wide).then_some(layout.lower_strip),
         screen.w,
     );
     if is_wide {
         panel_sprites.extend(shell_paint::paint_wide_lower_strip(
-            chrome.lower_side_large_lwscrnl,
+            menu_chrome.lower_side_large_lwscrnl,
             layout.lower_strip,
             scale,
             shell_paint::CHROME_DEPTH,
         ));
     }
     panel_sprites.extend(panel.monitor.and_then(|frame| {
-        shell_paint::paint_warning_monitor(chrome, layout.warning_monitor, frame, scale)
+        shell_paint::paint_warning_monitor(menu_chrome, layout.warning_monitor, frame, scale)
     }));
     let mut widgets = match (&panel.column, buttons) {
         (Some(draws), _) => {
-            let column = shell_paint::paint_slide_column(chrome, layout.right_panel, draws);
+            let column = shell_paint::paint_slide_column(menu_chrome, layout.right_panel, draws);
             panel_sprites.extend(column);
             HudPaint::default()
         }
@@ -935,11 +945,7 @@ pub(crate) fn encode_family_page<R>(
                 &renderer.bit_font,
                 shell_art,
                 dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                rules,
                 strings,
                 gui,
                 root,
@@ -961,9 +967,9 @@ pub(crate) fn encode_family_page<R>(
         &platform.ime,
         &renderer.bit_font,
         shell_art,
-        frontend,
+        chrome.panel_statics_mut(),
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        rules,
         strings,
         [title, status],
         scale,
@@ -984,12 +990,12 @@ pub(crate) fn encode_family_page<R>(
     text.append(&mut widgets.texts);
     text.append(&mut over.texts);
     draws.push(TexturedDraw {
-        texture: &chrome.texture,
+        texture: &menu_chrome.texture,
         instances: panel_sprites,
     });
     draws.extend(over_panel_art);
     draws.push(TexturedDraw {
-        texture: &chrome.texture,
+        texture: &menu_chrome.texture,
         instances: column,
     });
     draws.push(TexturedDraw {
@@ -1005,19 +1011,14 @@ pub(crate) fn encode_family_page<R>(
             draws: &draws,
             text: &text,
             cursor: if cursor {
-                software_cursor(
+                crate::app::frontend::shell_cursor::shell_cursor_sprite(
                     platform,
                     renderer,
-                    shell_art,
-                    frontend,
-                    movie_player,
-                    movies,
-                    shell_layout,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    settings,
-                    saved_games,
+                    chrome.screen(),
+                    input,
+                    presentation,
+                    cursor_ctx,
+                    false,
                     CURSOR_DEPTH,
                 )
             } else {

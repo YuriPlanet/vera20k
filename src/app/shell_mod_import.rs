@@ -304,8 +304,8 @@ fn preview(message_box: Option<&ShellMessageBox>) -> Option<&Selection> {
     }
 }
 
-fn preview_mut(message_box: &mut Option<ShellMessageBox>) -> Option<&mut Selection> {
-    let ShellMessageBoxPurpose::ModImport(dialog) = &mut message_box.as_mut()?.purpose else {
+fn preview_mut(message_box: Option<&mut ShellMessageBox>) -> Option<&mut Selection> {
+    let ShellMessageBoxPurpose::ModImport(dialog) = &mut message_box?.purpose else {
         return None;
     };
     match dialog.as_mut() {
@@ -347,8 +347,8 @@ fn preview_box<'a>(
     gpu: &GpuContext,
     frontend: &'a FrontendState,
 ) -> Option<(&'a Selection, BoxParts, DialogResourceId)> {
-    let selection = preview(frontend.shell_message_box.as_ref())?;
-    let shell_box = &frontend.shell_message_box.as_ref()?.shell_box;
+    let selection = preview(frontend.main_menu.shell_message_box())?;
+    let shell_box = &frontend.main_menu.shell_message_box()?.shell_box;
     let layout = crate::app::frontend::shell_layout::shell_box_parts(gpu, shell_box);
     Some((selection, layout, shell_box.dialog))
 }
@@ -392,7 +392,7 @@ pub(crate) fn sync(
     let (rows, selected, top) = (selection.rows.len(), selection.selected, selection.top);
     let scale = layout.scale;
     let built = list_node(dialogs, dialog);
-    let shell_box = &frontend.shell_message_box.as_ref()?.shell_box;
+    let shell_box = &frontend.main_menu.shell_message_box()?.shell_box;
     let controller = &mut *dialogs;
     // The list's metrics follow the box's scale, as its paint does.
     controller.set_scale_in(dialog, scale);
@@ -460,7 +460,7 @@ fn list_rows(
     new: bool,
 ) {
     let font = bit_font;
-    let Some(message) = frontend.shell_message_box.as_mut() else {
+    let Some(message) = frontend.main_menu.shell_message_box_mut() else {
         return;
     };
     let ShellMessageBoxPurpose::ModImport(dialog) = &mut message.purpose else {
@@ -490,7 +490,7 @@ fn push_selection(
     let Some(node) = sync(renderer, frontend, dialogs) else {
         return;
     };
-    let Some(selection) = preview(frontend.shell_message_box.as_ref()) else {
+    let Some(selection) = preview(frontend.main_menu.shell_message_box()) else {
         return;
     };
     let int = |v: usize| Value::Int(i32::try_from(v).unwrap_or(i32::MAX));
@@ -515,7 +515,7 @@ pub(crate) fn follow_list(
         return;
     };
     let view = list_node(dialogs, dialog).and_then(|node| dialogs.gui().list_view(node));
-    let Some(message) = frontend.shell_message_box.as_mut() else {
+    let Some(message) = frontend.main_menu.shell_message_box_mut() else {
         return;
     };
     let ShellMessageBoxPurpose::ModImport(dialog) = &mut message.purpose else {
@@ -684,22 +684,22 @@ impl App {
         let Some(path) = crate::util::mod_actions::take_picked() else {
             return;
         };
-        let Some(shell) = frontend.shell_message_box.take() else {
+        let Some(shell) = frontend.main_menu.take_shell_message_box() else {
             crate::util::mod_actions::clear_picked();
             return;
         };
         let ShellMessageBoxPurpose::ModImport(dialog) = shell.purpose else {
-            frontend.shell_message_box = Some(shell);
+            frontend.main_menu.set_shell_message_box(Some(shell));
             crate::util::mod_actions::clear_picked();
             return;
         };
         let Dialog::Select(mut selection) = *dialog else {
             // An import is running from an earlier part: it keeps its box,
             // and its end clears the copies.
-            frontend.shell_message_box = Some(ShellMessageBox {
+            frontend.main_menu.set_shell_message_box(Some(ShellMessageBox {
                 purpose: ShellMessageBoxPurpose::ModImport(dialog),
                 ..shell
-            });
+            }));
             return;
         };
         selection.add(vec![path]);
@@ -756,7 +756,7 @@ impl App {
         shell_box: ShellBox,
         dialog: Dialog,
     ) {
-        if frontend.shell_message_box.is_some() {
+        if frontend.main_menu.shell_message_box().is_some() {
             Self::close_shell_message_box_from_controller(frontend, dialogs);
         }
         let purpose = ShellMessageBoxPurpose::ModImport(Box::new(dialog));
@@ -784,7 +784,7 @@ impl App {
         path: PathBuf,
     ) {
         follow_list(&renderer.gpu, frontend, dialogs);
-        let Some(message) = frontend.shell_message_box.as_mut() else {
+        let Some(message) = frontend.main_menu.shell_message_box_mut() else {
             return;
         };
         let ShellMessageBoxPurpose::ModImport(dialog) = &mut message.purpose else {
@@ -802,7 +802,7 @@ impl App {
         if ids(&shell_box) == ids(&message.shell_box) {
             message.shell_box = shell_box;
             push_selection(renderer, frontend, dialogs);
-        } else if let Some(message) = frontend.shell_message_box.take() {
+        } else if let Some(message) = frontend.main_menu.take_shell_message_box() {
             Self::close_shell_message_box_from_controller(frontend, dialogs);
             Self::open_shell_message_box(
                 window,
@@ -831,7 +831,7 @@ impl App {
         id: u16,
     ) {
         follow_list(&renderer.gpu, frontend, dialogs);
-        let Some(selection) = preview_mut(&mut frontend.shell_message_box) else {
+        let Some(selection) = preview_mut(frontend.main_menu.shell_message_box_mut()) else {
             return;
         };
         if id != ADD_MORE {
@@ -841,7 +841,7 @@ impl App {
             }
             return;
         }
-        let Some(message) = frontend.shell_message_box.take() else {
+        let Some(message) = frontend.main_menu.take_shell_message_box() else {
             return;
         };
         let ShellMessageBoxPurpose::ModImport(dialog) = message.purpose else {
@@ -1148,7 +1148,7 @@ impl App {
             settings,
         );
         let ShellMessageBoxPurpose::ModImport(dialog) =
-            &frontend.shell_message_box.as_ref()?.purpose
+            &frontend.main_menu.shell_message_box()?.purpose
         else {
             return None;
         };
@@ -1291,8 +1291,7 @@ impl App {
         }
         let row = frontend
             .mods
-            .page
-            .as_ref()
+            .page()
             .and_then(|rows| selected.and_then(|row| rows.get(row)));
         let name = row.map_or_else(|| folder.clone(), |row| row.title().into_owned());
         let added = tr_fill("VERA:ModImported", &[("mod", &name)]);

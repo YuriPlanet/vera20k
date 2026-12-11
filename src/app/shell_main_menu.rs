@@ -77,12 +77,12 @@ pub(crate) fn refresh_string_key_labels(
     }
     let choices = crate::i18n::choices();
     let selected = crate::i18n::selected_language();
-    let option_labels = App::launcher_options_labels(frontend.shell_route, strings);
-    if let Some(dialog) = frontend.options_dialog.as_mut() {
+    let option_labels = App::launcher_options_labels(frontend.chrome.shell_route(), strings);
+    if let Some(dialog) = frontend.main_menu.options_dialog_mut() {
         dialog.set_labels(option_labels.clone());
         dialog.set_languages(choices.clone(), selected.clone());
     }
-    if let Some(message_box) = frontend.shell_message_box.as_mut()
+    if let Some(message_box) = frontend.main_menu.shell_message_box_mut()
         && message_box.menu_settings_mut().is_some()
     {
         let csf = |key: &str, fallback: &str| strings.label(key, fallback);
@@ -107,7 +107,7 @@ pub(crate) fn refresh_string_key_labels(
         shell_rules,
         strings,
     );
-    crate::app::input::keyboard::refresh_title(&mut frontend.keyboard_dialog, strings);
+    crate::app::input::keyboard::refresh_title(frontend.main_menu.keyboard_dialog_slot_mut(), strings);
     // The login form keeps its status line as resolved text; the rest of
     // that page resolves every frame.
     if let Some(visit) = frontend.wol.as_mut()
@@ -329,9 +329,9 @@ impl App {
             && let Some(owner) = process_assets.native_rules_mut_with_tile_cache().0
             && let Err(error) = owner.reset_for_network_match()
         {
-            frontend.main_menu_shell_error = Some(format!(
+            frontend.main_menu.set_shell_error(Some(format!(
                 "Could not prepare network rules. Restart the game and try again.\n{error}"
-            ));
+            )));
             return false;
         }
         // VERA: setup screens start from the player's own Options switches,
@@ -376,9 +376,9 @@ impl App {
     /// and its art and the shell chrome exist; otherwise the result screen
     /// uses the asset-independent status card when retail score art is absent.
     pub(super) fn score_shell_active(shell_art: &ShellArt, frontend: &FrontendState) -> bool {
-        matches!(frontend.screen, GameScreen::MissionResult { .. })
-            && frontend.score_page.is_some()
-            && frontend.score_art.is_some()
+        matches!(frontend.chrome.screen(), GameScreen::MissionResult { .. })
+            && frontend.scores.score_page().is_some()
+            && frontend.scores.score_art().is_some()
             && shell_art.main_menu_chrome().is_some()
     }
 
@@ -388,8 +388,8 @@ impl App {
         shell_art: &ShellArt,
         frontend: &FrontendState,
     ) -> bool {
-        matches!(frontend.screen, GameScreen::MissionResult { .. })
-            && frontend.campaign_score_page.is_some()
+        matches!(frontend.chrome.screen(), GameScreen::MissionResult { .. })
+            && frontend.scores.campaign_score_page().is_some()
             && shell_art.main_menu_chrome().is_some()
     }
 
@@ -449,7 +449,7 @@ impl App {
                 art.multiplayer_palette = Some(palette);
             }
         }
-        frontend.score_art = process_assets.manager().and_then(|assets| {
+        frontend.scores.set_score_art(process_assets.manager().and_then(|assets| {
             crate::render::main_menu_shell_chrome::build_score_art(
                 &renderer.gpu,
                 &renderer.batch_renderer,
@@ -459,15 +459,15 @@ impl App {
                 art,
                 shell_layout.wide(),
             )
-        });
-        frontend.campaign_score_page = None;
-        frontend.campaign_score_art = None;
+        }));
+        frontend.scores.set_campaign_score_page(None);
+        frontend.scores.set_campaign_score_art(None);
         frontend.replays.record_result(None);
-        if frontend.score_art.is_none() {
+        if frontend.scores.score_art().is_none() {
             log::warn!("Could not prepare the score art; the result screen falls back");
         }
-        frontend.score_page = Some(ScorePage::open(model, &texts, Instant::now()));
-        frontend.screen = GameScreen::MissionResult { title, detail };
+        frontend.scores.set_score_page(Some(ScorePage::open(model, &texts, Instant::now())));
+        frontend.chrome.set_screen(GameScreen::MissionResult { title, detail });
         dialogs.reset_to(crate::ui::score_shell::SCORE_DIALOG);
     }
 
@@ -487,8 +487,8 @@ impl App {
     ) {
         use crate::ui::campaign_score_shell::CampaignScorePage;
 
-        frontend.score_page = None;
-        frontend.score_art = None;
+        frontend.scores.set_score_page(None);
+        frontend.scores.set_score_art(None);
         Self::prepare_campaign_score_art(
             renderer,
             frontend,
@@ -496,7 +496,7 @@ impl App {
             process_assets,
             model.side,
         );
-        if frontend.campaign_score_art.is_none() {
+        if frontend.scores.campaign_score_art().is_none() {
             log::warn!(
                 "Could not prepare Campaign StandaloneScore background; Continue remains available"
             );
@@ -509,9 +509,9 @@ impl App {
             .clone()
             .unwrap_or_else(|| crate::app::match_runtime::scenario_exit::SCORE_THEME.to_owned());
         let page = CampaignScorePage::open(&model, |key| strings.text(key), now);
-        frontend.campaign_score_page = Some(page);
-        frontend.shell_first_paint_slide = None;
-        frontend.screen = GameScreen::MissionResult { title, detail };
+        frontend.scores.set_campaign_score_page(Some(page));
+        frontend.chrome.set_first_paint_slide(None);
+        frontend.chrome.set_screen(GameScreen::MissionResult { title, detail });
         dialogs.reset_to(crate::ui::campaign_score_shell::CAMPAIGN_SCORE_DIALOG);
         // gamemd StandaloneScore dialog proc6C8FF0, WM_INIT6C9357..6C936C:
         // the theme starts here, after Victory685928's Win movie has returned.
@@ -531,7 +531,7 @@ impl App {
         side: i32,
     ) {
         let wide = campaign_score_wide(renderer, shell_layout);
-        frontend.campaign_score_art = process_assets.manager().and_then(|assets| {
+        frontend.scores.set_campaign_score_art(process_assets.manager().and_then(|assets| {
             crate::render::main_menu_shell_chrome::build_campaign_score_art(
                 &renderer.gpu,
                 &renderer.batch_renderer,
@@ -541,7 +541,7 @@ impl App {
                 process_assets.side_score_art(side),
                 wide,
             )
-        });
+        }));
     }
 
     /// VERA: the open campaign or Cooperative score's art again once the
@@ -555,8 +555,7 @@ impl App {
     ) {
         let wide = campaign_score_wide(renderer, shell_layout);
         let stale = frontend
-            .campaign_score_art
-            .as_ref()
+            .scores.campaign_score_art()
             .filter(|art| art.wide != wide);
         if let Some(side) = stale.map(|art| art.side) {
             Self::prepare_campaign_score_art(
@@ -589,7 +588,7 @@ impl App {
             process_assets,
             model.side,
         );
-        if frontend.campaign_score_art.is_none() {
+        if frontend.scores.campaign_score_art().is_none() {
             log::warn!("Could not prepare the campaign-end score art; Continue remains available");
         }
         let page = CampaignScorePage::open_campaign_end(
@@ -597,12 +596,12 @@ impl App {
             |key| strings.label(key, ""),
             Instant::now(),
         );
-        frontend.campaign_score_page = Some(page);
-        frontend.shell_first_paint_slide = None;
-        frontend.screen = GameScreen::MissionResult {
+        frontend.scores.set_campaign_score_page(Some(page));
+        frontend.chrome.set_first_paint_slide(None);
+        frontend.chrome.set_screen(GameScreen::MissionResult {
             title: String::new(),
             detail: String::new(),
-        };
+        });
         dialogs.reset_to(CAMPAIGN_END_DIALOG);
     }
 
@@ -618,8 +617,7 @@ impl App {
         let layout = shell_layout::score_layout(&state.renderer.gpu, state.shell_layout.wide());
         let paged = state
             .frontend
-            .score_page
-            .as_ref()
+            .scores.score_page()
             .is_some_and(|page| page.page_count() > 1);
         let has_replay = state.frontend.replays.result().is_some();
         let rect_of = |id| layout.control_or_static(id, paged, has_replay);
@@ -639,8 +637,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -662,7 +660,7 @@ impl App {
                 App::leave_mission_result_screen,
             ),
             Some(id @ (PREVIOUS_PAGE | NEXT_PAGE)) => {
-                if let Some(page) = state.frontend.score_page.as_mut() {
+                if let Some(page) = state.frontend.scores.score_page_mut() {
                     page.change_page(id == NEXT_PAGE, Instant::now());
                 }
             }
@@ -680,7 +678,7 @@ impl App {
         let (width, height) = shell_layout::shell_screen_size(&state.renderer.gpu);
         let fills_window = shell_layout::fills_window(&state.renderer.gpu);
         let wide = state.shell_layout.wide();
-        let page = state.frontend.campaign_score_page.as_ref();
+        let page = state.frontend.scores.campaign_score_page();
         let dialog: CampaignScoreDialog = page.map_or_else(Default::default, |page| page.dialog);
         let layout = page.map_or_else(
             || CampaignScoreLayout::compute(Default::default(), width, height, 0),
@@ -703,8 +701,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -762,13 +760,13 @@ impl App {
     pub(super) fn close_finished_scenario(state: &mut AppState) {
         Self::retire_finished_scenario(state);
         Self::persist_returned_session_toggles(&mut state.frontend, &state.match_state);
-        state.frontend.score_page = None;
+        state.frontend.scores.set_score_page(None);
         state.frontend.replays.record_result(None);
-        state.frontend.campaign_score_page = None;
+        state.frontend.scores.set_campaign_score_page(None);
         // 0x0072D780 releases the score art.
-        state.frontend.score_art = None;
-        state.frontend.campaign_score_art = None;
-        state.frontend.screen = GameScreen::MainMenu;
+        state.frontend.scores.set_score_art(None);
+        state.frontend.scores.set_campaign_score_art(None);
+        state.frontend.chrome.set_screen(GameScreen::MainMenu);
     }
 
     /// The teardown every finished scenario shares, the co-op continuation
@@ -818,15 +816,14 @@ impl App {
         if shell_art.main_menu_chrome().is_some() {
             return true;
         }
-        if frontend.main_menu_shell_error.is_some() {
+        if frontend.main_menu.shell_error().is_some() {
             return false;
         }
         match shell_art.ensure_main_menu_chrome(renderer, process_assets) {
             Ok(ready) => ready,
             Err(error) => {
                 log::warn!("{error:#}");
-                frontend.main_menu_shell_error =
-                    Some(super::initialize::describe_startup_error(&error));
+                frontend.main_menu.set_shell_error(Some(super::initialize::describe_startup_error(&error)));
                 false
             }
         }
@@ -841,8 +838,8 @@ impl App {
             // its live service starts the same quit once that settles.
             if !crate::app::shell_wol::end_spawned_match(state.frontend.wol.as_mut()) {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 Self::start_quit_cascade(
                     &state.platform,
@@ -864,7 +861,7 @@ impl App {
             crate::app::shell_network_setup::return_after_match(state);
             return;
         }
-        if state.frontend.shell_route == ShellRoute::Skirmish {
+        if state.frontend.chrome.shell_route() == ShellRoute::Skirmish {
             Self::enter_native_skirmish_from_single_player(
                 &state.platform.window,
                 &state.renderer,
@@ -902,10 +899,10 @@ impl App {
         // a queued Back/Escape can otherwise return to 0xE2 before 0x100 draws
         // and incorrectly preserve the old main-menu movie timeline.
         Self::destroy_current_shell_dialog(frontend, dialogs);
-        frontend.shell_route = ShellRoute::SinglePlayer;
+        frontend.chrome.set_shell_route(ShellRoute::SinglePlayer);
         // A new 0x100 instance starts with no press or hover.
         dialogs.reset_to(crate::ui::single_player_shell::SINGLE_PLAYER_PAGE.dialog);
-        Self::refresh_single_player_load_state(&mut frontend.single_player_shell_state, repository);
+        Self::refresh_single_player_load_state(frontend.main_menu.single_player_shell_state_mut(), repository);
     }
 
     pub(super) fn close_single_player_shell(
@@ -916,7 +913,7 @@ impl App {
         // 0xE2. Clear immediately so a same-event-loop round trip cannot reuse
         // the source dialog's movie session.
         Self::destroy_current_shell_dialog(frontend, dialogs);
-        frontend.shell_route = ShellRoute::MainMenu;
+        frontend.chrome.set_shell_route(ShellRoute::MainMenu);
     }
 
     /// A new `0x102` from Single Player's Skirmish or, after a Skirmish game,
@@ -971,7 +968,7 @@ impl App {
         // constructing 0x102. Drop the hidden Rust session as well so returning
         // to 0x100 cannot continue the pre-Skirmish RA2TS timeline.
         crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(frontend);
-        frontend.shell_route = ShellRoute::Skirmish;
+        frontend.chrome.set_shell_route(ShellRoute::Skirmish);
         // A fresh `0x102`: its widgets build on the first sync.
         dialogs.reset_to(crate::ui::skirmish_shell::page::DIALOG);
         // A new 0x102 creates its kind-1 statics hidden (0x0060A5B0).
@@ -990,7 +987,7 @@ impl App {
         // every shell dialog; the per-frame slide trigger starts that wave once
         // the skirmish shell becomes the showing screen. Clear any stale wave
         // from the source shell here so the trigger restarts cleanly.
-        frontend.shell_first_paint_slide = None;
+        frontend.chrome.set_first_paint_slide(None);
     }
 
     pub(super) fn render_shell_error(
@@ -1005,9 +1002,9 @@ impl App {
         view: &wgpu::TextureView,
     ) -> Result<()> {
         let error = frontend
-            .main_menu_shell_error
-            .get_or_insert_with(|| crate::i18n::tr("VERA:MenuResourcesMissing"))
-            .clone();
+            .main_menu
+            .ensure_shell_error(|| crate::i18n::tr("VERA:MenuResourcesMissing"))
+            .to_owned();
         let game_files = game_config.map(|config| config.paths.ra2_dir.clone());
         let (title, text) =
             if crate::ui::asset_import::AVAILABLE && startup.asset_import().is_open() {
@@ -1028,7 +1025,7 @@ impl App {
                     &error,
                 );
                 // The next start is without the mod (`mods::finish_start`).
-                if let Some(active) = &frontend.mods.active {
+                if let Some(active) = frontend.mods.active() {
                     text.push_str("\n\n");
                     text.push_str(&crate::app::mods::start_failed_text(&active.title));
                 }
@@ -1046,7 +1043,7 @@ impl App {
             crate::app::frontend::status_screen::shell_error_buttons(startup, process_assets);
         crate::app::frontend::status_screen::render(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             input,
             strings,
             startup,
@@ -1113,25 +1110,24 @@ impl App {
         Self::destroy_current_shell_dialog(frontend, dialogs);
         Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
         if shell_art.skirmish_chrome().is_none() {
-            frontend.main_menu_shell_error = Some(crate::i18n::tr("VERA:OptionsArtworkMissing"));
+            frontend.main_menu.set_shell_error(Some(crate::i18n::tr("VERA:OptionsArtworkMissing")));
             platform.window.request_redraw();
             return;
         }
         let mut dialog = Self::launcher_options_from_state(
             platform,
             &renderer.performance_overlay,
-            frontend.shell_route,
+            frontend.chrome.shell_route(),
             strings,
             audio.launcher_audio_available(),
             options_profile,
         );
         dialog.select_category(
             frontend
-                .options_reopen_at
-                .take()
+                .main_menu.take_options_reopen_at()
                 .unwrap_or(crate::ui::main_menu_dialogs::options::Category::LauncherMain),
         );
-        frontend.options_dialog = Some(dialog);
+        frontend.main_menu.set_options_dialog(Some(dialog));
     }
 
     /// The Options values as they stand now.
@@ -1165,8 +1161,8 @@ impl App {
         shell_art: &ShellArt,
         frontend: &FrontendState,
     ) -> bool {
-        frontend.screen == GameScreen::MainMenu
-            && frontend.options_dialog.is_some()
+        *frontend.chrome.screen() == GameScreen::MainMenu
+            && frontend.main_menu.options_dialog().is_some()
             && shell_art.skirmish_chrome().is_some()
     }
 
@@ -1239,7 +1235,7 @@ impl App {
     #[cfg(target_os = "android")]
     pub(crate) fn back_from_launcher_options(state: &mut AppState) {
         use crate::ui::main_menu_dialogs::options::Category;
-        let Some(mut dialog) = state.frontend.options_dialog.take() else {
+        let Some(mut dialog) = state.frontend.main_menu.take_options_dialog() else {
             return;
         };
         if dialog.shell_close_list() {
@@ -1255,12 +1251,12 @@ impl App {
                 let layout = crate::app::frontend::shell_layout::launcher_options_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.settings,
                     Category::LauncherMain,
                 );
                 {
-                    let Some(dialog) = state.frontend.options_dialog.as_mut() else {
+                    let Some(dialog) = state.frontend.main_menu.options_dialog_mut() else {
                         return;
                     };
                     dialog.select_category(Category::LauncherMain);
@@ -1272,7 +1268,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.dialogs,
                 );
-                state.frontend.shell_status_line.reset();
+                state.frontend.chrome.status_line_mut().reset();
             });
             return;
         }
@@ -1289,8 +1285,8 @@ impl App {
     ) {
         let output = dialog.drain_output();
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         if Self::run_launcher_options_events(
             &mut state.platform,
@@ -1310,7 +1306,7 @@ impl App {
             output.events,
         ) {
             dialog.set_labels(Self::launcher_options_labels(
-                state.frontend.shell_route,
+                state.frontend.chrome.shell_route(),
                 &state.strings,
             ));
             dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
@@ -1323,11 +1319,11 @@ impl App {
                 | LauncherParentResult::Keyboard
                 | LauncherParentResult::Mods),
             ) => {
-                state.frontend.options_dialog = Some(dialog);
+                state.frontend.main_menu.set_options_dialog(Some(dialog));
                 Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     App::commit_launcher_options_result(
                         &mut state.platform,
@@ -1351,8 +1347,8 @@ impl App {
             }
             Some(result) => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
                     &mut state.platform,
@@ -1376,7 +1372,7 @@ impl App {
                 );
             }
             None => {
-                state.frontend.options_dialog = Some(dialog);
+                state.frontend.main_menu.set_options_dialog(Some(dialog));
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 if output.check_for_updates {
                     Self::leave_shell_dialog(state, ShellSlideKind::Options, |state| {
@@ -1384,8 +1380,8 @@ impl App {
                         // its values; the main menu returns after the
                         // updater's last box.
                         let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         );
                         Self::commit_launcher_options_result(
                             &mut state.platform,
@@ -1445,14 +1441,14 @@ impl App {
         // The key page and VERA's Mods page are children of Options: closing
         // one reopens the dialog on the page the player left. Back and
         // Terminal end the dialog for good.
-        frontend.options_reopen_at = match result {
+        frontend.main_menu.set_options_reopen_at(match result {
             LauncherParentResult::Keyboard | LauncherParentResult::Mods => frontend
-                .options_dialog
-                .as_ref()
+                .main_menu
+                .options_dialog()
                 .map(|dialog| dialog.category()),
             _ => None,
-        };
-        let Some(dialog) = frontend.options_dialog.take() else {
+        });
+        let Some(dialog) = frontend.main_menu.take_options_dialog() else {
             return;
         };
         crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
@@ -1523,9 +1519,9 @@ impl App {
     pub(crate) fn handle_launcher_options_mouse(state: &mut AppState, down: Option<bool>) {
         if down.is_none() {
             // Every hover message repaints the status line (0x00615EF7).
-            state.frontend.shell_status_line.repaint();
+            state.frontend.chrome.status_line_mut().repaint();
         }
-        let Some(mut dialog) = state.frontend.options_dialog.take() else {
+        let Some(mut dialog) = state.frontend.main_menu.take_options_dialog() else {
             return;
         };
         let (x, y) = (
@@ -1535,7 +1531,7 @@ impl App {
         let layout = shell_layout::launcher_options_layout(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.settings,
             dialog.category(),
         );
@@ -1551,7 +1547,7 @@ impl App {
             dialog.select_category(layout.category);
             Self::dispatch_launcher_options_output(state, dialog);
             Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
-                if let Some(dialog) = state.frontend.options_dialog.as_mut() {
+                if let Some(dialog) = state.frontend.main_menu.options_dialog_mut() {
                     dialog.select_category(next);
                     crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(
                         &mut state.frontend,
@@ -1583,7 +1579,7 @@ impl App {
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
     ) {
-        let Some(dialog) = frontend.options_dialog.take() else {
+        let Some(dialog) = frontend.main_menu.take_options_dialog() else {
             return;
         };
         crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
@@ -1623,8 +1619,8 @@ impl App {
     ) -> Option<u16> {
         let layout = page.layout(gpu, wide_main_menu);
         let enabled = page.enabled(
-            &frontend.single_player_shell_state,
-            frontend.campaign.as_ref(),
+            frontend.main_menu.single_player_shell_state(),
+            frontend.campaign_shell.state(),
         );
         // `0x94` routes its pointer itself (`shell_campaign`), with its menu.
         let stock = crate::ui::campaign_shell::CampaignMenu::Stock;
@@ -1668,7 +1664,7 @@ impl App {
             down,
         );
         if down.is_none() {
-            frontend.shell_status_line.repaint();
+            frontend.chrome.status_line_mut().repaint();
         }
         activated
     }
@@ -1777,8 +1773,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -1855,8 +1851,7 @@ impl App {
     pub(super) fn handle_shell_message_box_mouse(state: &mut AppState, down: bool) {
         let Some(shell_box) = state
             .frontend
-            .shell_message_box
-            .as_ref()
+            .main_menu.shell_message_box()
             .map(|b| b.shell_box.clone())
         else {
             return;
@@ -1867,8 +1862,8 @@ impl App {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         crate::app::updater::notes::sync(&state.renderer.gpu, &state.frontend, &mut state.dialogs);
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         if Self::shell_menu_pointer(
             &mut state.platform,
@@ -1910,8 +1905,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -1991,8 +1986,7 @@ impl App {
         let enabled = shell_box.enabled();
         // Add Mod's parts list selects a row without a sound.
         let list_click = !frontend
-            .shell_message_box
-            .as_ref()
+            .main_menu.shell_message_box()
             .is_some_and(|message_box| message_box.is_mod_import());
         let dialog = shell_box.dialog;
         Self::page_input_cued(
@@ -2005,7 +1999,7 @@ impl App {
     /// the box has closed through the controller pop (D-B3), so mouse and Esc
     /// converge on the same teardown.
     pub(super) fn resolve_shell_message_box(state: &mut AppState, answer: usize) {
-        let Some(message_box) = state.frontend.shell_message_box.take() else {
+        let Some(message_box) = state.frontend.main_menu.take_shell_message_box() else {
             return;
         };
         Self::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
@@ -2014,8 +2008,8 @@ impl App {
             Purpose::ShellMenu(_) => Self::answer_shell_menu(state, answer),
             Purpose::ExitGame if yes => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 Self::confirm_quit(
                     &state.platform,
@@ -2238,7 +2232,7 @@ impl App {
         if crate::app::input::keyboard::commit_close(
             &state.platform.window,
             &state.config,
-            &mut state.frontend.keyboard_dialog,
+            state.frontend.main_menu.keyboard_dialog_slot_mut(),
             &mut state.match_state.input,
             &mut state.match_state.ui_modules,
             &state.process_assets,
@@ -2258,8 +2252,8 @@ impl App {
             );
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         Self::close_launcher_options_terminal(
             &mut state.platform,
@@ -2279,8 +2273,8 @@ impl App {
             &mut state.settings,
         );
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         if let Some((dialog, opened)) = crate::app::input::pause_menu::on_match_end(
             &mut state.match_state.sim_runtime,
@@ -2459,7 +2453,7 @@ impl App {
                 AfterSlide::CloseReplays => {
                     Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
                     state.frontend.replays.close();
-                    state.frontend.shell_route = ShellRoute::MainMenu;
+                    state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
                 }
                 AfterSlide::StartReplay(launch) => {
                     let crate::app::loading::pump::ReplayLaunch {
@@ -2488,7 +2482,7 @@ impl App {
                         }
                     }
                     Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-                    state.frontend.shell_route = ShellRoute::Replays;
+                    state.frontend.chrome.set_shell_route(ShellRoute::Replays);
                     state.frontend.replays.begin_watch();
                     state
                         .match_state
@@ -2552,8 +2546,8 @@ impl App {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -2592,7 +2586,7 @@ impl App {
         process_assets: &ProcessAssets,
         audio: &mut AppAudioRuntime,
     ) {
-        if frontend.screen != GameScreen::MainMenu || frontend.quit_cascade.is_some() {
+        if *frontend.chrome.screen() != GameScreen::MainMenu || frontend.quit_cascade.is_some() {
             return;
         }
         // Play_Movie runs no audio pump; the paused theme resumes afterwards.
@@ -2611,8 +2605,7 @@ impl App {
         // Source: original gamemd.exe 6860EA..686296, 48CFAA, 52D9A0.
         if matches!(
             frontend
-                .shell_message_box
-                .as_ref()
+                .main_menu.shell_message_box()
                 .map(|message| &message.purpose),
             Some(
                 Purpose::CampaignReplay(_)
@@ -2646,9 +2639,9 @@ impl App {
         settings: &mut RetailOptionsProfile,
         event: &winit::event::KeyEvent,
     ) -> bool {
-        if frontend.screen != GameScreen::MainMenu
-            || frontend.shell_route != ShellRoute::MainMenu
-            || frontend.main_menu_shell_error.is_some()
+        if *frontend.chrome.screen() != GameScreen::MainMenu
+            || frontend.chrome.shell_route() != ShellRoute::MainMenu
+            || frontend.main_menu.shell_error().is_some()
         {
             return false;
         }
@@ -2667,7 +2660,7 @@ impl App {
         let virtual_key =
             crate::app::input::hotkeys::logical_virtual_key(key, event.location).unwrap_or(0);
         let matched = frontend
-            .main_menu_shell_state
+            .main_menu.main_menu_shell_state_mut()
             .typed_codes
             .key_down(virtual_key);
         let Some(code) = matched else {
@@ -2747,7 +2740,7 @@ impl App {
             Action::LoadSavedGame
                 if state
                     .frontend
-                    .single_player_shell_state
+                    .main_menu.single_player_shell_state()
                     .load_saved_game_enabled =>
             {
                 let sounds = Self::open_load_saved_game_page(
@@ -2766,8 +2759,8 @@ impl App {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -2867,8 +2860,8 @@ impl App {
                 match action {
                     Action::Network => {
                         let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         );
                         Self::open_lan_lobby(
                             &state.platform,
@@ -2991,8 +2984,8 @@ impl App {
             .exit
             .ask_restart(crate::app::restart::Restart::Edition);
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         Self::start_quit_cascade(
             &state.platform,
@@ -3034,7 +3027,7 @@ impl App {
         // reset_to-clobber the stack — the prior "0x120 over 0xE2" comment
         // described behavior that never happened.)
         let message_box = crate::app::frontend::state::ShellMessageBox { shell_box, purpose };
-        frontend.shell_message_box = Some(message_box);
+        frontend.main_menu.set_shell_message_box(Some(message_box));
         Self::raise_shell_message_box(frontend, dialogs);
         window.request_redraw();
     }
@@ -3051,7 +3044,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
         text: String,
     ) {
-        if frontend.shell_message_box.is_some() {
+        if frontend.main_menu.shell_message_box().is_some() {
             Self::close_shell_message_box_from_controller(frontend, dialogs);
         }
         let ok = strings.label("TXT_OK", "OK");
@@ -3074,7 +3067,7 @@ impl App {
         frontend: &FrontendState,
         dialogs: &mut DialogController,
     ) {
-        let Some(message_box) = frontend.shell_message_box.as_ref() else {
+        let Some(message_box) = frontend.main_menu.shell_message_box() else {
             return;
         };
         let dialog = message_box.shell_box.dialog;
@@ -3094,7 +3087,7 @@ impl App {
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
     ) {
-        frontend.shell_message_box = None;
+        frontend.main_menu.set_shell_message_box(None);
         if matches!(
             dialogs.top_id(),
             Some(crate::ui::shell::descriptor::DialogResourceId(
@@ -3110,8 +3103,7 @@ impl App {
     pub(super) fn route_shell_message_box_key(state: &mut AppState, key: vera20k_gui::Key) {
         let Some(shell_box) = state
             .frontend
-            .shell_message_box
-            .as_ref()
+            .main_menu.shell_message_box()
             .map(|b| b.shell_box.clone())
         else {
             return;
@@ -3127,7 +3119,7 @@ impl App {
         ))]
         if key == vera20k_gui::Key::Enter
             && let Some(activate) =
-                super::shell_mod_import::enter(state.frontend.shell_message_box.as_ref())
+                super::shell_mod_import::enter(state.frontend.main_menu.shell_message_box())
         {
             if activate {
                 Self::resolve_shell_message_box(state, 0);
@@ -3148,8 +3140,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -3170,7 +3162,7 @@ impl App {
         let movie_base =
             crate::ui::main_menu_shell::movie_base_for_screen_width(gpu.config().width);
         if frontend
-            .main_menu_movie_identity
+            .main_menu.movie_identity()
             .is_some_and(|identity| identity.base() != movie_base)
         {
             crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(frontend);
@@ -3288,7 +3280,7 @@ pub(crate) fn follow_audio_outputs(
     now_ms: u64,
 ) {
     let dialogs = [
-        frontend.options_dialog.as_mut(),
+        frontend.main_menu.options_dialog_mut(),
         menus.options_page_mut().map(|page| &mut page.dialog),
     ];
     for dialog in dialogs.into_iter().flatten() {

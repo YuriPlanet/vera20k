@@ -108,7 +108,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     )
     .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
-    let screen_size = renderer.window_chrome_size(&frontend.screen);
+    let screen_size = renderer.window_chrome_size(frontend.chrome.screen());
     let (width, height) = screen_size;
     // The notice on its widgets before it paints.
     let notice_parts = (frontend.multiplayer_setup.as_ref())
@@ -133,7 +133,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     )
     .cloned();
     let leaving = exit.is_some();
-    let wave = exit.or_else(|| frontend.shell_first_paint_slide.clone());
+    let wave = exit.or_else(|| frontend.chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
     if let Some(index) = view.selected_map_index {
         ensure_map_preview_texture(
@@ -642,7 +642,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                 let own_bounds = super::preview::start_marker_bounds(
                     entry
                         .is_some_and(super::preview::is_random_map_sentinel_entry)
-                        .then(|| frontend.random_map_retention.generated_header()),
+                        .then(|| frontend.skirmish_aux.random_map_retention().generated_header()),
                     entry.and_then(|entry| entry.preview_source_bounds.as_ref()),
                 );
                 let bounds = frontend
@@ -654,7 +654,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                 overlay.zoom = zoom_layout.as_ref().map(|zoom_layout| {
                     zoom_draws(
                         renderer,
-                        &frontend.screen,
+                        frontend.chrome.screen(),
                         atlas,
                         zoom_layout,
                         bounds,

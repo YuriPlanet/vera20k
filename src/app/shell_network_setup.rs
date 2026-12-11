@@ -722,8 +722,8 @@ fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
         crate::app::shell_wol::open_lobby(state, false);
     } else {
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         App::open_lan_lobby(
             &state.platform,
@@ -1262,7 +1262,7 @@ pub(crate) fn hide_room(
     if let Some(ui) = frontend.multiplayer_setup.as_mut() {
         ui.show_game_options(None);
     }
-    frontend.shell_route = crate::app::shell_route::ShellRoute::WolLobby;
+    frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::WolLobby);
 }
 
 /// The hidden room is back on screen as it is now.
@@ -1283,7 +1283,7 @@ pub(crate) fn show_room(
     show_dialog(window, shell_art, frontend, dialogs, dialog);
     // Read on the page just shown.
     let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen()),
         shell_rules,
         match_state.sim_runtime.rules(),
     );

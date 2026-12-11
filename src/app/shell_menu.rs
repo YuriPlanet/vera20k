@@ -64,7 +64,7 @@ impl App {
         if event.physical_key != PhysicalKey::Code(KeyCode::Escape)
             || !event.state.is_pressed()
             || event.repeat
-            || frontend.shell_message_box.is_some()
+            || frontend.main_menu.shell_message_box().is_some()
             || shell_transition::current_shell_slide_target(
                 shell_art,
                 frontend,
@@ -186,7 +186,7 @@ impl App {
         let settings = Box::new(Self::launcher_options_from_state(
             platform,
             &renderer.performance_overlay,
-            frontend.shell_route,
+            frontend.chrome.shell_route(),
             strings,
             launcher_audio_available,
             options_profile,
@@ -225,8 +225,7 @@ impl App {
     ) -> bool {
         let size = shell_layout::shell_screen_size(&renderer.gpu);
         let Some(dialog) = frontend
-            .shell_message_box
-            .as_mut()
+            .main_menu.shell_message_box_mut()
             .and_then(ShellMessageBox::menu_settings_mut)
         else {
             return false;
@@ -273,7 +272,7 @@ impl App {
         audio: &mut AppAudioRuntime,
         settings: &mut RetailOptionsProfile,
     ) -> bool {
-        if !Self::shell_menu_settings(&mut frontend.shell_message_box)
+        if !Self::shell_menu_settings(frontend.main_menu.shell_message_box_mut())
             .is_some_and(|dialog| dialog.shell_close_list())
         {
             return false;
@@ -297,11 +296,9 @@ impl App {
     }
 
     fn shell_menu_settings(
-        message_box: &mut Option<ShellMessageBox>,
+        message_box: Option<&mut ShellMessageBox>,
     ) -> Option<&mut OptionsDialogState> {
-        message_box
-            .as_mut()
-            .and_then(ShellMessageBox::menu_settings_mut)
+        message_box.and_then(ShellMessageBox::menu_settings_mut)
     }
 
     /// What the settings did takes effect through the Options page's own
@@ -322,7 +319,7 @@ impl App {
         audio: &mut AppAudioRuntime,
         settings: &mut RetailOptionsProfile,
     ) {
-        let Some(dialog) = Self::shell_menu_settings(&mut frontend.shell_message_box) else {
+        let Some(dialog) = Self::shell_menu_settings(frontend.main_menu.shell_message_box_mut()) else {
             return;
         };
         let output = dialog.drain_output();
@@ -345,8 +342,8 @@ impl App {
         ) {
             let csf = |key: &str, fallback: &str| strings.label(key, fallback);
             let shell_box = shell_menu(&csf);
-            let option_labels = Self::launcher_options_labels(frontend.shell_route, strings);
-            if let Some(message_box) = frontend.shell_message_box.as_mut() {
+            let option_labels = Self::launcher_options_labels(frontend.chrome.shell_route(), strings);
+            if let Some(message_box) = frontend.main_menu.shell_message_box_mut() {
                 message_box.shell_box = shell_box;
                 if let Some(dialog) = message_box.menu_settings_mut() {
                     dialog.set_labels(option_labels);
@@ -360,7 +357,7 @@ impl App {
     /// window has made it, which is what the box and the profile follow.
     pub(super) fn shell_menu_follow_full_screen(
         config: &crate::app::config::Config,
-        shell_message_box: &mut Option<ShellMessageBox>,
+        shell_message_box: Option<&mut ShellMessageBox>,
         options_profile: &RetailOptionsProfile,
         full_screen: bool,
         changed: bool,
@@ -376,7 +373,7 @@ impl App {
 
     /// The stats' own hotkey works with the menu up.
     pub(crate) fn shell_menu_follow_performance_stats(
-        message_box: &mut Option<ShellMessageBox>,
+        message_box: Option<&mut ShellMessageBox>,
         shown: bool,
     ) {
         if let Some(settings) = Self::shell_menu_settings(message_box) {
@@ -427,8 +424,8 @@ impl App {
             2 => {
                 Self::prepare_shell_terminal_exit(state);
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 Self::confirm_quit(
                     &state.platform,
@@ -456,13 +453,12 @@ impl App {
     pub(crate) fn close_shell_menu_at_launch(state: &mut AppState) {
         if state
             .frontend
-            .keyboard_dialog
-            .as_ref()
+            .main_menu.keyboard_dialog()
             .is_some_and(|dialog| dialog.parent == KeyboardParent::Launcher)
             && crate::app::input::keyboard::commit_close(
                 &state.platform.window,
                 &state.config,
-                &mut state.frontend.keyboard_dialog,
+                state.frontend.main_menu.keyboard_dialog_slot_mut(),
                 &mut state.match_state.input,
                 &mut state.match_state.ui_modules,
                 &state.process_assets,
@@ -482,8 +478,8 @@ impl App {
             );
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         Self::close_launcher_options_terminal(
             &mut state.platform,
@@ -504,8 +500,7 @@ impl App {
         );
         if state
             .frontend
-            .shell_message_box
-            .as_ref()
+            .main_menu.shell_message_box()
             .is_some_and(ShellMessageBox::keeps_page)
         {
             Self::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);

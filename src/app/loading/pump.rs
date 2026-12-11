@@ -1312,7 +1312,7 @@ pub(crate) fn network_loading_active(screen: &GameScreen, loading: &LoadingScree
 /// UDP Departure or a definitive HTTPS start/channel/session rejection uses the
 /// same failed-load retirement, asset return and shell reentry as loader errors.
 pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
-    if !network_loading_active(&state.frontend.screen, &state.loading) {
+    if !network_loading_active(state.frontend.chrome.screen(), &state.loading) {
         return false;
     }
     // No box: the lobby line below is this cancellation's message.
@@ -1327,8 +1327,8 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
     if !state.shell_layout.native_controls() && !state.external_launch.is_external() {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1372,13 +1372,13 @@ fn service_network_loading_boundary(
     {
         super::super::shell_wol_driver::poll(state);
     }
-    if network_loading_active(&state.frontend.screen, &state.loading) {
+    if network_loading_active(state.frontend.chrome.screen(), &state.loading) {
         super::super::lan_service_driver::poll(
             state,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
     }
-    if !matches!(state.frontend.screen, GameScreen::Loading) {
+    if !matches!(state.frontend.chrome.screen(), GameScreen::Loading) {
         clear_loading_state(
             &mut state.renderer,
             &mut state.loading,
@@ -1489,8 +1489,8 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     }
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let frontend_view = state
         .frontend
@@ -1510,7 +1510,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         wall_ms,
     );
     crate::app::chrono_screen::retire(
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &mut state.match_state.presentation_mut(),
         &mut state.audio,
         wall_ms,
@@ -1526,8 +1526,8 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     let mut request = request.with_skirmish_colors(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1543,7 +1543,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     }
     request.the_team_enabled = state
         .frontend
-        .main_menu_shell_state
+        .main_menu.main_menu_shell_state()
         .typed_codes
         .the_team_enabled();
     let mut session = LoadingSession::from_request(request);
@@ -1557,8 +1557,8 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         session.native.as_mut(),
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1599,7 +1599,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         now_ms,
     );
     crate::app::App::close_shell_menu_at_launch(state);
-    state.frontend.screen = GameScreen::Loading;
+    state.frontend.chrome.set_screen(GameScreen::Loading);
 }
 
 /// The shell -> scenario boundary of `begin_loading`: lease the process asset
@@ -1844,7 +1844,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             &state.platform,
             &state.renderer,
             &mut state.loading,
-            &state.frontend.main_menu_shell_state.typed_codes,
+            &state.frontend.main_menu.main_menu_shell_state().typed_codes,
             &mut state.match_state,
             &mut state.process_assets,
             &state.audio.theme,
@@ -1906,7 +1906,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             match prepare_loading_session(
                 &mut state.process_assets,
                 &mut state.audio,
-                &mut state.frontend.random_map_retention,
+                state.frontend.skirmish_aux.random_map_retention_mut(),
                 state
                     .match_state
                     .sim_runtime
@@ -2028,7 +2028,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         }
         let the_team_enabled = state
             .frontend
-            .main_menu_shell_state
+            .main_menu.main_menu_shell_state()
             .typed_codes
             .the_team_enabled();
         let load_result = {
@@ -3046,7 +3046,7 @@ pub(crate) fn ensure_native_loading_atlas(
     prepare_scenario_initial_before_first_frame(
         config,
         loading,
-        &mut frontend.random_map_retention,
+        frontend.skirmish_aux.random_map_retention_mut(),
         &mut match_state.sim_runtime,
         process_assets,
         audio,
@@ -3129,7 +3129,7 @@ pub(crate) fn ensure_native_loading_atlas(
         log::info!("Native campaign loading atlas ready");
         return Ok(());
     }
-    let variant = selected_loading_art_variant(&frontend.screen, loading);
+    let variant = selected_loading_art_variant(frontend.chrome.screen(), loading);
     ensure_loading_composition_snapshot(&renderer.gpu, loading, strings);
     // DrawLoading553311..5533C0 asks the current mode's Cooperative slot,
     // then selects by ScenarioName rather than the active progress record.
@@ -3412,7 +3412,7 @@ fn encode_loading_screen(
 /// Called only after the submitted loading frame and its readbacks. Loading
 /// owns acknowledgement, continuation and terminal disposition as one step.
 pub(crate) fn after_loading_frame_presented(state: &mut AppState) -> anyhow::Result<()> {
-    if !matches!(state.frontend.screen, GameScreen::Loading) {
+    if !matches!(state.frontend.chrome.screen(), GameScreen::Loading) {
         return Ok(());
     }
     // The black frame is up: the scenario is read under it on the next frame.
@@ -3427,12 +3427,12 @@ pub(crate) fn after_loading_frame_presented(state: &mut AppState) -> anyhow::Res
 /// while the window is covered. Only a presented frame consumes its visual
 /// first-frame state, so uncovering a slow load paints it normally.
 pub(crate) fn advance_hidden_network_loading(state: &mut AppState) {
-    if !network_loading_active(&state.frontend.screen, &state.loading) {
+    if !network_loading_active(state.frontend.chrome.screen(), &state.loading) {
         return;
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     if let Err(error) = ensure_native_loading_atlas(
         &state.config,
@@ -3481,8 +3481,8 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
             for destroyed in disconnected {
                 let mut sounds = UiSounds::default();
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 crate::app::match_runtime::network_match_driver::post_connection_line(
                     &state.platform,
@@ -3500,8 +3500,8 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -3511,7 +3511,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                     sounds,
                 );
             }
-            log::debug!(target: "vera20k::loading_attempt", "install_end screen={:?} assets_available={} accepted={}", state.frontend.screen, state.process_assets.is_available(), state.match_state.startup.accepted().is_some());
+            log::debug!(target: "vera20k::loading_attempt", "install_end screen={:?} assets_available={} accepted={}", state.frontend.chrome.screen(), state.process_assets.is_available(), state.match_state.startup.accepted().is_some());
         }
         LoadingPump::Failed(error) => fail_loading(state, LoadingFailure { policy, error }),
     }
@@ -3656,10 +3656,10 @@ fn fail_loading_with(
             );
         }
     } else if policy == LoadingFailurePolicy::ReportNativeFailure {
-        state.frontend.screen = GameScreen::MissionResult {
+        state.frontend.chrome.set_screen(GameScreen::MissionResult {
             title: crate::i18n::tr("VERA:LoadingFailed"),
             detail: campaign_notice.map_or_else(|| format!("{err:#}"), crate::i18n::tr),
-        };
+        });
     } else {
         super::transitions::apply_map_load_result(
             state,

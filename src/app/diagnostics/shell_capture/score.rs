@@ -242,8 +242,8 @@ impl CampaignScoreCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -307,8 +307,7 @@ impl CampaignScoreCapture {
             && self.fixture.hold_tick.is_none()
             && state
                 .frontend
-                .campaign_score_page
-                .as_ref()
+                .scores.campaign_score_page()
                 .is_some_and(|page| page.statics.is_terminal())
         {
             self.phase = CampaignScorePhase::Settling(SETTLE_FRAMES);
@@ -329,7 +328,7 @@ impl CampaignScoreCapture {
     fn hold_entry(&self, frontend: &mut FrontendState) -> Result<bool> {
         let (Some(target), Some(wave)) = (
             self.fixture.hold_tick,
-            frontend.shell_first_paint_slide.as_mut(),
+            frontend.chrome.first_paint_slide_mut(),
         ) else {
             return Ok(false);
         };
@@ -355,8 +354,8 @@ impl CampaignScoreCapture {
             CampaignAnimationPhase::MainMenu => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -387,8 +386,7 @@ impl CampaignScoreCapture {
                     ensure!(
                         state
                             .frontend
-                            .campaign_score_art
-                            .as_ref()
+                            .scores.campaign_score_art()
                             .and_then(|art| art.scra.as_ref())
                             .is_some_and(|strip| !strip.frames.is_empty()),
                         "campaign animation capture requires loaded SCRA frames"
@@ -416,8 +414,7 @@ impl CampaignScoreCapture {
                 if animation.phase == CampaignAnimationPhase::WaitingForFirstFrame
                     && state
                         .frontend
-                        .campaign_score_page
-                        .as_ref()
+                        .scores.campaign_score_page()
                         .is_some_and(|page| page.statics.is_terminal())
                 {
                     self.route.push(json!({
@@ -454,8 +451,8 @@ impl CampaignScoreCapture {
             CampaignAnimationPhase::WaitingForMainMenu => {
                 if rendered == PresentedShell::MainMenu {
                     ensure!(
-                        state.frontend.campaign_score_page.is_none()
-                            && state.frontend.campaign_score_art.is_none(),
+                        state.frontend.scores.campaign_score_page().is_none()
+                            && state.frontend.scores.campaign_score_art().is_none(),
                         "campaign score page or art survived the Continue close"
                     );
                     App::open_campaign_score_page(
@@ -473,8 +470,7 @@ impl CampaignScoreCapture {
                     ensure!(
                         state
                             .frontend
-                            .campaign_score_art
-                            .as_ref()
+                            .scores.campaign_score_art()
                             .and_then(|art| art.scra.as_ref())
                             .is_some_and(|strip| !strip.frames.is_empty()),
                         "campaign animation reopen did not load SCRA frames"
@@ -520,8 +516,7 @@ impl CampaignScoreCapture {
         let (label, epoch) = match animation.phase {
             CampaignAnimationPhase::WaitingForFirstSample => {
                 if !frontend
-                    .campaign_score_page
-                    .as_ref()
+                    .scores.campaign_score_page()
                     .is_some_and(|page| page.statics.is_terminal())
                 {
                     return Ok(false);
@@ -542,8 +537,7 @@ impl CampaignScoreCapture {
             "campaign animation sample was requested outside rendered dialog 0x103"
         );
         let Some(emblem_frame) = frontend
-            .campaign_score_page
-            .as_ref()
+            .scores.campaign_score_page()
             .and_then(|page| page.emblem_animation_frame())
         else {
             // 0x103 starts the kind-4 timer on its SHOW completion (0x4EC),
@@ -755,7 +749,7 @@ impl CampaignScoreCapture {
         if self.campaign_end && steady.is_none() || self.fixture.hold_tick.is_some() {
             return Ok(true);
         }
-        let page = frontend.campaign_score_page.as_ref();
+        let page = frontend.scores.campaign_score_page();
         steady_scra_frame_ready(
             page.and_then(|page| page.emblem_animation_frame()),
             steady.unwrap_or(STEADY_SCRA_FRAME),
@@ -783,8 +777,7 @@ impl CampaignScoreCapture {
             return Ok(true);
         }
         Ok(frontend
-            .campaign_score_page
-            .as_ref()
+            .scores.campaign_score_page()
             .is_some_and(|page| page.statics.is_terminal()))
     }
 
@@ -830,7 +823,7 @@ fn campaign_score_layout(
 ) -> CampaignScoreLayout {
     let (width, height) = crate::app::frontend::shell_layout::shell_screen_size(gpu);
     let fills_window = crate::app::frontend::shell_layout::fills_window(gpu);
-    frontend.campaign_score_page.as_ref().map_or_else(
+    frontend.scores.campaign_score_page().map_or_else(
         || CampaignScoreLayout::compute(Default::default(), width, height, 0),
         |page| page.layout(width, height, fills_window, shell_layout.wide()),
     )
@@ -952,11 +945,10 @@ fn comparison_model(
 
 /// Every kind-1 static of the page has run its reveal to the end.
 pub(super) fn reveals_settled(frontend: &FrontendState) -> bool {
-    frontend.shell_page_title.is_terminal()
-        && frontend.shell_status_line.is_terminal()
+    frontend.chrome.page_title().is_terminal()
+        && frontend.chrome.status_line().is_terminal()
         && frontend
-            .score_page
-            .as_ref()
+            .scores.score_page()
             .is_some_and(|page| page.statics.is_terminal())
 }
 
@@ -1002,8 +994,8 @@ impl ScoreCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1015,8 +1007,8 @@ impl ScoreCapture {
             {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1051,9 +1043,8 @@ impl ScoreCapture {
         );
         let entry_tick = state
             .frontend
-            .shell_first_paint_slide
-            .as_ref()
-            .filter(|_| state.frontend.shell_slide_active_shell == Some(ShellSlideKind::Score))
+            .chrome.first_paint_slide()
+            .filter(|_| state.frontend.chrome.slide_active_shell() == Some(ShellSlideKind::Score))
             .map(|wave| wave.tick());
         match self.phase {
             Phase::Score => match self.target {
@@ -1061,7 +1052,7 @@ impl ScoreCapture {
                     if let Some(tick) = entry_tick {
                         ensure!(tick <= target, "entry slide passed tick {target}");
                         if tick == target {
-                            if let Some(wave) = state.frontend.shell_first_paint_slide.as_mut() {
+                            if let Some(wave) = state.frontend.chrome.first_paint_slide_mut() {
                                 wave.hold_for_capture();
                             }
                             self.route.push(json!({"dialog": 0x108, "frame": frame,
@@ -1103,7 +1094,7 @@ impl ScoreCapture {
                     self.phase = Phase::Leaving;
                 }
             },
-            Phase::Hover if state.frontend.shell_status_line.is_terminal() => {
+            Phase::Hover if state.frontend.chrome.status_line().is_terminal() => {
                 if self.target == ScoreTarget::LeaveContinue {
                     Self::set_pointer(&mut state.match_state.input, ART_POINT);
                     App::handle_score_shell_mouse(state, None);
@@ -1114,7 +1105,7 @@ impl ScoreCapture {
                     self.phase = Phase::Settling(SETTLE_FRAMES);
                 }
             }
-            Phase::Left if state.frontend.shell_status_line.is_terminal() => {
+            Phase::Left if state.frontend.chrome.status_line().is_terminal() => {
                 self.phase = Phase::Settling(SETTLE_FRAMES);
             }
             Phase::Leaving => {
@@ -1156,7 +1147,7 @@ impl ScoreCapture {
         Ok(match self.target {
             ScoreTarget::Entry(_) | ScoreTarget::SlideOut(_) => true,
             ScoreTarget::Steady | ScoreTarget::HoverContinue | ScoreTarget::LeaveContinue => {
-                frontend.shell_first_paint_slide.is_none()
+                frontend.chrome.first_paint_slide().is_none()
                     && frontend.shell_exit.is_none()
                     && reveals_settled(frontend)
             }

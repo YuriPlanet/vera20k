@@ -32,8 +32,8 @@ pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
     if App::open_host_setup(state, observe) && modern_lobby(state.frontend.wol.as_ref()) {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),

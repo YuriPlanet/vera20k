@@ -332,7 +332,7 @@ pub(super) fn current_window_line(
         crate::app::input::messages::post_wol_row(&mut ctx, sounds, &text);
         return true;
     }
-    if frontend.shell_route == ShellRoute::NetworkSetup
+    if frontend.chrome.shell_route() == ShellRoute::NetworkSetup
         || App::wol_page_is_lobby(frontend.wol.as_ref())
     {
         crate::app::shell_lan::append_chat(

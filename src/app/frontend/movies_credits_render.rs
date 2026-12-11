@@ -99,7 +99,7 @@ pub(crate) fn render_playback_list<R>(
     use crate::app::frontend::shell_layout;
     use crate::ui::movies_credits_shell::family_list_selected;
     use crate::ui::replays_shell;
-    let replays = frontend.shell_route == crate::app::shell_route::ShellRoute::Replays;
+    let replays = frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::Replays;
     let (spec, layout, kind, nodes) = if replays {
         (
             &replays_shell::PAGE,
@@ -154,7 +154,7 @@ pub(crate) fn render_playback_list<R>(
         FamilyFrame::new("Playback List Shell", page, panel, title).on(dialogs, dialog, &tree);
     frame.backdrop = !page.is_wide();
     frame.wide =
-        main_menu::wide_still_draws(renderer, shell_art, frontend, page, WidePage::MovieList);
+        main_menu::wide_still_draws(renderer, shell_art, None, page, WidePage::MovieList);
     if !leaving {
         // The list over its widget, its rows the movies' captions: only the
         // rows it shows are named.
@@ -260,21 +260,35 @@ pub(crate) fn render_playback_list<R>(
             );
         }
     }
-    encode_family_page(
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
         platform,
         renderer,
         shell_art,
         frontend,
         movie_player,
         movies,
-        dialogs,
         shell_layout,
         match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        rules,
         settings,
         saved_games,
+    );
+    encode_family_page(
+        platform,
+        renderer,
+        shell_art,
+        &mut frontend.chrome,
+        dialogs,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        cursor_ctx,
+        rules,
+        strings,
         encoder,
         destination,
         frame,

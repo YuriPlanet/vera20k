@@ -435,8 +435,8 @@ fn handle_events(state: &mut AppState) {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -446,7 +446,7 @@ fn handle_events(state: &mut AppState) {
                     UiSound::from(cue).into(),
                 );
                 if matches!(cue, PageCue::ComboOpen | PageCue::ComboClose) {
-                    state.frontend.shell_status_line.repaint();
+                    state.frontend.chrome.status_line_mut().repaint();
                 }
             }
             PageEvent::Activated(id) if on_sound && id == SHELL_SOUND_PAGE.back.id => {
@@ -484,8 +484,8 @@ fn handle_events(state: &mut AppState) {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -501,7 +501,7 @@ fn handle_events(state: &mut AppState) {
                     event,
                     PageEvent::Picked(TRANSLATE, _) | PageEvent::Scrolled(TRANSLATE)
                 ) {
-                    state.frontend.shell_status_line.repaint();
+                    state.frontend.chrome.status_line_mut().repaint();
                 }
                 if let Some(action) = wol_options::action(state.dialogs.gui(), root, &event, modern)
                 {
@@ -528,8 +528,8 @@ fn handle_events(state: &mut AppState) {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -564,7 +564,7 @@ pub(super) fn cursor_moved(state: &mut AppState) {
     );
     state.dialogs.on_pointer_move(x, y);
     handle_events(state);
-    state.frontend.shell_status_line.repaint();
+    state.frontend.chrome.status_line_mut().repaint();
 }
 
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
@@ -598,7 +598,7 @@ pub(super) fn key_press(
         let event = vera20k_gui::InputEvent::Key(vera20k_gui::Key::Escape);
         state.dialogs.on_input(event);
         handle_events(state);
-        state.frontend.shell_status_line.repaint();
+        state.frontend.chrome.status_line_mut().repaint();
         state.platform.window.request_redraw();
     }
 }

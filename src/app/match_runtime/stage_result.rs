@@ -28,8 +28,8 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
     }
     let _ = super::sim_tick_driver::flush_replay_log(state);
     App::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-    state.frontend.screen = GameScreen::MainMenu;
-    state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
+    state.frontend.chrome.set_screen(GameScreen::MainMenu);
+    state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
     let initial = usize::from(
         outcome == HouseOutcomeKind::Victory
             && state

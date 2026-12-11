@@ -5,6 +5,7 @@
 pub(crate) mod campaign_shell_render;
 pub(crate) use vera20k_app_services::app::frontend::cncnet_spawn;
 pub(crate) mod campaign_score_shell_render;
+pub(crate) mod frontend_owners;
 pub mod launch;
 pub(crate) mod load_saved_game_render;
 pub(crate) mod main_menu_shell_render;
@@ -14,6 +15,7 @@ pub(crate) mod movies_credits_render;
 pub(crate) mod preview_zoom;
 pub(crate) mod quit_cascade;
 pub(crate) mod score_shell_render;
+pub(crate) mod shell_chrome;
 pub(crate) mod shell_cursor;
 pub(crate) mod shell_transition;
 pub(crate) mod skirmish;

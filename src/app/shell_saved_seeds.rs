@@ -43,8 +43,8 @@ impl App {
         let browser = frontend.skirmish_shell_state.saved_seed_browser()?;
         Some(shell_layout::saved_seed_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
             browser.mode,
         ))
@@ -69,8 +69,8 @@ impl App {
         let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
         let rows = saved_browser_rows(&shell_layout::saved_seed_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
             mode,
         ));
@@ -210,8 +210,8 @@ impl App {
                 Self::refresh_saved_random_maps(game_config, renderer, frontend);
                 let layout = shell_layout::saved_seed_layout(
                     renderer,
-                    &frontend.screen,
-                    frontend.shell_route,
+                    frontend.chrome.screen(),
+                    frontend.chrome.shell_route(),
                     &frontend.skirmish_shell_state,
                     SavedSeedMode::Delete,
                 );
@@ -294,7 +294,7 @@ impl App {
         };
         if use_map {
             if options.num_players > modal.players_range.max
-                && frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup
+                && frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::NetworkSetup
             {
                 modal.extras_note = Some((
                     "VERA:RandomMapRoomLimit",
@@ -524,8 +524,8 @@ impl App {
             return false;
         };
         let extent = (
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.render_width(frontend.chrome.screen()),
+            renderer.render_height(frontend.chrome.screen()),
         );
         let pointer = match_state.input.cursor_px();
         if let Some(browser) = Self::saved_seed_browser(&mut frontend.skirmish_shell_state) {
@@ -578,8 +578,8 @@ impl App {
             return;
         };
         let extent = (
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.render_width(frontend.chrome.screen()),
+            renderer.render_height(frontend.chrome.screen()),
         );
         let font = &renderer.bit_font;
         if let Some(browser) = frontend.skirmish_shell_state.saved_seed_browser_mut() {

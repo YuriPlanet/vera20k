@@ -106,7 +106,7 @@ impl App {
         route: ShellRoute,
         dialog: crate::ui::shell::descriptor::DialogResourceId,
     ) {
-        frontend.shell_route = route;
+        frontend.chrome.set_shell_route(route);
         dialogs.reset_to(dialog);
     }
 
@@ -154,7 +154,7 @@ impl App {
             }
             MoviesCreditsAction::MainMenu => {
                 Self::destroy_current_shell_dialog(frontend, dialogs);
-                frontend.shell_route = ShellRoute::MainMenu;
+                frontend.chrome.set_shell_route(ShellRoute::MainMenu);
                 None
             }
         }
@@ -408,7 +408,7 @@ impl App {
         );
         state.movie_player.play(movie);
         if running_scenario {
-            state.frontend.screen = crate::ui::game_screen::GameScreen::MainMenu;
+            state.frontend.chrome.set_screen(crate::ui::game_screen::GameScreen::MainMenu);
         }
     }
 
@@ -500,7 +500,7 @@ impl App {
                 crate::app::loading::transitions::apply_map_load_result(state, *result)
             }
             MovieReturn::RunningScenario => {
-                state.frontend.screen = crate::ui::game_screen::GameScreen::InGame;
+                state.frontend.chrome.set_screen(crate::ui::game_screen::GameScreen::InGame);
                 state.platform.window.request_redraw();
             }
             MovieReturn::CampaignResult(destination) => {
@@ -637,7 +637,7 @@ impl App {
             }
             CreditsReturn::MainMenu => {
                 Self::destroy_current_shell_dialog(frontend, dialogs);
-                frontend.shell_route = ShellRoute::MainMenu;
+                frontend.chrome.set_shell_route(ShellRoute::MainMenu);
                 Some(ClientStep::Now(Box::new(Self::resume_shell_after_match)))
             }
         }

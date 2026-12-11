@@ -1129,7 +1129,7 @@ impl WolCapture {
     fn page_settled(frontend: &FrontendState, kind: ShellSlideKind) -> bool {
         MoviesCapture::slide_settled(frontend, kind)
             && frontend.shell_exit.is_none()
-            && frontend.shell_page_title.is_terminal()
+            && frontend.chrome.page_title().is_terminal()
     }
 
     pub(super) fn owns_simulation_steps(&self, screen: &GameScreen) -> bool {
@@ -1150,7 +1150,7 @@ impl WolCapture {
                 match_state.session_mode() == SessionMode::Wol,
                 "the WOL handoff became offline"
             );
-            return Ok(frontend.screen == GameScreen::Loading
+            return Ok(*frontend.chrome.screen() == GameScreen::Loading
                 && crate::app::loading::pump::next_native_loading_frame(loading)
                     == Some(crate::app::loading::pump::NextLoadingFrame::First));
         }
@@ -1176,7 +1176,7 @@ impl WolCapture {
                     .lobby()
                     .is_some_and(|lobby| !lobby.shown || lobby.covered || lobby.ui.popup.is_some())
             })
-            || frontend.shell_route == ShellRoute::NetworkSetup;
+            || frontend.chrome.shell_route() == ShellRoute::NetworkSetup;
         if let Some(menu) = match self.target {
             WolTarget::InternetMenu => Some(crate::ui::pause_menu::InGameMenuState::Menu),
             WolTarget::IngameConnectionLost | WolTarget::IngamePage => {
@@ -1205,7 +1205,7 @@ impl WolCapture {
                     .is_some_and(|runtime| runtime.simulation.session().tick() > received)
             });
             return Ok(self.phase == WolPhase::Settle(0)
-                && frontend.screen == GameScreen::InGame
+                && *frontend.chrome.screen() == GameScreen::InGame
                 && match_state.menus.in_game_menu() == menu
                 && ran_on
                 && (!matches!(
@@ -1222,9 +1222,9 @@ impl WolCapture {
                 .is_some_and(|ui| ui.statics.is_terminal());
         Ok(self.phase == WolPhase::Settle(0)
             && frontend.shell_exit.is_none()
-            && (backdrop || frontend.shell_status_line.is_terminal())
+            && (backdrop || frontend.chrome.status_line().is_terminal())
             && room_line
-            && frontend.shell_first_paint_slide.is_none())
+            && frontend.chrome.first_paint_slide().is_none())
     }
 
     pub(super) fn receipt(
@@ -1240,7 +1240,7 @@ impl WolCapture {
             "service_boundary": if self.target.online_login() {
                 "ordinary online login page; visual capture only, no authenticated backend claim"
             } else { "controlled decoded WOL results; no WOLAPI, transport or backend claim" },
-            "shell_route": format!("{:?}", frontend.shell_route),
+            "shell_route": format!("{:?}", frontend.chrome.shell_route()),
             "mode": visit.and_then(|visit| visit.mode()).map(|mode| mode.native()),
             "authenticated": visit.is_some_and(|visit| visit.authenticated()),
             "wolinfo": game_config.and_then(|config| {
@@ -1590,7 +1590,7 @@ fn test_page_back(name: &str) -> String {
 fn welcome_click(state: &mut AppState, rect: RectPx) {
     set_window_pointer_to_rect_center(
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &mut state.match_state.input,
         rect,
     );
@@ -1725,8 +1725,8 @@ fn press_header(
 ) -> Result<()> {
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -1749,8 +1749,8 @@ fn press_header(
         .with_context(|| format!("{group:?}'s header"))?;
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -1775,8 +1775,8 @@ fn press_header(
 fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),

@@ -169,8 +169,8 @@ impl FailureCapture {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -226,7 +226,7 @@ impl FailureCapture {
             );
         }
         ensure!(
-            state.frontend.screen == GameScreen::InGame,
+            *state.frontend.chrome.screen() == GameScreen::InGame,
             "failure survivor left gameplay before peer removal"
         );
         ensure!(
@@ -303,8 +303,8 @@ impl FailureCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -514,8 +514,8 @@ impl FailureCapture {
             route.push(json!({"render_frame":render,"native_frame":frame,"action":"ordinary REMOVEPLAYER House cleanup completed"}));
         }
         let recovered = frame.saturating_sub(self.removal_frame.context("removal frame")?);
-        let natural_result = frontend.score_page.is_some()
-            && matches!(frontend.screen, GameScreen::MissionResult { .. });
+        let natural_result = frontend.scores.score_page().is_some()
+            && matches!(frontend.chrome.screen(), GameScreen::MissionResult { .. });
         if self.death.is_some() && (recovered >= 50 || natural_result) {
             ensure!(
                 !match_state.network_wait.waiting() && !sim.pending_network_wait(),
@@ -603,20 +603,20 @@ impl FailureCapture {
             }
             let rect = crate::ui::shell::modal::menu_message_box(
                 1,
-                renderer.render_width(&frontend.screen) as i32,
-                renderer.render_height(&frontend.screen) as i32,
+                renderer.render_width(frontend.chrome.screen()) as i32,
+                renderer.render_height(frontend.chrome.screen()) as i32,
             )
             .button(0);
             set_window_pointer_to_rect_center(
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &mut match_state.input,
                 rect,
             );
             network_failure::cursor_moved(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 dialogs,
                 &match_state.sim_runtime,
                 &mut match_state.input,
@@ -628,7 +628,7 @@ impl FailureCapture {
                 network_failure::mouse(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     dialogs,
                     &match_state.sim_runtime,
                     &mut match_state.input,
@@ -644,7 +644,7 @@ impl FailureCapture {
                 network_failure::mouse(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     dialogs,
                     &match_state.sim_runtime,
                     &mut match_state.input,
@@ -667,7 +667,7 @@ impl FailureCapture {
             held.released_render.is_some(),
             "checksum continuation cleared without Stop acknowledgement"
         );
-        if frontend.screen != GameScreen::MainMenu || !lobby_settled(frontend) {
+        if *frontend.chrome.screen() != GameScreen::MainMenu || !lobby_settled(frontend) {
             return Ok(false);
         }
         ensure!(
@@ -714,7 +714,7 @@ impl FailureCapture {
             "EA Quit started EXIT teardown"
         );
         ensure!(
-            matches!(frontend.screen, GameScreen::InGame | GameScreen::MainMenu),
+            matches!(frontend.chrome.screen(), GameScreen::InGame | GameScreen::MainMenu),
             "unexpected Quit destination"
         );
         let online = self.wait.as_ref().context("Quit held frame")?.info.mode
@@ -733,7 +733,7 @@ impl FailureCapture {
         } else {
             frontend.lan.is_some() && lobby_settled(frontend)
         };
-        if frontend.screen != GameScreen::MainMenu || !settled {
+        if *frontend.chrome.screen() != GameScreen::MainMenu || !settled {
             return Ok(false);
         }
         let sim = &match_state

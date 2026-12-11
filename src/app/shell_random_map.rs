@@ -987,7 +987,7 @@ impl App {
         maps: &mut Maps,
         process_assets: &ProcessAssets,
     ) -> Option<std::path::PathBuf> {
-        let generated = frontend.random_map_retention.candidate()?;
+        let generated = frontend.skirmish_aux.random_map_retention().candidate()?;
         let modal = frontend
             .skirmish_shell_state
             .random_map_setup_modal();
@@ -1008,7 +1008,7 @@ impl App {
             players,
             preview,
             frontend
-                .random_map_retention
+                .skirmish_aux.random_map_retention()
                 .generated_header()
                 .preview_source_bounds()
                 .as_ref(),
@@ -1060,12 +1060,12 @@ impl App {
         // even when setup cannot progress far enough to spawn the worker.
         begin_random_map_generation_owners(
             &mut frontend.multiplayer_shell_runtime,
-            &mut frontend.random_map_retention,
+            frontend.skirmish_aux.random_map_retention_mut(),
             options,
         );
         // Reset668B8E reads the committed Session mode. ChooseMap only
         // commits its draft after UseMap5E7367; RMG runs before that call.
-        let network = frontend.shell_route == ShellRoute::NetworkSetup;
+        let network = frontend.chrome.shell_route() == ShellRoute::NetworkSetup;
         let mode_file = if network {
             match_state
                 .session
@@ -1081,10 +1081,10 @@ impl App {
         if network {
             // A network preview must not reuse the preceding match's Rules
             // generation or MapClass storage state (native599B8E cache gate).
-            frontend.random_map_retention.destroy_map_storage();
+            frontend.skirmish_aux.random_map_retention_mut().destroy_map_storage();
         }
         let map_storage_decision = frontend
-            .random_map_retention
+            .skirmish_aux.random_map_retention_mut()
             .begin_map_storage_decision(options);
         let (manager, mut native_rules, _) = process_assets.manager_and_rules_with_tile_cache();
         let Some(asset_manager) = manager else {
@@ -1174,15 +1174,15 @@ impl App {
         ) {
             Ok(receiver) => {
                 frontend
-                    .random_map_retention
+                    .skirmish_aux.random_map_retention_mut()
                     .commit_map_storage_decision(map_storage_decision);
-                frontend.random_map_generation = Some(RandomMapGenerationJob {
+                frontend.skirmish_aux.set_random_map_generation(Some(RandomMapGenerationJob {
                     receiver,
                     theater: Box::new(theater),
                     terrain_rules: Box::new(terrain_rules),
                     preview_rules,
                     accept_on_finish,
-                });
+                }));
                 true
             }
             Err(err) => {
@@ -1203,7 +1203,7 @@ impl App {
         process_assets: &mut ProcessAssets,
         random: &crate::app::process_random::ProcessRandom,
     ) -> (bool, Option<ClientStep>) {
-        if frontend.random_map_generation.is_some()
+        if frontend.skirmish_aux.random_map_generation().is_some()
             && frontend
                 .skirmish_shell_state
                 .random_map_setup_modal()
@@ -1213,10 +1213,10 @@ impl App {
             // rather than trusting every close path to remember: a job with no
             // dialog has nowhere to deliver, and letting it finish would write
             // a preview file for a map nobody asked for.
-            frontend.random_map_generation = None;
+            frontend.skirmish_aux.set_random_map_generation(None);
             return (false, None);
         }
-        let Some(job) = frontend.random_map_generation.as_ref() else {
+        let Some(job) = frontend.skirmish_aux.random_map_generation() else {
             return (false, None);
         };
         let run = match job.receiver.try_recv() {
@@ -1224,7 +1224,7 @@ impl App {
             Err(std::sync::mpsc::TryRecvError::Empty) => return (false, None),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 log::warn!("random map: the generator thread ended without a result");
-                frontend.random_map_generation = None;
+                frontend.skirmish_aux.set_random_map_generation(None);
                 if let Some(modal) = random_map_dialog(&mut frontend.skirmish_shell_state) {
                     modal.fail_generate();
                 }
@@ -1232,7 +1232,7 @@ impl App {
             }
             Ok(RandomMapUpdate::Progress { percent, snapshot }) => {
                 let preview = snapshot.and_then(|snapshot| {
-                    let job = frontend.random_map_generation.take()?;
+                    let job = frontend.skirmish_aux.take_random_map_generation()?;
                     let preview = Self::rasterise_map(
                         random.main(),
                         process_assets,
@@ -1240,7 +1240,7 @@ impl App {
                         &snapshot.map_file,
                         &snapshot.start_waypoints,
                     );
-                    frontend.random_map_generation = Some(job);
+                    frontend.skirmish_aux.set_random_map_generation(Some(job));
                     preview
                 });
                 if let Some(modal) = random_map_dialog(&mut frontend.skirmish_shell_state) {
@@ -1255,8 +1255,7 @@ impl App {
             Ok(RandomMapUpdate::Finished(run)) => run,
         };
         let job = frontend
-            .random_map_generation
-            .take()
+            .skirmish_aux.take_random_map_generation()
             .expect("checked present above");
         // Persistence belongs to common teardown, not generation completion.
         let map = run.map();
@@ -1278,7 +1277,7 @@ impl App {
                 Some(modal) => finish_random_map_generation_owners(
                     resident_simulation,
                     &mut frontend.multiplayer_shell_runtime,
-                    &mut frontend.random_map_retention,
+                    frontend.skirmish_aux.random_map_retention_mut(),
                     modal,
                     *run,
                     preview,
@@ -1324,11 +1323,11 @@ impl App {
         frontend: &mut FrontendState,
     ) {
         let dir = Self::random_map_dir(game_config);
-        frontend.random_map_generation = None;
+        frontend.skirmish_aux.set_random_map_generation(None);
         let _ = cancel_random_map_setup_owners(
             &mut frontend.multiplayer_shell_runtime,
             frontend.skirmish_shell_state.random_map_setup_modal_slot_mut(),
-            &mut frontend.random_map_retention,
+            frontend.skirmish_aux.random_map_retention_mut(),
             dir.as_deref(),
         );
         Self::show_choose_map_after_random_map(&mut frontend.skirmish_shell_state);
@@ -1368,14 +1367,14 @@ impl App {
             accept_random_map_setup_owners(
                 &mut frontend.multiplayer_shell_runtime,
                 frontend.skirmish_shell_state.random_map_setup_modal_slot_mut(),
-                &mut frontend.random_map_retention,
+                frontend.skirmish_aux.random_map_retention_mut(),
                 dir.as_deref(),
             )
         };
         let Some(options) = options else {
             return;
         };
-        frontend.random_map_generation = None;
+        frontend.skirmish_aux.set_random_map_generation(None);
         match Self::commit_random_map_setup(
             platform,
             config,
@@ -1398,7 +1397,7 @@ impl App {
                 // The native dialog has already torn down at this point. Do
                 // not leave an accepted launch attached when the seed/options
                 // commit failed and no random-map selection was installed.
-                frontend.random_map_retention.cancel_setup();
+                frontend.skirmish_aux.random_map_retention_mut().cancel_setup();
                 log::error!("random map: could not write {RANDMAP_SED}: {err}");
                 if let Some(chooser) = frontend.skirmish_shell_state.choose_map_modal_mut() {
                     chooser.show_random_map_failure();
@@ -1472,8 +1471,8 @@ impl App {
         let chooser_layout =
             crate::app::frontend::shell_layout::choose_map_layout(
                 renderer,
-                &frontend.screen,
-                frontend.shell_route,
+                frontend.chrome.screen(),
+                frontend.chrome.shell_route(),
                 &frontend.skirmish_shell_state,
             );
         let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() else {
@@ -1526,8 +1525,8 @@ impl App {
     ) -> Option<crate::ui::skirmish_shell::RandomMapSetupControl> {
         let layout = random_map_setup_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let (x, y) = match_state.input.cursor_px();

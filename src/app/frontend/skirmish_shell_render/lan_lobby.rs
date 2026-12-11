@@ -123,8 +123,8 @@ pub(crate) fn render_lan_lobby<R>(
     // The message box on its widgets (built as it opened) before it paints.
     let notice = lan_notice(&frontend.lan, strings);
     let size = (
-        renderer.window_chrome_width(&frontend.screen) as i32,
-        renderer.window_chrome_height(&frontend.screen) as i32,
+        renderer.window_chrome_width(frontend.chrome.screen()) as i32,
+        renderer.window_chrome_height(frontend.chrome.screen()) as i32,
     );
     let notice_parts = notice
         .as_ref()
@@ -139,21 +139,21 @@ pub(crate) fn render_lan_lobby<R>(
     let layout = crate::app::shell_lan::layout(&renderer.gpu, shell_layout.wide())
         .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
-    let width = renderer.window_chrome_width(&frontend.screen);
-    let height = renderer.window_chrome_height(&frontend.screen);
+    let width = renderer.window_chrome_width(frontend.chrome.screen());
+    let height = renderer.window_chrome_height(frontend.chrome.screen());
     let exit = crate::app::frontend::shell_transition::shell_exit_wave(
         &frontend.shell_exit,
         ShellSlideKind::LanLobby,
     )
     .cloned();
     let leaving = exit.is_some();
-    let wave = exit.or_else(|| frontend.shell_first_paint_slide.clone());
+    let wave = exit.or_else(|| frontend.chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
     let heading = strings.text(crate::ui::lan_shell::PAGE.title_key);
     let title = (!sliding)
         .then(|| {
             crate::app::frontend::menu_page_render::paint_shell_page_title(
-                &mut frontend.shell_page_title,
+                frontend.chrome.page_title_mut(),
                 &heading,
                 now,
             )
@@ -165,7 +165,7 @@ pub(crate) fn render_lan_lobby<R>(
     let monitor = if leaving {
         None
     } else {
-        frontend.shell_monitor.paint(now, frames, !sliding)
+        frontend.chrome.monitor_mut().paint(now, frames, !sliding)
     };
     let status = if sliding {
         None
@@ -186,7 +186,7 @@ pub(crate) fn render_lan_lobby<R>(
                 .unwrap_or_default()
         };
         crate::app::frontend::menu_page_render::paint_shell_status_line(
-            &mut frontend.shell_status_line,
+            frontend.chrome.status_line_mut(),
             help,
             layout.page.status_help,
         )

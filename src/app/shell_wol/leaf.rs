@@ -224,7 +224,7 @@ pub(super) fn pointer(
     at: Pointer,
 ) -> Vec<PageEvent> {
     let events = pointer_quiet(dialogs, window, match_state, sounds, at);
-    frontend.shell_status_line.repaint();
+    frontend.chrome.status_line_mut().repaint();
     events
 }
 

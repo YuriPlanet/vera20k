@@ -58,7 +58,7 @@ pub(crate) fn render_diplomacy_shell<R>(
     let (_, view) = crate::app::input::diplomacy::sync(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.session,
         &match_state.sim_runtime,
         &match_state.messages,

@@ -424,20 +424,20 @@ pub(crate) fn render_skirmish_shell_to_target(
     if let Some(step) = step {
         crate::app::App::apply_step(state, step);
     }
-    if changed || state.frontend.random_map_generation.is_some() {
+    if changed || state.frontend.skirmish_aux.random_map_generation().is_some() {
         state.platform.window.request_redraw();
     }
     crate::app::frontend::shell_layout::sync_skirmish_wide(
         &state.renderer,
-        &state.frontend.screen,
-        state.frontend.shell_route,
+        state.frontend.chrome.screen(),
+        state.frontend.chrome.shell_route(),
         &mut state.frontend.skirmish_shell_state,
         &state.maps,
         &state.settings,
     );
     let layout = crate::app::frontend::shell_layout::skirmish_layout(
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &state.frontend.skirmish_shell_state,
         &state.maps,
     );
@@ -449,8 +449,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         .map(|_| {
             crate::app::frontend::shell_layout::choose_map_layout(
                 &state.renderer,
-                &state.frontend.screen,
-                state.frontend.shell_route,
+                state.frontend.chrome.screen(),
+                state.frontend.chrome.shell_route(),
                 &state.frontend.skirmish_shell_state,
             )
         });
@@ -465,8 +465,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         .map(|browser| {
             crate::app::frontend::shell_layout::saved_seed_layout(
                 &state.renderer,
-                &state.frontend.screen,
-                state.frontend.shell_route,
+                state.frontend.chrome.screen(),
+                state.frontend.chrome.shell_route(),
                 &state.frontend.skirmish_shell_state,
                 browser.mode,
             )
@@ -479,8 +479,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         .map(|_| {
             crate::app::frontend::shell_layout::setups_layout(
                 &state.renderer,
-                &state.frontend.screen,
-                state.frontend.shell_route,
+                state.frontend.chrome.screen(),
+                state.frontend.chrome.shell_route(),
                 &state.frontend.skirmish_shell_state,
             )
         });
@@ -492,8 +492,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         .map(|_| {
             crate::app::frontend::shell_layout::random_map_setup_layout(
                 &state.renderer,
-                &state.frontend.screen,
-                state.frontend.shell_route,
+                state.frontend.chrome.screen(),
+                state.frontend.chrome.shell_route(),
                 &state.frontend.skirmish_shell_state,
             )
         });
@@ -511,7 +511,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let prompt_box = message_box
         .as_ref()
         .map(|prompt| shell_box::choose_map_prompt_shell_box(&state.maps, &state.strings, prompt));
-    let size = shell_box::render_size(&state.renderer, &state.frontend.screen);
+    let size = shell_box::render_size(&state.renderer, state.frontend.chrome.screen());
     let validation_parts = validation
         .as_ref()
         .map(|b| shell_box::skirmish_parts(b, size));
@@ -547,7 +547,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     })
     .cloned();
     let leaving = exit_wave.is_some();
-    let wave = exit_wave.or_else(|| state.frontend.shell_first_paint_slide.clone());
+    let wave = exit_wave.or_else(|| state.frontend.chrome.first_paint_slide().cloned());
     // Every slide tick blits the top panel and the tile column from the
     // dialog's own surface (`0x00607EC8`, `0x00607EF1` with record `+0xD5`),
     // so no right-panel child shows while either slide runs.
@@ -630,7 +630,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let random_preview = setup_modal.is_some_and(|modal| !modal.generating)
         || (setup_modal.is_none() && selected_entry.is_some_and(is_random_map_sentinel_entry));
     let selected_preview_bounds = start_marker_bounds(
-        random_preview.then(|| state.frontend.random_map_retention.generated_header()),
+        random_preview.then(|| state.frontend.skirmish_aux.random_map_retention().generated_header()),
         selected_entry
             .filter(|_| setup_modal.is_none())
             .and_then(|entry| entry.preview_source_bounds.as_ref()),
@@ -647,7 +647,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let zoom = zoom_layout.as_ref().map(|zoom_layout| {
         zoom_draws(
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             atlas,
             zoom_layout,
             selected_preview_bounds,
@@ -715,8 +715,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         .then(|| {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -753,8 +753,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         // heading in the disabled colour (packed `0x0000009F`).
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -794,8 +794,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         // row flags (last) paint over them.
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -824,8 +824,8 @@ pub(crate) fn render_skirmish_shell_to_target(
             let title = state.strings.label(key, fallback);
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -848,8 +848,8 @@ pub(crate) fn render_skirmish_shell_to_target(
             Some(setup_layout) => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -870,8 +870,8 @@ pub(crate) fn render_skirmish_shell_to_target(
             None => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -898,8 +898,8 @@ pub(crate) fn render_skirmish_shell_to_target(
                 let title = crate::i18n::tr("VERA:SetupsTitle");
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -937,8 +937,8 @@ pub(crate) fn render_skirmish_shell_to_target(
                 let tree = controller_tree(&state.dialogs, validation.dialog);
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -965,8 +965,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         .map(|((prompt, prompt_box), parts)| {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -990,7 +990,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     } else if choose_map_layout.is_none() {
         WidePage::Skirmish
     } else if setup_layout.is_some() || seed_layout.is_some() {
-        match state.frontend.shell_route {
+        match state.frontend.chrome.shell_route() {
             crate::app::shell_route::ShellRoute::NetworkSetup => WidePage::RoomRandomMap,
             _ => WidePage::RandomMap,
         }
@@ -1001,7 +1001,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     // As on the main menu, the first frame stands while a slide runs.
     let monitor = large_preview_showing
         .then(|| {
-            state.frontend.shell_monitor.paint(
+            state.frontend.chrome.monitor_mut().paint(
                 crate::util::time::Instant::now(),
                 atlas.launcher_warning_frames.len(),
                 !sliding,
@@ -1083,8 +1083,8 @@ pub(crate) fn render_skirmish_shell_to_target(
     if parent_showing {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1164,10 +1164,10 @@ pub(crate) fn render_skirmish_shell_to_target(
         &state.renderer.gpu,
         state
             .renderer
-            .window_chrome_width(&state.frontend.screen) as f32,
+            .window_chrome_width(state.frontend.chrome.screen()) as f32,
         state
             .renderer
-            .window_chrome_height(&state.frontend.screen) as f32,
+            .window_chrome_height(state.frontend.chrome.screen()) as f32,
         0.0,
         0.0,
         1.0,
@@ -1205,8 +1205,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         })
         .collect();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let cursor_instances: Vec<SpriteInstance> = crate::app::frontend::shell_cursor::software_cursor(
         &mut state.platform,
@@ -1270,7 +1270,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let smooth_art = state
         .settings
         .draws_smooth_online_menus(state.shell_layout.native_controls())
-        && state.frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup;
+        && state.frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::NetworkSetup;
     let mut pass = begin_shell_pass(encoder, target, "Skirmish Shell");
     if let Some((background, (buffer, count))) = wide_background.as_ref() {
         state.renderer.batch_renderer.draw_with_buffer_passthrough(
@@ -1314,7 +1314,7 @@ pub(crate) fn render_skirmish_shell_to_target(
             *count,
         );
     }
-    let target = state.renderer.window_chrome_size(&state.frontend.screen);
+    let target = state.renderer.window_chrome_size(state.frontend.chrome.screen());
     crate::render::shell_text::draw_clipped(
         &mut pass,
         &state.renderer.batch_renderer,

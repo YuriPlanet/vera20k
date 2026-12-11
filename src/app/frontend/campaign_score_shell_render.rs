@@ -66,7 +66,7 @@ pub(crate) fn render_campaign_score_page<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if frontend.campaign_score_page.is_none()
+    if frontend.scores.campaign_score_page().is_none()
         || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
@@ -79,8 +79,7 @@ pub(crate) fn render_campaign_score_page<R>(
     // dialog's statics (including the SCRA kind-4 static) until SHOW completes,
     // and the teardown repaint covers them while the column slides out.
     let dialog = frontend
-        .campaign_score_page
-        .as_ref()
+        .scores.campaign_score_page()
         .expect("checked before render")
         .dialog;
     let exit_wave = crate::app::frontend::shell_transition::shell_exit_wave(
@@ -89,7 +88,7 @@ pub(crate) fn render_campaign_score_page<R>(
     )
     .cloned();
     let leaving = exit_wave.is_some();
-    let wave = exit_wave.or_else(|| frontend.shell_first_paint_slide.clone());
+    let wave = exit_wave.or_else(|| frontend.chrome.first_paint_slide().cloned());
     let children = wave.is_none();
     // `0x006071E0` composites SCRT itself during a slide: frames 5..0 on SHOW,
     // 0..5 on CLOSE, then SCRBK at the dialog origin. Steady WM_PAINT draws
@@ -102,14 +101,12 @@ pub(crate) fn render_campaign_score_page<R>(
         }),
     };
     let animation_frames = frontend
-        .campaign_score_art
-        .as_ref()
+        .scores.campaign_score_art()
         .and_then(|art| art.scra.as_ref())
         .map_or(0, |strip| strip.frames.len());
     let (layout, emblem_frame) = {
         let page = frontend
-            .campaign_score_page
-            .as_mut()
+            .scores.campaign_score_page_mut()
             .expect("checked before render");
         // Production always arms a SHOW wave; if one cannot be created (or a
         // future route reuses the page without a new target edge), show the
@@ -146,8 +143,7 @@ pub(crate) fn render_campaign_score_page<R>(
 
     {
         let page = frontend
-            .campaign_score_page
-            .as_mut()
+            .scores.campaign_score_page_mut()
             .expect("checked before render");
         if children {
             page.statics.set_text(STATUS_HELP_STATIC, &status, now);
@@ -173,10 +169,9 @@ pub(crate) fn render_campaign_score_page<R>(
     // The statics while they reveal, then `0xBC7`'s score cells whole in
     // their row colour, and the SCRA frame the kind-4 timer selected.
     let campaign_page = frontend
-        .campaign_score_page
-        .as_ref()
+        .scores.campaign_score_page()
         .expect("checked before render");
-    let scra = (frontend.campaign_score_art.as_ref()).and_then(|art| art.scra.as_ref());
+    let scra = (frontend.scores.campaign_score_art()).and_then(|art| art.scra.as_ref());
     let text_of = |id: i32| {
         let id = u16::try_from(id).ok()?;
         let cell = children && campaign_page.cell(id).is_some();
@@ -248,7 +243,7 @@ pub(crate) fn render_campaign_score_page<R>(
         &tree,
     );
     frame.over = paint;
-    let art = frontend.campaign_score_art.as_ref();
+    let art = frontend.scores.campaign_score_art();
     // VERA's wide page has the player's picture for the side in SCRBK's
     // place, or else SCRBK and that blurred beside it.
     let picture = layout.page.is_wide().then(|| {
@@ -314,21 +309,35 @@ pub(crate) fn render_campaign_score_page<R>(
     } else {
         frame.backdrop = !layout.page.is_wide();
     }
-    encode_family_page(
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
         platform,
         renderer,
         shell_art,
         frontend,
         movie_player,
         movies,
-        dialogs,
         shell_layout,
         match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        rules,
         settings,
         saved_games,
+    );
+    encode_family_page(
+        platform,
+        renderer,
+        shell_art,
+        &mut frontend.chrome,
+        dialogs,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        cursor_ctx,
+        rules,
+        strings,
         encoder,
         destination,
         frame,

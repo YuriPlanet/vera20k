@@ -134,7 +134,7 @@ pub(crate) fn execute_type_select_tap(
             crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.presentation_view(),
                 settings,
             );
@@ -230,7 +230,7 @@ pub(crate) fn handle_hotkey_pressed(
     physical_code: winit::keyboard::KeyCode,
 ) {
     if crate::app::match_runtime::sim_tick::network_failure_pending(
-        &frontend.screen,
+        frontend.chrome.screen(),
         match_state.control.frame_stopped(),
         &match_state.sim_runtime,
     ) {
@@ -292,7 +292,7 @@ fn handle_hotkey_pressed_inner(
     match resolution {
         HotkeyResolution::Command(command) => {
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             dispatch_retail_hotkey(
                 platform,
                 config,
@@ -316,7 +316,7 @@ fn handle_hotkey_pressed_inner(
         }
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             crate::app::menus_driver::open_diplomacy(
                 platform,
                 config,
@@ -339,8 +339,8 @@ fn handle_hotkey_pressed_inner(
         HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward) => {
             if settings.effective_six_tabs() {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    frontend.shell_route,
-                    &frontend.screen,
+                    frontend.chrome.shell_route(),
+                    frontend.chrome.screen(),
                 );
                 let mut sounds = UiSounds::default();
                 let index = unit_tab_cycle_index(match_state.presentation_view(), settings, true);
@@ -404,7 +404,7 @@ fn handle_hotkey_pressed_inner(
         }
     }
     let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     let frontend_view = frontend.presentation_view(match_state.session_mode());
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         platform,
@@ -464,7 +464,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     match_state.presentation_view(),
                     settings,
                 )
@@ -496,7 +496,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     match_state.presentation_view(),
                     settings,
                 )
@@ -548,7 +548,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::input::camera::center_view_on_selection(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     rules_source,
@@ -749,7 +749,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::input::camera::center_camera_on_cell(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     settings,
@@ -761,7 +761,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::input::camera::update_building_placement_preview(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     rules_source,
@@ -780,7 +780,7 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::input::camera::recall_view_bookmark(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 input,
                 world,
                 rules_source,
@@ -794,7 +794,7 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::input::camera::set_view_bookmark(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 input,
                 world,
                 settings,
@@ -838,7 +838,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::input::camera::center_view_on_selection(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     rules_source,
@@ -852,7 +852,7 @@ pub(crate) fn dispatch_retail_hotkey(
         HotkeyCommand::SidebarUp => sidebar_scroll_command(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &mut match_state.presentation_mut(),
             settings,
             WheelAction::SidebarUp,
@@ -860,7 +860,7 @@ pub(crate) fn dispatch_retail_hotkey(
         HotkeyCommand::SidebarDown => sidebar_scroll_command(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &mut match_state.presentation_mut(),
             settings,
             WheelAction::SidebarDown,
@@ -908,7 +908,7 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::input::camera::center_view_on_selection(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 input,
                 world,
                 rules_source,
@@ -981,7 +981,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     match_state.presentation_view(),
                     settings,
                 )
@@ -1209,7 +1209,7 @@ pub(crate) fn dispatch_retail_hotkey(
         HotkeyCommand::CheatPanel => {
             let facts = match_state.cheat_admission_facts();
             crate::app::cheat_panel_runtime::toggle_open(
-                &frontend.screen,
+                frontend.chrome.screen(),
                 facts,
                 match_state.cheat_panel_mut(),
                 settings,
@@ -1376,13 +1376,13 @@ fn follow_performance_stats(
     menus: &mut crate::app::input::menus_state::MatchMenusState,
     shown: bool,
 ) {
-    if let Some(dialog) = frontend.options_dialog.as_mut() {
+    if let Some(dialog) = frontend.main_menu.options_dialog_mut() {
         dialog.sync_performance_stats(shown);
     }
     if let Some(page) = menus.options_page_mut() {
         page.dialog.sync_performance_stats(shown);
     }
-    crate::app::App::shell_menu_follow_performance_stats(&mut frontend.shell_message_box, shown);
+    crate::app::App::shell_menu_follow_performance_stats(frontend.main_menu.shell_message_box_mut(), shown);
     log::info!(
         "Performance stats: {}",
         if shown { "shown" } else { "hidden" }
@@ -1498,7 +1498,7 @@ pub(crate) fn dispatch_command_bar(
                 crate::app::input::camera::center_view_on_selection(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     rules_source,
@@ -1646,7 +1646,7 @@ fn jump_camera_to_base(
     crate::app::input::camera::apply_home_camera(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         input,
         world,
         rules_source,
@@ -1702,7 +1702,7 @@ fn handle_dev_hotkey_pressed(
             crate::app::persistence::commands::quicksave(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state,
                 persistence,
                 settings,
@@ -1717,7 +1717,7 @@ fn handle_dev_hotkey_pressed(
         KeyCode::F5 => {
             // Diagnostic shortcut shares the retail browser and modal owner.
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             crate::app::App::open_saved_game_browser(
                 platform,
                 config,
@@ -1839,7 +1839,7 @@ fn handle_dev_hotkey_pressed(
             let faster = matches!(code, KeyCode::Equal | KeyCode::NumpadAdd);
             let speed = platform.frame_pacer.change_debug_speed(faster);
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,

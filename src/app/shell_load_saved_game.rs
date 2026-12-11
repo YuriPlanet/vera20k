@@ -137,7 +137,7 @@ impl App {
     ) -> Vec<BrowserInputResult<PathBuf>> {
         let results = Self::load_saved_game_pointer(gpu, shell_layout, input, saved_games, None);
         // Every hover message repaints the status line (0x00615EF7).
-        frontend.shell_status_line.repaint();
+        frontend.chrome.status_line_mut().repaint();
         results
     }
 

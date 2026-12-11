@@ -46,7 +46,7 @@ pub(crate) fn render_sound_shell<R>(
     crate::app::input::sound::sync(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.sim_runtime,
         &mut match_state.match_presentation,
         &mut match_state.menus,

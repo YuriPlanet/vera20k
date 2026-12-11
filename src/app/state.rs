@@ -228,7 +228,7 @@ pub(crate) fn main_menu_at_rest<R>(
         saved_games,
         exit,
     ) == InputLayer::Screen(ScreenPage::MainMenu)
-        && frontend.shell_route == ShellRoute::MainMenu
+        && frontend.chrome.shell_route() == ShellRoute::MainMenu
         && !startup.shows_splash()
         && !frontend.main_menu_dialog_open()
 }
@@ -239,10 +239,10 @@ pub(crate) fn main_menu_at_rest<R>(
 /// slide in or out; its menu slides in once it closes.
 pub(crate) fn main_menu_not_shown(frontend: &crate::app::frontend::state::FrontendState) -> bool {
     use crate::ui::game_screen::GameScreen;
-    frontend.screen == GameScreen::MainMenu
-        && frontend.shell_route == ShellRoute::MainMenu
-        && frontend.shell_slide_active_shell.is_none()
-        && frontend.main_menu_shell_error.is_none()
+    *frontend.chrome.screen() == GameScreen::MainMenu
+        && frontend.chrome.shell_route() == ShellRoute::MainMenu
+        && frontend.chrome.slide_active_shell().is_none()
+        && frontend.main_menu.shell_error().is_none()
         && frontend.quit_cascade.is_none()
         && !frontend.main_menu_dialog_open()
 }
@@ -275,11 +275,11 @@ pub(crate) fn use_software_cursor(
         )
     };
     platform.owns_pointer()
-        && !(frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-            && frontend.main_menu_shell_error.is_some())
+        && !(*frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
+            && frontend.main_menu.shell_error().is_some())
         && (match_state.match_presentation.atlases().software_cursor().is_some()
             || (match_state.match_presentation.atlases().has_ra2_shell_cursor()
-                && (frontend.screen != crate::ui::game_screen::GameScreen::InGame
+                && (*frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame
                     || in_game_shell())))
         && (!match_state.paused()
             || in_game_shell()

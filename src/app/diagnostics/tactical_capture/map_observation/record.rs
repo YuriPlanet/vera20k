@@ -719,15 +719,15 @@ impl TacticalCaptureSession {
             config,
             renderer,
             software_cursor_active,
-            &frontend.screen,
-            &mut match_state.presentation_mut_for_cursor(renderer, &frontend.screen),
+            frontend.chrome.screen(),
+            &mut match_state.presentation_mut_for_cursor(renderer, frontend.chrome.screen()),
             rules_source,
             shell_rules,
             settings,
         );
         let camera_input_idle = crate::app::input::camera::camera_input_idle(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &match_state.input,
         );
         let cursor_position = [match_state.input.cursor_x(), match_state.input.cursor_y()];
@@ -780,7 +780,7 @@ impl TacticalCaptureSession {
         );
         let mut render = json!({"ready": ready, "sidebar_view_present": sidebar_drawn,
             "instance_counts": super::super::super::evidence::RenderInstanceCountEvidence::from_counts(output.instance_counts)?,
-            "internal_extent": [renderer.render_width(&frontend.screen), renderer.render_height(&frontend.screen)],
+            "internal_extent": [renderer.render_width(frontend.chrome.screen()), renderer.render_height(frontend.chrome.screen())],
             "surface_extent": [renderer.gpu.config().width, renderer.gpu.config().height],
             "gpu": super::super::super::evidence::GpuAdapterEvidence::from_observation(renderer.gpu.capture_adapter_observation()),
             "unit_atlas": unit_atlas,

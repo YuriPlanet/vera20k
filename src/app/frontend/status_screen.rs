@@ -78,8 +78,8 @@ pub(crate) fn commit_action(action: Action, state: &mut AppState, event_loop: &A
         ),
         Action::Resume => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             App::enter_in_game_menu_state(
                 &mut state.platform,
@@ -102,8 +102,8 @@ pub(crate) fn commit_action(action: Action, state: &mut AppState, event_loop: &A
         }
         Action::Abort => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             App::enter_in_game_menu_state(
                 &mut state.platform,
@@ -126,8 +126,8 @@ pub(crate) fn commit_action(action: Action, state: &mut AppState, event_loop: &A
         }
         Action::Leave => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             App::apply_in_game_modal_outcome(
                 &mut state.platform,
@@ -474,7 +474,7 @@ pub(crate) fn handle_event<R>(
             crate::app::state::set_cursor_from_window(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &mut match_state.input,
                 position.x as f32,
                 position.y as f32,
@@ -488,7 +488,7 @@ pub(crate) fn handle_event<R>(
         } => {
             let (x, y) = match_state
                 .input
-                .window_cursor_position(renderer.tactical_zoom(&frontend.screen));
+                .window_cursor_position(renderer.tactical_zoom(frontend.chrome.screen()));
             let (x, y) = (x as i32, y as i32);
             Some(match pressed {
                 ElementState::Pressed => InputEvent::PointerDown {
@@ -521,7 +521,7 @@ pub(crate) fn handle_event<R>(
     let layout = CardLayout::new(renderer.gpu.config().width, renderer.gpu.config().height);
     let (x, y) = match_state
         .input
-        .window_cursor_position(renderer.tactical_zoom(&frontend.screen));
+        .window_cursor_position(renderer.tactical_zoom(frontend.chrome.screen()));
     let card = startup.status_card_mut();
     sync_card(card, &buttons.actions(), &layout, (x as i32, y as i32));
     CardEvent::Pressed(input.map_or_else(Vec::new, |input| card.input(input)))

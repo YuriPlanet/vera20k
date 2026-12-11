@@ -328,7 +328,7 @@ pub(super) fn open_add_buddy_query(
     visit.page = WolPage::AddBuddyQuery(Box::new(AddBuddyQuery {
         opponent: opponent.to_owned(),
     }));
-    frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
+    frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::Wol);
     let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     dialogs.reset_to(ADD_BUDDY_DIALOG);
     let question = add_buddy_text(frontend.wol.as_ref(), strings).unwrap_or_default();
@@ -456,8 +456,8 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),

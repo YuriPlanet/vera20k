@@ -166,13 +166,10 @@ impl ReplayVideoSession {
             self.outcome.is_none(),
             "replay video drove after its outcome"
         );
-        match state.frontend.screen {
+        match state.frontend.chrome.screen() {
             GameScreen::Loading => return Ok(()),
             GameScreen::InGame => {}
-            GameScreen::MissionResult {
-                ref title,
-                ref detail,
-            } => {
+            GameScreen::MissionResult { title, detail } => {
                 bail!("replay ended on {title}: {detail}")
             }
             _ => bail!("replay video left Loading before an InGame world was installed"),
@@ -184,7 +181,7 @@ impl ReplayVideoSession {
             crate::app::input::camera::frame_whole_tactical_view(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 input,
                 world,
                 &state.settings,

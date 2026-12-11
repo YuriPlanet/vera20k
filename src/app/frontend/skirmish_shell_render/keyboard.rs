@@ -58,8 +58,7 @@ pub(crate) fn render_keyboard_shell<R>(
 ) -> anyhow::Result<()> {
     let now = Instant::now();
     let active = frontend
-        .keyboard_dialog
-        .as_ref()
+        .main_menu.keyboard_dialog()
         .expect("active A3 state")
         .parent
         == KeyboardParent::GameControls;
@@ -81,8 +80,8 @@ pub(crate) fn render_keyboard_shell<R>(
     });
     let (width, height) = shell.map_or(
         (
-            renderer.window_chrome_width(&frontend.screen) as i32,
-            renderer.window_chrome_height(&frontend.screen) as i32,
+            renderer.window_chrome_width(frontend.chrome.screen()) as i32,
+            renderer.window_chrome_height(frontend.chrome.screen()) as i32,
         ),
         |shell| (shell.width, shell.height),
     );
@@ -101,12 +100,12 @@ pub(crate) fn render_keyboard_shell<R>(
     let leaving = exit_wave.is_some();
     let wave = exit_wave.or_else(|| {
         (!active)
-            .then(|| frontend.shell_first_paint_slide.clone())
+            .then(|| frontend.chrome.first_paint_slide().cloned())
             .flatten()
     });
     let sliding = wave.is_some();
     let title = if active {
-        let dialog = frontend.keyboard_dialog.as_mut().expect("active A3 state");
+        let dialog = frontend.main_menu.keyboard_dialog_mut().expect("active A3 state");
         // The heading's text is resolved as the page opens
         // (`input::keyboard::refresh_title`).
         dialog.title.start(now);
@@ -118,7 +117,7 @@ pub(crate) fn render_keyboard_shell<R>(
         (!sliding)
             .then(|| {
                 crate::app::frontend::menu_page_render::paint_shell_page_title(
-                    &mut frontend.shell_page_title,
+                    frontend.chrome.page_title_mut(),
                     &heading,
                     now,
                 )
@@ -128,9 +127,9 @@ pub(crate) fn render_keyboard_shell<R>(
     let layout = crate::app::input::keyboard::sync(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         shell_layout,
-        &mut frontend.keyboard_dialog,
+        frontend.main_menu.keyboard_dialog_slot_mut(),
         &match_state.sim_runtime,
         &match_state.input,
         &match_state.match_presentation,
@@ -148,18 +147,17 @@ pub(crate) fn render_keyboard_shell<R>(
         None
     } else {
         let help = frontend
-            .keyboard_dialog
-            .as_ref()
+            .main_menu.keyboard_dialog()
             .and_then(|dialog| crate::app::input::dialog_page::help(&dialog.ui, None))
             .map(|key| strings.label(key, ""))
             .unwrap_or_default();
         crate::app::frontend::menu_page_render::paint_shell_status_line(
-            &mut frontend.shell_status_line,
+            frontend.chrome.status_line_mut(),
             help,
             layout.footer,
         )
     };
-    let dialog = frontend.keyboard_dialog.as_ref().expect("active A3 state");
+    let dialog = frontend.main_menu.keyboard_dialog().expect("active A3 state");
     let atlas = shell_art.skirmish_chrome().expect("A3 control art");
     let wide_panel = (!active && layout.is_wide()).then(|| {
         crate::ui::skirmish_shell::compute_layout_on(layout.scale, width as u32, height as u32)
@@ -414,7 +412,7 @@ pub(crate) fn render_keyboard_shell<R>(
         ime,
         bit_font,
         shell_art,
-        frontend,
+        frontend.chrome.panel_statics_mut(),
         dialogs,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,

@@ -82,19 +82,19 @@ impl Layers {
             house_outcome_wait: App::house_outcome_wait_pending(&match_state.sim_runtime),
             // Only input reads it: `input_layer` decides it.
             shell_transition: false,
-            shell_error: frontend.screen == GameScreen::MainMenu
-                && frontend.main_menu_shell_error.is_some(),
+            shell_error: *frontend.chrome.screen() == GameScreen::MainMenu
+                && frontend.main_menu.shell_error().is_some(),
             network_failure: crate::app::match_runtime::network_failure::pending(
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.control.frame_stopped(),
                 &match_state.sim_runtime,
             ),
-            network_wait: frontend.screen == GameScreen::InGame
+            network_wait: *frontend.chrome.screen() == GameScreen::InGame
                 && match_state.network_wait.dialog_open(),
-            keyboard: frontend.keyboard_dialog.is_some(),
-            shell_message_box: frontend.screen == GameScreen::MainMenu
-                && frontend.shell_message_box.is_some(),
-            screen: match frontend.screen {
+            keyboard: frontend.main_menu.keyboard_dialog().is_some(),
+            shell_message_box: *frontend.chrome.screen() == GameScreen::MainMenu
+                && frontend.main_menu.shell_message_box().is_some(),
+            screen: match frontend.chrome.screen() {
                 GameScreen::MainMenu => Screen::MainMenu,
                 GameScreen::Loading => Screen::Loading,
                 GameScreen::InGame => Screen::InGame,
@@ -207,14 +207,14 @@ pub(crate) fn route_page(
     saved_games: &SavedGamesPage,
     movies: &MoviesPage,
 ) -> ScreenPage {
-    if frontend.screen != GameScreen::MainMenu {
+    if *frontend.chrome.screen() != GameScreen::MainMenu {
         return ScreenPage::MainMenu;
     }
-    match frontend.shell_route {
+    match frontend.chrome.shell_route() {
         ShellRoute::MovieList if movies.list().is_some() => ScreenPage::MovieList,
         ShellRoute::Replays => ScreenPage::Replays,
-        ShellRoute::Mods if frontend.mods.page.is_some() => ScreenPage::Mods,
-        ShellRoute::Campaign if frontend.campaign.is_some() => ScreenPage::Campaign,
+        ShellRoute::Mods if frontend.mods.page().is_some() => ScreenPage::Mods,
+        ShellRoute::Campaign if frontend.campaign_shell.state().is_some() => ScreenPage::Campaign,
         ShellRoute::LanLobby => ScreenPage::LanLobby,
         ShellRoute::NetworkSetup => ScreenPage::NetworkSetup,
         // One WOL visit owns both routes.

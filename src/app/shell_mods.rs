@@ -56,7 +56,7 @@ impl App {
         shell_layout: &ShellLayout,
     ) {
         Self::destroy_current_shell_dialog(frontend, dialogs);
-        frontend.mods.page = Some(Self::installed_mods(game_config));
+        frontend.mods.set_page(Some(Self::installed_mods(game_config)));
         Self::show_shell_page(frontend, dialogs, ShellRoute::Mods, mods_shell::DIALOG);
         Self::mods_sync(gpu, frontend, dialogs, shell_layout);
     }
@@ -83,7 +83,7 @@ impl App {
         }
         let rows = Self::installed_mods(game_config);
         let selected = Self::mods_selected(dialogs);
-        let Some(page) = frontend.mods.page.as_mut() else {
+        let Some(page) = frontend.mods.page_mut() else {
             return;
         };
         if *page == rows {
@@ -108,7 +108,7 @@ impl App {
         selected: Option<usize>,
         reveal: bool,
     ) {
-        let Some(rows) = frontend.mods.page.as_ref().map(Vec::len) else {
+        let Some(rows) = frontend.mods.page().map(<[_]>::len) else {
             return;
         };
         let controller = dialogs;
@@ -147,7 +147,7 @@ impl App {
     ) -> ModsLayout {
         let layout = mods_layout(gpu, shell_layout.wide());
         let mods = &frontend.mods;
-        let in_use = mods.page.as_ref().map(|rows| {
+        let in_use = mods.page().map(|rows| {
             let selected = rows.iter().position(|row| mods.in_use(row));
             (rows.len(), selected)
         });
@@ -216,7 +216,7 @@ impl App {
         #[cfg(target_os = "android")]
         let (picked, naming) = (
             Self::picked_folder(&state.frontend, &state.dialogs).is_some(),
-            mods.name_dialog.is_some(),
+            mods.name_dialog().is_some(),
         );
         let enabled = [
             (mods_shell::USE, mods.switch_to(selected).is_some()),
@@ -261,8 +261,8 @@ impl App {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -274,7 +274,7 @@ impl App {
         match pressed {
             #[cfg(target_os = "android")]
             Some(id)
-                if state.frontend.mods.name_dialog.is_some()
+                if state.frontend.mods.name_dialog().is_some()
                     && id != mods_shell::NAME_OK
                     && id != mods_shell::NAME_CLOSE => {}
             Some(mods_shell::USE) => Self::use_picked_mod(
@@ -299,8 +299,7 @@ impl App {
                     state
                         .frontend
                         .mods
-                        .page
-                        .as_ref()
+                        .page()
                         .and_then(|rows| rows.get(row))
                         .and_then(|listed| listed.folder.clone())
                 });
@@ -441,7 +440,7 @@ impl App {
     #[cfg(target_os = "android")]
     fn picked_folder(frontend: &FrontendState, dialogs: &DialogController) -> Option<String> {
         let selected = Self::mods_selected(dialogs)?;
-        frontend.mods.page.as_ref()?.get(selected)?.folder.clone()
+        frontend.mods.page()?.get(selected)?.folder.clone()
     }
 
     /// Android: what a Mods page action came to, with OK, over the page.
@@ -457,7 +456,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
         text: String,
     ) {
-        if frontend.shell_message_box.is_some() {
+        if frontend.main_menu.shell_message_box().is_some() {
             Self::close_shell_message_box_from_controller(frontend, dialogs);
         }
         let ok = strings.label("TXT_OK", "OK");
@@ -730,7 +729,7 @@ impl App {
         cancel: String,
         purpose: ShellMessageBoxPurpose,
     ) {
-        if frontend.shell_message_box.is_some() {
+        if frontend.main_menu.shell_message_box().is_some() {
             Self::close_shell_message_box_from_controller(frontend, dialogs);
         }
         let shell_box = ShellBox::message(text, confirm, cancel, String::new());
@@ -829,7 +828,7 @@ impl App {
             .and_then(|dir| crate::app::mod_files::start(title.clone(), dir));
         match started {
             Ok(check) => {
-                frontend.mods.files_check = Some(check);
+                frontend.mods.set_files_check(Some(check));
                 let text = tr_fill("VERA:ModChecking", &[("mod", &title)]);
                 let purpose = ShellMessageBoxPurpose::ModFiles(ModFilesBox::Reading);
                 Self::open_mods_box(
@@ -881,14 +880,14 @@ impl App {
         /// How often the reading thread's answer is looked for.
         const LOOK_AGAIN: crate::util::time::Duration =
             crate::util::time::Duration::from_millis(100);
-        let check = frontend.mods.files_check.take()?;
+        let check = frontend.mods.take_files_check()?;
         let Step::Reading { result, .. } = &check.step else {
-            frontend.mods.files_check = Some(check);
+            frontend.mods.set_files_check(Some(check));
             return None;
         };
         let checked = match result.try_recv() {
             Err(TryRecvError::Empty) => {
-                frontend.mods.files_check = Some(check);
+                frontend.mods.set_files_check(Some(check));
                 return Some(Instant::now() + LOOK_AGAIN);
             }
             Ok(Ok(checked)) => Some(checked),
@@ -949,11 +948,11 @@ impl App {
                 text,
             ),
             Some(write_key) => {
-                frontend.mods.files_check = Some(PageCheck {
+                frontend.mods.set_files_check(Some(PageCheck {
                     title,
                     dir,
                     step: Step::Offered(found),
-                });
+                }));
                 let purpose = ShellMessageBoxPurpose::ModFiles(ModFilesBox::Offer);
                 Self::open_mods_box(
                     window,
@@ -988,7 +987,7 @@ impl App {
         which: ModFilesBox,
         confirmed: bool,
     ) {
-        let Some(check) = frontend.mods.files_check.take() else {
+        let Some(check) = frontend.mods.take_files_check() else {
             return;
         };
         match (which, check.step) {
@@ -1145,7 +1144,7 @@ impl App {
             crate::app::mods::NameDialog::New => String::new(),
             crate::app::mods::NameDialog::Rename(folder) => folder.clone(),
         };
-        frontend.mods.name_dialog = Some(dialog);
+        frontend.mods.set_name_dialog(Some(dialog));
         let controller = dialogs;
         let Some(nodes) = name_dialog_nodes(controller) else {
             return;
@@ -1189,7 +1188,7 @@ impl App {
         dialogs: &mut DialogController,
     ) {
         use vera20k_gui::{Prop, Value};
-        let open = frontend.mods.name_dialog.is_some();
+        let open = frontend.mods.name_dialog().is_some();
         let parts = Self::name_dialog_parts(gpu, shell_art);
         let controller = dialogs;
         let Some(nodes) = name_dialog_nodes(controller) else {
@@ -1290,7 +1289,7 @@ impl App {
     #[cfg(target_os = "android")]
     pub(crate) fn answer_name_dialog(state: &mut AppState, ok: bool) {
         use vera20k_gui::{Prop, Value};
-        let Some(dialog) = state.frontend.mods.name_dialog.take() else {
+        let Some(dialog) = state.frontend.mods.take_name_dialog() else {
             return;
         };
         let controller = &mut state.dialogs;
@@ -1451,7 +1450,7 @@ impl App {
         use crate::render::shell_paint::{self, ModalButton, ModalDepths};
         use crate::render::shell_text::TextRect;
         use crate::ui::shell::geom::{RectPx, ShellAlign};
-        let Some(dialog) = frontend.mods.name_dialog.as_ref() else {
+        let Some(dialog) = frontend.mods.name_dialog() else {
             return;
         };
         let Some(atlas) = shell_art.skirmish_chrome() else {
@@ -1602,7 +1601,7 @@ impl App {
         folder: &str,
     ) {
         Self::refresh_mods_page(game_config, saved_games, frontend, movies, dialogs);
-        let selected = frontend.mods.page.as_ref().and_then(|rows| {
+        let selected = frontend.mods.page().and_then(|rows| {
             rows.iter()
                 .position(|row| row.folder.as_deref() == Some(folder))
         });
@@ -1642,8 +1641,8 @@ impl App {
     /// Options over it next; a restart leaves from here.
     pub(super) fn close_mods_page(frontend: &mut FrontendState, dialogs: &mut DialogController) {
         Self::destroy_current_shell_dialog(frontend, dialogs);
-        frontend.mods.page = None;
-        frontend.shell_route = ShellRoute::MainMenu;
+        frontend.mods.set_page(None);
+        frontend.chrome.set_shell_route(ShellRoute::MainMenu);
     }
 
     /// Use This Mod. A mod is read once, at start-up, so a change to another
@@ -1784,7 +1783,7 @@ impl App {
             // As Exit Game leaves: from the empty backdrop, the page gone.
             Self::close_mods_page(frontend, dialogs);
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             Self::confirm_quit(
                 platform,
                 config,

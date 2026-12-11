@@ -48,7 +48,7 @@ pub(crate) fn render_abort_shell<R>(
     let layout = crate::app::input::abort::sync(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.sim_runtime,
         &mut match_state.match_presentation,
         &mut match_state.menus,

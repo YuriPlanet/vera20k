@@ -69,7 +69,7 @@ pub(crate) fn poll(
 /// Whether map pictures are drawn on the screen showing: only the menus draw
 /// them, not a match, its loading or its score page.
 pub(crate) fn menus_draw_pictures(frontend: &FrontendState) -> bool {
-    frontend.screen == GameScreen::MainMenu
+    *frontend.chrome.screen() == GameScreen::MainMenu
 }
 
 /// Takes a finished picture run and starts the next while the menus show.
@@ -100,8 +100,8 @@ fn refresh_choose_map(
 ) {
     let layout = crate::app::frontend::shell_layout::choose_map_layout(
         renderer,
-        &frontend.screen,
-        frontend.shell_route,
+        frontend.chrome.screen(),
+        frontend.chrome.shell_route(),
         &frontend.skirmish_shell_state,
     );
     if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
@@ -133,7 +133,7 @@ pub(crate) fn listed_in_choose_map(
     match_state: &crate::app::match_runtime::state::MatchState,
 ) -> bool {
     crate::app::worker::THREADS
-        && frontend.shell_route == ShellRoute::NetworkSetup
+        && frontend.chrome.shell_route() == ShellRoute::NetworkSetup
         && match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Wol
 }
 
@@ -367,7 +367,7 @@ fn keep_and_list(
         remap_catalog_rows(
             remap,
             &mut frontend.multiplayer_shell_runtime,
-            frontend.coop_score_page.as_mut(),
+            frontend.scores.coop_score_page_mut(),
             &mut frontend.skirmish_shell_state,
         );
     }

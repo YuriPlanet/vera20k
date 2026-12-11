@@ -329,15 +329,15 @@ fn guard(
     // which the in-game Keyboard route opens on purpose; its other two
     // dialogs still count there.
     let main_menu_dialog = if keyboard_open {
-        frontend.shell_message_box.is_some() || frontend.options_dialog.is_some()
+        frontend.main_menu.shell_message_box().is_some() || frontend.main_menu.options_dialog().is_some()
     } else {
         frontend.main_menu_dialog_open()
     };
     CaptureGuard {
-        main_menu_screen: frontend.screen == GameScreen::MainMenu
+        main_menu_screen: *frontend.chrome.screen() == GameScreen::MainMenu
             || (loading
                 && matches!(
-                    frontend.screen,
+                    frontend.chrome.screen(),
                     GameScreen::Loading | GameScreen::InGame | GameScreen::MissionResult { .. }
                 )),
         // A larger window's own size stands for the reference surface.
@@ -345,13 +345,13 @@ fn guard(
         surface: Some(match window {
             Some(_) => (renderer.gpu.config().width, renderer.gpu.config().height),
             None => (
-                renderer.render_width(&frontend.screen),
-                renderer.render_height(&frontend.screen),
+                renderer.render_width(frontend.chrome.screen()),
+                renderer.render_height(frontend.chrome.screen()),
             ),
         })
         .filter(|&surface| window != Some(surface))
         .unwrap_or((EXPECTED_WIDTH, EXPECTED_HEIGHT)),
-        failed: frontend.main_menu_shell_error.is_some(),
+        failed: frontend.main_menu.shell_error().is_some(),
         developer_shortcut: false,
         software_cursor: crate::app::state::use_software_cursor(
             platform,
@@ -364,7 +364,7 @@ fn guard(
         ),
         // The game moves the pointer; the quit route puts it back at rest
         // when the shell returns (and its readiness requires that).
-        cursor: if loading && frontend.screen != GameScreen::Loading {
+        cursor: if loading && *frontend.chrome.screen() != GameScreen::Loading {
             window.map_or(
                 (EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32),
                 |_| expected_cursor,
@@ -398,7 +398,7 @@ fn guard(
                         RandomMapTarget::SeedBrowserReturn | RandomMapTarget::SeedBrowser
                     ))
                 ))
-            || (frontend.random_map_generation.is_some()
+            || (frontend.skirmish_aux.random_map_generation().is_some()
                 && !matches!(
                     chooser,
                     Some(ChooserTarget::RandomMap(
@@ -512,12 +512,11 @@ fn selected_scene(shell_art: &ShellArt, frontend: &FrontendState, maps: &Maps) -
 
 /// The tick of `kind`'s entry slide, while it runs.
 fn entry_wave_tick(frontend: &FrontendState, kind: ShellSlideKind) -> Option<u32> {
-    if frontend.shell_slide_active_shell != Some(kind) {
+    if frontend.chrome.slide_active_shell() != Some(kind) {
         return None;
     }
     frontend
-        .shell_first_paint_slide
-        .as_ref()
+        .chrome.first_paint_slide()
         .map(|wave| wave.tick())
 }
 
@@ -634,8 +633,8 @@ impl SkirmishCapture {
         }
         let layout = crate::app::frontend::shell_layout::choose_map_layout(
             renderer,
-            &frontend.screen,
-            frontend.shell_route,
+            frontend.chrome.screen(),
+            frontend.chrome.shell_route(),
             &frontend.skirmish_shell_state,
         );
         let button = layout.rect(0x583);
@@ -700,8 +699,8 @@ impl SkirmishCapture {
     fn press_use_map_on_first_map(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let layout = crate::app::frontend::shell_layout::choose_map_layout(
             &state.renderer,
-            &state.frontend.screen,
-            state.frontend.shell_route,
+            state.frontend.chrome.screen(),
+            state.frontend.chrome.shell_route(),
             &state.frontend.skirmish_shell_state,
         );
         // The track press is 800x600's, grown with the page.
@@ -765,15 +764,15 @@ impl SkirmishCapture {
             &state.platform,
             &state.settings,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             presentation.sidebar_layout_spec(),
         );
         let arrows = [(true, view.scroll_down_button.rect), (false, view.scroll_up_button.rect)];
         let (x, y, width, height) = sidebar_frame.tactical_rect();
         state.match_state.input.set_cursor_position((x + width / 2) as f32, (y + height / 2) as f32);
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         crate::app::input_driver::watching_mouse(
             &state.platform, &mut state.renderer, &state.frontend, &mut state.match_state,
@@ -900,12 +899,12 @@ impl SkirmishCapture {
         settings: &RetailOptionsProfile,
         frame: u32,
     ) -> Result<()> {
-        if matches!(frontend.screen, GameScreen::MissionResult { .. }) {
+        if matches!(frontend.chrome.screen(), GameScreen::MissionResult { .. }) {
             ensure!(
                 App::score_shell_active(shell_art, frontend),
                 "the defeat reached a result screen without the score page"
             );
-            let page = frontend.score_page.as_ref().context("score page missing")?;
+            let page = frontend.scores.score_page().context("score page missing")?;
             let rows: Vec<Value> = page
                 .model
                 .rows
@@ -984,13 +983,12 @@ impl SkirmishCapture {
 
     /// The score page shows with no slide and every reveal finished.
     fn score_settled(frontend: &FrontendState) -> bool {
-        frontend.shell_first_paint_slide.is_none()
+        frontend.chrome.first_paint_slide().is_none()
             && frontend.shell_exit.is_none()
-            && frontend.shell_page_title.is_terminal()
-            && frontend.shell_status_line.is_terminal()
+            && frontend.chrome.page_title().is_terminal()
+            && frontend.chrome.status_line().is_terminal()
             && frontend
-                .score_page
-                .as_ref()
+                .scores.score_page()
                 .is_some_and(|page| page.statics.is_terminal())
     }
 
@@ -1017,9 +1015,9 @@ impl SkirmishCapture {
     /// `0x6B` shows with no slide and its heading and status line revealed.
     fn chooser_settled(frontend: &FrontendState) -> bool {
         frontend.skirmish_shell_state.choose_map_modal().is_some()
-            && frontend.shell_first_paint_slide.is_none()
+            && frontend.chrome.first_paint_slide().is_none()
             && frontend.shell_exit.is_none()
-            && frontend.shell_slide_active_shell == Some(ShellSlideKind::ChooseMap)
+            && frontend.chrome.slide_active_shell() == Some(ShellSlideKind::ChooseMap)
             && frontend
                 .skirmish_shell_state
                 .choose_map_modal()
@@ -1029,9 +1027,9 @@ impl SkirmishCapture {
 
     /// `0x105` shows with no slide and its heading and status line revealed.
     fn random_map_settled(frontend: &FrontendState) -> bool {
-        frontend.shell_first_paint_slide.is_none()
+        frontend.chrome.first_paint_slide().is_none()
             && frontend.shell_exit.is_none()
-            && frontend.shell_slide_active_shell == Some(ShellSlideKind::RandomMap)
+            && frontend.chrome.slide_active_shell() == Some(ShellSlideKind::RandomMap)
             && frontend
                 .skirmish_shell_state
                 .random_map_setup_modal()
@@ -1079,7 +1077,7 @@ impl SkirmishCapture {
         if self.pointer_rested {
             ensure!(!browsing, "the seed browser stayed open after Back");
             ensure!(
-                state.frontend.shell_first_paint_slide.is_none(),
+                state.frontend.chrome.first_paint_slide().is_none(),
                 "closing the seed browser replayed 0x105's entry slide"
             );
             return Ok(());
@@ -1090,8 +1088,8 @@ impl SkirmishCapture {
         if browsing {
             let back = crate::app::frontend::shell_layout::saved_seed_layout(
                 &state.renderer,
-                &state.frontend.screen,
-                state.frontend.shell_route,
+                state.frontend.chrome.screen(),
+                state.frontend.chrome.shell_route(),
                 &state.frontend.skirmish_shell_state,
                 crate::ui::skirmish_shell::SavedSeedMode::Save,
             )
@@ -1125,8 +1123,8 @@ impl SkirmishCapture {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1150,8 +1148,8 @@ impl SkirmishCapture {
             .is_some_and(|setup| setup.generated && !setup.generating);
         let setup = crate::app::frontend::shell_layout::random_map_setup_layout(
             &state.renderer,
-            &state.frontend.screen,
-            state.frontend.shell_route,
+            state.frontend.chrome.screen(),
+            state.frontend.chrome.shell_route(),
             &state.frontend.skirmish_shell_state,
         );
         let press = if !self.generate_pressed {
@@ -1197,8 +1195,8 @@ impl SkirmishCapture {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1242,8 +1240,8 @@ impl SkirmishCapture {
         let press = if min_players && !self.players_set {
             self.players_set = true;
             let track = crate::ui::skirmish_shell::compute_random_map_setup_layout(
-                state.renderer.render_width(&state.frontend.screen),
-                state.renderer.render_height(&state.frontend.screen),
+                state.renderer.render_width(state.frontend.chrome.screen()),
+                state.renderer.render_height(state.frontend.chrome.screen()),
             )
             .control_rects[5];
             Some(((track.x + 3, track.y + track.h / 2), "Players 2"))
@@ -1286,8 +1284,8 @@ impl SkirmishCapture {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1313,7 +1311,7 @@ impl SkirmishCapture {
         let id = SkirmishComboId::AiType(1);
         let layout = crate::app::frontend::shell_layout::skirmish_layout(
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.frontend.skirmish_shell_state,
             &state.maps,
         );
@@ -1388,7 +1386,7 @@ impl SkirmishCapture {
         let panel_map = state.frontend.skirmish_shell_state.panel_map();
         let button = crate::app::frontend::shell_layout::skirmish_layout(
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.frontend.skirmish_shell_state,
             &state.maps,
         )
@@ -1421,7 +1419,7 @@ impl SkirmishCapture {
     fn check_short_game(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let layout = crate::app::frontend::shell_layout::skirmish_layout(
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.frontend.skirmish_shell_state,
             &state.maps,
         );
@@ -1482,7 +1480,7 @@ impl SkirmishCapture {
         );
         ensure!(
             shell.top_dialog().is_none()
-                && state.frontend.shell_first_paint_slide.is_none()
+                && state.frontend.chrome.first_paint_slide().is_none()
                 && state.frontend.shell_exit.is_none(),
             "a dialog shows or slides behind the eject box"
         );
@@ -1497,8 +1495,8 @@ impl SkirmishCapture {
         };
         let layout = crate::ui::shell::modal::menu_message_box(
             2,
-            state.renderer.render_width(&state.frontend.screen) as i32,
-            state.renderer.render_height(&state.frontend.screen) as i32,
+            state.renderer.render_width(state.frontend.chrome.screen()) as i32,
+            state.renderer.render_height(state.frontend.chrome.screen()) as i32,
         );
         let button = match answer {
             crate::ui::skirmish_shell::ChooseMapPromptButton::Ok => layout.button(0),
@@ -1545,7 +1543,7 @@ impl SkirmishCapture {
                     "{dialog:#x} entry slide passed tick {target}"
                 );
                 if tick == target && !self.entry_held {
-                    if let Some(wave) = frontend.shell_first_paint_slide.as_mut() {
+                    if let Some(wave) = frontend.chrome.first_paint_slide_mut() {
                         wave.hold_for_capture();
                     }
                     self.entry_held = true;
@@ -1554,7 +1552,7 @@ impl SkirmishCapture {
                 }
             }
             None => ensure!(
-                !self.entry_seen || frontend.shell_slide_active_shell != Some(kind),
+                !self.entry_seen || frontend.chrome.slide_active_shell() != Some(kind),
                 "{dialog:#x} entry slide ended before capture"
             ),
         }
@@ -1570,15 +1568,15 @@ impl SkirmishCapture {
         frame: u32,
     ) -> Result<()> {
         if matches!(self.phase, Phase::Quitting | Phase::Continuing)
-            && state.frontend.screen == GameScreen::MainMenu
+            && *state.frontend.chrome.screen() == GameScreen::MainMenu
         {
             // Back in the shell the pointer rests at the centre again.
             state.match_state.input.set_cursor_position(EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32);
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1598,8 +1596,8 @@ impl SkirmishCapture {
             (Phase::MainMenu, PresentedShell::MainMenu) => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1627,20 +1625,20 @@ impl SkirmishCapture {
             }
             (Phase::SinglePlayer, PresentedShell::SinglePlayer) => {
                 ensure!(
-                    state.frontend.shell_route == ShellRoute::SinglePlayer,
+                    state.frontend.chrome.shell_route() == ShellRoute::SinglePlayer,
                     "Single Player route changed"
                 );
                 ensure!(
                     state
                         .frontend
-                        .main_menu_movie_identity
+                        .main_menu.movie_identity()
                         .is_some_and(
                             |identity| identity.owner() == Ra2tsDialogOwner::SinglePlayer0x100
                         ),
                     "Single Player movie identity unavailable"
                 );
-                if state.frontend.shell_first_paint_slide.is_none()
-                    && state.frontend.shell_slide_active_shell == Some(ShellSlideKind::SinglePlayer)
+                if state.frontend.chrome.first_paint_slide().is_none()
+                    && state.frontend.chrome.slide_active_shell() == Some(ShellSlideKind::SinglePlayer)
                 {
                     self.route
                         .push(json!({"dialog": 0x100, "frame": frame, "action": "Skirmish"}));
@@ -1662,7 +1660,7 @@ impl SkirmishCapture {
                         self.entry_seen = true;
                         ensure!(tick <= target, "entry slide passed tick {target}");
                         if tick == target && !self.entry_held {
-                            if let Some(wave) = state.frontend.shell_first_paint_slide.as_mut() {
+                            if let Some(wave) = state.frontend.chrome.first_paint_slide_mut() {
                                 wave.hold_for_capture();
                             }
                             self.entry_held = true;
@@ -1679,8 +1677,8 @@ impl SkirmishCapture {
             (Phase::Skirmish, PresentedShell::Skirmish) => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1822,7 +1820,7 @@ impl SkirmishCapture {
                                 ensure!(tick <= target, "0x6B entry slide passed tick {target}");
                                 if tick == target && !self.entry_held {
                                     if let Some(wave) =
-                                        state.frontend.shell_first_paint_slide.as_mut()
+                                        state.frontend.chrome.first_paint_slide_mut()
                                     {
                                         wave.hold_for_capture();
                                     }
@@ -1833,7 +1831,7 @@ impl SkirmishCapture {
                             }
                             None => ensure!(
                                 !self.entry_seen
-                                    || state.frontend.shell_slide_active_shell
+                                    || state.frontend.chrome.slide_active_shell()
                                         != Some(ShellSlideKind::ChooseMap),
                                 "0x6B entry slide ended before capture"
                             ),
@@ -1841,8 +1839,8 @@ impl SkirmishCapture {
                     }
                     Some(ChooserTarget::Steady)
                         if !self.pointer_rested
-                            && state.frontend.shell_first_paint_slide.is_none()
-                            && state.frontend.shell_slide_active_shell
+                            && state.frontend.chrome.first_paint_slide().is_none()
+                            && state.frontend.chrome.slide_active_shell()
                                 == Some(ShellSlideKind::ChooseMap) =>
                     {
                         App::handle_skirmish_shell_mouse_move(state);
@@ -1960,8 +1958,8 @@ impl SkirmishCapture {
                         play_ui_sounds(
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -2033,8 +2031,8 @@ impl SkirmishCapture {
                         play_ui_sounds(
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -2087,8 +2085,8 @@ impl SkirmishCapture {
                     Some(ChooserTarget::RandomMap(RandomMapTarget::CancelSteady))
                         if !self.pointer_rested
                             && state.frontend.shell_exit.is_none()
-                            && state.frontend.shell_first_paint_slide.is_none()
-                            && state.frontend.shell_slide_active_shell
+                            && state.frontend.chrome.first_paint_slide().is_none()
+                            && state.frontend.chrome.slide_active_shell()
                                 == Some(ShellSlideKind::ChooseMap) =>
                     {
                         App::handle_skirmish_shell_mouse_move(state);
@@ -2132,8 +2130,8 @@ impl SkirmishCapture {
                 // run.
                 if self.entry_seen
                     && !self.answer_rested
-                    && state.frontend.shell_first_paint_slide.is_none()
-                    && state.frontend.shell_slide_active_shell == Some(kind)
+                    && state.frontend.chrome.first_paint_slide().is_none()
+                    && state.frontend.chrome.slide_active_shell() == Some(kind)
                 {
                     App::handle_skirmish_shell_mouse_move(state);
                     self.answer_rested = true;
@@ -2150,15 +2148,15 @@ impl SkirmishCapture {
             }
             (Phase::Starting, _)
                 if self.loading == Some(LoadingTarget::AfterQuit)
-                    && state.frontend.screen == GameScreen::InGame =>
+                    && *state.frontend.chrome.screen() == GameScreen::InGame =>
             {
                 self.in_game_frames += 1;
                 if self.in_game_frames == QUIT_AFTER_FRAMES {
                     // The abort box's Leave through the production action
                     // (queues the EXIT event, `0x004F192C`).
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     crate::app::menus_driver::activate_abort(
                         &mut state.platform,
@@ -2186,7 +2184,7 @@ impl SkirmishCapture {
             }
             (Phase::Starting, _)
                 if self.loading == Some(LoadingTarget::Diplomacy)
-                    && state.frontend.screen == GameScreen::InGame =>
+                    && *state.frontend.chrome.screen() == GameScreen::InGame =>
             {
                 self.in_game_frames += 1;
                 if self.in_game_frames == QUIT_AFTER_FRAMES {
@@ -2203,8 +2201,8 @@ impl SkirmishCapture {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -2237,8 +2235,8 @@ impl SkirmishCapture {
             (Phase::Diplomacy, _) => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -2260,7 +2258,7 @@ impl SkirmishCapture {
             }
             (Phase::Starting, _)
                 if matches!(self.loading, Some(LoadingTarget::InGameMenu(_)))
-                    && state.frontend.screen == GameScreen::InGame =>
+                    && *state.frontend.chrome.screen() == GameScreen::InGame =>
             {
                 self.in_game_frames += 1;
                 if self.in_game_frames == QUIT_AFTER_FRAMES {
@@ -2288,7 +2286,7 @@ impl SkirmishCapture {
             }
             (Phase::InGameMenu, _) => self.in_game_menu_step(state, frame)?,
             (Phase::Starting, _)
-                if self.defeat_route() && state.frontend.screen == GameScreen::InGame =>
+                if self.defeat_route() && *state.frontend.chrome.screen() == GameScreen::InGame =>
             {
                 self.in_game_frames += 1;
                 if self.in_game_frames == QUIT_AFTER_FRAMES {
@@ -2298,8 +2296,8 @@ impl SkirmishCapture {
             (Phase::Defeating, _) => {
                 let mut sounds = UiSounds::default();
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 let lost = self.lose_the_game(
                     &state.platform,
@@ -2318,8 +2316,8 @@ impl SkirmishCapture {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -2377,7 +2375,7 @@ impl SkirmishCapture {
                 }
             }
             (Phase::WatchingReplay | Phase::WatchingHistoryReplay, _)
-                if state.frontend.screen == GameScreen::InGame =>
+                if *state.frontend.chrome.screen() == GameScreen::InGame =>
             {
                 if let Some(view) = state
                     .match_state
@@ -2450,7 +2448,7 @@ impl SkirmishCapture {
                 }
             }
             (Phase::ReplayHistory, PresentedShell::Replays)
-                if state.frontend.shell_first_paint_slide.is_none() =>
+                if state.frontend.chrome.first_paint_slide().is_none() =>
             {
                 let layout = crate::app::frontend::shell_layout::replays_layout(
                     &state.renderer.gpu,
@@ -2538,8 +2536,8 @@ impl SkirmishCapture {
         if self.menu_opened {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -2573,8 +2571,8 @@ impl SkirmishCapture {
             InGameMenuTarget::Options => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -2582,7 +2580,7 @@ impl SkirmishCapture {
                 let rect = *crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state.sim_runtime,
                     &state.match_state.match_presentation,
                     state.match_state.live_network.as_ref(),
@@ -2608,8 +2606,8 @@ impl SkirmishCapture {
             InGameMenuTarget::Sound => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -2617,7 +2615,7 @@ impl SkirmishCapture {
                 let rect = crate::app::input::pause_menu::options_page_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state.sim_runtime,
                     &state.match_state.match_presentation,
                     state.match_state.live_network.as_ref(),
@@ -2638,8 +2636,8 @@ impl SkirmishCapture {
                 // where the sidebar has no row for it.
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -2647,7 +2645,7 @@ impl SkirmishCapture {
                 let rect = match crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state.sim_runtime,
                     &state.match_state.match_presentation,
                     state.match_state.live_network.as_ref(),
@@ -2661,7 +2659,7 @@ impl SkirmishCapture {
                     None => crate::app::input::pause_menu::options_page_layout(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &state.match_state.sim_runtime,
                         &state.match_state.match_presentation,
                         state.match_state.live_network.as_ref(),
@@ -2716,7 +2714,7 @@ impl SkirmishCapture {
             settings,
         )?;
         ensure!(
-            frontend.shell_route == ShellRoute::Skirmish,
+            frontend.chrome.shell_route() == ShellRoute::Skirmish,
             "skirmish capture did not reach the Skirmish shell"
         );
         ensure!(
@@ -2724,11 +2722,11 @@ impl SkirmishCapture {
             "skirmish chrome unavailable"
         );
         ensure!(
-            frontend.main_menu_movie.is_none(),
+            frontend.main_menu.movie().is_none(),
             "prior shell movie survived skirmish entry"
         );
-        Ok(frontend.shell_first_paint_slide.is_none()
-            && frontend.shell_slide_active_shell == Some(ShellSlideKind::Skirmish)
+        Ok(frontend.chrome.first_paint_slide().is_none()
+            && frontend.chrome.slide_active_shell() == Some(ShellSlideKind::Skirmish)
             && frontend.skirmish_shell_state.statics().is_terminal())
     }
 
@@ -2801,7 +2799,7 @@ impl SkirmishCapture {
                     }
                     RandomMapTarget::UseMap => {
                         self.pointer_rested
-                            && frontend.random_map_generation.is_none()
+                            && frontend.skirmish_aux.random_map_generation().is_none()
                             && frontend.skirmish_shell_state.choose_map_modal().is_none()
                             && self.last_presented == Some(PresentedShell::Skirmish)
                             && self.settled(
@@ -2888,7 +2886,7 @@ impl SkirmishCapture {
         }
         if self.loading == Some(LoadingTarget::DefeatContinue) {
             return Ok(self.phase == Phase::Continuing
-                && frontend.screen == GameScreen::MainMenu
+                && *frontend.chrome.screen() == GameScreen::MainMenu
                 && self.last_presented == Some(PresentedShell::Skirmish)
                 && self.settled(
                     platform,
@@ -2904,8 +2902,8 @@ impl SkirmishCapture {
         if self.loading == Some(LoadingTarget::DefeatReplay) {
             return Ok(self.phase == Phase::ReplayHistoryVerified
                 && self.last_presented == Some(PresentedShell::Replays)
-                && frontend.shell_first_paint_slide.is_none()
-                && frontend.shell_page_title.is_terminal());
+                && frontend.chrome.first_paint_slide().is_none()
+                && frontend.chrome.page_title().is_terminal());
         }
         if self.loading == Some(LoadingTarget::Diplomacy) {
             return Ok(self.phase == Phase::Diplomacy && self.diplomacy_frames >= 2);
@@ -2914,8 +2912,7 @@ impl SkirmishCapture {
             // A3's heading types in once it is up.
             let revealed = target != InGameMenuTarget::Keyboard
                 || frontend
-                    .keyboard_dialog
-                    .as_ref()
+                    .main_menu.keyboard_dialog()
                     .is_some_and(|dialog| dialog.title.is_terminal());
             return Ok(self.phase == Phase::InGameMenu
                 && self.menu_opened
@@ -2924,7 +2921,7 @@ impl SkirmishCapture {
         }
         if self.loading == Some(LoadingTarget::AfterQuit) {
             return Ok(self.phase == Phase::Quitting
-                && frontend.screen == GameScreen::MainMenu
+                && *frontend.chrome.screen() == GameScreen::MainMenu
                 && (match_state.input.cursor_x(), match_state.input.cursor_y())
                     == (EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32)
                 && self.last_presented == Some(PresentedShell::Skirmish)
@@ -2953,7 +2950,7 @@ impl SkirmishCapture {
                 }
             };
             return Ok(self.phase == Phase::Starting
-                && frontend.screen == GameScreen::Loading
+                && *frontend.chrome.screen() == GameScreen::Loading
                 && crate::app::loading::pump::next_native_loading_frame(loading) == Some(next));
         }
         if let Some(target) = self.slide_out_tick {
@@ -3128,8 +3125,8 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -3156,8 +3153,8 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),

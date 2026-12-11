@@ -69,9 +69,8 @@ pub(crate) fn static_reveal(statics: &ScoreStatics, id: u16) -> Option<PathAReve
 }
 
 /// The heading `0x694` the proc sets (`0x005C9BEC..0x005C9C34`).
-pub(crate) fn score_title_text(score_page: &Option<ScorePage>, strings: &Strings) -> String {
+pub(crate) fn score_title_text(score_page: Option<&ScorePage>, strings: &Strings) -> String {
     score_page
-        .as_ref()
         .map(|page| strings.text(page.model.title_key))
         .unwrap_or_default()
 }
@@ -96,8 +95,8 @@ pub(crate) fn render_score_page<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if frontend.score_page.is_none()
-        || frontend.score_art.is_none()
+    if frontend.scores.score_page().is_none()
+        || frontend.scores.score_art().is_none()
         || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
@@ -106,15 +105,15 @@ pub(crate) fn render_score_page<R>(
         crate::app::frontend::shell_layout::score_layout(&renderer.gpu, shell_layout.wide());
     let (screen, scale, dialog) = (layout.page.screen, layout.page.scale, SCORE_PAGE.dialog);
     let paged = frontend
-        .score_page
-        .as_ref()
+        .scores.score_page()
         .is_some_and(|page| page.page_count() > 1);
     let has_replay = frontend.replays.result().is_some();
     let rect_of = |id| layout.control_or_static(id, paged, has_replay);
     let mut tree = page_tree(dialogs, dialog, crate::ui::score_shell::nodes, rect_of, &[]);
-    let heading = score_title_text(&frontend.score_page, strings);
+    let heading = score_title_text(frontend.scores.score_page(), strings);
     frontend
-        .shell_page_title
+        .chrome
+        .page_title_mut()
         .set_text(&heading, crate::util::time::Instant::now());
     // Only Continue has status help; the paging pair has none.
     let mut panel = page_panel_state(
@@ -138,7 +137,7 @@ pub(crate) fn render_score_page<R>(
     let title = panel.title.take().map(shell_reveal_path_a);
     let column = panel.column.is_some();
     {
-        let page = frontend.score_page.as_mut().expect("checked before render");
+        let page = frontend.scores.score_page_mut().expect("checked before render");
         page.statics.paint(Instant::now(), !leaving);
         let page = &*page;
         // The statics carry the template windows `0x0060B950` keeps; on a
@@ -159,8 +158,8 @@ pub(crate) fn render_score_page<R>(
             }
         }
     }
-    let page = frontend.score_page.as_ref().expect("checked before render");
-    let art = frontend.score_art.as_ref().expect("checked before render");
+    let page = frontend.scores.score_page().expect("checked before render");
+    let art = frontend.scores.score_art().expect("checked before render");
     let rows = page.visible_range().len();
 
     // The heading, the statics while they show, the page counter beside
@@ -308,21 +307,35 @@ pub(crate) fn render_score_page<R>(
     } else {
         frame.over_panel_art.push(art_draw);
     }
-    encode_family_page(
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
         platform,
         renderer,
         shell_art,
         frontend,
         movie_player,
         movies,
-        dialogs,
         shell_layout,
         match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        rules,
         settings,
         saved_games,
+    );
+    encode_family_page(
+        platform,
+        renderer,
+        shell_art,
+        &mut frontend.chrome,
+        dialogs,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        cursor_ctx,
+        rules,
+        strings,
         encoder,
         destination,
         frame,

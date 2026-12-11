@@ -83,7 +83,7 @@ impl App {
         let csf = |key: &str, fallback: &str| strings.label(key, fallback);
         let shell_box = crate::ui::main_menu_dialogs::campaign_replay(&csf);
         Self::destroy_current_shell_dialog(frontend, dialogs);
-        frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
+        frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
         Self::open_shell_message_box(
             window,
             renderer,
@@ -124,7 +124,7 @@ impl App {
     /// `0x006863C3` clears g_GameActive; PrepareSession rebuilds the shell.
     fn resume_shell_after_campaign_defeat(state: &mut AppState) {
         Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-        state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
+        state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
         Self::resume_shell_after_match(state);
     }
 }

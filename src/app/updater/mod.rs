@@ -219,7 +219,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 if asked {
                     state.frontend.updater.phase = Phase::Offered { package, offer };
                     // The checking box gives way to the offer.
-                    if state.frontend.shell_message_box.is_some() {
+                    if state.frontend.main_menu.shell_message_box().is_some() {
                         App::close_shell_message_box_from_controller(
                             &mut state.frontend,
                             &mut state.dialogs,
@@ -328,8 +328,8 @@ fn advance(state: &mut AppState) -> Option<Instant> {
             // offer opens at once.
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -378,8 +378,8 @@ fn advance(state: &mut AppState) -> Option<Instant> {
             Ok(Ok(mut finish)) => {
                 state.frontend.updater.phase = Phase::Finished;
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 restart(
                     &state.platform,
@@ -424,7 +424,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 None
             }
             Err(TryRecvError::Empty) => {
-                if let Some(message_box) = state.frontend.shell_message_box.as_mut()
+                if let Some(message_box) = state.frontend.main_menu.shell_message_box_mut()
                     && matches!(message_box.purpose, ShellMessageBoxPurpose::UpdateProgress)
                 {
                     message_box.shell_box.body = progress_text(

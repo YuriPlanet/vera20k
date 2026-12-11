@@ -81,12 +81,12 @@ pub(crate) fn render_coop_score<R>(
     let layout = crate::app::input::coop_score::layout(&renderer.gpu, shell_layout.wide());
     let scale = layout.page.scale;
     let (width, height) = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(frontend.chrome.screen()),
+        renderer.window_chrome_height(frontend.chrome.screen()),
     );
     let fills = crate::app::frontend::shell_layout::fills_window(&renderer.gpu);
     let (can_continue, map_index) = {
-        let model = &frontend.coop_score_page.as_ref().expect("view").model;
+        let model = &frontend.scores.coop_score_page().expect("view").model;
         (model.can_continue, model.map_index)
     };
     match map_index.filter(|_| can_continue) {
@@ -114,7 +114,7 @@ pub(crate) fn render_coop_score<R>(
         .and_then(help_key)
         .map(|key| strings.label(key, ""))
         .unwrap_or_default();
-    let page = frontend.coop_score_page.as_ref().expect("view");
+    let page = frontend.scores.coop_score_page().expect("view");
     let model = &page.model;
     let ui = &page.ui;
     let atlas = shell_art.skirmish_chrome().expect("checked above");
@@ -136,7 +136,7 @@ pub(crate) fn render_coop_score<R>(
         &chrome_layout,
         super::draw_order::ShellDialogChromeProfile::SkirmishSetup0x102,
     );
-    let score_backdrop = frontend.campaign_score_art.as_ref().map(|scores| {
+    let score_backdrop = frontend.scores.campaign_score_art().map(|scores| {
         let (aw, ah) = if fills {
             (800, 600)
         } else {

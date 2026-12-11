@@ -86,8 +86,8 @@ pub(crate) fn poll_ui(state: &mut AppState) -> Option<crate::util::time::Instant
         ),
         {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             let (at, step) = lobby::poll(
                 &mut state.shell_art,
@@ -911,7 +911,7 @@ impl App {
         audio: &mut AppAudioRuntime,
     ) -> ClientStep {
         crate::app::shell_main_menu::clear_typed_codes_for_network_session(
-            &mut frontend.main_menu_shell_state,
+            frontend.main_menu.main_menu_shell_state_mut(),
             settings,
         );
         Self::destroy_current_shell_dialog(frontend, dialogs);
@@ -931,7 +931,7 @@ impl App {
         persona::enter_wol_main(frontend, game_config);
         // The first mode-loop pass (0x0077B402) applies again.
         apply_wol_preferences(frontend, audio);
-        frontend.shell_route = ShellRoute::Wol;
+        frontend.chrome.set_shell_route(ShellRoute::Wol);
         ClientStep::Now(Box::new(Self::open_wol_home))
     }
 
@@ -1035,8 +1035,8 @@ impl App {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1060,7 +1060,7 @@ impl App {
         let held = state.dialogs.pressed_node_in(WOL_WELCOME_DIALOG);
         let events = match at {
             leaf::Pointer::Move if held.is_some() => {
-                state.frontend.shell_status_line.repaint();
+                state.frontend.chrome.status_line_mut().repaint();
                 Vec::new()
             }
             leaf::Pointer::Move => {
@@ -1076,8 +1076,8 @@ impl App {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1100,8 +1100,8 @@ impl App {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1189,8 +1189,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1215,8 +1215,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1243,8 +1243,8 @@ impl App {
                         play_ui_sounds(
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -1271,8 +1271,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1298,8 +1298,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1325,8 +1325,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1340,8 +1340,8 @@ impl App {
                     let mut sounds = UiSounds::default();
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1366,8 +1366,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1396,8 +1396,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1422,8 +1422,8 @@ impl App {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1511,8 +1511,8 @@ impl App {
             2 => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1571,7 +1571,7 @@ impl App {
         {
             let _ = lobby.ui.pointer(-1, -1, None);
         }
-        state.frontend.shell_status_line.reset();
+        state.frontend.chrome.status_line_mut().reset();
         state.platform.window.request_redraw();
     }
 
@@ -1668,7 +1668,7 @@ impl App {
         // The mode-loop pass (0x0077B402) before the welcome runs.
         apply_wol_preferences(&mut state.frontend, &mut state.audio);
         leaf::free_art(&mut state.frontend.wol_art, crate::ui::wol_login::DIALOG);
-        state.frontend.shell_route = ShellRoute::Wol;
+        state.frontend.chrome.set_shell_route(ShellRoute::Wol);
         Self::open_wol_home(state);
     }
 
@@ -1697,7 +1697,7 @@ impl App {
         }
         page::close_stale(&state.frontend, &mut state.dialogs);
         state.frontend.wol_art.clear();
-        state.frontend.shell_route = ShellRoute::MainMenu;
+        state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
         Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
         state
             .dialogs

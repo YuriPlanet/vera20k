@@ -78,7 +78,7 @@ fn sync_texts(frontend: &FrontendState, dialogs: &mut DialogController, selected
     let mods = &frontend.mods;
     // The hint, then the five lines.
     let mut texts: [Option<String>; 6] = Default::default();
-    if let Some(page) = mods.page.as_ref() {
+    if let Some(page) = mods.page() {
         texts[0] = crate::app::mods::none_installed_hint(page);
         if let Some(row) = selected.and_then(|selected| page.get(selected)) {
             let lines = detail_lines(row, mods.in_use(row));
@@ -187,7 +187,7 @@ pub(crate) fn render_mods_page<R>(
     frame.wide = main_menu::wide_still_draws(
         renderer,
         shell_art,
-        frontend,
+        None,
         &layout.page,
         WidePage::Options,
     );
@@ -196,12 +196,12 @@ pub(crate) fn render_mods_page<R>(
     // dialog's own pass draws it last.
     #[cfg(target_os = "android")]
     {
-        frame.cursor = frontend.mods.name_dialog.is_none();
+        frame.cursor = frontend.mods.name_dialog().is_none();
     }
     let mods = &frontend.mods;
     let controller = &*dialogs;
     let gui = controller.gui();
-    if let Some(page) = mods.page.as_ref().filter(|_| !leaving)
+    if let Some(page) = mods.page().filter(|_| !leaving)
         && let Some(node) = find_family_list(controller, dialog)
         && let (Some(geometry), Some(view)) = (gui.list_geometry(node), gui.list_view(node))
     {
@@ -307,21 +307,35 @@ pub(crate) fn render_mods_page<R>(
             );
         }
     }
-    encode_family_page(
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
         platform,
         renderer,
         shell_art,
         frontend,
         movie_player,
         movies,
-        dialogs,
         shell_layout,
         match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        rules,
         settings,
         saved_games,
+    );
+    encode_family_page(
+        platform,
+        renderer,
+        shell_art,
+        &mut frontend.chrome,
+        dialogs,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        cursor_ctx,
+        rules,
+        strings,
         encoder,
         destination,
         frame,

@@ -61,7 +61,7 @@ impl App {
         Self::destroy_current_shell_dialog(frontend, dialogs);
         process_assets.refresh_empty_campaigns_if_available();
         let menu = Self::campaign_menu(shell_rules.rules(), process_assets);
-        frontend.campaign = Some(CampaignShellState::open(options_profile.difficulty(), menu));
+        frontend.campaign_shell.set_state(Some(CampaignShellState::open(options_profile.difficulty(), menu)));
         Self::show_shell_page(frontend, dialogs, ShellRoute::Campaign, CAMPAIGN_DIALOG);
     }
 
@@ -103,8 +103,8 @@ impl App {
         dialogs: &mut DialogController,
         repository: &SaveRepository,
     ) {
-        frontend.campaign = None;
-        frontend.campaign_art = None;
+        frontend.campaign_shell.set_state(None);
+        frontend.campaign_shell.set_art(None);
         Self::open_single_player_shell(frontend, dialogs, repository);
     }
 
@@ -115,7 +115,7 @@ impl App {
         shell_layout: &ShellLayout,
         process_assets: &ProcessAssets,
     ) -> bool {
-        if frontend.campaign_art.is_some() {
+        if frontend.campaign_shell.art().is_some() {
             return true;
         }
         let Some(assets) = process_assets.manager() else {
@@ -127,7 +127,7 @@ impl App {
         // trackbar frame of that control size.
         let small = shell_layout::art_key_screen_width(&renderer.gpu) == 640;
         let layout = shell_layout::campaign_layout(&renderer.gpu, shell_layout.wide());
-        let menu = frontend.campaign.as_ref().map(CampaignShellState::menu);
+        let menu = frontend.campaign_shell.state().map(CampaignShellState::menu);
         let slider = menu.map_or(layout.slider, |menu| layout.slider_rect(menu));
         let base = layout.scale.base_rect(slider);
         let ares = menu
@@ -144,7 +144,7 @@ impl App {
             });
         // Freed by Back and the mission's start, so it never outlives a
         // change of `[VERA] WideMainMenu=`.
-        frontend.campaign_art = crate::render::main_menu_shell_chrome::build_campaign_shell_art(
+        frontend.campaign_shell.set_art(crate::render::main_menu_shell_chrome::build_campaign_shell_art(
             &renderer.gpu,
             &renderer.batch_renderer,
             assets,
@@ -152,8 +152,8 @@ impl App {
             (base.w as u32, base.h as u32),
             ares,
             shell_layout.wide(),
-        );
-        let ready = frontend.campaign_art.is_some();
+        ));
+        let ready = frontend.campaign_shell.art().is_some();
         if !ready {
             log::warn!("Could not prepare campaign art from the registered retail archives");
         }
@@ -175,7 +175,7 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
         down: Option<bool>,
     ) -> Vec<PageEvent> {
-        let difficulty = frontend.campaign.as_ref().map(|c| c.difficulty());
+        let difficulty = frontend.campaign_shell.state().map(|c| c.difficulty());
         let wide = shell_layout.wide();
         let controller = &mut *dialogs;
         if let Some(rows) = process_assets.client_campaigns() {
@@ -186,7 +186,7 @@ impl App {
             controller.ensure_active(CAMPAIGN_DIALOG);
             controller.set_scale(layout.scale);
             let stock = CampaignMenu::Stock;
-            let campaign = frontend.campaign.as_ref();
+            let campaign = frontend.campaign_shell.state();
             let menu = campaign.map_or(&stock, CampaignShellState::menu);
             let enabled = campaign.and_then(CampaignShellState::enabled);
             crate::ui::shell::menu_page::sync_nodes(
@@ -214,7 +214,7 @@ impl App {
         controller.on_input(crate::app::input::dialog_page::event_at(x, y, down));
         if down.is_none() {
             // Every hover message repaints the status line (0x00615EF7).
-            frontend.shell_status_line.repaint();
+            frontend.chrome.status_line_mut().repaint();
         }
         let mut rest = Vec::new();
         let mut sounds = UiSounds::default();
@@ -223,7 +223,7 @@ impl App {
         for event in events {
             match event {
                 PageEvent::Slid { value, .. } => {
-                    let moved = (frontend.campaign.as_mut())
+                    let moved = (frontend.campaign_shell.state_mut())
                         .is_some_and(|campaign| campaign.set_difficulty(value));
                     if moved {
                         // 0x0061E6DD: mouse-driven position changes click.
@@ -239,7 +239,7 @@ impl App {
                 // registered sound only (VocClass::FindIndex), plays like
                 // PlayGlobal(sound, 0x2000, 1.0) (hook 0x52EC18).
                 PageEvent::Selected(CAMPAIGN_LIST, row) => {
-                    let selected = (frontend.campaign.as_mut())
+                    let selected = (frontend.campaign_shell.state_mut())
                         .and_then(|campaign| campaign.list_selected(row as usize));
                     let sound = selected
                         .and_then(|index| process_assets.campaigns()?.get(index))
@@ -296,7 +296,7 @@ impl App {
         );
         if Self::campaign_captured(dialogs).is_none() {
             let under = Self::campaign_emblem_hovered(dialogs);
-            if let Some(campaign) = frontend.campaign.as_mut() {
+            if let Some(campaign) = frontend.campaign_shell.state_mut() {
                 campaign.pointer_moved(under, Instant::now());
             }
         }
@@ -332,8 +332,8 @@ impl App {
         let hovered = menu_page::hovered_id(&state.dialogs, CAMPAIGN_DIALOG);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -354,8 +354,8 @@ impl App {
             // what lies under it.
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -391,7 +391,7 @@ impl App {
                 }
                 PageEvent::Activated(id) => {
                     if let Some(slot) = emblem_slot(id) {
-                        if let Some(campaign) = state.frontend.campaign.as_mut() {
+                        if let Some(campaign) = state.frontend.campaign_shell.state_mut() {
                             campaign.select();
                         }
                         Self::select_campaign(state, Selection::Emblem(slot));
@@ -409,7 +409,7 @@ impl App {
         let over_child = matches!(hovered, Some(BACK_BUTTON | DIFFICULTY_SLIDER));
         if emblem_capture || (captured != Some(BACK_BUTTON) && !over_child) {
             let under = hovered.and_then(emblem_slot);
-            if let Some(campaign) = state.frontend.campaign.as_mut() {
+            if let Some(campaign) = state.frontend.campaign_shell.state_mut() {
                 campaign.pointer_up(under, Instant::now());
             }
         }
@@ -428,7 +428,7 @@ impl App {
             }
             return;
         }
-        let listed = (state.frontend.campaign.as_ref())
+        let listed = (state.frontend.campaign_shell.state())
             .and_then(|campaign| campaign.menu().list()?.campaign(row));
         if let Some(index) = listed {
             Self::select_campaign(state, Selection::AresListed(index));
@@ -439,7 +439,7 @@ impl App {
         let Some(rows) = state.process_assets.client_campaigns() else {
             return;
         };
-        let Some(campaign) = state.frontend.campaign.as_mut() else {
+        let Some(campaign) = state.frontend.campaign_shell.state_mut() else {
             return;
         };
         let controller = &mut state.dialogs;
@@ -490,7 +490,7 @@ impl App {
     /// Load on Ares's list (`0x0052ECF1`) stores the slider too, but plays
     /// no voice and leaves the initial save alone.
     fn select_campaign(state: &mut AppState, selection: Selection) {
-        let Some(campaign) = state.frontend.campaign.as_mut() else {
+        let Some(campaign) = state.frontend.campaign_shell.state_mut() else {
             return;
         };
         let difficulty = campaign.difficulty();
@@ -528,8 +528,7 @@ impl App {
                     campaigns.find_index(
                         state
                             .frontend
-                            .campaign
-                            .as_ref()?
+                            .campaign_shell.state()?
                             .menu()
                             .campaign(slot)?
                             .battle,
@@ -576,11 +575,11 @@ impl App {
             );
             return;
         };
-        state.frontend.campaign = None;
-        state.frontend.campaign_art = None;
+        state.frontend.campaign_shell.set_state(None);
+        state.frontend.campaign_shell.set_art(None);
         Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-        state.frontend.shell_route = ShellRoute::MainMenu;
-        state.frontend.shell_first_paint_slide = None;
+        state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
+        state.frontend.chrome.set_first_paint_slide(None);
         let request = crate::app::loading::pump::LoadingRequest::campaign(startup);
         Self::start_campaign_scenario(state, request);
     }
@@ -682,9 +681,9 @@ impl App {
         }
         let now = Instant::now();
         let frame_counts = crate::app::frontend::campaign_shell_render::emblem_frame_counts(
-            &frontend.campaign_art,
+            frontend.campaign_shell.art(),
         );
-        let campaign = frontend.campaign.as_mut()?;
+        let campaign = frontend.campaign_shell.state_mut()?;
         let voice = campaign.take_due_voice(now);
         campaign.advance_emblems(now, frame_counts);
         let deadline = campaign.next_deadline();

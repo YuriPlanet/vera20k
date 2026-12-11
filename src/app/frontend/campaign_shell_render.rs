@@ -43,10 +43,8 @@ use crate::ui::shell::geom::{RectPx, ShellScale, centred_in_window};
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
 /// Frame counts of the emblems by slot; 0 where no emblem shows.
-pub(crate) fn emblem_frame_counts(campaign_art: &Option<CampaignShellArt>) -> [usize; 4] {
-    campaign_art
-        .as_ref()
-        .map_or([0; 4], |art| art.emblems.each_ref().map(Vec::len))
+pub(crate) fn emblem_frame_counts(campaign_art: Option<&CampaignShellArt>) -> [usize; 4] {
+    campaign_art.map_or([0; 4], |art| art.emblems.each_ref().map(Vec::len))
 }
 
 /// An emblem frame as its kind-4 static paints it in `window`, authored
@@ -123,7 +121,7 @@ fn push_slider(
 /// The dialog's own paint and the children it shows: on Ares's list, the
 /// list's backing in its `window`, with its scrollbar's when it shows one.
 fn campaign_sprites(
-    campaign: &Option<CampaignShellState>,
+    campaign: Option<&CampaignShellState>,
     art: &CampaignShellArt,
     layout: &CampaignLayout,
     children: bool,
@@ -153,7 +151,7 @@ fn campaign_sprites(
             PARENT_BACKGROUND_DEPTH,
         );
     }
-    let Some(campaign) = campaign.as_ref().filter(|_| children) else {
+    let Some(campaign) = campaign.filter(|_| children) else {
         return out;
     };
     push_slider(
@@ -183,14 +181,14 @@ fn campaign_sprites(
 }
 
 fn campaign_labels<'a>(
-    campaign: &'a Option<CampaignShellState>,
+    campaign: Option<&'a CampaignShellState>,
     process_assets: &'a ProcessAssets,
     strings: &'a Strings,
     layout: &CampaignLayout,
     children: bool,
     ra2_mode: bool,
 ) -> Vec<PaintLabel<'a>> {
-    let Some(campaign) = campaign.as_ref().filter(|_| children) else {
+    let Some(campaign) = campaign.filter(|_| children) else {
         return Vec::new();
     };
     let label = |key, rect, align| PaintLabel {
@@ -349,8 +347,7 @@ pub(crate) fn render_campaign_page<R>(
     // The teardown slide's repaint leaves every child blank.
     let children = !panel.leaving;
     let art = frontend
-        .campaign_art
-        .as_ref()
+        .campaign_shell.art()
         .expect("ensured before render");
     let ra2_mode = crate::util::ra2_launch::enabled();
     let ra2_picture = if ra2_mode && layout.page.is_wide() {
@@ -363,7 +360,7 @@ pub(crate) fn render_campaign_page<R>(
     let own_background = own_background(&layout, ra2_mode, ra2_picture.is_some());
     let title = CAMPAIGN_PAGE.title_key;
     let stock = CampaignMenu::Stock;
-    let menu = (frontend.campaign.as_ref()).map_or(&stock, CampaignShellState::menu);
+    let menu = (frontend.campaign_shell.state()).map_or(&stock, CampaignShellState::menu);
     let mut frame = FamilyFrame::new("Campaign Shell", layout.page(menu), panel, title).on(
         dialogs,
         page.dialog(),
@@ -384,11 +381,38 @@ pub(crate) fn render_campaign_page<R>(
         true => WidePage::CampaignRa2,
         false => WidePage::Campaign,
     };
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+        rules,
+        settings,
+        saved_games,
+    );
     frame.wide = ra2_picture.or_else(|| {
-        main_menu::wide_still_draws(renderer, shell_art, frontend, layout.page(menu), picture)
+        main_menu::wide_still_draws(
+            renderer,
+            shell_art,
+            frontend
+                .campaign_shell
+                .art()
+                .and_then(|art| art.wide_background.as_ref()),
+            layout.page(menu),
+            picture,
+        )
     });
     frame.labels = campaign_labels(
-        &frontend.campaign,
+        frontend.campaign_shell.state(),
         process_assets,
         strings,
         &layout,
@@ -409,7 +433,7 @@ pub(crate) fn render_campaign_page<R>(
     frame.under.push(TexturedDraw {
         texture: &art.texture,
         instances: campaign_sprites(
-            &frontend.campaign,
+            frontend.campaign_shell.state(),
             art,
             &layout,
             children,
@@ -466,17 +490,13 @@ pub(crate) fn render_campaign_page<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        &mut frontend.chrome,
         dialogs,
-        shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        cursor_ctx,
+        rules,
         strings,
-        settings,
-        saved_games,
         encoder,
         destination,
         frame,
@@ -508,7 +528,7 @@ fn render_catalog<R>(
     use crate::app::frontend::movies_credits_render::family_list_view;
     use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, paint_gui_ids_into};
     use crate::ui::campaign_shell::{CAMPAIGN_DIALOG, DIFFICULTY_SLIDER, catalog};
-    let Some(campaign) = frontend.campaign.as_ref() else {
+    let Some(campaign) = frontend.campaign_shell.state() else {
         return false;
     };
     let difficulty = campaign.difficulty();
@@ -533,10 +553,31 @@ fn render_catalog<R>(
     );
     let is_wide = layout.page.is_wide();
     frame.backdrop = !is_wide;
-    frame.wide = main_menu::wide_still_draws(
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
+        platform,
         renderer,
         shell_art,
         frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+        rules,
+        settings,
+        saved_games,
+    );
+    frame.wide = main_menu::wide_still_draws(
+        renderer,
+        shell_art,
+        frontend
+            .campaign_shell
+            .art()
+            .and_then(|art| art.wide_background.as_ref()),
         &layout.page,
         WidePage::Campaign,
     );
@@ -652,17 +693,13 @@ fn render_catalog<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        &mut frontend.chrome,
         dialogs,
-        shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        cursor_ctx,
+        rules,
         strings,
-        settings,
-        saved_games,
         encoder,
         destination,
         frame,
@@ -697,8 +734,8 @@ mod tests {
         let strings = Strings::new(None);
 
         let layout = crate::ui::campaign_shell::compute_layout(800, 600);
-        let ra2_labels = campaign_labels(&campaign, &assets, &strings, &layout, true, true);
-        let yr_labels = campaign_labels(&campaign, &assets, &strings, &layout, true, false);
+        let ra2_labels = campaign_labels(campaign.as_ref(), &assets, &strings, &layout, true, true);
+        let yr_labels = campaign_labels(campaign.as_ref(), &assets, &strings, &layout, true, false);
 
         assert_eq!(
             ra2_labels

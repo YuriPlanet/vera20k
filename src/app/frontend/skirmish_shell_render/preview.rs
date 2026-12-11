@@ -628,7 +628,7 @@ pub(super) fn ensure_zoom_texture(
     scale: ShellScale,
     shown: bool,
 ) -> Option<ZoomLayout> {
-    if !crate::app::frontend::preview_zoom::is_open(&frontend.preview_zoom) {
+    if !crate::app::frontend::preview_zoom::is_open(frontend.skirmish_aux.preview_zoom()) {
         shell_art.release_zoom_texture();
         return None;
     }
@@ -636,8 +636,8 @@ pub(super) fn ensure_zoom_texture(
     let area = RectPx::new(
         margin,
         margin,
-        renderer.window_chrome_width(&frontend.screen) as i32 - 2 * margin,
-        renderer.window_chrome_height(&frontend.screen) as i32 - 2 * margin,
+        renderer.window_chrome_width(frontend.chrome.screen()) as i32 - 2 * margin,
+        renderer.window_chrome_height(frontend.chrome.screen()) as i32 - 2 * margin,
     );
     // The briefing is read the first time the enlarged preview shows it.
     if shown {

@@ -115,7 +115,7 @@ impl App {
                     state
                         .external_launch
                         .error()
-                        .or(state.frontend.main_menu_shell_error.as_deref())
+                        .or(state.frontend.main_menu.shell_error())
                 })
             })
             .map(str::to_owned);

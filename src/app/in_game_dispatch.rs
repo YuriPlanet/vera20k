@@ -93,7 +93,7 @@ pub(crate) fn tactical_mouse(
                     crate::app::input::planning_mode::refuse_press_at_cursor(
                         platform,
                         renderer,
-                        &frontend.screen,
+                        frontend.chrome.screen(),
                         input,
                         &mut bus,
                         match_audio,
@@ -113,7 +113,7 @@ pub(crate) fn tactical_mouse(
                 let press_on_hover_node = crate::app::input::planning_mode::hover_node(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     &match_state.input,
                     &match_state.sim_runtime,
                     match_state.match_presentation.sidebar_layout_spec(),
@@ -242,7 +242,7 @@ pub(crate) fn tactical_mouse(
                 crate::app::input::planning_mode::right_press(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     &mut match_state.input,
                     &match_state.sim_runtime,
                     match_state.match_presentation.sidebar_layout_spec(),
@@ -660,7 +660,7 @@ fn tactical_left_up(
         crate::app::input::planning_mode::connect_at_cursor(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             input,
             &mut bus,
             sidebar_layout_spec,
@@ -718,7 +718,7 @@ fn tactical_left_up(
             crate::app::input::camera::tactical_viewport_px(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             ),
@@ -770,7 +770,7 @@ fn tactical_left_up(
             crate::app::presentation::instances::tactical_band_preflight_entity_encounter_order(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.presentation_view(),
                 settings,
             );
@@ -879,7 +879,7 @@ fn tactical_left_up(
             && !is_alt_held(&match_state.input)
             && match_state.input.queued_order_mode() == OrderMode::Move;
         let window_point = renderer
-            .tactical_zoom(&frontend.screen)
+            .tactical_zoom(frontend.chrome.screen())
             .map_or((sx, sy), |zoom| zoom.source_to_window(sx, sy));
         let admitted = ordinary && settings.right_click_orders();
         let now = dialogs.now();
@@ -935,7 +935,7 @@ fn tactical_left_up(
             crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.presentation_view(),
                 settings,
             );
@@ -1244,7 +1244,7 @@ fn double_click_type_select(
     let screen_order = crate::app::presentation::instances::tactical_screen_entity_encounter_order(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         match_state.presentation_view(),
         settings,
     );
@@ -1900,7 +1900,7 @@ pub(crate) fn chrome_mouse_button(
     pressed: bool,
 ) -> ChromeRoute {
     let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     let frontend_view = frontend.presentation_view(match_state.session_mode());
     let step = chrome_input::route_mouse_button(
         platform,
@@ -1961,8 +1961,8 @@ pub(crate) fn chrome_mouse_button(
             );
             if let Some(sound) = post_sound {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    frontend.shell_route,
-                    &frontend.screen,
+                    frontend.chrome.shell_route(),
+                    frontend.chrome.screen(),
                 );
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
@@ -2054,7 +2054,7 @@ pub(crate) fn run_button_command(
     match command {
         ButtonCommand::Bar(id) => {
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             hotkeys::dispatch_command_bar(
                 platform,
                 config,
@@ -2126,7 +2126,7 @@ pub(crate) fn apply_mobile_hud_dispatch(
     dispatch: crate::app::mobile_hud::HudDispatch,
 ) -> Option<String> {
     let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     match dispatch {
         crate::app::mobile_hud::HudDispatch::Sidebar(action) => {
             apply_sidebar_action(
