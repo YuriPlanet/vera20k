@@ -33,44 +33,43 @@ struct Batch {
 }
 
 impl MassInput {
-    pub(super) fn step(&mut self, state: &mut AppState, frame: u32) -> Result<bool> {
-        self.observe_admissions(&state.match_state.match_diagnostics, frame)?;
-        self.observe_executions(&mut state.match_state.match_diagnostics)?;
+    pub(super) fn step(&mut self, host: &mut dyn ShellCaptureHost, frame: u32) -> Result<bool> {
+        {
+            let owners = host.owners_mut();
+            self.observe_admissions(owners.match_state.match_diagnostics, frame)?;
+            self.observe_executions(owners.match_state.match_diagnostics)?;
+        }
         if !self.initialized && frame >= 10 {
-            battle::combatants_with_keyboard(state)?;
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            self.selected = battle::projected_selection(&state.match_state, rules);
-            self.selected_set = self.selected.iter().copied().collect();
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            let expected = local_combatants(&state.match_state, rules)?;
-            ensure!(
-                self.selected_set == expected,
-                "CombatantSelect omitted local combatants or selected foreign actors"
-            );
-            ensure!(
-                self.selected_set.len() == self.selected.len(),
-                "selection contains duplicate actors"
-            );
-            self.positions = positions(&state.match_state.sim_runtime, &self.selected)?;
-            self.initialized = true;
-            state
-                .match_state
-                .match_diagnostics
-                .begin_command_observation();
+            battle::combatants_with_keyboard(host)?;
+            {
+                let owners = host.owners_mut();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        owners.frontend.chrome.shell_route(),
+                        owners.frontend.chrome.screen(),
+                    ),
+                    owners.shell_rules,
+                    owners.match_state.sim_runtime.rules(),
+                );
+                let match_view = owners.match_state.as_view();
+                self.selected = battle::projected_selection(&match_view, rules);
+                self.selected_set = self.selected.iter().copied().collect();
+                let expected = local_combatants(&match_view, rules)?;
+                ensure!(
+                    self.selected_set == expected,
+                    "CombatantSelect omitted local combatants or selected foreign actors"
+                );
+                ensure!(
+                    self.selected_set.len() == self.selected.len(),
+                    "selection contains duplicate actors"
+                );
+                self.positions = positions(owners.match_state.sim_runtime, &self.selected)?;
+                self.initialized = true;
+                owners
+                    .match_state
+                    .match_diagnostics
+                    .begin_command_observation();
+            }
             log::info!(
                 "Mass capture selected {} local combatants",
                 self.selected.len()
@@ -86,7 +85,8 @@ impl MassInput {
             if !batch.covers(&self.selected_set) {
                 return Ok(false);
             }
-            let current = positions(&state.match_state.sim_runtime, &self.selected)?;
+            let owners = host.owners();
+            let current = positions(owners.match_state.sim_runtime, &self.selected)?;
             if batch.kind == "Move" {
                 let moved = current
                     .iter()
@@ -94,7 +94,7 @@ impl MassInput {
                     .filter(|(now, before)| now != before)
                     .count();
                 let pending: BTreeSet<_> = if moved == 0 {
-                    simulation(&state.match_state.sim_runtime)?
+                    simulation(owners.match_state.sim_runtime)?
                         .pending_path_search_actor_ids()
                         .filter(|id| self.selected_set.contains(id))
                         .collect()
@@ -106,7 +106,7 @@ impl MassInput {
                         "Mass capture Move waits for {} selected path requests at frame{}; path_stats={:?}; actors={}",
                         pending.len(),
                         frame,
-                        simulation(&state.match_state.sim_runtime)?.path_batch_stats(),
+                        simulation(owners.match_state.sim_runtime)?.path_batch_stats(),
                         movement_sample(&self.selected, &self.positions, &current, batch, &pending)
                     );
                 }
@@ -115,7 +115,7 @@ impl MassInput {
                     .with_context(|| {
                         format!(
                             "frame{frame}, path_stats={:?}, actors={}",
-                            simulation(&state.match_state.sim_runtime)
+                            simulation(owners.match_state.sim_runtime)
                                 .ok()
                                 .and_then(|sim| sim.path_batch_stats()),
                             movement_sample(
@@ -130,9 +130,9 @@ impl MassInput {
                 {
                     return Ok(false);
                 }
-                self.finish_batch(&state.match_state, frame, moved, 0)?;
+                self.finish_batch(&owners.match_state, frame, moved, 0)?;
             } else {
-                let sim = simulation(&state.match_state.sim_runtime)?;
+                let sim = simulation(owners.match_state.sim_runtime)?;
                 let cleared = self
                     .selected
                     .iter()
@@ -157,67 +157,76 @@ impl MassInput {
                 if frame.saturating_sub(batch.quiet.as_ref().unwrap().0) < 10 {
                     return Ok(false);
                 }
-                self.finish_batch(&state.match_state, frame, 0, cleared)?;
+                self.finish_batch(&owners.match_state, frame, 0, cleared)?;
             }
         }
         if self.pending.is_none() && self.order < 4 {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            ensure!(
-                battle::projected_selection(&state.match_state, rules) == self.selected,
-                "full selection changed before the next command"
-            );
-            // Capacity includes the existing DoList's retained slots, even
-            // after an earlier batch executed. Wait before issuing any normal
-            // input; capture wall/frame bounds and all-actor proofs still apply.
-            let available =
-                simulation(&state.match_state.sim_runtime)?.available_local_command_slots();
-            if available < self.selected.len() {
-                if self.capacity_wait.is_none() {
-                    let wait = json!({"order":self.order,"frame":frame,
-                        "selected_actor_count":self.selected.len(),"input":command_input_context(&state.match_state)?});
-                    log::info!("Mass capture waits for full-selection input capacity: {wait}");
-                    self.capacity_wait = Some(wait);
+            let (input_before, capacity_wait, before, sent_before) = {
+                let owners = host.owners();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        owners.frontend.chrome.shell_route(),
+                        owners.frontend.chrome.screen(),
+                    ),
+                    owners.shell_rules,
+                    owners.match_state.sim_runtime.rules(),
+                );
+                ensure!(
+                    battle::projected_selection(&owners.match_state, rules) == self.selected,
+                    "full selection changed before the next command"
+                );
+                // Capacity includes the existing DoList's retained slots, even
+                // after an earlier batch executed. Wait before issuing any normal
+                // input; capture wall/frame bounds and all-actor proofs still apply.
+                let available =
+                    simulation(owners.match_state.sim_runtime)?.available_local_command_slots();
+                if available < self.selected.len() {
+                    if self.capacity_wait.is_none() {
+                        let wait = json!({"order":self.order,"frame":frame,
+                            "selected_actor_count":self.selected.len(),"input":command_input_context(&owners.match_state)?});
+                        log::info!("Mass capture waits for full-selection input capacity: {wait}");
+                        self.capacity_wait = Some(wait);
+                    }
+                    return Ok(false);
                 }
-                return Ok(false);
-            }
-            let input_before = command_input_context(&state.match_state)?;
-            let capacity_wait = self.capacity_wait.take().map(|wait| {
-                let release = json!({"waiting":wait,"released_frame":frame,"input":input_before});
-                log::info!("Mass capture full-selection input capacity released: {release}");
-                release
-            });
-            self.positions = positions(&state.match_state.sim_runtime, &self.selected)?;
-            let before = simulation(&state.match_state.sim_runtime)?.pending_local_command_count();
-            let sent_before = state
-                .match_state
-                .live_network
-                .as_ref()
-                .context("live transport")?
-                .sent_commands() as u64;
-            let kind = if self.order % 2 == 0 {
-                battle::selected_move_with_mouse(state, self.selected[0], self.order / 2)?;
+                let input_before = command_input_context(&owners.match_state)?;
+                let capacity_wait = self.capacity_wait.take().map(|wait| {
+                    let release =
+                        json!({"waiting":wait,"released_frame":frame,"input":input_before});
+                    log::info!("Mass capture full-selection input capacity released: {release}");
+                    release
+                });
+                self.positions = positions(owners.match_state.sim_runtime, &self.selected)?;
+                let before =
+                    simulation(owners.match_state.sim_runtime)?.pending_local_command_count();
+                let sent_before = owners
+                    .match_state
+                    .live_network
+                    .context("live transport")?
+                    .sent_commands();
+                (input_before, capacity_wait, before, sent_before)
+            };
+            let kind = if self.order.is_multiple_of(2) {
+                battle::selected_move_with_mouse(host, self.selected[0], self.order / 2)?;
                 "Move"
             } else {
-                battle::selected_stop_with_keyboard(state)?;
+                battle::selected_stop_with_keyboard(host)?;
                 "Stop"
             };
-            let submitted = simulation(&state.match_state.sim_runtime)?
-                .pending_local_command_count()
-                .checked_sub(before)
-                .context("local command FIFO shrank during input")?;
-            ensure!(
-                submitted == self.selected.len(),
-                "{kind} queued {submitted} of {} selected actors at frame{frame}; before={input_before}, after={}",
-                self.selected.len(),
-                command_input_context(&state.match_state)?
-            );
+            let submitted = {
+                let owners = host.owners();
+                let submitted = simulation(owners.match_state.sim_runtime)?
+                    .pending_local_command_count()
+                    .checked_sub(before)
+                    .context("local command FIFO shrank during input")?;
+                ensure!(
+                    submitted == self.selected.len(),
+                    "{kind} queued {submitted} of {} selected actors at frame{frame}; before={input_before}, after={}",
+                    self.selected.len(),
+                    command_input_context(&owners.match_state)?
+                );
+                submitted
+            };
             log::info!("Mass capture {} submitted {} actors", kind, submitted);
             self.pending = Some(Batch {
                 kind,
@@ -362,7 +371,7 @@ impl MassInput {
 
     fn finish_batch(
         &mut self,
-        match_state: &MatchState,
+        match_state: &ShellMatchView<'_>,
         frame: u32,
         moved: usize,
         stopped: usize,
@@ -375,9 +384,8 @@ impl MassInput {
         );
         let sent = match_state
             .live_network
-            .as_ref()
             .context("live transport")?
-            .sent_commands() as u64;
+            .sent_commands();
         ensure!(
             sent.saturating_sub(batch.sent_before) >= batch.submitted as u64,
             "command admission preceded the full network send"
@@ -399,7 +407,7 @@ impl MassInput {
             "first_pending_path_frame":batch.first_pending_path_frame,
             "capacity_wait":batch.capacity_wait,
             "move_observation_frames":batch.move_observation_frames,
-            "positions":if batch.kind == "Move" {Some(json!({"actor_ids":self.selected,"before":self.positions,"after":positions(&match_state.sim_runtime,&self.selected)?}))} else {None}}));
+            "positions":if batch.kind == "Move" {Some(json!({"actor_ids":self.selected,"before":self.positions,"after":positions(match_state.sim_runtime,&self.selected)?}))} else {None}}));
         log::info!(
             "Mass capture {} admitted all {} actors",
             batch.kind,
@@ -450,7 +458,7 @@ impl Batch {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests {
     use super::*;
     #[test]
@@ -549,8 +557,8 @@ fn ids_digest(ids: impl Iterator<Item = u64>) -> String {
     crate::util::sha256::sha256_hex(&ids.flat_map(u64::to_le_bytes).collect::<Vec<_>>())
 }
 // Bounded read-only input facts: never record chat text or mutate a refusal.
-fn command_input_context(match_state: &MatchState) -> Result<Value> {
-    let sim = simulation(&match_state.sim_runtime)?;
+fn command_input_context(match_state: &ShellMatchView<'_>) -> Result<Value> {
+    let sim = simulation(match_state.sim_runtime)?;
     Ok(json!({"available":sim.available_local_command_slots(),
         "pending_local":sim.pending_local_command_count(),
         "input_locked":match_state.is_input_locked(),
@@ -579,10 +587,10 @@ fn positions(sim_runtime: &SimHost, ids: &[u64]) -> Result<Vec<DriveCoord>> {
         .collect()
 }
 fn local_combatants(
-    match_state: &MatchState,
+    match_state: &ShellMatchView<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Result<BTreeSet<u64>> {
-    let sim = simulation(&match_state.sim_runtime)?;
+    let sim = simulation(match_state.sim_runtime)?;
     let rules = rules.context("mass rules")?;
     let owner = sim.session().current_house().context("local House")?;
     Ok(sim

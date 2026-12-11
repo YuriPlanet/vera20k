@@ -247,9 +247,9 @@ pub(super) struct LatencyCapture {
 }
 
 impl LatencyCapture {
-    pub(super) fn observe_setup(&mut self, match_state: &MatchState) {
+    pub(super) fn observe_setup(&mut self, match_state: &ShellMatchView<'_>) {
         if let Some(rtt) =
-            crate::app::lan_service::online_peer_round_trips(match_state.lan_service.as_ref())
+            crate::app::lan_service::online_peer_round_trips(match_state.lan_service)
         {
             self.peer_rtt = Some(rtt);
         }
@@ -371,46 +371,55 @@ impl LatencyCapture {
 
     /// Called after each real render submission; a failed capacity gate remains
     /// evidence, rather than suppressing the commands needed to diagnose it.
-    pub(super) fn step(&mut self, state: &mut AppState, limit: u32) -> Result<bool> {
+    pub(super) fn step(&mut self, host: &mut dyn ShellCaptureHost, limit: u32) -> Result<bool> {
         // Nonblocking dispatch of completion callbacks; delayed callbacks only
         // overestimate latency, unlike CPU submission timestamps.
-        let _ = state.renderer.gpu.device().poll(wgpu::PollType::Poll);
+        let _ = host.owners().renderer.gpu.device().poll(wgpu::PollType::Poll);
         let now = ObservationTime::now();
-        let sim = &state
-            .match_state
-            .sim_runtime
-            .runtime()
-            .context("latency simulation")?
-            .simulation;
-        let frame = sim.session().binary_frame();
-        if self.started.is_none() {
-            self.started = Some(now);
-            self.render_deferral_start = state.platform.frame_pacer.total_render_deferrals();
-            self.start_frame = frame;
-            state
+        let needs_prepare = self.started.is_none();
+        let frame = {
+            let owners = host.owners_mut();
+            let frame = owners
                 .match_state
-                .match_diagnostics
-                .begin_command_observation();
-            match battle::prepare_latency_view(state) {
+                .sim_runtime
+                .runtime()
+                .context("latency simulation")?
+                .simulation
+                .session()
+                .binary_frame();
+            if needs_prepare {
+                self.started = Some(now);
+                self.render_deferral_start = owners.platform.frame_pacer.total_render_deferrals();
+                self.start_frame = frame;
+                owners
+                    .match_state
+                    .match_diagnostics
+                    .begin_command_observation();
+            }
+            frame
+        };
+        if needs_prepare {
+            match battle::prepare_latency_view(host) {
                 Ok((actor, origin)) => {
                     self.actor = Some(actor);
                     self.origin = Some(origin);
-                    state
+                    let owners = host.owners_mut();
+                    owners
                         .match_state
                         .match_diagnostics
                         .observe_actor_presentation(actor);
-                    let input = &state.match_state.input;
+                    let input = &*owners.match_state.input;
                     self.prepared = Some(PreparedView {
                         at: ObservationTime::now(),
                         frame,
                         camera: (input.camera_x(), input.camera_y()),
                         zoom: input.zoom_level(),
                         viewport: crate::app::input::camera::tactical_viewport_px(
-                            &state.platform,
-                            &state.renderer,
-                            state.frontend.chrome.screen(),
-                            state.match_state.match_presentation.sidebar_layout_spec(),
-                            &state.settings,
+                            owners.platform,
+                            owners.renderer,
+                            owners.frontend.chrome.screen(),
+                            owners.match_state.match_presentation.sidebar_layout_spec(),
+                            owners.settings,
                         ),
                         first_draw: None,
                         maintained: true,
@@ -423,187 +432,189 @@ impl LatencyCapture {
             .instant
             .saturating_duration_since(self.started.unwrap().instant)
             .as_millis() as u64;
-        self.render_deferred_passes = state
-            .platform
-            .frame_pacer
-            .total_render_deferrals()
-            .saturating_sub(self.render_deferral_start);
-        for observation in state
-            .match_state
-            .match_diagnostics
-            .take_command_observations()?
         {
-            self.observe_execution(observation);
-        }
-        if let Some(presented) = state.match_state.match_diagnostics.actor_presentation() {
-            if let Some(preparation) = self.stop_preparations.last_mut() {
-                preparation.observe(&presented);
+            let owners = host.owners_mut();
+            self.render_deferred_passes = owners
+                .platform
+                .frame_pacer
+                .total_render_deferrals()
+                .saturating_sub(self.render_deferral_start);
+            for observation in owners
+                .match_state
+                .match_diagnostics
+                .take_command_observations()?
+            {
+                self.observe_execution(observation);
+            }
+            if let Some(presented) = owners.match_state.match_diagnostics.actor_presentation() {
+                if let Some(preparation) = self.stop_preparations.last_mut() {
+                    preparation.observe(&presented);
+                }
+                if let Some(prepared) = self.prepared.as_mut() {
+                    prepared.observe_draw(&presented);
+                }
+                self.observe_presented(presented.clone());
+                if self
+                    .latest_actor_draw
+                    .as_ref()
+                    .is_some_and(|last| last.frame < presented.frame)
+                {
+                    self.previous_actor_draw = self.latest_actor_draw.clone();
+                }
+                self.latest_actor_draw = Some(presented);
             }
             if let Some(prepared) = self.prepared.as_mut() {
-                prepared.observe_draw(&presented);
+                let input = &*owners.match_state.input;
+                if prepared.maintained
+                    && (prepared.camera != (input.camera_x(), input.camera_y())
+                        || prepared.zoom != input.zoom_level()
+                        || prepared.viewport
+                            != crate::app::input::camera::tactical_viewport_px(
+                                owners.platform,
+                                owners.renderer,
+                                owners.frontend.chrome.screen(),
+                                owners.match_state.match_presentation.sidebar_layout_spec(),
+                                owners.settings,
+                            ))
+                {
+                    prepared.maintained = false;
+                    self.errors
+                        .push("prepared latency camera/zoom/viewport changed".into());
+                }
+                if self.warmup_started.is_none() && prepared.ready() {
+                    // The asynchronous completion may arrive after this step's
+                    // initial timestamp. Read the clock after observing it.
+                    self.warmup_started = Some(ObservationTime::now());
+                    self.start_frame = frame;
+                    self.recent.clear();
+                    self.last_sample = None;
+                    self.maximum_render_interval_us = 0;
+                    self.last_present = Some(now);
+                }
             }
-            self.observe_presented(presented.clone());
-            if self
-                .latest_actor_draw
+            let sim = &owners
+                .match_state
+                .sim_runtime
+                .runtime()
+                .context("latency simulation")?
+                .simulation;
+            if let Some(entity) = self.actor.and_then(|actor| sim.entities().get(actor)) {
+                self.movement_observed |= self
+                    .origin
+                    .is_some_and(|origin| origin != (entity.position.rx(), entity.position.ry()));
+                self.navigation_clear_at_end = entity.navigation.nav_com().is_none()
+                    && entity.navigation.nav_queue().is_empty();
+            }
+            let live = owners
+                .match_state
+                .live_network
                 .as_ref()
-                .is_some_and(|last| last.frame < presented.frame)
-            {
-                self.previous_actor_draw = self.latest_actor_draw.clone();
+                .context("latency transport")?;
+            for trace in live.command_delivery_traces() {
+                if self.command_delivery.len() < 4096
+                    || self.command_delivery.contains_key(&trace.batch_id)
+                {
+                    self.command_delivery.insert(trace.batch_id, *trace);
+                }
             }
-            self.latest_actor_draw = Some(presented);
-        }
-        if let Some(prepared) = self.prepared.as_mut() {
-            let input = &state.match_state.input;
-            if prepared.maintained
-                && (prepared.camera != (input.camera_x(), input.camera_y())
-                    || prepared.zoom != input.zoom_level()
-                    || prepared.viewport
-                        != crate::app::input::camera::tactical_viewport_px(
-                            &state.platform,
-                            &state.renderer,
-                            state.frontend.chrome.screen(),
-                            state.match_state.match_presentation.sidebar_layout_spec(),
-                            &state.settings,
-                        ))
-            {
-                prepared.maintained = false;
-                self.errors
-                    .push("prepared latency camera/zoom/viewport changed".into());
-            }
-            if self.warmup_started.is_none() && prepared.ready() {
-                // The asynchronous completion may arrive after this step's
-                // initial timestamp. Read the clock after observing it.
-                self.warmup_started = Some(ObservationTime::now());
-                self.start_frame = frame;
-                self.recent.clear();
-                self.last_sample = None;
+            let fps = live.relay_frames_per_second();
+            let frontier = live.committed_frontier();
+            let recovery = live.recovery_status(
+                crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
+                frame,
+            );
+            let interval = self.last_present.map(|last| {
+                now.instant
+                    .saturating_duration_since(last.instant)
+                    .as_micros() as u64
+            });
+            self.maximum_render_interval_us =
+                self.maximum_render_interval_us.max(interval.unwrap_or(0));
+            self.last_present = Some(now);
+            let sample_updated = self.last_sample.is_none_or(|last| {
+                now.instant
+                    .saturating_duration_since(last.instant)
+                    .as_millis()
+                    >= 250
+            });
+            if sample_updated {
+                let mut sample = self.timestamp(now, frame);
+                sample["fps"] = json!(fps);
+                sample["committed_frontier"] = json!(frontier);
+                sample["frontier_gap"] = json!(frontier.saturating_sub(frame));
+                sample["recovery"] = json!(format!("{recovery:?}"));
+                sample["render_interval_us"] = json!(interval);
+                sample["maximum_render_interval_us"] = json!(self.maximum_render_interval_us);
+                sample["render_deferred_passes"] = json!(self.render_deferred_passes);
+                let server_push = live.sequenced_timing().is_some();
+                sample["server_push"] = json!(server_push);
+                if let Some(pacing) = owners.platform.frame_pacer.online_pacing_status() {
+                    sample["pacing_reserve_us"] = json!(pacing.reserve_micros);
+                    sample["pacing_underruns"] = json!(pacing.underruns);
+                    sample["pacing_catching_up"] = json!(pacing.catching_up);
+                }
+                sample["pending_local_commands"] = json!(sim.pending_local_command_count());
+                sample["pending_synchronized_commands"] =
+                    json!(sim.synchronized_network_command_count());
+                let samples = if self.warmup.as_ref().is_some_and(|w| w["passed"] == true) {
+                    self.measured_delivery[usize::from(server_push)] = true;
+                    &mut self.samples
+                } else {
+                    &mut self.startup_samples
+                };
+                if samples.len() < 4096 {
+                    samples.push(sample);
+                }
+                if self.warmup_started.is_some() {
+                    self.recent.push_back(ProgressPoint {
+                        at: now.instant,
+                        frame,
+                        fps,
+                        backlog: frontier.saturating_sub(frame),
+                        recovering: recovery.is_some(),
+                        maximum_render_interval_us: self.maximum_render_interval_us,
+                    });
+                }
+                while self.recent.get(1).is_some_and(|point| {
+                    now.instant.saturating_duration_since(point.at).as_millis()
+                        >= u128::from(STABLE_WINDOW_MS)
+                }) {
+                    self.recent.pop_front();
+                }
+                self.last_sample = Some(now);
                 self.maximum_render_interval_us = 0;
-                self.last_present = Some(now);
             }
-        }
-        let sim = &state
-            .match_state
-            .sim_runtime
-            .runtime()
-            .context("latency simulation")?
-            .simulation;
-        if let Some(entity) = self.actor.and_then(|actor| sim.entities().get(actor)) {
-            self.movement_observed |= self
-                .origin
-                .is_some_and(|origin| origin != (entity.position.rx(), entity.position.ry()));
-            self.navigation_clear_at_end =
-                entity.navigation.nav_com().is_none() && entity.navigation.nav_queue().is_empty();
-        }
-        let live = state
-            .match_state
-            .live_network
-            .as_ref()
-            .context("latency transport")?;
-        for trace in live.command_delivery_traces() {
-            if self.command_delivery.len() < 4096
-                || self.command_delivery.contains_key(&trace.batch_id)
+            let warmup_elapsed = self.warmup_started.map(|start| {
+                now.instant
+                    .saturating_duration_since(start.instant)
+                    .as_millis() as u64
+            });
+            if self.warmup.is_none()
+                && let Some((keeping_up, recent_fps, window_ms)) = warmup_elapsed
+                    .and_then(|elapsed| warmup_decision(&self.recent, elapsed, sample_updated))
             {
-                self.command_delivery.insert(trace.batch_id, *trace);
+                let elapsed = warmup_elapsed.unwrap();
+                let keeping_up = keeping_up && self.errors.is_empty();
+                self.warmup = Some(json!({"minimum_ms":WARMUP_MS,"maximum_ms":WARMUP_LIMIT_MS,
+                        "elapsed_ms":elapsed,"passed":keeping_up,"frames_advanced":frame.saturating_sub(self.start_frame),
+                        "maximum_render_gap_us":MAX_RENDER_GAP_US,
+                        "recent_maximum_render_gap_us":self.recent.iter().map(|point|point.maximum_render_interval_us).max(),
+                        "recent_window_ms":window_ms,"recent_fps":recent_fps,"fps":fps,
+                        "frontier_gap":frontier.saturating_sub(frame),"recovery":format!("{recovery:?}")}));
+                if !keeping_up {
+                    self.errors.push("prepared view did not sustain negotiated cadence, low backlog, and render gaps <=100ms for two seconds within 30000ms".into());
+                }
+            } else if self.warmup.is_none()
+                && self.warmup_started.is_none()
+                && elapsed >= WARMUP_LIMIT_MS
+            {
+                self.warmup = Some(json!({"passed":false,"elapsed_ms":elapsed,
+                    "maximum_ms":WARMUP_LIMIT_MS,"reason":"prepared actor was not rendered and GPU-completed"}));
+                self.errors
+                    .push("prepared actor was not rendered and GPU-completed within 30000ms".into());
             }
-        }
-        let fps = live.relay_frames_per_second();
-        let frontier = live.committed_frontier();
-        let recovery = live.recovery_status(
-            crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
-            frame,
-        );
-        let interval = self.last_present.map(|last| {
-            now.instant
-                .saturating_duration_since(last.instant)
-                .as_micros() as u64
-        });
-        self.maximum_render_interval_us =
-            self.maximum_render_interval_us.max(interval.unwrap_or(0));
-        self.last_present = Some(now);
-        let sample_updated = self.last_sample.is_none_or(|last| {
-            now.instant
-                .saturating_duration_since(last.instant)
-                .as_millis()
-                >= 250
-        });
-        if sample_updated {
-            let mut sample = self.timestamp(now, frame);
-            sample["fps"] = json!(fps);
-            sample["committed_frontier"] = json!(frontier);
-            sample["frontier_gap"] = json!(frontier.saturating_sub(frame));
-            sample["recovery"] = json!(format!("{recovery:?}"));
-            sample["render_interval_us"] = json!(interval);
-            sample["maximum_render_interval_us"] = json!(self.maximum_render_interval_us);
-            sample["render_deferred_passes"] = json!(self.render_deferred_passes);
-            let server_push = live.sequenced_timing().is_some();
-            sample["server_push"] = json!(server_push);
-            if let Some(pacing) = state.platform.frame_pacer.online_pacing_status() {
-                sample["pacing_reserve_us"] = json!(pacing.reserve_micros);
-                sample["pacing_underruns"] = json!(pacing.underruns);
-                sample["pacing_catching_up"] = json!(pacing.catching_up);
-            }
-            sample["pending_local_commands"] = json!(sim.pending_local_command_count());
-            sample["pending_synchronized_commands"] =
-                json!(sim.synchronized_network_command_count());
-            let samples = if self.warmup.as_ref().is_some_and(|w| w["passed"] == true) {
-                self.measured_delivery[usize::from(server_push)] = true;
-                &mut self.samples
-            } else {
-                &mut self.startup_samples
-            };
-            if samples.len() < 4096 {
-                samples.push(sample);
-            }
-            if self.warmup_started.is_some() {
-                self.recent.push_back(ProgressPoint {
-                    at: now.instant,
-                    frame,
-                    fps,
-                    backlog: frontier.saturating_sub(frame),
-                    recovering: recovery.is_some(),
-                    maximum_render_interval_us: self.maximum_render_interval_us,
-                });
-            }
-            while self.recent.get(1).is_some_and(|point| {
-                now.instant.saturating_duration_since(point.at).as_millis()
-                    >= u128::from(STABLE_WINDOW_MS)
-            }) {
-                self.recent.pop_front();
-            }
-            self.last_sample = Some(now);
-            self.maximum_render_interval_us = 0;
-        }
-        let warmup_elapsed = self.warmup_started.map(|start| {
-            now.instant
-                .saturating_duration_since(start.instant)
-                .as_millis() as u64
-        });
-        if self.warmup.is_none()
-            && let Some((keeping_up, recent_fps, window_ms)) = warmup_elapsed
-                .and_then(|elapsed| warmup_decision(&self.recent, elapsed, sample_updated))
-        {
-            let elapsed = warmup_elapsed.unwrap();
-            let keeping_up = keeping_up && self.errors.is_empty();
-            self.warmup = Some(json!({"minimum_ms":WARMUP_MS,"maximum_ms":WARMUP_LIMIT_MS,
-                    "elapsed_ms":elapsed,"passed":keeping_up,"frames_advanced":frame.saturating_sub(self.start_frame),
-                    "maximum_render_gap_us":MAX_RENDER_GAP_US,
-                    "recent_maximum_render_gap_us":self.recent.iter().map(|point|point.maximum_render_interval_us).max(),
-                    "recent_window_ms":window_ms,"recent_fps":recent_fps,"fps":fps,
-                    "frontier_gap":frontier.saturating_sub(frame),"recovery":format!("{recovery:?}")}));
-            if !keeping_up {
-                self.errors.push("prepared view did not sustain negotiated cadence, low backlog, and render gaps <=100ms for two seconds within 30000ms".into());
-            }
-        } else if self.warmup.is_none()
-            && self.warmup_started.is_none()
-            && elapsed >= WARMUP_LIMIT_MS
-        {
-            self.warmup = Some(json!({"passed":false,"elapsed_ms":elapsed,
-                "maximum_ms":WARMUP_LIMIT_MS,"reason":"prepared actor was not rendered and GPU-completed"}));
-            self.errors
-                .push("prepared actor was not rendered and GPU-completed within 30000ms".into());
-        }
-        if let Some(action) = self.actions.last_mut() {
-            if !action_gpu_complete(action)
+            if let Some(action) = self.actions.last_mut()
+                && !action_gpu_complete(action)
                 && action.error.is_none()
                 && now
                     .instant
@@ -622,55 +633,55 @@ impl LatencyCapture {
                         .map(|index| self.executions[index].observed.observed_at.unix_us)
                 );
             }
-        }
-        if let Some(action) = self.actions.last_mut()
-            && !action.completion_logged
-            && action_gpu_complete(action)
-        {
-            let response = action.response.as_ref().unwrap();
-            let gpu = response.gpu_completed_at().unwrap();
-            let dispatch = self.executions[action.execution.unwrap()]
-                .observed
-                .observed_at;
-            log::info!(
-                "Latency action complete: kind={} actor={} issue_unix_us={} dispatch_unix_us={} submitted_unix_us={} gpu_unix_us={} dispatch_ms={:.3} submitted_ms={:.3} gpu_ms={:.3}",
-                action.kind,
-                action.actor,
-                action.issue.unix_us,
-                dispatch.unix_us,
-                response.at.unix_us,
-                gpu.unix_us,
-                dispatch
-                    .instant
-                    .saturating_duration_since(action.issue.instant)
-                    .as_secs_f64()
-                    * 1000.0,
-                response
-                    .at
-                    .instant
-                    .saturating_duration_since(action.issue.instant)
-                    .as_secs_f64()
-                    * 1000.0,
-                gpu.instant
-                    .saturating_duration_since(action.issue.instant)
-                    .as_secs_f64()
-                    * 1000.0
-            );
-            action.completion_logged = true;
-        }
-        // The requested prefix is a bound, even when capacity or rendering is
-        // insufficient. Persist all partial observations and use normal exit.
-        if frame >= limit {
-            self.finished = true;
-            state
-                .match_state
-                .match_diagnostics
-                .end_command_observation();
-            state
-                .match_state
-                .match_diagnostics
-                .end_presentation_observation();
-            return Ok(true);
+            if let Some(action) = self.actions.last_mut()
+                && !action.completion_logged
+                && action_gpu_complete(action)
+            {
+                let response = action.response.as_ref().unwrap();
+                let gpu = response.gpu_completed_at().unwrap();
+                let dispatch = self.executions[action.execution.unwrap()]
+                    .observed
+                    .observed_at;
+                log::info!(
+                    "Latency action complete: kind={} actor={} issue_unix_us={} dispatch_unix_us={} submitted_unix_us={} gpu_unix_us={} dispatch_ms={:.3} submitted_ms={:.3} gpu_ms={:.3}",
+                    action.kind,
+                    action.actor,
+                    action.issue.unix_us,
+                    dispatch.unix_us,
+                    response.at.unix_us,
+                    gpu.unix_us,
+                    dispatch
+                        .instant
+                        .saturating_duration_since(action.issue.instant)
+                        .as_secs_f64()
+                        * 1000.0,
+                    response
+                        .at
+                        .instant
+                        .saturating_duration_since(action.issue.instant)
+                        .as_secs_f64()
+                        * 1000.0,
+                    gpu.instant
+                        .saturating_duration_since(action.issue.instant)
+                        .as_secs_f64()
+                        * 1000.0
+                );
+                action.completion_logged = true;
+            }
+            // The requested prefix is a bound, even when capacity or rendering is
+            // insufficient. Persist all partial observations and use normal exit.
+            if frame >= limit {
+                self.finished = true;
+                owners
+                    .match_state
+                    .match_diagnostics
+                    .end_command_observation();
+                owners
+                    .match_state
+                    .match_diagnostics
+                    .end_presentation_observation();
+                return Ok(true);
+            }
         }
         if !self.warmup.as_ref().is_some_and(|w| w["passed"] == true) || !self.errors.is_empty() {
             return Ok(false);
@@ -709,12 +720,12 @@ impl LatencyCapture {
         {
             return Ok(false);
         }
-        let kind = if self.actions.len() % 2 == 0 {
+        let kind = if self.actions.len().is_multiple_of(2) {
             "Move"
         } else {
             "Stop"
         };
-        let result = self.issue(state, kind, frame);
+        let result = self.issue(host, kind, frame);
         if let Err(error) = result {
             self.errors.push(format!("{error:#}"));
         }
@@ -722,11 +733,11 @@ impl LatencyCapture {
         Ok(false)
     }
 
-    fn issue(&mut self, state: &mut AppState, kind: &'static str, frame: u32) -> Result<()> {
+    fn issue(&mut self, host: &mut dyn ShellCaptureHost, kind: &'static str, frame: u32) -> Result<()> {
         let actor = self.actor.context("prepared latency actor")?;
         let (actor, target, input) = if kind == "Move" {
             let (target, at) = battle::latency_move_with_mouse(
-                state,
+                host,
                 actor,
                 self.origin.context("prepared latency origin")?,
                 self.actions.len() / 2,
@@ -736,7 +747,7 @@ impl LatencyCapture {
             (
                 actor,
                 None,
-                battle::latency_stop_with_keyboard(state, actor)?,
+                battle::latency_stop_with_keyboard(host, actor)?,
             )
         };
         let at = input.at;
@@ -750,7 +761,8 @@ impl LatencyCapture {
         } else {
             StopReaction::default()
         };
-        let sim = &state
+        let owners = host.owners();
+        let sim = &owners
             .match_state
             .sim_runtime
             .runtime()
@@ -761,7 +773,7 @@ impl LatencyCapture {
             entity,
             sim.entities().ion_blast_lift_pixels(actor),
             frame,
-            state.config.high_terrain_building_lift(),
+            owners.config.high_terrain_building_lift(),
         );
         log::info!(
             "Latency action issued: kind={kind} actor={actor} issue_unix_us={} frame={frame}",
@@ -806,7 +818,9 @@ impl LatencyCapture {
     /// observed. An at-rest Stop response alone measures no braking.
     fn completed_pairs(&self) -> usize {
         self.actions
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .filter(|pair| {
                 pair.iter()
                     .all(|a| action_gpu_complete(a) && a.error.is_none())
@@ -1034,7 +1048,7 @@ fn action_gpu_complete(action: &Action) -> bool {
         .is_some_and(|response| response.gpu_completed_at().is_some())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests {
     use super::*;
     use crate::sim::command::{CommandRecord, IDLE_OPCODE};

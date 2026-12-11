@@ -543,7 +543,7 @@ where
             ShellAppLaunchMode::Interactive => {
                 Ok(AppLaunchMode::Interactive(RetailStartupOptions::default()))
             }
-            ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(request)),
+            ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(*request)),
         };
     }
     // This is the only process-argument owner for retail startup decisions.
@@ -567,7 +567,7 @@ where
     }
     match shell_capture::parse_launch_args(args)? {
         ShellAppLaunchMode::Interactive => Ok(AppLaunchMode::Interactive(retail_options)),
-        ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(request)),
+        ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(*request)),
     }
 }
 
