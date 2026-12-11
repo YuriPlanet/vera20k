@@ -4,10 +4,9 @@
 //! Phobos itself only supplies hooks (`Misc/Hooks.VeinholeMonster.cpp`):
 //! overlay damage at `0x00489671`, the animation attack at `0x004243BC`, art
 //! load at `0x004AD097`, drawing at `0x006D4656` and cleanup at `0x005349A5`.
-//! The monster AI is TS code (`VeinholeMonsterClass::AI`, OpenTS
-//! `code/vein.cpp`); retail YR never configures a veinhole monster, so a mod
-//! supplies the three fixed overlay ids, `[General]` rates and a
-//! `VeinAttack=` anim.
+//! The monster AI follows `VeinholeMonsterClass::AI`; retail YR never
+//! configures a veinhole monster, so a mod supplies the three fixed overlay
+//! ids, `[General]` rates and a `VeinAttack=` anim.
 //!
 //! Ownership is split deliberately:
 //! - the monster's health and runtime live on one `TerrainObjectState` whose
@@ -27,20 +26,20 @@ use crate::sim::overlay_grid::{OverlayGrid, recalc_overlay_passability};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::Simulation;
 
-/// `OVERLAYDATA_FIRST_SOLID_VEIN` (OpenTS `cell.cpp`): the first overlay data
-/// value that counts as a mature, harvestable vein. Values below it are young
-/// connecting art only.
+/// `OVERLAYDATA_FIRST_SOLID_VEIN`: the first overlay data value that counts
+/// as a mature, harvestable vein. Values below it are young connecting art
+/// only.
 pub const FIRST_SOLID_VEIN: u8 = 0x30;
 
-/// `OVERLAYDATA_FIRST_RAMP_VEIN` (OpenTS `overlay.hh`): ramp vein data starts
-/// after the three flat solid frames. `Place_Veins` writes
+/// `OVERLAYDATA_FIRST_RAMP_VEIN`: ramp vein data starts after the three flat
+/// solid frames. `Place_Veins` writes
 /// `2 * Ramp + (Random & 1) + FIRST_RAMP_VEIN`; `Redraw_Veins` never keeps a
 /// ramp vein.
 pub const FIRST_RAMP_VEIN: u8 = FIRST_SOLID_VEIN + 3;
 
-/// `RAMP_SOUTH` (OpenTS `ramp.hh`): `Can_Place_Veins` accepts the flat tile
-/// and the four standard direction ramps, and rejects every corner, mid and
-/// steep ramp above this value.
+/// `RAMP_SOUTH`: `Can_Place_Veins` accepts the flat tile and the four standard
+/// direction ramps, and rejects every corner, mid and steep ramp above this
+/// value.
 const RAMP_SOUTH: u8 = 4;
 
 /// The fixed Phobos overlay identities. The page requires a mod to keep these
@@ -434,7 +433,7 @@ fn redraw_veins(
 }
 
 /// Claim existing veins in the native 5x5 box, then flood across connected
-/// vein cells. OpenTS `Build_Growth_Queue` does the same before it seeds the
+/// vein cells. `Build_Growth_Queue` does the same before it seeds the
 /// frontier; cells already claimed by another hole stay with the first hole.
 fn seed_owned_cells(
     runtime: &mut VeinholeRuntime,

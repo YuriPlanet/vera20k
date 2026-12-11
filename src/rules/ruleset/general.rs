@@ -56,8 +56,8 @@ pub struct GeneralRules {
     /// (`BuildingTypeClass::GetPipMax @ 0x0045ECE0`).
     pub weed_capacity: i32,
     /// `[General] VeinholeGrowthRate=`: frames between growth steps
-    /// (`VeinholeMonsterClass::AI`, OpenTS `vein.cpp`). The VERA cold
-    /// default is 100; retail sets 300.
+    /// (`VeinholeMonsterClass::AI`). The VERA cold default is 100; retail sets
+    /// 300.
     pub veinhole_growth_rate: i32,
     /// `[General] VeinholeShrinkRate=`: frames between shrink steps after
     /// the monster's health reaches zero.
@@ -67,8 +67,8 @@ pub struct GeneralRules {
     pub max_veinhole_growth: i32,
     /// `[General] VeinDamage=`: damage each eligible cell occupier takes from
     /// an `IsVeins=` animation every even scenario frame
-    /// (`AnimExt::VeinAttackAI`). The constructor default is 2 (OpenTS
-    /// `rules.cpp:386`); retail `[General]` overrides it with 0.
+    /// (`AnimExt::VeinAttackAI`). The constructor default is 2; retail
+    /// `[General]` overrides it with 0.
     pub vein_damage: i32,
     /// `[General] VeinholeTypeClass=`: the TerrainType backing each veinhole
     /// monster (retail `VEINTREE`). Empty falls back to `VEINTREE`.
