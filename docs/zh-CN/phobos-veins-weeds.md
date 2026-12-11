@@ -40,7 +40,7 @@ Phobos 把《尤里的复仇》里休眠的《泰伯利亚之日》藤蔓代码�
 
 生长从藤蔓怪 5×5 范围内已有的 `IsVeins=yes` 格开始，先认领连通的藤蔓块，再让年轻格变厚或向满足 `Can_Place_Veins` 的相邻格扩张。每个新成熟格都会重算四方向 `Get_Vein_Frame` 掩码，并给相邻格铺上年轻的连接帧，所以藤蔓块在画面上能接合起来。平坦格写 `0x30..0x32` 的成熟数据；四个标准方向坡（`Ramp <= 4`）写 `2*Ramp + Random&1 + 0x33`，且不从坡格继续铺四邻。只放 `VEINHOLE` 覆盖物，或只有成熟格而没有年轻格可加厚的地图没有生长起点。原版 YR 的 `[OverlayTypes]` 中 `VEINS` 一项被注释，所以原版地图保持惰性；Mod 需要恢复三个固定索引（126 `VEINS`、167 `VEINHOLE`、178 `VEINHOLEDUMMY`）。126 没有 `IsVeins=yes` 时，VERA 不会碰该覆盖物，也不会创建藤蔓怪运行时。
 
-绘制与选择：藤蔓怪读取固定的 `VEINHOLE.<theater>` SHP（`DisplayClass_ReadIni_LoadVeinholeArt @ 0x4AD097`），以格心抬高 49 像素绘制，帧号来自其 `StageClass` 嘴部状态机；格子处于战争迷雾中时强制画第 0 帧（`VeinholeMonsterClass::Draw_It`）。即使不在任何格子的占用链表里，也会以 `drawpoint.Y + 49`（抵消绘制抬高的格锚点）作为独立锚点参与点选（`VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`）。旧存档只有 `VEINHOLE` 覆盖物、没有运行时实例时，读档会按新地图的同一路径补建藤蔓怪。
+绘制与选择：藤蔓怪读取固定的 `VEINHOLE.<theater>` SHP（`DisplayClass_ReadIni_LoadVeinholeArt @ 0x4AD097`），以格心抬高 49 像素绘制，帧号来自其 `StageClass` 嘴部状态机；格子处于战争迷雾中时强制画第 0 帧（`VeinholeMonsterClass::Draw_It`）。即使不在任何格子的占用链表里，也会以 `drawpoint.Y + 49`（抵消绘制抬高的格锚点）作为独立锚点参与点选（`VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`）。原版 YR 不附带 `VEINHOLE.SHP`，`artmd.ini` 中的 `[VEINHOLE]` 也被注释，Mod 必须提供 TS 的图像资源才能看到嘴部。旧存档只有 `VEINHOLE` 覆盖物、没有运行时实例时，读档会按新地图的同一路径补建藤蔓怪。
 
 嘴部按 native `Control.Graphic_Logic` 的 stage 时钟推进，速率 4：`IDLE` 按帧表呼吸，每轮循环有 0.4% 概率张嘴再合上。native 5×5 `Is_Something_Nearby` 范围内出现地面占用者时进入 `ALERT`，范围清空后回到 `IDLE`。非致命受伤设置 `ATTACKING` 并启动 8 秒 `LogicTimer`（`8 * TICKS_PER_SECOND`）。`ATTACKING` 期间，张开的第 11 帧每次保持只喷出一个 `GasCloudM1` 粒子，位置为格心高度 `+400`，水平漂移为长度 8 的随机方向，`GasDrift.Z = 12`；计时结束且最后一次喷气结束后回到 `IDLE`。致命伤只请求 `DYING` 姿态，待该姿态走到最后一阶才置 `IsDead` 并执行 `Destroy_Monster`。
 

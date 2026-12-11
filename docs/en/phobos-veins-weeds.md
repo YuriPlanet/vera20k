@@ -99,9 +99,11 @@ above the cell, using the shape frame its `StageClass` mouth selects. Frame 0
 is forced while the cell is fogged (`VeinholeMonsterClass::Draw_It`). It is not
 in any cell occupancy list, but registers its own point-pick anchor at `drawpoint.Y + 49` (the cell
 anchor before the shape's lift)
-(`VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`). A save that carries
-the `VEINHOLE` overlay but no runtime instance gets one rebuilt through the
-same path a fresh map uses.
+(`VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`). Retail YR ships no
+`VEINHOLE.SHP` and comments out `[VEINHOLE]` in `artmd.ini`, so a mod must
+supply the TS shape before the mouth is visible. A save that carries the
+`VEINHOLE` overlay but no runtime instance gets one rebuilt through the same
+path a fresh map uses.
 
 The mouth runs the native `Control.Graphic_Logic` stage clock at rate 4:
 `IDLE` breathes through its frame table and, once per loop, has a 0.4% chance
