@@ -2690,7 +2690,25 @@ impl Simulation {
             if reason == PerCellReason::Arrival {
                 // TS `TechnoClass::Per_Cell_Process` calls `Trigger_Veins` at
                 // its arrival tail, not on every in-cell callback.
-                crate::sim::veinhole::trigger_veins_at(self, rules, cell);
+                let mut vein_world = crate::sim::veinhole::VeinWorld {
+                    placement_scope_depth: self.object_placement_scope.depth(),
+                    substrate: &mut self.substrate,
+                    interner: &mut self.interner,
+                    terrain_objects: &mut self.terrain_objects,
+                    ore_growth_config: &self.ore_growth_config,
+                    ore_growth_state: &mut self.ore_growth_state,
+                    session: &self.session,
+                    scenario_rng: &mut self.scenario_rng,
+                    native_unique_ids: &mut self.native_unique_ids,
+                    lifecycle_test_events: &mut self.lifecycle_test_events,
+                    sound_events: &mut self.sound_events,
+                    projectiles: &mut self.projectiles,
+                    waves: &mut self.waves,
+                    map: &mut self.map,
+                    dirty_cells: &mut self.dirty_cells,
+                    alpha_shapes: &mut self.alpha_shapes,
+                };
+                crate::sim::veinhole::trigger_veins_at(&mut vein_world, rules, cell);
             }
         }
     }

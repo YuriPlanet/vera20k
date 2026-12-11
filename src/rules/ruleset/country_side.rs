@@ -542,6 +542,7 @@ impl RuleSet {
     /// stays off while the Phobos switch is off.
     pub fn infantry_auto_deploy_for(&self, ty: &ObjectType) -> bool {
         self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Infantry
             && ty
                 .infantry_auto_deploy()
                 .unwrap_or(self.general.infantry_auto_deploy)

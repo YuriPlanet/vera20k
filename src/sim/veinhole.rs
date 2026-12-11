@@ -22,9 +22,52 @@ use serde::{Deserialize, Serialize};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::ore_growth::{OreGrowthConfig, OreGrowthState};
 use crate::sim::overlay_grid::{OverlayGrid, recalc_overlay_passability};
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::Simulation;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::{
+    AlphaShapes, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation, WorldMap,
+};
+
+/// Disjoint simulation owners borrowed by veinhole monster AI and vein triggers.
+pub(crate) struct VeinWorld<'a> {
+    pub(crate) placement_scope_depth: u32,
+    pub(crate) substrate: &'a mut ObjectSubstrate,
+    pub(crate) interner: &'a mut StringInterner,
+    pub(crate) terrain_objects: &'a mut TerrainObjectStore,
+    pub(crate) ore_growth_config: &'a OreGrowthConfig,
+    pub(crate) ore_growth_state: &'a mut OreGrowthState,
+    pub(crate) session: &'a ScenarioSession,
+    pub(crate) scenario_rng: &'a mut crate::sim::rng::SimRng,
+    pub(crate) native_unique_ids: &'a mut Option<NativeUniqueIdCursor>,
+    pub(crate) lifecycle_test_events: &'a mut LifecycleTestEvents,
+    pub(crate) sound_events: &'a mut FrameChannel<SimSoundEvent>,
+    pub(crate) projectiles: &'a mut ProjectileStore,
+    pub(crate) waves: &'a mut WaveStore,
+    pub(crate) map: &'a mut WorldMap,
+    pub(crate) dirty_cells: &'a mut DirtyCells,
+    pub(crate) alpha_shapes: &'a mut AlphaShapes,
+}
+
+/// Planned `IsVeins=` animation attack step, returning any eligible victims
+/// for the caller to damage through the combat receiver before detaching on
+/// `!keep_alive`.
+pub(crate) struct VeinAnimAttackPlan {
+    pub(crate) cell: (u16, u16),
+    pub(crate) keep_alive: bool,
+    pub(crate) warhead: Option<InternedId>,
+    pub(crate) damage: i32,
+    pub(crate) targets: Vec<u64>,
+}
 
 /// `OVERLAYDATA_FIRST_SOLID_VEIN`: the first overlay data value that counts
 /// as a mature, harvestable vein. Values below it are young connecting art
@@ -792,7 +835,7 @@ fn clear_overlay(
 /// mature veins and extend the frontier from each new cell. The native
 /// `GrowthCount <= Max-40 && VeinCount <= Max-100` gate is retained.
 fn grow(
-    sim: &mut Simulation,
+    world: &mut VeinWorld<'_>,
     runtime: &mut VeinholeRuntime,
     registry: &OverlayTypeRegistry,
     stable_id: u64,
@@ -803,7 +846,7 @@ fn grow(
 ) {
     let max_growth = max_growth.max(0) as usize;
     let mature = {
-        let Some(grid) = sim.map.overlay_grid.as_ref() else {
+        let Some(grid) = world.map.overlay_grid.as_ref() else {
             return;
         };
         runtime
@@ -820,21 +863,21 @@ fn grow(
     {
         return;
     }
-    let count = sim.scenario_rng.next_raw_abs_modulo(5) + 1;
+    let count = world.scenario_rng.next_raw_abs_modulo(5) + 1;
     let mut processed = 0;
     while processed < count {
         processed += 1;
         let Some(cell) = runtime.pop_min() else {
             break;
         };
-        if sim
+        if world
             .terrain_objects
             .veinhole_at(cell)
             .is_some_and(|owner| owner != stable_id)
         {
             continue;
         }
-        let Some(mut overlay) = sim
+        let Some(mut overlay) = world
             .map
             .overlay_grid
             .as_ref()
@@ -845,8 +888,8 @@ fn grow(
         if overlay.overlay_data < FIRST_SOLID_VEIN {
             let can_place = {
                 let (Some(grid), Some(terrain_ref)) = (
-                    sim.map.overlay_grid.as_ref(),
-                    sim.map.resolved_terrain.as_ref(),
+                    world.map.overlay_grid.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                 ) else {
                     break;
                 };
@@ -856,20 +899,20 @@ fn grow(
                 continue;
             }
             let placed = {
-                let grid = sim
+                let grid = world
                     .map
                     .overlay_grid
                     .as_mut()
                     .expect("overlay grid checked above");
                 place_veins(
                     grid,
-                    &mut sim.map.resolved_terrain,
+                    &mut world.map.resolved_terrain,
                     registry,
-                    &mut sim.scenario_rng,
+                    world.scenario_rng,
                     cell,
                 )
             };
-            let flat = sim
+            let flat = world
                 .map
                 .resolved_terrain
                 .as_ref()
@@ -878,10 +921,10 @@ fn grow(
             if placed.contains(&cell) && flat {
                 // `Place_Veins` calls `Trigger_Veins` before the next growth
                 // cell, so the attack animation is created in that order.
-                trigger_veins_at(sim, rules, cell);
+                trigger_veins_at(world, rules, cell);
             }
             changed_cells.extend(placed);
-            overlay = sim
+            overlay = world
                 .map
                 .overlay_grid
                 .as_ref()
@@ -891,7 +934,7 @@ fn grow(
         if overlay.overlay_id != Some(VEINS_OVERLAY_ID) {
             continue;
         }
-        if !sim.terrain_objects.claim_veinhole_cell(cell, stable_id) {
+        if !world.terrain_objects.claim_veinhole_cell(cell, stable_id) {
             continue;
         }
         runtime.owned.insert(cell);
@@ -905,14 +948,14 @@ fn grow(
             if runtime.owned.contains(&next) {
                 continue;
             }
-            if sim
+            if world
                 .terrain_objects
                 .veinhole_at(next)
                 .is_some_and(|owner| owner != stable_id)
             {
                 continue;
             }
-            let Some(terrain_ref) = sim.map.resolved_terrain.as_ref() else {
+            let Some(terrain_ref) = world.map.resolved_terrain.as_ref() else {
                 break;
             };
             let Some(cell_level) = terrain_ref.cell(cell.0, cell.1).map(|data| data.level) else {
@@ -924,7 +967,7 @@ fn grow(
             if i32::from(next_level).abs_diff(i32::from(cell_level)) >= 2 {
                 continue;
             }
-            let Some(grid) = sim.map.overlay_grid.as_ref() else {
+            let Some(grid) = world.map.overlay_grid.as_ref() else {
                 return;
             };
             if !can_place_veins(grid, registry, terrain_ref, next) {
@@ -933,7 +976,7 @@ fn grow(
             if runtime.has_seen(next) {
                 continue;
             }
-            let score = frame / 50 + sim.scenario_rng.next_raw_abs_modulo(50) + 1;
+            let score = frame / 50 + world.scenario_rng.next_raw_abs_modulo(50) + 1;
             runtime.queue(next, score);
         }
     }
@@ -955,7 +998,7 @@ fn shrink_score(cell: (u16, u16), center: (u16, u16)) -> u32 {
 /// box is passed through `Place_Veins`, and the shrinking queue is seeded
 /// with the mature cells this monster owns.
 fn destroy_monster(
-    sim: &mut Simulation,
+    world: &mut VeinWorld<'_>,
     runtime: &mut VeinholeRuntime,
     registry: &OverlayTypeRegistry,
     rules: &RuleSet,
@@ -966,10 +1009,10 @@ fn destroy_monster(
     // overlay: another monster's 5x5 pass or a script may already have
     // replaced it. Only a world with no overlay grid or terrain data cannot
     // take the pass.
-    if sim.map.overlay_grid.is_none() || sim.map.resolved_terrain.is_none() {
+    if world.map.overlay_grid.is_none() || world.map.resolved_terrain.is_none() {
         return;
     }
-    if sim
+    if world
         .map
         .overlay_grid
         .as_ref()
@@ -979,8 +1022,8 @@ fn destroy_monster(
     }
     // Native writes VEINS with data 0 at the centre before the 5x5 pass.
     {
-        let grid = sim.map.overlay_grid.as_mut().expect("checked above");
-        replace_vein(grid, &mut sim.map.resolved_terrain, registry, center, 0);
+        let grid = world.map.overlay_grid.as_mut().expect("checked above");
+        replace_vein(grid, &mut world.map.resolved_terrain, registry, center, 0);
     }
     changed_cells.push(center);
     // Native runs all eight `Adjacent_Cell` directions: even facings
@@ -995,11 +1038,11 @@ fn destroy_monster(
         }
         let cell = (x as u16, y as u16);
         {
-            let grid = sim.map.overlay_grid.as_mut().expect("checked above");
+            let grid = world.map.overlay_grid.as_mut().expect("checked above");
             if direction % 2 == 0 {
-                replace_vein(grid, &mut sim.map.resolved_terrain, registry, cell, 0);
+                replace_vein(grid, &mut world.map.resolved_terrain, registry, cell, 0);
             } else {
-                clear_overlay(grid, &mut sim.map.resolved_terrain, registry, cell);
+                clear_overlay(grid, &mut world.map.resolved_terrain, registry, cell);
             }
         }
         changed_cells.push(cell);
@@ -1013,16 +1056,16 @@ fn destroy_monster(
             }
             let cell = (x as u16, y as u16);
             let placed = {
-                let grid = sim.map.overlay_grid.as_mut().expect("checked above");
+                let grid = world.map.overlay_grid.as_mut().expect("checked above");
                 place_veins(
                     grid,
-                    &mut sim.map.resolved_terrain,
+                    &mut world.map.resolved_terrain,
                     registry,
-                    &mut sim.scenario_rng,
+                    world.scenario_rng,
                     cell,
                 )
             };
-            let flat = sim
+            let flat = world
                 .map
                 .resolved_terrain
                 .as_ref()
@@ -1030,7 +1073,7 @@ fn destroy_monster(
                 .is_some_and(|data| data.slope_type == 0);
             if placed.contains(&cell) && flat {
                 // Each native `Place_Veins` triggers before the next cell.
-                trigger_veins_at(sim, rules, cell);
+                trigger_veins_at(world, rules, cell);
             }
             changed_cells.extend(placed);
         }
@@ -1041,7 +1084,7 @@ fn destroy_monster(
     runtime.growth_queue.clear();
     runtime.seen_cells.clear();
     let mature: Vec<_> = {
-        let Some(grid) = sim.map.overlay_grid.as_ref() else {
+        let Some(grid) = world.map.overlay_grid.as_ref() else {
             return;
         };
         runtime
@@ -1130,7 +1173,7 @@ fn vein_random_double(rng: &mut crate::sim::rng::SimRng) -> f64 {
 /// `MapClass::Is_Something_Nearby`: any occupier in the 5x5 block around the
 /// centre, including the centre itself. Native walks `Cell_Occupier()` and
 /// does not filter by house, layer or category.
-fn something_nearby(sim: &Simulation, center: (u16, u16)) -> bool {
+fn something_nearby(occupancy: &OccupancyGrid, center: (u16, u16)) -> bool {
     let cx = i32::from(center.0);
     let cy = i32::from(center.1);
     for y in cy - 2..=cy + 2 {
@@ -1138,8 +1181,8 @@ fn something_nearby(sim: &Simulation, center: (u16, u16)) -> bool {
             let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
                 continue;
             };
-            if sim.substrate.occupancy.get(x, y).is_some_and(|occupancy| {
-                occupancy
+            if occupancy.get(x, y).is_some_and(|cell_occ| {
+                cell_occ
                     .iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
                     .next()
                     .is_some()
@@ -1156,7 +1199,7 @@ fn something_nearby(sim: &Simulation, center: (u16, u16)) -> bool {
 /// state transition and `ShapeFrame` update. Growth/shrink stays in `tick`
 /// because it needs the overlay and terrain owners.
 fn mouth_ai(
-    sim: &mut Simulation,
+    world: &mut VeinWorld<'_>,
     runtime: &mut VeinholeRuntime,
     rules: &RuleSet,
     center: (u16, u16),
@@ -1176,7 +1219,7 @@ fn mouth_ai(
         runtime.logic_timer -= 1;
     }
 
-    let nearby = something_nearby(sim, center);
+    let nearby = something_nearby(&world.substrate.occupancy, center);
     match runtime.mouth_state {
         MouthState::Idle => {
             if runtime.logic_timer != 0 {
@@ -1187,7 +1230,7 @@ fn mouth_ai(
                 if nearby {
                     runtime.desired_state = MouthState::Alert;
                 } else if runtime.control_stage == STATE_TRANSITION_STAGE[MouthState::Idle.index()]
-                    && probability_of(&mut sim.scenario_rng, 0.004)
+                    && probability_of(world.scenario_rng, 0.004)
                 {
                     runtime.control_stage = STATE_LOOP_STAGE[MouthState::Idle.index()] - 1;
                     runtime.control_step = -1;
@@ -1221,7 +1264,7 @@ fn mouth_ai(
                 && mouth_is_open(MouthState::Attacking, runtime.control_stage)
             {
                 if !runtime.is_to_puff_gas {
-                    sim.spawn_vein_gas(center, rules);
+                    spawn_vein_gas(world, center, rules);
                     runtime.is_to_puff_gas = true;
                 }
             } else {
@@ -1229,7 +1272,7 @@ fn mouth_ai(
             }
             if runtime.logic_timer != 0 || runtime.is_to_puff_gas {
                 if runtime.control_stage == STATE_TRANSITION_STAGE[MouthState::Attacking.index()]
-                    && vein_random_double(&mut sim.scenario_rng) < 0.1
+                    && vein_random_double(world.scenario_rng) < 0.1
                 {
                     runtime.control_stage = STATE_LOOP_STAGE[MouthState::Attacking.index()] - 1;
                     runtime.control_step = -1;
@@ -1268,20 +1311,20 @@ fn mouth_ai(
 /// Native `Update_All` walks `VeinholeMonsters` from its last entry to the
 /// first; construction allocates ids in map order, so reverse id order keeps
 /// that sequence.
-pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayTypeRegistry) {
-    let ids = sim.terrain_objects.veinhole_ids();
+pub(crate) fn tick(world: &mut VeinWorld<'_>, rules: &RuleSet, registry: &OverlayTypeRegistry) {
+    let ids = world.terrain_objects.veinhole_ids();
     if ids.is_empty() {
         return;
     }
-    let growth_enabled = sim.session.vein_growth_enabled();
-    let frame = sim.session.binary_frame();
+    let growth_enabled = world.session.vein_growth_enabled();
+    let frame = world.session.binary_frame();
     let mut changed_cells = Vec::new();
     for stable_id in ids.into_iter().rev() {
-        let Some(mut runtime) = sim.terrain_objects.take_veinhole_runtime(stable_id) else {
+        let Some(mut runtime) = world.terrain_objects.take_veinhole_runtime(stable_id) else {
             continue;
         };
         let center = runtime.center();
-        mouth_ai(sim, &mut runtime, rules, center);
+        mouth_ai(world, &mut runtime, rules, center);
         // `VeinholeMonsterClass::AI` calls `Destroy_Monster` from the DYING
         // arm once the death pose reaches its transition stage. That call is
         // what raises `IsDead`; until then the hurt monster keeps growing.
@@ -1289,7 +1332,7 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
             && runtime.mouth_state == MouthState::Dying
             && runtime.control_stage == STATE_TRANSITION_STAGE[MouthState::Dying.index()]
         {
-            destroy_monster(sim, &mut runtime, registry, rules, &mut changed_cells);
+            destroy_monster(world, &mut runtime, registry, rules, &mut changed_cells);
         }
         if runtime.growth_timer > 0 {
             runtime.growth_timer -= 1;
@@ -1298,7 +1341,7 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
             if !runtime.dead {
                 if growth_enabled {
                     grow(
-                        sim,
+                        world,
                         &mut runtime,
                         registry,
                         stable_id,
@@ -1309,24 +1352,24 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
                     );
                 }
                 runtime.growth_timer = rules.general.veinhole_growth_rate.max(0)
-                    + sim
+                    + world
                         .scenario_rng
                         .next_range_i32_inclusive(0, rules.general.veinhole_growth_rate.max(0) / 2);
             } else {
-                if let Some(grid) = sim.map.overlay_grid.as_mut() {
+                if let Some(grid) = world.map.overlay_grid.as_mut() {
                     shrink(
                         &mut runtime,
                         grid,
-                        &mut sim.map.resolved_terrain,
+                        &mut world.map.resolved_terrain,
                         registry,
-                        &mut sim.terrain_objects,
+                        world.terrain_objects,
                         stable_id,
-                        &mut sim.scenario_rng,
+                        world.scenario_rng,
                         &mut changed_cells,
                     );
                 }
                 runtime.growth_timer = rules.general.veinhole_shrink_rate.max(0)
-                    + sim
+                    + world
                         .scenario_rng
                         .next_range_i32_inclusive(0, rules.general.veinhole_shrink_rate.max(0) / 2);
             }
@@ -1335,7 +1378,7 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
         // is empty; it does not wait for the shrink timer.
         let finished = runtime.dead && runtime.growth_queue.is_empty();
         if !finished {
-            sim.terrain_objects.put_veinhole_runtime(stable_id, runtime);
+            world.terrain_objects.put_veinhole_runtime(stable_id, runtime);
         } else {
             // TS `Destroy_Monster` ends with the hole replaced by veins; the
             // destructor then clears the remaining 5x5 patch. VERA owns a
@@ -1343,9 +1386,9 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
             // still claims once the shrinking queue is exhausted.
             let center = runtime.center();
             let owned: Vec<_> = runtime.owned().collect();
-            if let Some(grid) = sim.map.overlay_grid.as_mut() {
+            if let Some(grid) = world.map.overlay_grid.as_mut() {
                 for &cell in &owned {
-                    clear_vein(grid, &mut sim.map.resolved_terrain, registry, cell);
+                    clear_vein(grid, &mut world.map.resolved_terrain, registry, cell);
                 }
                 // `Destroy_Monster`'s destructor also scrubs the 5x5 box,
                 // including young connecting cells that were painted by
@@ -1366,15 +1409,15 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
                                 registry.flags(id).is_some_and(|flags| flags.is_veins)
                             })
                         {
-                            clear_overlay(grid, &mut sim.map.resolved_terrain, registry, cell);
+                            clear_overlay(grid, &mut world.map.resolved_terrain, registry, cell);
                             changed_cells.push(cell);
                         }
                         // The native destructor clears `GrowthState` and
                         // `GlobalGrowthState` for the whole 5x5 box, even a
                         // cell another hole had claimed, so release its index
                         // entry as well.
-                        if let Some(owner) = sim.terrain_objects.veinhole_at(cell) {
-                            sim.terrain_objects.release_veinhole_cell(cell, owner);
+                        if let Some(owner) = world.terrain_objects.veinhole_at(cell) {
+                            world.terrain_objects.release_veinhole_cell(cell, owner);
                         }
                     }
                 }
@@ -1384,49 +1427,54 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
                         .is_some_and(|flags| flags.is_veinhole_monster)
                 }) {
                     grid.clear_overlay(center.0, center.1);
-                    if let Some(terrain) = sim.map.resolved_terrain.as_mut() {
+                    if let Some(terrain) = world.map.resolved_terrain.as_mut() {
                         recalc_overlay_passability(grid, terrain, registry, center.0, center.1);
                     }
                 }
             }
             changed_cells.extend(owned);
             changed_cells.push(center);
-            sim.terrain_objects.remove_veinhole(stable_id);
+            world.terrain_objects.remove_veinhole(stable_id);
         }
     }
     if !changed_cells.is_empty() {
-        sim.dirty_cells.mark_radar(changed_cells);
+        world.dirty_cells.mark_radar(changed_cells);
     }
 }
 
 /// `IsVeins=` animation AI: stop on a cell that no longer carries a mature
-/// vein or a grounded first occupier, otherwise damage every eligible occupier
-/// on even scenario frames.
-pub(crate) fn anim_attack(
-    sim: &mut Simulation,
+/// vein or a grounded first occupier, otherwise collect every eligible
+/// occupier to damage on even scenario frames.
+pub(crate) fn plan_anim_attack(
+    map: &WorldMap,
+    substrate: &ObjectSubstrate,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
     rules: &RuleSet,
     location: crate::sim::anim_class::AnimWorldCoord,
-    effects: &mut crate::sim::world::FrameEffects<'_>,
-) -> bool {
+) -> VeinAnimAttackPlan {
     let cell = (
         crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
         crate::util::lepton::lepton_to_cell_packed(location.y) as u16,
     );
-    let Some((overlay_id, overlay_data)) = sim.map.overlay_grid.as_ref().map(|grid| {
+    let Some((overlay_id, overlay_data)) = map.overlay_grid.as_ref().map(|grid| {
         let overlay = grid.cell(cell.0, cell.1);
         (overlay.overlay_id, overlay.overlay_data)
     }) else {
-        sim.terrain_objects.detach_vein_anim(cell);
-        return false;
+        return VeinAnimAttackPlan {
+            cell,
+            keep_alive: false,
+            warhead: None,
+            damage: 0,
+            targets: Vec::new(),
+        };
     };
-    let slope = sim
-        .map
+    let slope = map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
         .map_or(0, |data| data.slope_type);
-    let occupants: Vec<u64> = sim
-        .substrate
+    let occupants: Vec<u64> = substrate
         .occupancy
         .get(cell.0, cell.1)
         .map(|occupancy| {
@@ -1437,15 +1485,14 @@ pub(crate) fn anim_attack(
         })
         .unwrap_or_default();
     let heights: Vec<(u64, i32)> = {
-        let cells = sim
-            .map
+        let cells = map
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         occupants
             .iter()
             .map(|&id| {
-                let height = sim.substrate.entities.get(id).map_or(0, |entity| {
+                let height = substrate.entities.get(id).map_or(0, |entity| {
                     crate::sim::movement::air_movement::queried_flight_height(
                         entity,
                         cells.as_ref(),
@@ -1461,22 +1508,24 @@ pub(crate) fn anim_attack(
         || slope != 0
         || occupants.is_empty()
         || first_height > 0;
-    if sim.session.binary_frame() % 2 == 0
+    let mut warhead = None;
+    let mut damage = 0;
+    let mut targets = Vec::new();
+    if session.binary_frame() % 2 == 0
         && let Some(warhead_name) = rules.general.veinhole_warhead.as_deref()
         && let Some(warhead_type) = rules.warhead(warhead_name)
     {
-        let warhead = sim.interner.intern(&warhead_type.id);
-        let registry = rules.overlay_registry();
-        let damage = rules.general.vein_damage;
-        if damage > 0 {
-            let targets: Vec<u64> = heights
+        let resolved_warhead = interner.intern(&warhead_type.id);
+        let vein_damage = rules.general.vein_damage;
+        if vein_damage > 0 {
+            targets = heights
                 .into_iter()
                 .filter_map(|(id, height)| {
                     if height > 5 {
                         return None;
                     }
-                    let entity = sim.substrate.entities.get(id)?;
-                    let object_type = sim.interner.object_type(entity.type_ref(), rules)?;
+                    let entity = substrate.entities.get(id)?;
+                    let object_type = interner.object_type(entity.type_ref(), rules)?;
                     if !matches!(
                         entity.category(),
                         crate::map::entities::EntityCategory::Unit
@@ -1497,115 +1546,106 @@ pub(crate) fn anim_attack(
                     Some(id)
                 })
                 .collect();
-            for id in targets {
-                let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-                    id,
-                    damage,
-                    0,
-                    crate::sim::combat::RAD_NO_ATTACKER,
-                    None,
-                    warhead,
-                    crate::sim::combat::ReceiverCallFlags {
-                        ignore_defenses: false,
-                        arg6: false,
-                    },
-                );
-                sim.commit_direct_damage_receiver(rules, Some(registry), event, effects);
-            }
+            warhead = Some(resolved_warhead);
+            damage = vein_damage;
         }
     }
-    if invalid {
-        // `AnimClass::Limbo` clears the cell flag when the vein attack stops
-        // being valid; VERA retires it on the following visit.
-        sim.terrain_objects.detach_vein_anim(cell);
+    VeinAnimAttackPlan {
+        cell,
+        keep_alive: !invalid,
+        warhead,
+        damage,
+        targets,
     }
-    !invalid
 }
 
-impl Simulation {
-    /// Spawn `[AudioVisual] VeinAttack=` on one mature weed cell.
-    pub(crate) fn spawn_vein_attack(&mut self, cell: (u16, u16), rules: &RuleSet) -> bool {
-        let Some(name) = rules.general.vein_attack.as_deref() else {
-            return false;
-        };
-        let at = crate::sim::movement::navcom::target_cell_coord(
-            cell.0,
-            cell.1,
-            self.map
-                .resolved_terrain
-                .as_ref()
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-                .as_ref(),
-        );
-        crate::sim::anim_class::spawn_named_anim(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            rules,
-            name,
-            crate::sim::anim_class::AnimWorldCoord {
-                x: at.x,
-                y: at.y,
-                z: at.z,
-            },
-            0,
-            0x600,
-            0,
-        )
-    }
-
-    /// `VeinholeMonsterClass::AI`'s open-mouth arm: `GasSystem->Spawn_Particle`
-    /// for `GasCloudM1`, then the native drift override. The particle's own
-    /// constructor draws happen first, exactly as `Spawn_Particle` does.
-    fn spawn_vein_gas(&mut self, cell: (u16, u16), rules: &RuleSet) -> bool {
-        let Some(kind) = rules.p_type_id_by_name("GasCloudM1") else {
-            return false;
-        };
-        let cells = self
+/// Spawn `[AudioVisual] VeinAttack=` on one mature weed cell.
+fn spawn_vein_attack(world: &mut VeinWorld<'_>, cell: (u16, u16), rules: &RuleSet) -> bool {
+    let Some(name) = rules.general.vein_attack.as_deref() else {
+        return false;
+    };
+    let at = crate::sim::movement::navcom::target_cell_coord(
+        cell.0,
+        cell.1,
+        world
             .map
             .resolved_terrain
             .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let at = crate::sim::movement::navcom::target_cell_coord(cell.0, cell.1, cells.as_ref());
-        let coords = glam::IVec3::new(at.x, at.y, at.z.wrapping_add(400));
-        let Some(id) = crate::sim::particles::gas::spawn_gas_particle(
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.resolved_terrain.as_ref(),
-            self.map.smudge_grid.as_ref(),
-            &mut self.alpha_shapes,
-            kind,
-            coords,
-            rules,
-        ) else {
-            return false;
-        };
-        let angle = vein_random_double(&mut self.scenario_rng) * std::f64::consts::TAU;
-        let drift = [(angle.cos() * 8.0) as i32, (angle.sin() * 8.0) as i32, 12];
-        crate::sim::particles::gas::set_gas_drift(&mut self.substrate, id, drift)
-    }
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+            .as_ref(),
+    );
+    crate::sim::anim_class::spawn_named_anim(
+        world.placement_scope_depth,
+        world.substrate,
+        world.interner,
+        world.terrain_objects,
+        world.ore_growth_config,
+        world.ore_growth_state,
+        world.session,
+        world.scenario_rng,
+        world.native_unique_ids,
+        world.lifecycle_test_events,
+        world.sound_events,
+        world.projectiles,
+        world.waves,
+        &mut world.map.resolved_terrain,
+        &world.map.shared_cell_dummy,
+        &mut world.map.overlay_grid,
+        &mut world.map.smudge_grid,
+        world.dirty_cells,
+        world.alpha_shapes,
+        rules,
+        name,
+        crate::sim::anim_class::AnimWorldCoord {
+            x: at.x,
+            y: at.y,
+            z: at.z,
+        },
+        0,
+        0x600,
+        0,
+    )
+}
+
+/// `VeinholeMonsterClass::AI`'s open-mouth arm: `GasSystem->Spawn_Particle`
+/// for `GasCloudM1`, then the native drift override. The particle's own
+/// constructor draws happen first, exactly as `Spawn_Particle` does.
+fn spawn_vein_gas(world: &mut VeinWorld<'_>, cell: (u16, u16), rules: &RuleSet) -> bool {
+    let Some(kind) = rules.p_type_id_by_name("GasCloudM1") else {
+        return false;
+    };
+    let cells = world
+        .map
+        .resolved_terrain
+        .as_ref()
+        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let at = crate::sim::movement::navcom::target_cell_coord(cell.0, cell.1, cells.as_ref());
+    let coords = glam::IVec3::new(at.x, at.y, at.z.wrapping_add(400));
+    let Some(id) = crate::sim::particles::gas::spawn_gas_particle(
+        world.substrate,
+        world.interner,
+        world.terrain_objects,
+        world.scenario_rng,
+        world.native_unique_ids,
+        world.lifecycle_test_events,
+        world.projectiles,
+        world.waves,
+        world.map.resolved_terrain.as_ref(),
+        world.map.smudge_grid.as_ref(),
+        world.alpha_shapes,
+        kind,
+        coords,
+        rules,
+    ) else {
+        return false;
+    };
+    let angle = vein_random_double(world.scenario_rng) * std::f64::consts::TAU;
+    let drift = [
+        (libm::cos(angle) * 8.0) as i32,
+        (libm::sin(angle) * 8.0) as i32,
+        12,
+    ];
+    crate::sim::particles::gas::set_gas_drift(world.substrate, id, drift)
 }
 
 /// Open-mouth frame test from `VeinholeMonsterClass::AI`: table value 11 is
@@ -1622,7 +1662,7 @@ fn mouth_is_open(state: MouthState, stage: i32) -> bool {
 /// mature, flat vein cell when a grounded, non-immune techno occupies it and
 /// no `IsVeins` animation is already attached. Native calls this on movement
 /// arrival and at the end of `Place_Veins`, never from a per-frame field scan.
-pub(crate) fn trigger_veins_at(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) {
+pub(crate) fn trigger_veins_at(world: &mut VeinWorld<'_>, rules: &RuleSet, cell: (u16, u16)) {
     if rules.general.vein_attack.is_none()
         || !rules
             .overlay_registry()
@@ -1631,14 +1671,14 @@ pub(crate) fn trigger_veins_at(sim: &mut Simulation, rules: &RuleSet, cell: (u16
     {
         return;
     }
-    let Some(grid) = sim.map.overlay_grid.as_ref() else {
+    let Some(grid) = world.map.overlay_grid.as_ref() else {
         return;
     };
     let overlay = grid.cell(cell.0, cell.1);
     if overlay.overlay_id != Some(VEINS_OVERLAY_ID) || overlay.overlay_data < FIRST_SOLID_VEIN {
         return;
     }
-    if sim
+    if world
         .map
         .resolved_terrain
         .as_ref()
@@ -1647,15 +1687,15 @@ pub(crate) fn trigger_veins_at(sim: &mut Simulation, rules: &RuleSet, cell: (u16
     {
         return;
     }
-    if sim.terrain_objects.vein_anim_attached(cell) {
+    if world.terrain_objects.vein_anim_attached(cell) {
         return;
     }
-    let cells = sim
+    let cells = world
         .map
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-    let eligible = sim
+    let eligible = world
         .substrate
         .occupancy
         .get(cell.0, cell.1)
@@ -1663,7 +1703,13 @@ pub(crate) fn trigger_veins_at(sim: &mut Simulation, rules: &RuleSet, cell: (u16
             occupancy
                 .iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
                 .filter(|member| {
-                    vein_occupier_is_eligible(sim, rules, member.entity_id, cells.as_ref())
+                    vein_occupier_is_eligible(
+                        &world.substrate.entities,
+                        world.interner,
+                        rules,
+                        member.entity_id,
+                        cells.as_ref(),
+                    )
                 })
                 .count()
         })
@@ -1672,25 +1718,26 @@ pub(crate) fn trigger_veins_at(sim: &mut Simulation, rules: &RuleSet, cell: (u16
     // same call; the cell flag only blocks later calls, not this loop.
     let mut spawned = false;
     for _ in 0..eligible {
-        spawned |= sim.spawn_vein_attack(cell, rules);
+        spawned |= spawn_vein_attack(world, cell, rules);
     }
     if spawned {
         // CellClass::Trigger_Veins sets IsAnimAttached only when a new
         // VeinAttack was actually constructed.
-        sim.terrain_objects.attach_vein_anim(cell);
+        world.terrain_objects.attach_vein_anim(cell);
     }
 }
 
 fn vein_occupier_is_eligible(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     id: u64,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
-    let Some(object_type) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
     matches!(
@@ -1710,12 +1757,68 @@ fn vein_occupier_is_eligible(
         && crate::sim::movement::air_movement::queried_flight_height(entity, cells) <= 5
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 mod tests {
     use super::*;
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
     use crate::rules::ini_parser::IniFile;
     use crate::sim::overlay_grid::OverlayGrid;
+
+    fn vein_world(sim: &mut Simulation) -> VeinWorld<'_> {
+        VeinWorld {
+            placement_scope_depth: sim.object_placement_scope.depth(),
+            substrate: &mut sim.substrate,
+            interner: &mut sim.interner,
+            terrain_objects: &mut sim.terrain_objects,
+            ore_growth_config: &sim.ore_growth_config,
+            ore_growth_state: &mut sim.ore_growth_state,
+            session: &sim.session,
+            scenario_rng: &mut sim.scenario_rng,
+            native_unique_ids: &mut sim.native_unique_ids,
+            lifecycle_test_events: &mut sim.lifecycle_test_events,
+            sound_events: &mut sim.sound_events,
+            projectiles: &mut sim.projectiles,
+            waves: &mut sim.waves,
+            map: &mut sim.map,
+            dirty_cells: &mut sim.dirty_cells,
+            alpha_shapes: &mut sim.alpha_shapes,
+        }
+    }
+
+    fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayTypeRegistry) {
+        super::tick(&mut vein_world(sim), rules, registry);
+    }
+
+    fn grow(
+        sim: &mut Simulation,
+        runtime: &mut VeinholeRuntime,
+        registry: &OverlayTypeRegistry,
+        stable_id: u64,
+        rules: &RuleSet,
+        max_growth: i32,
+        frame: u32,
+        changed_cells: &mut Vec<(u16, u16)>,
+    ) {
+        super::grow(
+            &mut vein_world(sim),
+            runtime,
+            registry,
+            stable_id,
+            rules,
+            max_growth,
+            frame,
+            changed_cells,
+        );
+    }
+
+    fn mouth_ai(
+        sim: &mut Simulation,
+        runtime: &mut VeinholeRuntime,
+        rules: &RuleSet,
+        center: (u16, u16),
+    ) {
+        super::mouth_ai(&mut vein_world(sim), runtime, rules, center);
+    }
 
     const WIDTH: u16 = 16;
     const HEIGHT: u16 = 16;

@@ -45,3 +45,20 @@ fn auto_deploy_keys_open_the_phobos_switch() {
     assert!(!off.phobos(), "[General] Phobos=no still wins");
     assert!(!off.infantry_auto_deploy_for(off.object("TEST").unwrap()));
 }
+
+#[test]
+fn non_infantry_types_ignore_infantry_auto_deploy_and_do_not_open_phobos() {
+    let vehicle_key = rules("", "InfantryAutoDeploy=yes\n", "VehicleTypes");
+    assert!(
+        !vehicle_key.phobos(),
+        "a non-infantry section must not read InfantryAutoDeploy or open Phobos"
+    );
+    assert!(!vehicle_key.infantry_auto_deploy_for(vehicle_key.object("TEST").unwrap()));
+
+    let vehicle_under_global = rules("InfantryAutoDeploy=yes\n", "", "VehicleTypes");
+    assert!(vehicle_under_global.phobos());
+    assert!(
+        !vehicle_under_global.infantry_auto_deploy_for(vehicle_under_global.object("TEST").unwrap()),
+        "[General] InfantryAutoDeploy=yes must not apply to non-infantry types"
+    );
+}
