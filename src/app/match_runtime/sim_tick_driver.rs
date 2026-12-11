@@ -2320,6 +2320,10 @@ fn advance_one_simulation_frame(
             .effects_mut()
             .electric_bolts_mut()
             .capture_owner_sources(&state.match_state.sim_runtime);
+        state.match_state.match_presentation.capture_planning(
+            &state.match_state.sim_runtime,
+            state.match_state.input.planning().active(),
+        );
         let prep = state
             .match_state
             .match_presentation
