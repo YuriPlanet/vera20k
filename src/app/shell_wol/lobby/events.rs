@@ -192,10 +192,56 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                     lobby.user_joined(member, sort, rank)
                 });
                 refill_players(&mut state.frontend);
-                if in_setup_channel(&state.frontend)
-                    && let Err(error) = setup::user_joined(state, name)
-                {
-                    log::warn!("WOL game-channel join: {error:#}");
+                if in_setup_channel(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.network_setup_protocol.as_ref(),
+                    state.frontend.wol.as_ref(),
+                ) {
+                    let route = state.frontend.chrome.shell_route();
+                    let session_mode = state.match_state.session_mode();
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            route,
+                            state.frontend.chrome.screen(),
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    );
+                    let mut sounds = UiSounds::default();
+                    let result = setup::user_joined(
+                        &mut state.platform,
+                        state.config.game_config(),
+                        &state.renderer,
+                        &mut state.shell_art,
+                        route,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.skirmish_aux,
+                        &mut state.frontend.multiplayer_shell_runtime,
+                        &mut state.frontend.multiplayer_setup,
+                        &mut state.frontend.network_setup_protocol,
+                        &mut state.frontend.wol,
+                        &mut state.frontend.wol_art,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
+                        state.match_state.lan_service.as_ref(),
+                        &mut state.match_state.session,
+                        session_mode,
+                        rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut sounds,
+                        name,
+                    );
+                    play_ui_sounds(
+                        rules,
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                    if let Err(error) = result {
+                        log::warn!("WOL game-channel join: {error:#}");
+                    }
                 }
             }
         }
@@ -207,10 +253,57 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 .any(|member| member.name == name && member.flags & MEMBER_OPERATOR != 0);
             lobby.members.retain(|member| member.name != name);
             refill_players(&mut state.frontend);
-            if in_setup_channel(&state.frontend)
-                && let Err(error) = setup::user_left(state, &name, operator)
-            {
-                log::warn!("WOL game-channel leave: {error:#}");
+            if in_setup_channel(
+                state.frontend.chrome.shell_route(),
+                state.frontend.network_setup_protocol.as_ref(),
+                state.frontend.wol.as_ref(),
+            ) {
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        route,
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let mut sounds = UiSounds::default();
+                let result = setup::user_left(
+                    &mut state.platform,
+                    state.config.game_config(),
+                    &state.renderer,
+                    &mut state.shell_art,
+                    route,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.wol,
+                    &mut state.frontend.wol_art,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    state.match_state.lan_service.as_ref(),
+                    &mut state.match_state.session,
+                    session_mode,
+                    rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut sounds,
+                    &name,
+                    operator,
+                );
+                play_ui_sounds(
+                    rules,
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                if let Err(error) = result {
+                    log::warn!("WOL game-channel leave: {error:#}");
+                }
             }
         }
         WolServiceEvent::RoomReopened(joined) => room_reopened(state, joined),
@@ -237,7 +330,13 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 true,
             )
         }
-        WolServiceEvent::ChannelLeft if in_setup_channel(&state.frontend) => {
+        WolServiceEvent::ChannelLeft
+            if in_setup_channel(
+                state.frontend.chrome.shell_route(),
+                state.frontend.network_setup_protocol.as_ref(),
+                state.frontend.wol.as_ref(),
+            ) =>
+        {
             setup_channel_left(state)
         }
         WolServiceEvent::ChannelLeft => leave_finished(state, true),
@@ -253,24 +352,167 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 .iter()
                 .any(|member| member.name.eq_ignore_ascii_case(&from));
             if member
-                && in_setup_channel(&state.frontend)
-                && let Err(error) = setup::player_choices(state, &from, slot, observer)
+                && in_setup_channel(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.network_setup_protocol.as_ref(),
+                    state.frontend.wol.as_ref(),
+                )
             {
-                log::warn!("WOL choices from {from}: {error:#}");
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        route,
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let mut sounds = UiSounds::default();
+                let result = setup::player_choices(
+                    &mut state.platform,
+                    state.config.game_config(),
+                    &state.renderer,
+                    &mut state.shell_art,
+                    route,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.wol,
+                    &mut state.frontend.wol_art,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    state.match_state.lan_service.as_ref(),
+                    &mut state.match_state.session,
+                    session_mode,
+                    rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut sounds,
+                    &from,
+                    slot,
+                    observer,
+                );
+                play_ui_sounds(
+                    rules,
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                if let Err(error) = result {
+                    log::warn!("WOL choices from {from}: {error:#}");
+                }
             }
         }
         WolServiceEvent::PlayerReady { from, value } => {
-            if in_setup_channel(&state.frontend)
-                && let Err(error) = setup::player_ready(state, &from, value)
-            {
-                log::warn!("WOL readiness from {from}: {error:#}");
+            if in_setup_channel(
+                state.frontend.chrome.shell_route(),
+                state.frontend.network_setup_protocol.as_ref(),
+                state.frontend.wol.as_ref(),
+            ) {
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        route,
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let mut sounds = UiSounds::default();
+                let result = setup::player_ready(
+                    &mut state.platform,
+                    state.config.game_config(),
+                    &state.renderer,
+                    &mut state.shell_art,
+                    route,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.wol,
+                    &mut state.frontend.wol_art,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    state.match_state.lan_service.as_ref(),
+                    &mut state.match_state.session,
+                    session_mode,
+                    rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut sounds,
+                    &from,
+                    value,
+                );
+                play_ui_sounds(
+                    rules,
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                if let Err(error) = result {
+                    log::warn!("WOL readiness from {from}: {error:#}");
+                }
             }
         }
         WolServiceEvent::MapStatus { from, status } => {
-            if in_setup_channel(&state.frontend)
-                && let Err(error) = setup::map_status(state, &from, status)
-            {
-                log::warn!("WOL map status from {from}: {error:#}");
+            if in_setup_channel(
+                state.frontend.chrome.shell_route(),
+                state.frontend.network_setup_protocol.as_ref(),
+                state.frontend.wol.as_ref(),
+            ) {
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        route,
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let mut sounds = UiSounds::default();
+                let result = setup::map_status(
+                    &mut state.platform,
+                    state.config.game_config(),
+                    &state.renderer,
+                    &mut state.shell_art,
+                    route,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.wol,
+                    &mut state.frontend.wol_art,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    state.match_state.lan_service.as_ref(),
+                    &mut state.match_state.session,
+                    session_mode,
+                    rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut sounds,
+                    &from,
+                    status,
+                );
+                play_ui_sounds(
+                    rules,
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                if let Err(error) = result {
+                    log::warn!("WOL map status from {from}: {error:#}");
+                }
             }
         }
         WolServiceEvent::Created(result) => created(state, result),
@@ -311,12 +553,14 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
 
 /// The runner is in a game channel with C2/C9 open over the hidden `0x113`,
 /// or with Quick Match's setup under `0x117`.
-pub(super) fn in_setup_channel(frontend: &FrontendState) -> bool {
+pub(super) fn in_setup_channel(
+    route: ShellRoute,
+    protocol: Option<&crate::app::shell_network_setup::NetworkSetupProtocol>,
+    wol: Option<&WolVisit>,
+) -> bool {
     // A visitor's room goes on while the lobby page shows.
-    (frontend.chrome.shell_route() == ShellRoute::NetworkSetup
-        || setup::quick_match(frontend.network_setup_protocol.as_ref())
-        || visiting(frontend.wol.as_ref()))
-        && lobby(frontend.wol.as_ref())
+    (route == ShellRoute::NetworkSetup || setup::quick_match(protocol) || visiting(wol))
+        && lobby(wol)
             .and_then(|lobby| lobby.current.as_ref())
             .is_some_and(|current| current.kind == GAME_CHANNEL)
 }
@@ -469,28 +713,20 @@ pub(in crate::app::shell_wol) fn message_received(
     if visit {
         crate::app::shell_lan::append_wol_lobby_chat(
             renderer,
-            frontend,
-            dialogs,
-            shell_layout,
-            maps,
-            match_state,
-            rules,
-            process_assets,
-            strings,
+            &mut frontend.wol,
             line,
             sent_at,
         );
     } else {
+        let session_mode = match_state.session_mode();
+        let mut targets = frontend.chat_targets();
         crate::app::shell_lan::append_room_chat_sent_at(
             renderer,
-            frontend,
+            &mut targets,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules,
-            process_assets,
-            strings,
+            &match_state.session,
+            session_mode,
             line,
             sent_at,
         );
@@ -697,7 +933,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
             state.frontend.chrome.screen(),
         );
         let mut ctx = state.match_state.message_ctx(
-            &state.platform,
+            &mut state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
@@ -752,12 +988,19 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         // slide and TXT_YOURE_DISCON shows before the welcome. Over C2/C9
         // the setup is dropped first, as for the lobby.
         if state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
+            let session_mode = state.match_state.session_mode();
             crate::app::shell_network_setup::abandon_for_wol_runner(
                 &mut state.shell_art,
-                &mut state.frontend,
+                state.frontend.wol.as_ref(),
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.frontend.multiplayer_setup,
+                &mut state.frontend.network_setup_protocol,
+                &mut state.frontend.skirmish_shell_state,
                 &state.shell_layout,
                 &state.maps,
-                &mut state.match_state,
+                &mut state.match_state.lan_service,
+                &mut state.match_state.session,
+                session_mode,
             );
         }
         super::buddy::dialog_ended(&mut state.frontend, &mut state.dialogs);
@@ -772,12 +1015,19 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         return;
     }
     if state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
+        let session_mode = state.match_state.session_mode();
         crate::app::shell_network_setup::abandon_for_wol_runner(
             &mut state.shell_art,
-            &mut state.frontend,
+            state.frontend.wol.as_ref(),
+            &mut state.frontend.multiplayer_shell_runtime,
+            &mut state.frontend.multiplayer_setup,
+            &mut state.frontend.network_setup_protocol,
+            &mut state.frontend.skirmish_shell_state,
             &state.shell_layout,
             &state.maps,
-            &mut state.match_state,
+            &mut state.match_state.lan_service,
+            &mut state.match_state.session,
+            session_mode,
         );
         state.frontend.chrome.set_shell_route(ShellRoute::WolLobby);
         if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
@@ -878,24 +1128,9 @@ pub(in crate::app::shell_wol) fn kicked(
                 &state.strings.text(key),
                 &[CsfArg::Str(&channel.name), CsfArg::Str(&by.name)],
             );
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             crate::app::shell_lan::append_wol_lobby_chat(
                 &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
+                &mut state.frontend.wol,
                 LanChatLine {
                     text: text.encode_utf16().collect(),
                     color: u32::MAX,
@@ -916,7 +1151,47 @@ pub(in crate::app::shell_wol) fn kicked(
         if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
             lobby.members.retain(|member| member.name != user.name);
         }
-        if let Err(error) = setup::user_kicked(state, &user.name, text) {
+        let route = state.frontend.chrome.shell_route();
+        let session_mode = state.match_state.session_mode();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(route, state.frontend.chrome.screen()),
+            &state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        );
+        let mut sounds = UiSounds::default();
+        let result = setup::user_kicked(
+            &mut state.platform,
+            state.config.game_config(),
+            &state.renderer,
+            &mut state.shell_art,
+            route,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.skirmish_aux,
+            &mut state.frontend.multiplayer_shell_runtime,
+            &mut state.frontend.multiplayer_setup,
+            &mut state.frontend.network_setup_protocol,
+            &mut state.frontend.wol,
+            &mut state.frontend.wol_art,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
+            state.match_state.lan_service.as_ref(),
+            &mut state.match_state.session,
+            session_mode,
+            rules,
+            &state.process_assets,
+            &state.strings,
+            &mut sounds,
+            &user.name,
+            text,
+        );
+        play_ui_sounds(
+            rules,
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        if let Err(error) = result {
             log::warn!("WOL game-channel kick: {error:#}");
         }
         return;
@@ -1024,13 +1299,10 @@ pub(in crate::app::shell_wol) fn page_received(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     sounds: &mut UiSounds,
@@ -1082,20 +1354,15 @@ pub(in crate::app::shell_wol) fn page_received(
                 || lobby_dialog(frontend.wol.as_ref()).is_some()
                 || super::quick_match::page_open(frontend.wol.as_ref()));
         if transcript {
+            let session_mode = match_state.session_mode();
+            let mut targets = frontend.chat_targets();
             crate::app::shell_lan::append_chat(
                 renderer,
-                frontend,
+                &mut targets,
                 dialogs,
                 shell_layout,
-                maps,
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                process_assets,
-                strings,
+                &match_state.session,
+                session_mode,
                 line,
             );
         } else {

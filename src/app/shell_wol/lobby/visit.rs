@@ -27,18 +27,22 @@ use crate::ui::shell::controller::DialogController;
 /// VERA: the room's Lobby (docs/en/lobby-protocol.md "Visiting the lobby"):
 /// this player also joins the public lobby to look round it. Their room
 /// goes on hidden, its events still reaching it, until Back to Room.
-pub(crate) fn visit_lobby(frontend: &mut FrontendState) {
-    if quick_match_runner(frontend.wol.as_ref()) || !in_setup_channel(frontend) {
+pub(crate) fn visit_lobby(
+    route: crate::app::shell_route::ShellRoute,
+    protocol: Option<&crate::app::shell_network_setup::NetworkSetupProtocol>,
+    mut wol: Option<&mut WolVisit>,
+) {
+    if quick_match_runner(wol.as_deref()) || !in_setup_channel(route, protocol, wol.as_deref()) {
         return;
     }
-    let Some(runner) = lobby_mut(frontend.wol.as_mut()) else {
+    let Some(runner) = lobby_mut(wol.as_deref_mut()) else {
         return;
     };
     if !matches!(runner.step, Step::Ready) || runner.visit.is_some() {
         return;
     }
     runner.step = Step::Visiting { request: None };
-    request(frontend.wol.as_mut(), WolServiceRequest::VisitLobby);
+    request(wol, WolServiceRequest::VisitLobby);
 }
 
 /// Whether this player looks round the public lobby while their game room
@@ -157,7 +161,16 @@ fn show_visit(
     strings: &Strings,
     renderer: &RendererState,
 ) {
-    crate::app::shell_network_setup::hide_room(frontend, dialogs, shell_layout, match_state);
+    crate::app::shell_network_setup::hide_room(
+        &mut frontend.chrome,
+        &mut frontend.skirmish_shell_state,
+        &mut frontend.multiplayer_setup,
+        frontend.wol.as_ref(),
+        dialogs,
+        shell_layout,
+        &match_state.session,
+        match_state.session_mode(),
+    );
     if let Some(visit) = frontend.wol.as_mut() {
         visit.page = WolPage::Lobby;
     }
@@ -301,12 +314,20 @@ pub(crate) fn visit_ends(
         window,
         renderer,
         shell_art,
-        frontend,
+        &mut frontend.chrome,
+        &mut frontend.skirmish_shell_state,
+        &frontend.multiplayer_shell_runtime,
+        frontend.wol.as_ref(),
+        &frontend.wol_lobby_globals,
+        frontend.network_setup_protocol.as_ref(),
+        &mut frontend.multiplayer_setup,
         dialogs,
         shell_layout,
         maps,
-        match_state,
+        &match_state.session,
+        match_state.session_mode(),
         shell_rules,
+        match_state.sim_runtime.rules(),
         process_assets,
         strings,
     );
@@ -357,12 +378,19 @@ pub(super) fn take_visit(
     let visit = runner.visit.take()?;
     runner.ui.set_visiting(false);
     if frontend.network_setup_protocol.is_some() {
+        let session_mode = match_state.session_mode();
         crate::app::shell_network_setup::abandon_for_wol_runner(
             shell_art,
-            frontend,
+            frontend.wol.as_ref(),
+            &mut frontend.multiplayer_shell_runtime,
+            &mut frontend.multiplayer_setup,
+            &mut frontend.network_setup_protocol,
+            &mut frontend.skirmish_shell_state,
             shell_layout,
             maps,
-            match_state,
+            &mut match_state.lan_service,
+            &mut match_state.session,
+            session_mode,
         );
     }
     Some(visit)

@@ -732,12 +732,19 @@ pub(crate) fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::mod
 /// RESIDUAL: the Buddy List runner's handling of event 6 is not traced; it
 /// ends the same way here.
 pub(crate) fn start_aborted(state: &mut AppState) {
+    let session_mode = state.match_state.session_mode();
     crate::app::shell_network_setup::abandon_for_wol_runner(
         &mut state.shell_art,
-        &mut state.frontend,
+        state.frontend.wol.as_ref(),
+        &mut state.frontend.multiplayer_shell_runtime,
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
+        &mut state.frontend.skirmish_shell_state,
         &state.shell_layout,
         &state.maps,
-        &mut state.match_state,
+        &mut state.match_state.lan_service,
+        &mut state.match_state.session,
+        session_mode,
     );
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.in_game = true;
@@ -780,11 +787,15 @@ pub(crate) fn add_problem_line(wol: Option<&mut WolVisit>, text: String) {
 }
 
 /// The runner handed over to a WOL match (`[0xB77DC1]` set).
-pub(crate) fn match_started(frontend: &mut FrontendState) {
-    quick_match::match_starts(frontend);
-    if let Some(visit) = frontend.wol.as_mut() {
-        visit.in_game = true;
-    }
+pub(crate) fn match_started(
+    wol: Option<&mut WolVisit>,
+    wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
+) {
+    let Some(visit) = wol else {
+        return;
+    };
+    quick_match::match_starts(Some(visit), wol_art);
+    visit.in_game = true;
 }
 
 /// The runner of the visit's mode after a successful login or setup Back
@@ -1189,7 +1200,36 @@ impl App {
                 leaf::Pointer::Move => None,
                 at => Some(at == leaf::Pointer::Down),
             };
-            return crate::app::shell_network_setup::verify_pointer(state, down);
+            let mut sounds = UiSounds::default();
+            let session_mode = state.match_state.session_mode();
+            let abort = crate::app::shell_network_setup::verify_pointer(
+                &state.renderer.gpu,
+                state.frontend.wol.as_ref(),
+                &mut state.frontend.network_setup_protocol,
+                &state.shell_layout,
+                &state.match_state.session,
+                session_mode,
+                state.match_state.input.cursor_px(),
+                &mut sounds,
+                down,
+            );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            if abort {
+                start_aborted(state);
+            }
+            return;
         }
         type Handlers = (fn(&mut AppState), fn(&mut AppState, bool));
         let boxed = Self::wol_box_owns_input(state.frontend.wol.as_ref());
@@ -1684,7 +1724,7 @@ impl App {
             logout(visit);
             visit.authenticated = false;
         }
-        page::close_stale(&state.frontend, &mut state.dialogs);
+        page::close_stale(state.frontend.wol.as_ref(), &mut state.dialogs);
         // The mode-loop pass (0x0077B402) before the welcome runs.
         apply_wol_preferences(&mut state.frontend, &mut state.audio);
         leaf::free_art(&mut state.frontend.wol_art, crate::ui::wol_login::DIALOG);
@@ -1715,7 +1755,7 @@ impl App {
         if let Some(visit) = state.frontend.wol.take() {
             state.audio.leave_wol_lobby_music(visit.saved_shuffle);
         }
-        page::close_stale(&state.frontend, &mut state.dialogs);
+        page::close_stale(state.frontend.wol.as_ref(), &mut state.dialogs);
         state.frontend.wol_art.clear();
         state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
         super::shell_movies_credits::destroy_current_shell_dialog(

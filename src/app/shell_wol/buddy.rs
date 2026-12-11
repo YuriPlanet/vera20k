@@ -192,7 +192,7 @@ pub(super) fn dialog_ended(frontend: &mut FrontendState, dialogs: &mut DialogCon
     if let Some(visit) = frontend.wol.as_mut() {
         visit.page = WolPage::Lobby;
     }
-    super::page::close_received(frontend, dialogs);
+    super::page::close_received(frontend.wol.as_mut(), dialogs);
     super::leaf::free_art(&mut frontend.wol_art, DIALOG);
     frontend.chrome.set_shell_route(ShellRoute::Wol);
 }
@@ -215,12 +215,19 @@ pub(crate) fn stopped(
     options_profile: &RetailOptionsProfile,
 ) {
     if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
+        let session_mode = match_state.session_mode();
         crate::app::shell_network_setup::abandon_for_wol_runner(
             shell_art,
-            frontend,
+            frontend.wol.as_ref(),
+            &mut frontend.multiplayer_shell_runtime,
+            &mut frontend.multiplayer_setup,
+            &mut frontend.network_setup_protocol,
+            &mut frontend.skirmish_shell_state,
             shell_layout,
             maps,
-            match_state,
+            &mut match_state.lan_service,
+            &mut match_state.session,
+            session_mode,
         );
     }
     dialog_ended(frontend, dialogs);

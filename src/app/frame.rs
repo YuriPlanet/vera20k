@@ -2354,13 +2354,20 @@ impl App {
             entry_completed,
             Some(crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(_))
         ) {
+            let session_mode = state.match_state.session_mode();
             crate::app::shell_network_setup::show_statics(
                 &state.renderer,
-                &mut state.frontend,
+                state.frontend.wol.as_ref(),
+                &state.frontend.wol_lobby_globals,
+                state.frontend.network_setup_protocol.as_ref(),
+                &mut state.frontend.multiplayer_setup,
+                &state.frontend.multiplayer_shell_runtime,
+                &state.frontend.skirmish_shell_state,
                 &state.dialogs,
                 &state.shell_layout,
                 &state.maps,
-                &state.match_state,
+                &state.match_state.session,
+                session_mode,
                 rules,
                 &state.process_assets,
                 &state.strings,
@@ -2901,17 +2908,27 @@ impl App {
                             ShellSlideKind::LanLobby,
                         )
                         .cloned();
+                        let rules = crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        );
                         crate::app::frontend::online_shell_render::render_lan_lobby(
                             &mut state.platform,
                             &mut state.renderer,
                             &state.shell_art,
-                            &mut state.frontend,
+                            &mut state.frontend.chrome,
+                            &state.frontend.scores,
+                            &mut state.frontend.lan,
+                            &state.frontend.multiplayer_shell_runtime,
                             exit_wave.as_ref(),
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            &state.match_state.menus,
+                            rules,
                             &state.strings,
                             &state.settings,
                             cursor_ctx,
@@ -2929,30 +2946,49 @@ impl App {
                         {
                             Self::render_skirmish_page(state, encoder, texture)?;
                         } else {
-                            let dialog = crate::app::shell_network_setup::dialog_of(
+                            let session_mode = state.match_state.session_mode();
+                            let dialog = crate::app::shell_network_setup::dialog(
                                 state.frontend.wol.as_ref(),
                                 &state.shell_layout,
                                 &state.match_state.session,
-                                state.match_state.session_mode(),
+                                session_mode,
                             );
                             let exit_wave = shell_transition::shell_exit_wave(
                                 &state.frontend.shell_exit,
                                 ShellSlideKind::NetworkSetup(dialog),
                             )
                             .cloned();
+                            let rules = crate::app::shell_rules::active_rules(
+                                rules_source,
+                                &state.shell_rules,
+                                state.match_state.sim_runtime.rules(),
+                            );
                             crate::app::frontend::online_shell_render::render_multiplayer_setup(
                                 &mut state.platform,
                                 &state.config,
                                 &mut state.renderer,
                                 &mut state.shell_art,
-                                &mut state.frontend,
+                                &state.frontend.chrome,
+                                &state.frontend.scores,
+                                &mut state.frontend.skirmish_aux,
+                                &state.frontend.skirmish_shell_state,
+                                &mut state.frontend.multiplayer_shell_runtime,
+                                &mut state.frontend.multiplayer_setup,
+                                &mut state.frontend.network_setup_protocol,
+                                state.frontend.wol.as_ref(),
+                                &state.frontend.wol_lobby_globals,
+                                &state.frontend.mods,
                                 exit_wave.as_ref(),
                                 &mut state.dialogs,
                                 &state.shell_layout,
                                 &mut state.maps,
-                                &mut state.match_state,
-                                rules_source,
-                                &state.shell_rules,
+                                &state.match_state.session,
+                                session_mode,
+                                &state.match_state.sim_runtime,
+                                &mut state.match_state.input,
+                                &state.match_state.match_presentation,
+                                &state.match_state.menus,
+                                rules,
                                 &state.process_assets,
                                 &state.strings,
                                 &state.settings,

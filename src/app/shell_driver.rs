@@ -346,7 +346,7 @@ impl App {
             return;
         }
         if state.match_state.session.network_return_context().is_some() {
-            crate::app::shell_network_setup::return_after_match(state);
+            crate::app::online_driver::setup::return_after_match(state);
             return;
         }
         if state.frontend.chrome.shell_route() == ShellRoute::Skirmish {
@@ -1675,17 +1675,25 @@ impl App {
                 return Self::begin_leaving_shell_dialog(state, kind, false, then);
             }
             ClientStep::Now(then) => return then(state),
+            ClientStep::LeaveSetup(dialog) => {
+                return Self::leave_shell_dialog(
+                    state,
+                    ShellSlideKind::NetworkSetup(dialog),
+                    crate::app::online_driver::setup::commit_back,
+                );
+            }
             ClientStep::RoomNotice(key) => {
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
                 super::shell_network_setup::room_notice(
                     &state.renderer,
-                    &mut state.frontend,
+                    route,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.wol,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
-                    &state.match_state,
-                    state.shell_rules.rules(),
-                    &state.process_assets,
-                    &state.strings,
+                    &state.match_state.session,
+                    session_mode,
                     &crate::i18n::tr(key),
                 );
                 state.platform.window.request_redraw();
@@ -1770,7 +1778,7 @@ impl App {
             matches!(after, AfterSlide::StartNetworkGame(_)),
             Box::new(move |state| match after {
                 AfterSlide::StartNetworkGame(seed) => {
-                    crate::app::shell_network_setup::commit_start(state, seed)
+                    crate::app::online_driver::setup::commit_start(state, seed)
                 }
                 AfterSlide::CloseReplays => {
                     super::shell_movies_credits::destroy_current_shell_dialog(
@@ -1791,12 +1799,20 @@ impl App {
 
                     if from == ShellSlideKind::Score {
                         Self::close_finished_scenario(state);
+                        let session_mode = state.match_state.session_mode();
                         if super::shell_network_setup::leave_match_for_replay(
                             &mut state.shell_art,
-                            &mut state.frontend,
+                            state.frontend.wol.as_ref(),
+                            &mut state.frontend.multiplayer_shell_runtime,
+                            &mut state.frontend.multiplayer_setup,
+                            &mut state.frontend.network_setup_protocol,
+                            &mut state.frontend.skirmish_shell_state,
                             &state.shell_layout,
                             &state.maps,
-                            &mut state.match_state,
+                            &mut state.match_state.lan_service,
+                            state.match_state.live_network.as_mut(),
+                            &mut state.match_state.session,
+                            session_mode,
                         ) {
                             state.match_state.session.take_network_room_return();
                             super::shell_wol::match_returned(
@@ -1831,7 +1847,7 @@ impl App {
         for step in steps {
             match step {
                 ServiceStep::Setup(event) => {
-                    crate::app::shell_network_setup::service_event(state, event)?
+                    crate::app::online_driver::setup::service_event(state, event)?
                 }
                 ServiceStep::Client(step) => Self::apply_step(state, step),
             }
@@ -2072,27 +2088,7 @@ impl App {
                 state.process_assets.read_mod_files_ahead();
                 match action {
                     Action::Network => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
-                        Self::open_lan_lobby(
-                            &state.platform,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &state.shell_layout,
-                            &state.maps,
-                            &mut state.match_state,
-                            rules_source,
-                            &mut state.shell_rules,
-                            &mut state.process_assets,
-                            &state.strings,
-                            &mut state.audio.sfx_player,
-                            &mut state.settings,
-                            &state.random,
-                        );
+                        crate::app::online_driver::lan::open_lan_lobby(state);
                     }
                     _ => {
                         let capture_provider = state.frontend.wol_test.capture_provider();
@@ -2738,13 +2734,13 @@ impl App {
             }
             ScreenPage::LanLobby => crate::app::shell_lan::leaves_escape(frontend.lan.as_ref()),
             ScreenPage::NetworkSetup if !chooser_open => {
+                let ctx = frontend.setup_view_ctx(&match_state.session, match_state.session_mode());
                 crate::app::input::multiplayer_setup::leaves_escape(
                     renderer,
-                    frontend,
+                    &ctx,
                     dialogs,
                     shell_layout,
                     maps,
-                    match_state,
                     rules,
                     process_assets,
                     strings,
@@ -3221,13 +3217,19 @@ impl App {
                         .skirmish_shell_state
                         .choose_map_modal()
                         .and_then(|modal| modal.highlighted_filtered_index);
+                    let session_mode = state.match_state.session_mode();
                     crate::app::shell_network_setup::commit_map_selection(
                         state.config.game_config(),
                         &mut state.shell_art,
-                        &mut state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.skirmish_shell_state,
+                        &mut state.frontend.skirmish_aux,
+                        &mut state.frontend.multiplayer_shell_runtime,
+                        &mut state.frontend.network_setup_protocol,
                         &state.shell_layout,
                         &state.maps,
-                        &mut state.match_state,
+                        &mut state.match_state.session,
+                        session_mode,
                         &state.process_assets,
                         selection.mode.id,
                         map_idx,

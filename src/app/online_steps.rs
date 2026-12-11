@@ -13,6 +13,8 @@ pub(crate) enum ClientStep {
     WatchReplay(ShellSlideKind),
     ReturnToReplays,
     StartNetworkGame(crate::ui::multiplayer_setup::SetupDialog, u32),
+    /// Leave the active network setup dialog and reopen its service lobby.
+    LeaveSetup(crate::ui::multiplayer_setup::SetupDialog),
     /// `leave_shell_dialog(kind, then)`: slide out, run `then` when the slide ends.
     Leave(ShellSlideKind, ShellExitThen),
     /// A route change or rebuild step that runs at once.

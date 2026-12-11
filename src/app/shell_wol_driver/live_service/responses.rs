@@ -41,10 +41,6 @@ pub(super) fn apply_response(
         | http::Response::MapInstalled { .. }
         | http::Response::MapFailure { .. }
         | http::Response::MapPending { .. }) => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
             maps::response(
                 &mut state.shell_art,
                 &mut state.frontend,
@@ -54,8 +50,6 @@ pub(super) fn apply_response(
                 &state.platform,
                 &state.config,
                 &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
@@ -182,24 +176,12 @@ pub(super) fn apply_response(
                 &state.platform.window,
                 &message,
             ) {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 notice(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
                     &message,
                 );
@@ -219,24 +201,12 @@ pub(super) fn apply_response(
                 &state.platform.window,
                 &text,
             ) {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 notice(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
                     &text,
                 );
@@ -245,24 +215,12 @@ pub(super) fn apply_response(
         }
         http::Response::Outdated { message } => {
             if let Some(text) = service.outdated_notice(message.as_deref()) {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 notice(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
                     &text,
                 );
@@ -277,24 +235,9 @@ pub(super) fn apply_response(
             },
         ),
         http::Response::WatchListFailed => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             lobby::watch_list_refresh(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
                 &state.renderer,
+                &mut state.frontend.wol,
                 lobby::WatchListRefresh::Failed,
             );
         }
@@ -339,51 +282,29 @@ pub(super) fn apply_response(
                     .as_mut()
                     .is_some_and(|room| room.stop_legacy_watching())
                 {
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
                     notice(
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
-                        rules,
-                        &state.process_assets,
-                        &state.strings,
                         &state.renderer,
                         &tr("VERA:WatchingNotTaken"),
                     );
                 } else if legacy_refusal
                     && let Some(key) = crate::app::shell_network_setup::lobby_refused_option(
-                        &mut state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.multiplayer_shell_runtime,
+                        &mut state.frontend.network_setup_protocol,
                         &mut state.match_state.session,
                     )
                 {
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
                     notice(
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
-                        rules,
-                        &state.process_assets,
-                        &state.strings,
                         &state.renderer,
                         &tr(key),
                     );
@@ -409,24 +330,9 @@ pub(super) fn apply_response(
                 } else {
                     lobby::WatchListRefresh::Unsupported
                 };
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 lobby::watch_list_refresh(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
+                    &mut state.frontend.wol,
                     refresh,
                 );
             }
@@ -568,24 +474,12 @@ pub(super) fn apply_response(
                 if let Some(visit) = state.frontend.wol.as_mut() {
                     visit.set_lobby_campaign_rooms(false);
                 }
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 notice(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
                     &tr("VERA:CampaignRoomOnlineUnsupported"),
                 );
@@ -599,46 +493,22 @@ pub(super) fn apply_response(
                 {
                     // The newest room options first: a lobby from before them
                     // lists matches, so the capability check below cannot tell.
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
                     notice(
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
-                        rules,
-                        &state.process_assets,
-                        &state.strings,
                         &state.renderer,
                         &tr(key),
                     );
                 } else if service.is_room_publication(id) {
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
                     notice(
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
-                        rules,
-                        &state.process_assets,
-                        &state.strings,
                         &state.renderer,
                         &tr("VERA:OnlineRequestRefused"),
                     );
@@ -657,24 +527,12 @@ pub(super) fn apply_response(
             {
                 service.room_mut().pending_choices = None;
                 restore_accepted_options(state, service);
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 notice(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
                     &tr("VERA:ChoicesRefused"),
                 );
@@ -695,7 +553,7 @@ pub(super) fn apply_response(
                     .map(|launch| launch.local_player_index)
                 {
                     // A lost request: the automatic Accept sends it again.
-                    let _ = crate::app::shell_network_setup::service_event(
+                    let _ = crate::app::online_driver::setup::service_event(
                         state,
                         NetworkSetupEvent::PlayerReady {
                             index,
@@ -733,24 +591,12 @@ pub(super) fn apply_response(
                         &state.renderer,
                     );
                 } else if first_failure && failure != http::CommandFailure::AlreadyFinished {
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
                     notice(
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
-                        rules,
-                        &state.process_assets,
-                        &state.strings,
                         &state.renderer,
                         &tr("VERA:FinishingPreviousMatch"),
                     );
@@ -768,52 +614,26 @@ pub(super) fn apply_response(
             "renew_watch" | "unwatch" => {}
             "relay_ready" | "latency_ready" => {
                 if !service.report_failed(id, failure, Instant::now()) {
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
                     notice(
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
-                        rules,
-                        &state.process_assets,
-                        &state.strings,
                         &state.renderer,
                         &tr("VERA:OnlineRequestRefused"),
                     );
                 }
             }
-            _ => {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.platform.window,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.renderer,
-                    &tr("VERA:OnlineRequestRefused"),
-                )
-            }
+            _ => notice(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.platform.window,
+                &state.match_state,
+                &state.renderer,
+                &tr("VERA:OnlineRequestRefused"),
+            ),
         },
         http::Response::Translated { id, outcome } => {
             if let Some((line, target, reply)) =
@@ -828,13 +648,10 @@ pub(super) fn apply_response(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &state.platform,
                     &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
                     &state.diag,
                     &mut sounds,
@@ -878,75 +695,33 @@ pub(super) fn apply_response(
                 service_event(state, WolServiceEvent::Account(answer));
             }
         }
-        http::Response::Failure(label) => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            notice(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform.window,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &tr(label),
-            )
-        }
-        http::Response::LobbyUnreachable => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            notice(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform.window,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &tr("VERA:OnlineNotResponding"),
-            )
-        }
-        http::Response::LobbyReachable => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            notice(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform.window,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &tr("VERA:OnlineRespondingAgain"),
-            )
-        }
+        http::Response::Failure(label) => notice(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.platform.window,
+            &state.match_state,
+            &state.renderer,
+            &tr(label),
+        ),
+        http::Response::LobbyUnreachable => notice(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.platform.window,
+            &state.match_state,
+            &state.renderer,
+            &tr("VERA:OnlineNotResponding"),
+        ),
+        http::Response::LobbyReachable => notice(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.platform.window,
+            &state.match_state,
+            &state.renderer,
+            &tr("VERA:OnlineRespondingAgain"),
+        ),
         http::Response::LobbyLost => {
             // A match keeps its relay through a lobby outage; this asks
             // again after it.
@@ -989,24 +764,12 @@ pub(super) fn apply_response(
                     &text,
                 )
             {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 notice(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
                     &text,
                 );
@@ -1055,24 +818,12 @@ pub(super) fn apply_response(
         // host's room can only tell from it which check refused it.
         if let Err(error) = apply_event(state, service, &kind, payload) {
             log::warn!("Online lobby update rejected: kind={kind}: {error:#}");
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             notice(
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
-                &state.maps,
                 &state.platform.window,
                 &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
                 &state.renderer,
                 &tr("VERA:InvalidLobbyUpdate"),
             );

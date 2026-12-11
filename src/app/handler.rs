@@ -436,9 +436,9 @@ impl App {
                 .movies
                 .credits_input(crate::app::frontend::credits_roll::CreditsInput::Other),
             ScreenPage::LanLobby => match edge {
-                None => crate::app::shell_lan::cursor_moved(state),
+                None => crate::app::online_driver::lan::cursor_moved(state),
                 Some((button, edge)) => {
-                    crate::app::shell_lan::mouse(state, button, edge.is_pressed())
+                    crate::app::online_driver::lan::mouse(state, button, edge.is_pressed())
                 }
             },
             ScreenPage::NetworkSetup if choose_map => {
@@ -447,9 +447,9 @@ impl App {
                 }
             }
             ScreenPage::NetworkSetup => match edge {
-                None => crate::app::input::multiplayer_setup::cursor_moved(state),
+                None => crate::app::online_driver::setup::cursor_moved(state),
                 Some((button, edge)) => {
-                    crate::app::input::multiplayer_setup::mouse(state, button, edge.is_pressed())
+                    crate::app::online_driver::setup::mouse(state, button, edge.is_pressed())
                 }
             },
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
@@ -1180,7 +1180,7 @@ impl App {
                 .as_ref()
                 .map(|ui| ui.game_options_page)
                 .unwrap_or_default();
-            crate::app::shell_network_setup::apply_action(
+            crate::app::online_driver::setup::apply_action(
                 state,
                 match page {
                     RoomBox::MoreOptions => SetupAction::GameOptions(Some(RoomBox::GameOptions)),
@@ -1476,42 +1476,46 @@ impl App {
                 }
             }
             ScreenPage::Skirmish => Self::handle_skirmish_back(state),
-            ScreenPage::NetworkSetup => crate::app::shell_network_setup::apply_action(
+            ScreenPage::NetworkSetup => crate::app::online_driver::setup::apply_action(
                 state,
                 crate::ui::multiplayer_setup::SetupAction::Back,
             ),
             ScreenPage::LanLobby => {
                 // The lobby's Create box and notice take BACK first, as their
                 // Cancel and OK do.
-                let boxed = state
-                    .frontend
-                    .lan
-                    .as_ref()
-                    .is_some_and(|lan| lan.creating() || lan.modal().is_some());
+                let boxed = crate::app::shell_lan::modal_or_creating(state.frontend.lan.as_ref());
                 if boxed {
-                    crate::app::shell_lan::key_press(state, Some(KeyCode::Escape), None);
+                    crate::app::online_driver::lan::key_press(state, Some(KeyCode::Escape), None);
                     return;
                 }
                 let mut sounds = UiSounds::default();
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                let step = crate::app::shell_lan::dispatch(
-                    &state.platform,
-                    &state.renderer,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut sounds,
-                    crate::ui::lan_shell::LanLobbyAction::Back,
-                );
+                let session_mode = state.match_state.session_mode();
+                let route = state.frontend.chrome.shell_route();
+                let screen = state.frontend.chrome.screen().clone();
+                let step = {
+                    let mut targets = crate::app::shell_lan::ChatTargets {
+                        route,
+                        lan: Some(&mut state.frontend.lan),
+                        multiplayer_setup: &mut state.frontend.multiplayer_setup,
+                        wol: &mut state.frontend.wol,
+                    };
+                    crate::app::shell_lan::dispatch(
+                        &state.platform,
+                        &state.renderer,
+                        &screen,
+                        &mut targets,
+                        &mut state.frontend.multiplayer_shell_runtime,
+                        &state.frontend.room_prefs,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &mut state.match_state.lan_service,
+                        &mut state.match_state.session,
+                        session_mode,
+                        &state.strings,
+                        &mut sounds,
+                        crate::ui::lan_shell::LanLobbyAction::Back,
+                    )
+                };
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
@@ -1526,7 +1530,7 @@ impl App {
                     sounds,
                 );
                 if let Some(step) = step {
-                    Self::apply_step(state, step);
+                    crate::app::online_driver::lan::apply_step(state, step);
                 }
             }
             ScreenPage::Wol => {
@@ -1710,7 +1714,7 @@ impl App {
                 }
                 return;
             }
-            ScreenPage::LanLobby => return crate::app::shell_lan::key(state, event),
+            ScreenPage::LanLobby => return crate::app::online_driver::lan::key(state, event),
             // VERA: typing in Choose Map fills its search line.
             _ if zoom_page && {
                 let on_choose_map_screen = matches!(
@@ -1750,7 +1754,7 @@ impl App {
                 return;
             }
             ScreenPage::NetworkSetup if !chooser_open => {
-                return crate::app::input::multiplayer_setup::key(state, event);
+                return crate::app::online_driver::setup::key(state, event);
             }
             // ChooseMap's loop has no IsDialogMessage. Only the existing
             // eject prompt consumes its default keys.
@@ -2221,7 +2225,7 @@ impl App {
                     &mut state.dialogs,
                 ) => {}
             ScreenPage::NetworkSetup if !chooser_open => {
-                crate::app::input::multiplayer_setup::wheel(state, lines);
+                crate::app::online_driver::setup::wheel(state, lines);
             }
             // A mission catalog's list. gamemd's list has no wheel case
             // (`0x00618D40`), so Ares's list does not scroll.
@@ -3859,11 +3863,15 @@ impl ApplicationHandler for App {
                         lobby.ui.release_buttons();
                     }
                     if state.frontend.multiplayer_setup.is_some() {
-                        crate::app::input::multiplayer_setup::drop_pointer(
-                            &state.frontend,
-                            &mut state.dialogs,
+                        let dialog = crate::app::shell_network_setup::dialog(
+                            state.frontend.wol.as_ref(),
                             &state.shell_layout,
-                            &state.match_state,
+                            &state.match_state.session,
+                            state.match_state.session_mode(),
+                        );
+                        crate::app::input::multiplayer_setup::drop_pointer(
+                            dialog,
+                            &mut state.dialogs,
                             false,
                         );
                     }
@@ -4270,28 +4278,40 @@ impl ApplicationHandler for App {
                     );
                     None
                 },
-                crate::app::shell_lan::poll,
+                crate::app::online_driver::lan::poll,
                 crate::app::shell_wol_driver::poll,
                 |state| {
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
+                    let route = state.frontend.chrome.shell_route();
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            route,
+                            state.frontend.chrome.screen(),
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
                     );
+                    let session_mode = state.match_state.session_mode();
                     crate::app::shell_network_setup::poll(
                         &state.config,
                         &state.renderer,
-                        &mut state.frontend,
+                        route,
+                        &mut state.frontend.wol,
+                        &state.frontend.wol_lobby_globals,
+                        &mut state.frontend.network_setup_protocol,
+                        &mut state.frontend.multiplayer_setup,
+                        &state.frontend.multiplayer_shell_runtime,
+                        &state.frontend.skirmish_shell_state,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.maps,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
+                        &mut state.match_state.session,
+                        session_mode,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                     )
                 },
-                crate::app::input::multiplayer_setup::poll,
+                crate::app::online_driver::setup::poll,
                 |state| {
                     use crate::app::input::coop_score;
                     coop_score::active(&state.frontend.chrome, &state.frontend.scores)

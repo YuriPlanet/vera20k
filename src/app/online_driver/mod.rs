@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Entry-layer driver for online pages, cooperative continuation, and authored
-//! campaign stage handoff (`Layer::Entry`).
+//! Entry-layer driver for online pages, LAN lobby, network setup, cooperative
+//! continuation, and authored campaign stage handoff (`Layer::Entry`).
+
+pub(crate) mod lan;
+pub(crate) mod setup;
 
 use crate::app::cooperative_round::{self, CoopRoundOutcome};
 use crate::app::frontend::shell_transition;
@@ -322,24 +325,15 @@ fn coop_run_outcome(state: &mut AppState, outcome: CoopRoundOutcome) {
             coop_finish(state);
             if timeout_notice {
                 let text = state.strings.text("TXT_SYSTEM_NOT_RESPONDING");
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
+                let session_mode = state.match_state.session_mode();
+                let mut targets = state.frontend.chat_targets();
                 crate::app::shell_lan::append_chat(
                     &state.renderer,
-                    &mut state.frontend,
+                    &mut targets,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
+                    &state.match_state.session,
+                    session_mode,
                     crate::ui::lan_shell::LanChatLine {
                         text: text.encode_utf16().collect(),
                         color: u32::MAX,

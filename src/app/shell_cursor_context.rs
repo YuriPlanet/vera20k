@@ -71,7 +71,12 @@ pub(crate) fn menu_cursor_scale<R>(
         return wol_lobby_cursor_scale(fitted, visit.page(), visible, dialog);
     }
     if route == ShellRoute::NetworkSetup {
-        let dialog = crate::app::shell_network_setup::dialog(frontend, shell_layout, match_state);
+        let dialog = crate::app::shell_network_setup::dialog(
+            frontend.wol.as_ref(),
+            shell_layout,
+            &match_state.session,
+            match_state.session_mode(),
+        );
         if dialog.wol() && dialog.modern {
             return fitted * 0.5;
         }

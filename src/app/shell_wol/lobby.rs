@@ -757,30 +757,15 @@ fn lobby_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolLobby> {
 /// The request can finish after the player entered a room. The retained public
 /// transcript owns its notice even while the room covers it.
 pub(crate) fn watch_list_refresh(
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    maps: &Maps,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
     renderer: &RendererState,
+    wol: &mut Option<WolVisit>,
     refresh: WatchListRefresh,
 ) {
-    if let Some(key) =
-        lobby_mut(frontend.wol.as_mut()).and_then(|lobby| lobby.watch_refresh_notice(refresh))
+    if let Some(key) = lobby_mut(wol.as_mut()).and_then(|lobby| lobby.watch_refresh_notice(refresh))
     {
         crate::app::shell_lan::append_wol_lobby_chat(
             renderer,
-            frontend,
-            dialogs,
-            shell_layout,
-            maps,
-            match_state,
-            rules,
-            process_assets,
-            strings,
+            wol,
             LanChatLine {
                 text: crate::i18n::tr(key).encode_utf16().collect(),
                 color: u32::MAX,
@@ -803,24 +788,23 @@ fn message_line(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
+    _maps: &Maps,
     match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
+    _rules: Option<&crate::rules::ruleset::RuleSet>,
+    _process_assets: &ProcessAssets,
+    _strings: &Strings,
     renderer: &RendererState,
     text: String,
 ) {
+    let session_mode = match_state.session_mode();
+    let mut targets = frontend.chat_targets();
     crate::app::shell_lan::append_chat(
         renderer,
-        frontend,
+        &mut targets,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules,
-        process_assets,
-        strings,
+        &match_state.session,
+        session_mode,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -832,25 +816,24 @@ fn echo(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
+    _maps: &Maps,
     match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
+    _rules: Option<&crate::rules::ruleset::RuleSet>,
+    _process_assets: &ProcessAssets,
+    _strings: &Strings,
     renderer: &RendererState,
     text: Vec<u16>,
     color: u32,
 ) {
+    let session_mode = match_state.session_mode();
+    let mut targets = frontend.chat_targets();
     crate::app::shell_lan::append_chat(
         renderer,
-        frontend,
+        &mut targets,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules,
-        process_assets,
-        strings,
+        &match_state.session,
+        session_mode,
         LanChatLine { text, color },
     );
 }
@@ -861,24 +844,23 @@ fn room_line(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
+    _maps: &Maps,
     match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
+    _rules: Option<&crate::rules::ruleset::RuleSet>,
+    _process_assets: &ProcessAssets,
+    _strings: &Strings,
     renderer: &RendererState,
     text: String,
 ) {
+    let session_mode = match_state.session_mode();
+    let mut targets = frontend.chat_targets();
     crate::app::shell_lan::append_room_chat(
         renderer,
-        frontend,
+        &mut targets,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules,
-        process_assets,
-        strings,
+        &match_state.session,
+        session_mode,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -1451,24 +1433,15 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         .then(|| setup::agreement::original_files_notice(&state.process_assets))
         .flatten()
     {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
         crate::app::shell_lan::append_chat(
             &state.renderer,
-            &mut state.frontend,
+            &mut targets,
             &mut state.dialogs,
             &state.shell_layout,
-            &state.maps,
-            &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
+            &state.match_state.session,
+            session_mode,
             LanChatLine {
                 text: notice.encode_utf16().collect(),
                 color: wol_chat::WARNING_COLOR,
@@ -1657,22 +1630,21 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
     let Some(campaign) = campaign else {
         return;
     };
-    // After the room's page opened: it decides which rules answer.
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
+    let route = state.frontend.chrome.shell_route();
+    let session_mode = state.match_state.session_mode();
     if let Err(error) = setup::campaign_room::resume_after_wol_result(
         state.config.game_config(),
         &state.renderer,
         &mut state.shell_art,
-        &mut state.frontend,
+        route,
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
+        &mut state.frontend.wol,
         &mut state.dialogs,
         &state.shell_layout,
-        &state.maps,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
+        &mut state.match_state.lan_service,
+        &mut state.match_state.session,
+        session_mode,
         &state.process_assets,
         &state.strings,
         *campaign,
@@ -1727,7 +1699,46 @@ fn seat_again(state: &mut AppState, listed: &[WolMember], me: &str) {
                 log::warn!("WOL room grows for {name}: {error:#}");
             }
         }
-        if let Err(error) = setup::user_joined(state, name) {
+        let route = state.frontend.chrome.shell_route();
+        let session_mode = state.match_state.session_mode();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(route, state.frontend.chrome.screen()),
+            &state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        );
+        let mut sounds = UiSounds::default();
+        let joined = setup::user_joined(
+            &mut state.platform,
+            state.config.game_config(),
+            &state.renderer,
+            &mut state.shell_art,
+            route,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.skirmish_aux,
+            &mut state.frontend.multiplayer_shell_runtime,
+            &mut state.frontend.multiplayer_setup,
+            &mut state.frontend.network_setup_protocol,
+            &mut state.frontend.wol,
+            &mut state.frontend.wol_art,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
+            state.match_state.lan_service.as_ref(),
+            &mut state.match_state.session,
+            session_mode,
+            rules,
+            &state.process_assets,
+            &state.strings,
+            &mut sounds,
+            name,
+        );
+        play_ui_sounds(
+            rules,
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        if let Err(error) = joined {
             log::warn!("WOL room seats its players again: {error:#}");
         }
     }
@@ -1754,7 +1765,9 @@ fn open_game_room(
         if let Some(resume) = resume.filter(|_| !observe)
             && let Err(error) = crate::app::shell_network_setup::resume_cooperative(
                 state.config.game_config(),
-                &mut state.frontend,
+                &mut state.frontend.skirmish_aux,
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.frontend.network_setup_protocol,
                 &state.maps,
                 &mut state.match_state.session,
                 &state.process_assets,
@@ -1822,7 +1835,12 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
     }
     let old = pass_room(&mut runner.members, &name);
     refill_players(&mut state.frontend);
-    if !in_setup_channel(&state.frontend) || quick_match_runner(state.frontend.wol.as_ref()) {
+    if !in_setup_channel(
+        state.frontend.chrome.shell_route(),
+        state.frontend.network_setup_protocol.as_ref(),
+        state.frontend.wol.as_ref(),
+    ) || quick_match_runner(state.frontend.wol.as_ref())
+    {
         return;
     }
     let chat = state
@@ -1850,10 +1868,14 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
     }
     if let Some((controller, shown)) = page {
         crate::app::shell_network_setup::hide_room(
-            &mut state.frontend,
+            &mut state.frontend.chrome,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.multiplayer_setup,
+            state.frontend.wol.as_ref(),
             &state.dialogs,
             &state.shell_layout,
-            &state.match_state,
+            &state.match_state.session,
+            state.match_state.session_mode(),
         );
         state.dialogs = controller;
         let rules = crate::app::shell_rules::active_rules(
@@ -2561,7 +2583,38 @@ fn setup_channel_left(state: &mut AppState) {
         lobby.members.clear();
         lobby.current = None;
     }
-    setup::local_left(state);
+    let session_mode = state.match_state.session_mode();
+    let mut sounds = UiSounds::default();
+    let leave = setup::local_left(
+        &mut state.shell_art,
+        state.frontend.wol.as_ref(),
+        &mut state.frontend.multiplayer_shell_runtime,
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
+        &mut state.frontend.skirmish_shell_state,
+        &state.shell_layout,
+        &state.maps,
+        &mut state.match_state.lan_service,
+        &mut state.match_state.session,
+        session_mode,
+        &mut sounds,
+    );
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
+            ),
+            &state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        ),
+        state.process_assets.audio_catalog(),
+        &mut state.audio.sfx_player,
+        sounds,
+    );
+    if let Some(dialog) = leave {
+        App::apply_step(state, ClientStep::LeaveSetup(dialog));
+    }
 }
 
 /// The leave finished (the sink cleared `[0xB77DD0]`) or its 15 s ran out.

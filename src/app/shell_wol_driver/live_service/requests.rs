@@ -411,27 +411,15 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
         .and_then(|events| {
             events
                 .into_iter()
-                .try_for_each(|event| crate::app::shell_network_setup::service_event(state, event))
+                .try_for_each(|event| crate::app::online_driver::setup::service_event(state, event))
         });
     if result.is_err() {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
         notice(
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
-            &state.maps,
             &state.platform.window,
             &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
             &state.renderer,
             &tr("VERA:HostSettingsUnavailable"),
         );
@@ -455,7 +443,7 @@ pub(super) fn poll_start_preparation(
         }
     };
     if let Some(options) = official_options {
-        crate::app::shell_network_setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             crate::app::shell_network_setup::NetworkSetupEvent::HostSetup(options),
         )?;
@@ -672,24 +660,12 @@ pub(super) fn request_setup(
                     protocol
                         .set_start_phase(crate::app::shell_network_setup::StartPhase::Preparing);
                 }
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 notice(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
                     &state.renderer,
                     &tr("VERA:ConfirmingFinalSettings"),
                 );
@@ -729,29 +705,15 @@ pub(super) fn request_setup(
             json!({"text":String::from_utf16_lossy(&text),"to":[],"action":true}),
         ),
         NetworkSetupRequest::RequestAcceptance | NetworkSetupRequest::ObserverSlot { .. } => {}
-        _ => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            notice(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform.window,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &tr("VERA:SetupOperationUnavailable"),
-            )
-        }
+        _ => notice(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.platform.window,
+            &state.match_state,
+            &state.renderer,
+            &tr("VERA:SetupOperationUnavailable"),
+        ),
     }
     Ok(())
 }

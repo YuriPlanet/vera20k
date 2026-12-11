@@ -250,21 +250,20 @@ pub(crate) fn page_open(wol: Option<&WolVisit>) -> bool {
 /// which wraps a row to the list's width and appends it (`0x005E29A0`);
 /// the list widget then keeps its view ([`vera20k_gui::Gui::log_rows`]).
 fn with_transcript(
-    frontend: &mut FrontendState,
+    wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
     f: impl FnOnce(&mut WolQuickMatchPage, &dyn Fn(&mut WolQuickMatchPage, LanChatLine)),
 ) {
-    let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
+    let layout = layout(wol.as_deref(), &renderer.gpu);
     let rect = layout
         .rect_of(crate::ui::wol_quick_match::TRANSCRIPT)
         .unwrap_or_default();
     let width = layout.page.scale.base_rect(rect).w;
-    let root = sync(frontend, dialogs, renderer);
+    let root = sync(wol.as_deref(), dialogs, renderer);
     let gui = dialogs.gui_mut();
     let font = &renderer.bit_font;
-    let Some(WolPage::QuickMatch(dialog)) = frontend.wol.as_mut().map(|visit| &mut visit.page)
-    else {
+    let Some(WolPage::QuickMatch(dialog)) = wol.map(|visit| &mut visit.page) else {
         return;
     };
     let dropped = std::cell::Cell::new(0);
@@ -285,12 +284,12 @@ fn with_transcript(
 
 /// A line for `0x117`'s transcript (`0x005E2700` with `0x117` on top).
 pub(crate) fn append_line(
-    frontend: &mut FrontendState,
+    wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
     line: LanChatLine,
 ) {
-    with_transcript(frontend, dialogs, renderer, |ui, add| add(ui, line));
+    with_transcript(wol, dialogs, renderer, |ui, add| add(ui, line));
 }
 
 pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolQuickMatchLayout {
@@ -309,12 +308,12 @@ pub(crate) fn status_key(wol: Option<&WolVisit>) -> Option<&str> {
 
 /// Builds and places `0x117`'s widgets; under a box they take no pointer.
 pub(crate) fn sync(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
 ) -> Option<NodeId> {
-    let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
-    let boxed = App::wol_box_owns_input(frontend.wol.as_ref());
+    let layout = layout(wol, &renderer.gpu);
+    let boxed = App::wol_box_owns_input(wol);
     let root = leaf::sync(
         dialogs,
         &renderer.bit_font,
@@ -336,25 +335,24 @@ fn line(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
+    _maps: &Maps,
     match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
+    _rules: Option<&crate::rules::ruleset::RuleSet>,
+    _process_assets: &ProcessAssets,
+    _strings: &Strings,
     renderer: &RendererState,
     text: String,
     color: u32,
 ) {
+    let session_mode = match_state.session_mode();
+    let mut targets = frontend.chat_targets();
     crate::app::shell_lan::append_chat(
         renderer,
-        frontend,
+        &mut targets,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules,
-        process_assets,
-        strings,
+        &match_state.session,
+        session_mode,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color,
@@ -1965,19 +1963,25 @@ pub(crate) fn start_requested(wol: Option<&mut WolVisit>) {
 }
 
 /// OnGameStart (`0x007A7CC3..0x007A7CE9`): `0x117` closes.
-pub(crate) fn game_started(frontend: &mut FrontendState) {
-    close_dialog(frontend);
+pub(crate) fn game_started(
+    wol: Option<&mut WolVisit>,
+    wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
+) {
+    close_dialog(wol, wol_art);
 }
 
 /// `0x117` closes (`ShellDialog__CloseAndPop`, no slide) and its art is
 /// freed (`0x0072BED0`).
-fn close_dialog(frontend: &mut FrontendState) {
-    if let Some(visit) = frontend.wol.as_mut()
+fn close_dialog(
+    wol: Option<&mut WolVisit>,
+    wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
+) {
+    if let Some(visit) = wol
         && matches!(visit.page, WolPage::QuickMatch(_))
     {
         visit.page = WolPage::Lobby;
     }
-    super::leaf::free_art(&mut frontend.wol_art, DIALOG);
+    super::leaf::free_art(wol_art, DIALOG);
 }
 
 /// Start Game Now's success (event 7, `0x007A029A..0x007A02C6`): the
@@ -1987,15 +1991,18 @@ fn close_dialog(frontend: &mut FrontendState) {
 /// `Start_Scenario`'s `0x0078ABF0` (`0x00683D45`) rewrites the away text,
 /// so the Quick Match one is gone once the match runs.
 /// RESIDUAL: the in-match away text (`0x0052E606`) is not ported.
-pub(crate) fn match_starts(frontend: &mut FrontendState) {
-    if !mode_active(frontend.wol.as_ref()) {
+pub(crate) fn match_starts(
+    mut wol: Option<&mut WolVisit>,
+    wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
+) {
+    if !mode_active(wol.as_deref()) {
         return;
     }
-    if let Some(globals) = globals_mut(frontend.wol.as_mut()) {
+    if let Some(globals) = globals_mut(wol.as_deref_mut()) {
         globals.away = None;
     }
-    close_dialog(frontend);
-    lobby::drop_runner(frontend.wol.as_mut());
+    close_dialog(wol.as_deref_mut(), wol_art);
+    lobby::drop_runner(wol);
 }
 
 /// The runner returned 0 without its exit tail: its entry list failed
@@ -2097,15 +2104,22 @@ pub(super) fn exit(state: &mut AppState) {
             globals.set(stage::IDLE, None);
         }
     }
-    close_dialog(&mut state.frontend);
+    close_dialog(state.frontend.wol.as_mut(), &mut state.frontend.wol_art);
     // A game channel's nodes go with it.
     if state.frontend.network_setup_protocol.is_some() {
+        let session_mode = state.match_state.session_mode();
         crate::app::shell_network_setup::abandon_for_wol_runner(
             &mut state.shell_art,
-            &mut state.frontend,
+            state.frontend.wol.as_ref(),
+            &mut state.frontend.multiplayer_shell_runtime,
+            &mut state.frontend.multiplayer_setup,
+            &mut state.frontend.network_setup_protocol,
+            &mut state.frontend.skirmish_shell_state,
             &state.shell_layout,
             &state.maps,
-            &mut state.match_state,
+            &mut state.match_state.lan_service,
+            &mut state.match_state.session,
+            session_mode,
         );
     }
     lobby::quick_match_leave_and_return(state);
@@ -2129,7 +2143,7 @@ pub(super) fn cancel(
     options_profile: &RetailOptionsProfile,
 ) -> Option<ClientStep> {
     if stage(frontend.wol.as_ref()) == stage::STARTED {
-        close_dialog(frontend);
+        close_dialog(frontend.wol.as_mut(), &mut frontend.wol_art);
         return None;
     }
     match globals_mut(frontend.wol.as_mut()).and_then(QuickMatchGlobals::cancel_search) {
@@ -2227,12 +2241,19 @@ fn pump(state: &mut AppState) {
             // The guest search ends with its stage; the rejoin's leave
             // takes the game channel and its nodes (0x00785740).
             if state.frontend.network_setup_protocol.is_some() {
+                let session_mode = state.match_state.session_mode();
                 crate::app::shell_network_setup::abandon_for_wol_runner(
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    state.frontend.wol.as_ref(),
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.skirmish_shell_state,
                     &state.shell_layout,
                     &state.maps,
-                    &mut state.match_state,
+                    &mut state.match_state.lan_service,
+                    &mut state.match_state.session,
+                    session_mode,
                 );
             }
             advance(state);
@@ -2260,7 +2281,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
     if dot {
         // 0x005E2AC0's rows take colour -1.
         with_transcript(
-            &mut state.frontend,
+            state.frontend.wol.as_mut(),
             &mut state.dialogs,
             &state.renderer,
             |ui, add| {
@@ -2301,7 +2322,7 @@ pub(super) fn cursor_moved(
     renderer: &RendererState,
     sounds: &mut UiSounds,
 ) {
-    sync(frontend, dialogs, renderer);
+    sync(frontend.wol.as_ref(), dialogs, renderer);
     leaf::pointer(
         frontend,
         dialogs,
@@ -2336,7 +2357,7 @@ pub(super) fn mouse(
     pressed: bool,
 ) -> Option<ClientStep> {
     if shell_transition::blocks_shell_input(&frontend.slide_context(), exit)
-        || sync(frontend, dialogs, renderer).is_none()
+        || sync(frontend.wol.as_ref(), dialogs, renderer).is_none()
     {
         return None;
     }

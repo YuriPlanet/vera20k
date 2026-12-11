@@ -189,7 +189,7 @@ impl WolCapture {
         let key =
             |state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: Option<&str>| {
                 if setup {
-                    crate::app::input::multiplayer_setup::key_press(state, code, text);
+                    crate::app::online_driver::setup::key_press(state, code, text);
                 } else {
                     App::handle_wol_key(state, code, true, text);
                 }
@@ -279,7 +279,7 @@ impl WolCapture {
         );
         MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
         if self.target == WolTarget::SetupPage {
-            crate::app::input::multiplayer_setup::cursor_moved(state);
+            crate::app::online_driver::setup::cursor_moved(state);
             self.settle();
         } else {
             self.hover_settle(state);

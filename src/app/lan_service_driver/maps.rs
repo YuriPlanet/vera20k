@@ -22,7 +22,7 @@ fn fail_transfer(
 ) -> ClientStep {
     maps.fail();
     setup::set_network_map_progress(network_setup_protocol, session, None);
-    ClientStep::Now(Box::new(setup::fail_go_handoff))
+    ClientStep::Now(Box::new(crate::app::online_driver::setup::fail_go_handoff))
 }
 
 pub(super) fn received_options(
@@ -99,7 +99,7 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
             MapPumpAction::NeedLocalSource { resource } => {
                 let local = shared::local_transfer_source(
                     state.config.game_config(),
-                    &mut state.frontend,
+                    &mut state.frontend.network_setup_protocol,
                     &state.maps,
                     &state.match_state.session,
                     &state.process_assets,
@@ -119,7 +119,7 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
             MapPumpAction::NeedHostPreview { bytes } => {
                 let source = shared::local_transfer_source(
                     state.config.game_config(),
-                    &mut state.frontend,
+                    &mut state.frontend.network_setup_protocol,
                     &state.maps,
                     &state.match_state.session,
                     &state.process_assets,
@@ -138,7 +138,11 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
                     &state.config,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    state.frontend.scores.coop_score_page_mut(),
+                    &mut state.frontend.network_setup_protocol,
                     &mut state.maps,
                     &mut state.match_state.session,
                     &state.process_assets,
@@ -158,20 +162,19 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
                 // A downloaded seed can change selected-mode/RMG rules. Recompute
                 // through ProcessAssets before K1/Ready acknowledges the host identity.
                 super::verify_setup_agreement(state)?;
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
                 setup::accept_network_map_source(
                     &state.renderer,
-                    &mut state.frontend,
+                    route,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.wol,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &state.maps,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
+                    &mut state.match_state.session,
+                    session_mode,
                     &state.strings,
                     source,
                     effective,

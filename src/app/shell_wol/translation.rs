@@ -9,13 +9,10 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
-use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
-use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply, MARKER, without_note};
 use crate::ui::lan_shell::LanChatLine;
@@ -68,13 +65,10 @@ pub(crate) fn show(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     sounds: &mut UiSounds,
@@ -101,37 +95,21 @@ pub(crate) fn show(
                 color,
             };
             if !visit {
+                let session_mode = match_state.session_mode();
+                let mut targets = frontend.chat_targets();
                 crate::app::shell_lan::append_room_chat(
                     renderer,
-                    frontend,
+                    &mut targets,
                     dialogs,
                     shell_layout,
-                    maps,
-                    match_state,
-                    crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        match_state.sim_runtime.rules(),
-                    ),
-                    process_assets,
-                    strings,
+                    &match_state.session,
+                    session_mode,
                     line,
                 );
             } else if super::lobby::visiting(frontend.wol.as_ref()) {
                 crate::app::shell_lan::append_wol_lobby_chat(
                     renderer,
-                    frontend,
-                    dialogs,
-                    shell_layout,
-                    maps,
-                    match_state,
-                    crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        match_state.sim_runtime.rules(),
-                    ),
-                    process_assets,
-                    strings,
+                    &mut frontend.wol,
                     line,
                     None,
                 );

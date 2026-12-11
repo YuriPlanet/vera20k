@@ -63,19 +63,12 @@ pub(super) fn apply_event(
             relay_uuid(&id)?;
             let awaited = lobby::awaits_watch(state.frontend.wol.as_ref(), &id);
             if let Err(error) = service.receive_watch_start(&id, awaited, || {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
                 let start = prepare_watch(
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     state.config.game_config(),
                     &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &state.renderer,
@@ -351,7 +344,7 @@ pub(super) fn apply_event(
                     log::warn!("Online host options had no admitted local player");
                 })?;
                 for event in events {
-                    crate::app::shell_network_setup::service_event(state, event).inspect_err(
+                    crate::app::online_driver::setup::service_event(state, event).inspect_err(
                         |_| {
                             log::warn!("Online host setup was not admitted");
                         },
@@ -372,10 +365,6 @@ pub(super) fn apply_event(
             // host's room says it lacks the map. The host's own upload
             // still waits for the poll, after the lobby's `map_available`.
             if !state.match_state.session.host() {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
                 poll_maps(
                     &mut state.frontend,
                     &mut state.dialogs,
@@ -384,8 +373,6 @@ pub(super) fn apply_event(
                     &state.platform,
                     &state.config,
                     &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
                     &mut state.process_assets,
                     &state.strings,
                     &state.renderer,
@@ -445,7 +432,49 @@ pub(super) fn apply_event(
                 .into_iter()
                 .map(|team| (team.name, team.team))
                 .collect();
-            if let Err(error) = crate::app::shell_network_setup::balance_teams(state, &teams) {
+            let session_mode = state.match_state.session_mode();
+            let route = state.frontend.chrome.shell_route();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    route,
+                    state.frontend.chrome.screen(),
+                ),
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            );
+            let mut sounds = crate::app::ui_sound::UiSounds::default();
+            let balanced = crate::app::shell_network_setup::balance_teams(
+                &mut state.platform,
+                state.config.game_config(),
+                &state.renderer,
+                &mut state.shell_art,
+                route,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.skirmish_aux,
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.frontend.multiplayer_setup,
+                &mut state.frontend.network_setup_protocol,
+                &mut state.frontend.wol,
+                &mut state.frontend.wol_art,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                state.match_state.lan_service.as_ref(),
+                &mut state.match_state.session,
+                session_mode,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &mut sounds,
+                &teams,
+            );
+            crate::app::ui_sound::play_ui_sounds(
+                rules,
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            if let Err(error) = balanced {
                 log::warn!("lobby balance: {error:#}");
             }
         }
@@ -489,10 +518,6 @@ pub(super) fn apply_event(
             let total = payload["byte_length"]
                 .as_u64()
                 .ok_or_else(|| anyhow!("missing map length"))?;
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
             maps::available(
                 &mut state.frontend,
                 &mut state.dialogs,
@@ -500,9 +525,6 @@ pub(super) fn apply_event(
                 &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
                 &state.strings,
                 &state.renderer,
                 service,
@@ -662,24 +684,12 @@ pub(super) fn apply_event(
                 } else {
                     // A delayed callback after leaving its setup may finish
                     // only its match. Never leave the player's current room.
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
                     notice(
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
-                        rules,
-                        &state.process_assets,
-                        &state.strings,
                         &state.renderer,
                         &tr(line),
                     );
@@ -754,29 +764,15 @@ pub(super) fn apply_event(
             cancel_pending(&mut state.frontend, &mut state.match_state, service);
             fail_start(state, &text);
         }
-        "error" => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            notice(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform.window,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &tr("VERA:OnlineServiceRefused"),
-            )
-        }
+        "error" => notice(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.platform.window,
+            &state.match_state,
+            &state.renderer,
+            &tr("VERA:OnlineServiceRefused"),
+        ),
         _ => {}
     }
     Ok(())

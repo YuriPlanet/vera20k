@@ -39,11 +39,14 @@ pub(crate) fn begin_direct_spawn(
         .iter()
         .map(|human| human.name.clone())
         .collect();
+    let session_mode = match_state.session_mode();
     crate::app::shell_network_setup::install_external_setup(
         game_config,
-        frontend,
+        frontend.wol.as_ref(),
+        &mut frontend.network_setup_protocol,
         shell_layout,
-        match_state,
+        &mut match_state.session,
+        session_mode,
         process_assets,
         launch,
         crate::app::match_runtime::session::NetworkReturnContext::LanLobby,
@@ -98,10 +101,14 @@ pub(super) fn poll_direct_start(
     {
         return None;
     }
+    let session_mode = match_state.session_mode();
     if let Err(error) = crate::app::shell_network_setup::begin_external_lan_go(
-        frontend,
+        frontend.wol.as_ref(),
+        &mut frontend.network_setup_protocol,
         shell_layout,
-        match_state,
+        &mut match_state.lan_service,
+        &mut match_state.session,
+        session_mode,
     ) {
         log::warn!("Direct LAN start failed: {error:#}");
         return Some(ClientStep::Now(Box::new(|state: &mut AppState| {

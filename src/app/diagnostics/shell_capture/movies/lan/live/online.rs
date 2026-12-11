@@ -379,13 +379,13 @@ impl LiveRoundFlow {
         let local = setup.and_then(|launch| launch.humans.get(launch.local_player_index));
         let local_row = local.and_then(|human| human.raw_slot_index);
         let local_start = local.map(|human| human.slot.start_position);
+        let ctx = frontend.setup_view_ctx(&match_state.session, match_state.session_mode());
         let accept_enabled = setup::view(
             renderer,
-            frontend,
+            &ctx,
             dialogs,
             shell_layout,
             maps,
-            match_state,
             rules,
             process_assets,
             strings,
@@ -850,13 +850,16 @@ impl LiveRoundFlow {
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
+                let ctx = state.frontend.setup_view_ctx(
+                    &state.match_state.session,
+                    state.match_state.session_mode(),
+                );
                 let view = setup::view(
                     &state.renderer,
-                    &state.frontend,
+                    &ctx,
                     &state.dialogs,
                     &state.shell_layout,
                     &state.maps,
-                    &state.match_state,
                     rules,
                     &state.process_assets,
                     &state.strings,
@@ -1821,7 +1824,7 @@ pub(super) fn online_setup_settled(
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
-            frontend,
+            frontend.wol.as_ref(),
             shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Wol,

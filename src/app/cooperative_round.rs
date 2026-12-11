@@ -707,7 +707,6 @@ pub(crate) fn poll_start_deadline(
     )
 }
 
-#[expect(clippy::too_many_arguments)]
 fn run_step(
     renderer: &RendererState,
     scores: &mut ScorePagesOwner,

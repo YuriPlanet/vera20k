@@ -8,29 +8,12 @@ impl WolCapture {
     /// The host's Lobby and Back to Room (docs/en/lobby-protocol.md "Visiting
     /// the lobby"); this plays the lobby's answers and the room's events.
     pub(super) fn lobby_visit(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        crate::app::shell_lan::append_chat(
-            &state.renderer,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
+        { let session_mode = state.match_state.session_mode(); let mut targets = state.frontend.chat_targets(); crate::app::shell_lan::append_chat(&state.renderer, &mut targets, &mut state.dialogs, &state.shell_layout, &state.match_state.session, session_mode,
             crate::ui::lan_shell::LanChatLine {
                 text: "before the lobby".encode_utf16().collect(),
                 color: u32::MAX,
             },
-        );
+        ); }
         let room = crate::app::shell_wol::lobby::current_channel(state.frontend.wol.as_ref())
             .context("the room's channel")?;
         let names = |state: &AppState| -> Vec<String> {
@@ -386,29 +369,12 @@ impl WolCapture {
                 // VERA's lobby gives the room to the player in it longest when
                 // its host leaves: `host_changed`, then the old host's
                 // `member_left`. This guest's game hosts it on, chat and all.
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
-                crate::app::shell_lan::append_chat(
-                    &state.renderer,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
+                { let session_mode = state.match_state.session_mode(); let mut targets = state.frontend.chat_targets(); crate::app::shell_lan::append_chat(&state.renderer, &mut targets, &mut state.dialogs, &state.shell_layout, &state.match_state.session, session_mode,
                     crate::ui::lan_shell::LanChatLine {
                         text: "before the host left".encode_utf16().collect(),
                         color: u32::MAX,
                     },
-                );
+                ); }
                 setup_requests(&mut state.frontend.network_setup_protocol);
                 service_event(
                     state,
@@ -506,7 +472,7 @@ impl WolCapture {
             _ => {}
         }
         MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
-        crate::app::input::multiplayer_setup::cursor_moved(state);
+        crate::app::online_driver::setup::cursor_moved(state);
         self.settle();
         Ok(())
     }
@@ -610,7 +576,7 @@ impl WolCapture {
         let opened = setup_requests(&mut state.frontend.network_setup_protocol);
         self.route.push(json!({"frame": frame,
             "c2_open_requests": opened.iter().map(|r| format!("{r:?}")).collect::<Vec<_>>()}));
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::ParticipantJoined(crate::skirmish_launch::SkirmishHumanSlot {
                 raw_slot_index: Some(1),
@@ -633,7 +599,7 @@ impl WolCapture {
                 ],
             "the host join sink's requests: {requests:?}"
         );
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::MapStatus {
                 index: 1,
@@ -659,24 +625,18 @@ impl WolCapture {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let layout = crate::app::input::multiplayer_setup::layout(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+        let layout = crate::app::input::multiplayer_setup::layout(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
             rules,
             &state.process_assets,
             &state.strings,
         );
         setup_click(state, layout.chat);
-        crate::app::input::multiplayer_setup::key_press(
+        crate::app::online_driver::setup::key_press(
             state,
             None,
             Some(&format!("{page} {PEER} ready?")),
         );
-        crate::app::input::multiplayer_setup::key_press(
+        crate::app::online_driver::setup::key_press(
             state,
             Some(winit::keyboard::KeyCode::Enter),
             None,
@@ -697,7 +657,7 @@ impl WolCapture {
             )?,
             "the page echo did not show"
         );
-        crate::app::input::multiplayer_setup::key_press(state, None, Some("waves"));
+        crate::app::online_driver::setup::key_press(state, None, Some("waves"));
         setup_click(state, layout.emote.context("C2 emote")?);
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
         ensure!(
@@ -710,12 +670,7 @@ impl WolCapture {
                     &format!("{NICKNAME} waves")
                 )?
                 && state.frontend.multiplayer_setup.is_some()
-                && crate::app::input::multiplayer_setup::chat_text(
-                    &state.frontend,
-                    &state.dialogs,
-                    &state.shell_layout,
-                    &state.match_state
-                )
+                && crate::app::input::multiplayer_setup::chat_text(crate::app::shell_network_setup::dialog(state.frontend.wol.as_ref(), &state.shell_layout, &state.match_state.session, state.match_state.session_mode()), &state.dialogs)
                 .is_empty(),
             "the emote was not sent or echoed: {requests:?}"
         );
@@ -756,7 +711,7 @@ impl WolCapture {
             index: 1,
             accepted: true,
         };
-        setup::service_event(state, ready())?;
+        crate::app::online_driver::setup::service_event(state, ready())?;
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),
@@ -765,13 +720,7 @@ impl WolCapture {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let layout = crate::app::input::multiplayer_setup::layout(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+        let layout = crate::app::input::multiplayer_setup::layout(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
             rules,
             &state.process_assets,
             &state.strings,
@@ -791,7 +740,7 @@ impl WolCapture {
                 "a C2 option edit kept the guest's acceptance"
             );
             setup_requests(&mut state.frontend.network_setup_protocol);
-            setup::service_event(state, ready())?;
+            crate::app::online_driver::setup::service_event(state, ready())?;
         }
         setup_button(state, setup_ui::START)?;
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
@@ -835,7 +784,7 @@ impl WolCapture {
         pings[1] = 120;
         // A server list naming someone else rejects the start; Start again
         // requests it anew.
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::GameStarted {
                 users: vec![user(NICKNAME, 1), user("Bravo", 0)],
@@ -856,7 +805,7 @@ impl WolCapture {
             "Start after a rejected OnGameStart did not request again"
         );
         // 0x7A7C80 compares lowercased names.
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::GameStarted {
                 users: vec![
@@ -883,8 +832,8 @@ impl WolCapture {
         self.event(frame, "C2 Start, then controlled OnGameStart: 0x130");
         // 0x7A7E03 holds [0xB77E28] = 2: a guest's A0 and K0 are dropped
         // under 0x130 (0x5E3E73).
-        setup::player_ready(state, PEER, 0)?;
-        setup::map_status(state, PEER, 0)?;
+        crate::app::online_driver::setup::wol_player_ready(state, PEER, 0)?;
+        crate::app::online_driver::setup::wol_map_status(state, PEER, 0)?;
         let session = &state.match_state.session;
         ensure!(
             session.network_player_ready(1)
@@ -892,15 +841,10 @@ impl WolCapture {
                 && setup_requests(&mut state.frontend.network_setup_protocol).is_empty(),
             "a guest packet changed the setup under 0x130"
         );
-        setup::service_event(state, NetworkSetupEvent::VerifyStarted { pairs: true })?;
-        setup::service_event(state, NetworkSetupEvent::PeerConnected { node: 1 })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::VerifyStarted { pairs: true })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::PeerConnected { node: 1 })?;
         // A click holds node 0's box and clears a peer's (0x7932D7).
-        let layout = setup::verify_layout(
-            &state.renderer.gpu,
-            &state.frontend,
-            &state.shell_layout,
-            &state.match_state,
-        );
+        let layout = setup::verify_layout(&state.renderer.gpu, state.frontend.wol.as_ref(), state.frontend.network_setup_protocol.as_ref(), &state.shell_layout, &state.match_state.session, state.match_state.session_mode());
         for node in [0, 1] {
             setup_click(
                 state,
@@ -921,11 +865,11 @@ impl WolCapture {
                 &state.renderer.gpu,
                 &mut state.match_state.input,
             );
-            crate::app::input::multiplayer_setup::cursor_moved(state);
+            crate::app::online_driver::setup::cursor_moved(state);
             self.settle();
             return Ok(());
         }
-        setup::service_event(state, NetworkSetupEvent::Negotiated { result: 0 })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::Negotiated { result: 0 })?;
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
         ensure!(
             requests == [NetworkSetupRequest::Leave]

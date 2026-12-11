@@ -291,7 +291,6 @@ pub(crate) fn shell_slide_running<T>(
 /// advances one 30 ms tick when due; once every tick has been shown the
 /// dialog's SHOW completion runs, so this frame already paints the steady
 /// dialog. Returns the dialog whose slide-in completed.
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn drive_shell_entry<R>(
     gpu: &GpuContext,
     shell_art: &ShellArt,
@@ -410,7 +409,6 @@ pub(crate) fn drive_shell_entry<R>(
 /// The dialog's SHOW completion: its reveal statics start (or repaint, for a
 /// dialog shown again). Network setup statics are shown by the caller when
 /// `drive_shell_entry` returns `Some(ShellSlideKind::NetworkSetup(_))`.
-#[expect(clippy::too_many_arguments)]
 fn show_completion(
     chrome: &mut ShellChromeOwner,
     main_menu: &MainMenuOwner,
@@ -629,7 +627,7 @@ pub(crate) fn current_shell_slide_target<R>(
             skirmish_slide_target(shell)?
         }
         ShellRoute::NetworkSetup => ShellSlideKind::NetworkSetup(
-            crate::app::shell_network_setup::dialog_of(ctx.wol, shell_layout, session, session_mode),
+            crate::app::shell_network_setup::dialog(ctx.wol, shell_layout, session, session_mode),
         ),
         ShellRoute::SinglePlayer => ShellSlideKind::SinglePlayer,
         ShellRoute::MoviesAndCredits => ShellSlideKind::MoviesAndCredits,

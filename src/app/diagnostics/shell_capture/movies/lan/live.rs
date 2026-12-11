@@ -26,13 +26,7 @@ fn setup_control_at_row(
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        if setup::view(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+        if setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
             rules,
             &state.process_assets,
             &state.strings,
@@ -54,13 +48,7 @@ fn setup_control_at_row(
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let view = setup::view(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+        let view = setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
             rules,
             &state.process_assets,
             &state.strings,
@@ -604,13 +592,7 @@ impl LiveLanCapture {
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             );
-            let view = setup::view(
-                &state.renderer,
-                &state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
+            let view = setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
                 rules,
                 &state.process_assets,
                 &state.strings,
@@ -624,7 +606,7 @@ impl LiveLanCapture {
                 "colors":crate::app::shell_rules::lobby_colors(crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()), &state.shell_rules, state.match_state.sim_runtime.rules())),
             }));
         }
-        setup::apply_action(
+        crate::app::online_driver::setup::apply_action(
             state,
             SetupAction::Select {
                 control,
@@ -634,7 +616,7 @@ impl LiveLanCapture {
         if let Some(color) = self.isolation_start() {
             let control = setup_control_at_row(state, SetupColumn::Color, usize::from(row))?
                 .context("visible local Color combo")?;
-            setup::apply_action(
+            crate::app::online_driver::setup::apply_action(
                 state,
                 SetupAction::Select {
                     control,
@@ -732,13 +714,7 @@ impl LiveLanCapture {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let view = setup::view(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+        let view = setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
             rules,
             &state.process_assets,
             &state.strings,
@@ -769,7 +745,7 @@ impl LiveLanCapture {
                 && let Some(page_row) = join
             {
                 let control = crate::ui::multiplayer_setup::team_join(page_row);
-                setup::apply_action(state, SetupAction::Join { control });
+                crate::app::online_driver::setup::apply_action(state, SetupAction::Join { control });
                 self.sides += 1;
                 self.event(
                     frame,
@@ -778,7 +754,7 @@ impl LiveLanCapture {
             }
             return Ok(());
         };
-        setup::apply_action(state, SetupAction::Select { control, value });
+        crate::app::online_driver::setup::apply_action(state, SetupAction::Select { control, value });
         self.sides += 1;
         self.event(
             frame,
@@ -842,13 +818,7 @@ impl LiveLanCapture {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let view = setup::view(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+        let view = setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
             rules,
             &state.process_assets,
             &state.strings,
@@ -863,7 +833,7 @@ impl LiveLanCapture {
                     .any(|choice| choice.value == i32::from(start)),
             "configured start is not available through the normal local combo"
         );
-        setup::apply_action(
+        crate::app::online_driver::setup::apply_action(
             state,
             SetupAction::Select {
                 control,
@@ -1089,11 +1059,11 @@ impl LiveLanCapture {
                         .rect(crate::ui::lan_shell::NAME)
                         .unwrap_or_default(),
                 );
-                lobby::key_press(state, Some(KeyCode::Home), None);
+                crate::app::online_driver::lan::key_press(state, Some(KeyCode::Home), None);
                 for _ in 0..32 {
-                    lobby::key_press(state, Some(KeyCode::Delete), None);
+                    crate::app::online_driver::lan::key_press(state, Some(KeyCode::Delete), None);
                 }
-                lobby::key_press(state, None, Some(name));
+                crate::app::online_driver::lan::key_press(state, None, Some(name));
                 if state.frontend.multiplayer_shell_runtime.lan_observer() {
                     lobby_click(
                         state,
@@ -1349,18 +1319,11 @@ impl LiveLanCapture {
                     && crate::map::skirmish_scenarios::is_valid_map(map, mode, false)
             })
             .context("retail network map with enough starts")?;
-        setup::commit_map_selection(
-            state.config.game_config(),
-            &mut state.shell_art,
-            &mut state.frontend,
-            &state.shell_layout,
-            &state.maps,
-            &mut state.match_state,
-            &state.process_assets,
+        { let session_mode = state.match_state.session_mode(); setup::commit_map_selection(state.config.game_config(), &mut state.shell_art, state.frontend.wol.as_ref(), &state.frontend.skirmish_shell_state, &mut state.frontend.skirmish_aux, &mut state.frontend.multiplayer_shell_runtime, &mut state.frontend.network_setup_protocol, &state.shell_layout, &state.maps, &mut state.match_state.session, session_mode, &state.process_assets,
             mode_id,
             map_index,
             None,
-        )?;
+        ) }?;
         self.select_country(state)?;
         self.open_human_rows(state, ai)
     }
@@ -1399,13 +1362,7 @@ impl LiveLanCapture {
             let Some(control) = setup_control_at_row(state, SetupColumn::Player, row)? else {
                 continue;
             };
-            if setup::view(
-                &state.renderer,
-                &state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
+            if setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
                         state.frontend.chrome.shell_route(),
@@ -1423,7 +1380,7 @@ impl LiveLanCapture {
                     && combo.enabled
                     && combo.choices.iter().any(|choice| choice.value == 2)
             }) {
-                setup::apply_action(state, SetupAction::Select { control, value: 2 });
+                crate::app::online_driver::setup::apply_action(state, SetupAction::Select { control, value: 2 });
             }
         }
         // Keep ordinary host input on its local page after visiting the roster.

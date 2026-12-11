@@ -4,7 +4,7 @@
 
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_wol::service::WolServiceRequest;
-use crate::app::{App, AppState};
+use crate::app::AppState;
 use crate::ui::wol_lobby::*;
 use crate::util::time::Instant;
 
@@ -29,7 +29,40 @@ use crate::util::config::GameConfig;
 /// Create's slide has run: `UI__BeginDialog(0xC2)` over a hidden `0x113`.
 pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
     commit_hide(state);
-    if App::open_host_setup(state, observe) && modern_lobby(state.frontend.wol.as_ref()) {
+    let session_mode = state.match_state.session_mode();
+    let opened = match crate::app::shell_network_setup::open_host_setup(
+        &state.platform,
+        &state.config,
+        &mut state.shell_art,
+        &mut state.frontend.chrome,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.skirmish_aux,
+        &mut state.frontend.multiplayer_shell_runtime,
+        &state.frontend.room_prefs,
+        &mut state.frontend.lan,
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
+        &mut state.frontend.wol,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
+        &mut state.match_state.session,
+        session_mode,
+        &state.match_state.sim_runtime,
+        &state.process_assets,
+        &mut state.random,
+        observe,
+    ) {
+        Ok(()) => true,
+        Err(dialog) => {
+            if dialog.wol() {
+                super::host_setup_left(state.frontend.wol.as_mut());
+                crate::app::shell_wol::open_lobby(state, false);
+            }
+            false
+        }
+    };
+    if opened && modern_lobby(state.frontend.wol.as_ref()) {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),
@@ -56,7 +89,7 @@ pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
 /// API+0x1C, then `GUI:CreatingChannel` in a box created with flag 1 whose
 /// modal loop waits for the result. The session preparation `0x00789B60`
 /// runs before it (GameMode options, the host node, `[0x8316A4]`) belongs
-/// to the setup owner that creates C2 ([`App::open_host_setup`]).
+/// to the setup owner that creates C2 (`shell_network_setup::open_host_setup`).
 pub(super) fn send_create(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,

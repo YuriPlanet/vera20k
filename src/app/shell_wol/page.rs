@@ -154,11 +154,8 @@ fn push_fresh(
 
 /// Closes the overlays of dialogs the visit no longer has (a logout drops
 /// `0x11E`, leaving WOL drops both).
-pub(crate) fn close_stale(frontend: &FrontendState, dialogs: &mut DialogController) {
-    let (page, received) = (
-        page_dialog(frontend.wol.as_ref()).is_none(),
-        page_received(frontend.wol.as_ref()).is_none(),
-    );
+pub(crate) fn close_stale(wol: Option<&WolVisit>, dialogs: &mut DialogController) {
+    let (page, received) = (page_dialog(wol).is_none(), page_received(wol).is_none());
     let controller = dialogs;
     for (gone, dialog) in [(page, PAGE_DIALOG), (received, RECEIVED_DIALOG)] {
         if gone {
@@ -205,18 +202,26 @@ pub(crate) fn open_page_dialog(
 }
 
 /// Close the shell pager before returning to the lobby or entering a match.
-pub(crate) fn close_page_dialog(frontend: &mut FrontendState, dialogs: &mut DialogController) {
-    if let Some(visit) = frontend.wol.as_mut() {
-        visit.page_dialog = None;
-    }
-    close_stale(frontend, dialogs);
+pub(crate) fn close_page_dialog(wol: Option<&mut WolVisit>, dialogs: &mut DialogController) {
+    let wol_ref = match wol {
+        Some(visit) => {
+            visit.page_dialog = None;
+            Some(&*visit)
+        }
+        None => None,
+    };
+    close_stale(wol_ref, dialogs);
 }
 
-pub(super) fn close_received(frontend: &mut FrontendState, dialogs: &mut DialogController) {
-    if let Some(visit) = frontend.wol.as_mut() {
-        visit.page_received = None;
-    }
-    close_stale(frontend, dialogs);
+pub(super) fn close_received(wol: Option<&mut WolVisit>, dialogs: &mut DialogController) {
+    let wol_ref = match wol {
+        Some(visit) => {
+            visit.page_received = None;
+            Some(&*visit)
+        }
+        None => None,
+    };
+    close_stale(wol_ref, dialogs);
 }
 
 /// The observer gate `0x0078D52A..0x0078D566`: once the local player is
@@ -295,13 +300,13 @@ pub(super) fn current_window_line(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
+    _maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
+    _process_assets: &ProcessAssets,
+    _strings: &Strings,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     sounds: &mut UiSounds,
@@ -335,20 +340,15 @@ pub(super) fn current_window_line(
     if frontend.chrome.shell_route() == ShellRoute::NetworkSetup
         || App::wol_page_is_lobby(frontend.wol.as_ref())
     {
+        let session_mode = match_state.session_mode();
+        let mut targets = frontend.chat_targets();
         crate::app::shell_lan::append_chat(
             renderer,
-            frontend,
+            &mut targets,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-            process_assets,
-            strings,
+            &match_state.session,
+            session_mode,
             line,
         );
         return true;
@@ -550,7 +550,7 @@ fn apply(
                 );
             }
             WolPageAction::Notice(key) => notice(frontend, dialogs, renderer, strings, key),
-            WolPageAction::Close => close_page_dialog(frontend, dialogs),
+            WolPageAction::Close => close_page_dialog(frontend.wol.as_mut(), dialogs),
         }
     }
     platform.window.request_redraw();
@@ -593,7 +593,7 @@ fn apply_received(
             text,
             REPLY_COLOR,
         ),
-        Some(WolPageReceivedAction::Close) => close_received(frontend, dialogs),
+        Some(WolPageReceivedAction::Close) => close_received(frontend.wol.as_mut(), dialogs),
         None => {}
     }
     window.request_redraw();
@@ -774,6 +774,6 @@ pub(super) fn poll_scroll_repeat(
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
 ) -> Option<crate::util::time::Instant> {
-    close_stale(frontend, dialogs);
+    close_stale(frontend.wol.as_ref(), dialogs);
     leaf::poll(dialogs, window, open(frontend.wol.as_ref()))
 }

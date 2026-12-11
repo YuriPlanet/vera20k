@@ -212,7 +212,7 @@ fn guest_answer(state: &mut AppState, request: &NetworkSetupRequest) {
                 NetworkSetupEvent::PeerConnected { node: 1 },
                 NetworkSetupEvent::Negotiated { result: 2 },
             ] {
-                if let Err(error) = crate::app::shell_network_setup::service_event(state, event) {
+                if let Err(error) = crate::app::online_driver::setup::service_event(state, event) {
                     log::warn!("WOL test service: game start refused: {error:#}");
                     return;
                 }
@@ -358,7 +358,7 @@ fn host_options(
         &state.process_assets,
         &file,
     )?;
-    crate::app::shell_network_setup::service_event(
+    crate::app::online_driver::setup::service_event(
         state,
         NetworkSetupEvent::HostSetup(crate::app::shell_network_setup::HostOptions {
             launch,

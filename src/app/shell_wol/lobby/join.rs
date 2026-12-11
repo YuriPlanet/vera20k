@@ -347,7 +347,29 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
         local.role = crate::skirmish_launch::LaunchHumanRole::Observer;
     }
     // [0x8316A4] = 7 until the host's "O<n>" arrives.
-    App::open_wol_joined_setup(state, local, Some(7));
+    if let Err(Some(dialog)) = setup::open_wol_joined_setup(
+        &state.platform,
+        &state.config,
+        &mut state.shell_art,
+        &mut state.frontend.chrome,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.multiplayer_shell_runtime,
+        &state.frontend.room_prefs,
+        &mut state.frontend.lan,
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
+        state.frontend.wol.as_ref(),
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
+        &mut state.match_state.session,
+        &state.process_assets,
+        local,
+        Some(7),
+    ) && dialog.wol()
+    {
+        crate::app::shell_wol::open_lobby(state, false);
+    }
     // The user-list sink 0x7A7110: the others as nodes, then the
     // persona's Country and Color as the MultiPlayer picks
     // (0x69B760/0x69B7E0) and the first R.
@@ -375,7 +397,11 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
             &state.strings,
             &me,
         );
-        setup::send_first_choices(&mut state.frontend, &state.match_state.session);
+        setup::send_first_choices(
+            &state.frontend.multiplayer_shell_runtime,
+            &mut state.frontend.network_setup_protocol,
+            &state.match_state.session,
+        );
         if quick_match_runner(state.frontend.wol.as_ref()) {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
@@ -677,7 +703,39 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
             if quick_match {
                 // 0x0078A36C..0x0078A386: modes 1-3 skip C2; the game
                 // channel's nodes run without a dialog.
-                let opened = App::open_host_setup(state, false);
+                let session_mode = state.match_state.session_mode();
+                let opened = match setup::open_host_setup(
+                    &state.platform,
+                    &state.config,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &state.frontend.room_prefs,
+                    &mut state.frontend.lan,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.wol,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    &mut state.match_state.session,
+                    session_mode,
+                    &state.match_state.sim_runtime,
+                    &state.process_assets,
+                    &mut state.random,
+                    false,
+                ) {
+                    Ok(()) => true,
+                    Err(dialog) => {
+                        if dialog.wol() {
+                            super::host_setup_left(state.frontend.wol.as_mut());
+                            crate::app::shell_wol::open_lobby(state, false);
+                        }
+                        false
+                    }
+                };
                 super::quick_match::created(state, opened);
             } else if buddy {
                 // 0x116 has ended: C2 opens over the empty backdrop.

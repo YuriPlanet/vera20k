@@ -2921,9 +2921,9 @@ fn setup_click(state: &mut AppState, rect: crate::ui::shell::geom::RectPx) {
         &mut state.match_state.input,
         rect,
     );
-    crate::app::input::multiplayer_setup::cursor_moved(state);
-    crate::app::input::multiplayer_setup::mouse(state, winit::event::MouseButton::Left, true);
-    crate::app::input::multiplayer_setup::mouse(state, winit::event::MouseButton::Left, false);
+    crate::app::online_driver::setup::cursor_moved(state);
+    crate::app::online_driver::setup::mouse(state, winit::event::MouseButton::Left, true);
+    crate::app::online_driver::setup::mouse(state, winit::event::MouseButton::Left, false);
 }
 
 /// [`press_in_game`] and its release on the same frame.

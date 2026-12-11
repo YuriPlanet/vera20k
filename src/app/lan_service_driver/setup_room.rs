@@ -59,7 +59,7 @@ pub(super) fn poll_setup_leases(state: &mut AppState, now: u32) {
         };
         // Native5E10F2/5E1114 and HostLeft share their ordinary teardown/UI
         // effects. Only the authenticated elapsed-lease trigger is VERA-only.
-        if let Err(error) = crate::app::shell_network_setup::service_event(state, event) {
+        if let Err(error) = crate::app::online_driver::setup::service_event(state, event) {
             log::error!("LAN setup timeout cleanup failed: {error:#}");
             break;
         }
@@ -345,7 +345,7 @@ fn setup_request(
                 .ok_or_else(closed_visit)?
                 .apply_start_timing(false, false);
             verify_setup_agreement(state)?;
-            crate::app::shell_network_setup::prepare_lan_guest_handoff(state)?;
+            crate::app::online_driver::setup::prepare_lan_guest_handoff(state)?;
             let admitted = state
                 .match_state
                 .lan_service
@@ -425,16 +425,12 @@ fn setup_request(
         )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn observe_participant(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -457,26 +453,19 @@ pub(super) fn observe_participant(
         frontend,
         dialogs,
         shell_layout,
-        maps,
         match_state,
-        rules_source,
-        shell_rules,
         process_assets,
         strings,
         sounds,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn project_players(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -487,15 +476,25 @@ pub(super) fn project_players(
     let local_row =
         crate::app::shell_lan::local_lobby_row(&local_name(frontend, &match_state.session));
     let (selected, players) = service.project_player_rows(local_row);
+    let session_mode = match_state.session_mode();
+    let route = frontend.chrome.shell_route();
+    let screen = frontend.chrome.screen().clone();
+    let mut targets = crate::app::shell_lan::ChatTargets {
+        route,
+        lan: Some(&mut frontend.lan),
+        multiplayer_setup: &mut frontend.multiplayer_setup,
+        wol: &mut frontend.wol,
+    };
     crate::app::shell_lan::service_event(
         renderer,
-        frontend,
+        &screen,
+        &mut targets,
+        &frontend.multiplayer_shell_runtime,
+        &frontend.mods,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules_source,
-        shell_rules,
+        &mut match_state.session,
+        session_mode,
         process_assets,
         strings,
         sounds,

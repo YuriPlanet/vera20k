@@ -79,9 +79,9 @@ pub(crate) fn page_dialogs_paint(
     ime: &ImeState,
     renderer: &RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    wol: Option<&crate::app::shell_wol::WolVisit>,
+    sidebar_theme: Option<crate::ui::sidebar::SidebarTheme>,
     dialogs: &DialogController,
-    match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> Option<(RectPx, WolLobbyPaint)> {
@@ -89,7 +89,7 @@ pub(crate) fn page_dialogs_paint(
         paint_wol_page_dialog, paint_wol_page_received,
     };
     use crate::app::shell_wol::page;
-    if let Some(dialog) = page::page_dialog(frontend.wol.as_ref()) {
+    if let Some(dialog) = page::page_dialog(wol) {
         let layout = page::page_layout(renderer);
         return Some((
             layout.dialog,
@@ -97,9 +97,8 @@ pub(crate) fn page_dialogs_paint(
                 ime,
                 &renderer.bit_font,
                 shell_art,
-                frontend.chrome.screen(),
+                sidebar_theme,
                 dialogs,
-                match_state.presentation_view(),
                 rules,
                 strings,
                 dialog,
@@ -107,7 +106,7 @@ pub(crate) fn page_dialogs_paint(
             ),
         ));
     }
-    let received = page::page_received(frontend.wol.as_ref())?;
+    let received = page::page_received(wol)?;
     let layout = page::received_layout(renderer);
     Some((
         layout.dialog,
@@ -115,9 +114,8 @@ pub(crate) fn page_dialogs_paint(
             ime,
             &renderer.bit_font,
             shell_art,
-            frontend.chrome.screen(),
+            sidebar_theme,
             dialogs,
-            match_state.presentation_view(),
             rules,
             strings,
             received,
@@ -350,7 +348,7 @@ fn painted(
             )
         }
         wol_quick_match::DIALOG => {
-            quick_match::sync(frontend, dialogs, renderer);
+            quick_match::sync(frontend.wol.as_ref(), dialogs, renderer);
             let layout = quick_match::layout(frontend.wol.as_ref(), &renderer.gpu);
             let spec = &wol_quick_match::PAGE;
             painted(
@@ -400,9 +398,11 @@ pub(crate) fn render_wol_page(
     }
     crate::app::shell_network_setup::verify_sync(
         &renderer.gpu,
-        frontend,
+        frontend.wol.as_ref(),
+        &mut frontend.network_setup_protocol,
         shell_layout,
-        match_state,
+        &match_state.session,
+        match_state.session_mode(),
     );
     let painted = painted(
         shell_art,
@@ -706,9 +706,8 @@ pub(crate) fn render_wol_page(
                 &platform.ime,
                 &renderer.bit_font,
                 shell_art,
-                frontend.chrome.screen(),
+                None,
                 dialogs,
-                match_state.presentation_view(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -925,9 +924,8 @@ pub(crate) fn render_wol_page(
                 &platform.ime,
                 renderer,
                 shell_art,
-                frontend.chrome.screen(),
+                None,
                 dialogs,
-                match_state.presentation_view(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -937,9 +935,11 @@ pub(crate) fn render_wol_page(
                 verify,
                 &crate::app::shell_network_setup::verify_layout(
                     &renderer.gpu,
-                    frontend,
+                    frontend.wol.as_ref(),
+                    frontend.network_setup_protocol.as_ref(),
                     shell_layout,
-                    match_state,
+                    &match_state.session,
+                    match_state.session_mode(),
                 ),
             )
         });
@@ -948,9 +948,9 @@ pub(crate) fn render_wol_page(
         &platform.ime,
         renderer,
         shell_art,
-        frontend,
+        frontend.wol.as_ref(),
+        None,
         dialogs,
-        match_state,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
     );

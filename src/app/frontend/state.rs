@@ -153,4 +153,34 @@ impl FrontendState {
             keyboard_dialog_open: self.main_menu.keyboard_dialog().is_some(),
         }
     }
+
+    /// Narrow mutable chat targets for `shell_lan::append_chat*` and
+    /// `shell_lan::report_error`.
+    pub(crate) fn chat_targets(&mut self) -> crate::app::shell_lan::ChatTargets<'_> {
+        crate::app::shell_lan::ChatTargets {
+            route: self.chrome.shell_route(),
+            lan: Some(&mut self.lan),
+            multiplayer_setup: &mut self.multiplayer_setup,
+            wol: &mut self.wol,
+        }
+    }
+
+    /// Narrow read-only sub-owner projection for `shell_network_setup::view`
+    /// and `input::multiplayer_setup`.
+    pub(crate) fn setup_view_ctx<'a>(
+        &'a self,
+        session: &'a crate::app::match_runtime::session::MatchSession,
+        session_mode: crate::app::match_runtime::session::SessionMode,
+    ) -> crate::app::shell_network_setup::SetupViewContext<'a> {
+        crate::app::shell_network_setup::SetupViewContext {
+            wol: self.wol.as_ref(),
+            wol_lobby_globals: &self.wol_lobby_globals,
+            protocol: self.network_setup_protocol.as_ref(),
+            multiplayer_setup: self.multiplayer_setup.as_ref(),
+            multiplayer_shell_runtime: &self.multiplayer_shell_runtime,
+            skirmish_shell_state: &self.skirmish_shell_state,
+            session,
+            session_mode,
+        }
+    }
 }

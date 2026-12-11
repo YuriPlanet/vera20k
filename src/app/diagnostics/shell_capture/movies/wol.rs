@@ -1400,7 +1400,7 @@ fn wol_setup_settled(
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
-            frontend,
+            frontend.wol.as_ref(),
             shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Wol,
@@ -1641,13 +1641,13 @@ fn setup_view(
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> Result<crate::ui::multiplayer_setup::SetupView> {
+    let ctx = frontend.setup_view_ctx(&match_state.session, match_state.session_mode());
     setup::view(
         renderer,
-        frontend,
+        &ctx,
         dialogs,
         shell_layout,
         maps,
-        match_state,
         rules,
         process_assets,
         strings,
@@ -1758,13 +1758,16 @@ fn press_header(
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
+    let ctx = state.frontend.setup_view_ctx(
+        &state.match_state.session,
+        state.match_state.session_mode(),
+    );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
-        &state.frontend,
+        &ctx,
         &state.dialogs,
         &state.shell_layout,
         &state.maps,
-        &state.match_state,
         rules,
         &state.process_assets,
         &state.strings,
@@ -1784,13 +1787,16 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
+    let ctx = state.frontend.setup_view_ctx(
+        &state.match_state.session,
+        state.match_state.session_mode(),
+    );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
-        &state.frontend,
+        &ctx,
         &state.dialogs,
         &state.shell_layout,
         &state.maps,
-        &state.match_state,
         rules,
         &state.process_assets,
         &state.strings,
