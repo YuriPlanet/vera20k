@@ -31,14 +31,40 @@ use crate::ui::sidebar::{SidebarChromeLayoutSpec, SidebarPart, SidebarView};
 /// is another value than the credits; with `None` the credits, and the
 /// observer's the match's time through `time_format`
 /// (`TXT_TIME_FORMAT_HOURS`).
-fn credits_text<'a>(view: &SidebarView, time_format: &str, shown: Option<&'a str>) -> Cow<'a, str> {
+fn credits_text<'a>(
+    view: &SidebarView,
+    time_format: &str,
+    shown: Option<&'a str>,
+    group_digits: bool,
+) -> Cow<'a, str> {
     match shown {
         Some(text) => Cow::Borrowed(text),
         None if view.observer.is_some() => Cow::Owned(
             crate::render::sidebar_text::format_observer_clock(view.credits, time_format),
         ),
+        None if group_digits => Cow::Owned(grouped_credits(view.credits)),
         None => Cow::Owned(crate::render::sidebar_text::format_credits(view.credits)),
     }
+}
+
+fn grouped_credits(credits: i32) -> String {
+    let plain = crate::render::sidebar_text::format_credits(credits);
+    let digits = plain.strip_prefix('-').unwrap_or(&plain);
+    let separators = (digits.len() - 1) / 3;
+    if separators == 0 {
+        return plain;
+    }
+    let first = digits.len() - separators * 3;
+    let mut grouped = String::with_capacity(plain.len() + separators);
+    if credits < 0 {
+        grouped.push('-');
+    }
+    grouped.push_str(&digits[..first]);
+    for start in (first..digits.len()).step_by(3) {
+        grouped.push(' ');
+        grouped.push_str(&digits[start..start + 3]);
+    }
+    grouped
 }
 
 /// Where the counter's `text` starts on the sidebar surface, before the
@@ -105,11 +131,12 @@ pub(crate) fn draw_credits(
     plate_width: f32,
     time_format: &str,
     shown: Option<&str>,
+    group_digits: bool,
     align: TextAlign,
     tint: [f32; 3],
     camera_offset: [f32; 2],
 ) {
-    let text = credits_text(view, time_format, shown);
+    let text = credits_text(view, time_format, shown, group_digits);
     let ([x, y], width) = credits_pen(font, &text, view, spec, plate_width, align);
     hud.part(SidebarPart::Money.name());
     hud.fitted_text(
@@ -232,6 +259,7 @@ mod tests {
             plate_width,
             time_format,
             None,
+            false,
             align,
             [1.0, 1.0, 0.0],
             [0.0, 0.0],
@@ -312,6 +340,24 @@ mod tests {
         assert_eq!(first.position[0], expected_x);
         assert_eq!(first.position[1], view.panel_rect.y.round() + 2.0 - 4.0);
         assert_eq!(first.tint, [1.0, 128.0 / 255.0, 0.0]);
+    }
+
+    #[test]
+    fn optional_grouping_only_formats_player_credits() {
+        let mut view = stock_view(12_345_678);
+        assert_eq!(credits_text(&view, "", None, false), "12345678");
+        assert_eq!(credits_text(&view, "", None, true), "12 345 678");
+        assert_eq!(credits_text(&view, "", Some("12345678"), true), "12345678");
+        view.credits = i32::MIN;
+        assert_eq!(credits_text(&view, "", None, true), "-2 147 483 648");
+        view.credits = 999;
+        assert_eq!(credits_text(&view, "", None, true), "999");
+        view.credits = 3_661;
+        view.observer = Some(Vec::new());
+        assert_eq!(
+            credits_text(&view, "%02d:%02d:%02d", None, true),
+            "01:01:01"
+        );
     }
 
     #[test]
