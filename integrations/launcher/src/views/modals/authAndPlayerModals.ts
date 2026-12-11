@@ -41,7 +41,6 @@ import {
   lookupLadderEntry,
   setLadderEntry,
 } from "../../ui/rosterAndLobbyFormat";
-import { renderVeraOnlineCoverPanelHtml } from "../onlineAlerts";
 import { closeModal, createModalSession, openModal, setActiveModalCleanup } from "./modalHost";
 
 export type OnlineAuthTab = "signin" | "register" | "forgot" | "manage";
@@ -456,21 +455,15 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
         signInUserDraft !== null ? signInUserDraft : rem?.name || state.user.name;
       suppressPendingHostClear = true;
       const root = session.open(`
-        <div class="glass-modal rounded-[4px] w-[min(94vw,820px)] max-h-[88vh] md:min-h-[min(500px,82vh)] flex flex-col md:flex-row overflow-hidden">
-          ${renderVeraOnlineCoverPanelHtml({
-            imgId: 'auth-cover-art',
-            captionId: 'auth-cover-caption',
-            panelClass: 'h-44 md:h-auto md:w-[276px] lg:w-[336px]',
-          })}
-          <div class="flex-1 min-w-0 flex flex-col min-h-0">
-            <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <h2 class="font-bold text-sm uppercase tracking-wider text-white truncate">${esc(ou.authTitle)}</h2>
-                <div class="text-[11px] font-mono text-[#7cb8ff] truncate">${esc(lobbyHostLabel())} · ${esc(L('Protocol v4', '协议 v4', 'Protokoll v4', 'โปรโตคอล v4', 'Giao thức v4'))}</div>
-              </div>
-              <button id="auth-close" class="text-[#82a8d4] hover:text-white cursor-pointer shrink-0">✕</button>
+        <div class="glass-modal rounded-[4px] w-[min(94vw,480px)] max-h-[88vh] flex flex-col overflow-hidden">
+          <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <h2 class="font-bold text-sm uppercase tracking-wider text-white truncate">${esc(ou.authTitle)}</h2>
+              <div class="text-[11px] font-mono text-[#7cb8ff] truncate">${esc(lobbyHostLabel())} · ${esc(L('Protocol v4', '协议 v4', 'Protokoll v4', 'โปรโตคอล v4', 'Giao thức v4'))}</div>
             </div>
-            <div class="p-5 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
+            <button id="auth-close" class="text-[#82a8d4] hover:text-white cursor-pointer shrink-0">✕</button>
+          </div>
+          <div class="p-5 space-y-4 text-xs overflow-y-auto min-h-0">
             ${
               state.online.connected
                 ? `<div class="recessed-panel rounded-[2px] p-3.5 space-y-2 border border-[#36e388]/40">
@@ -644,7 +637,6 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
                       </form>
                     `
             }
-            </div>
           </div>
         </div>
       `);

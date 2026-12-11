@@ -110,8 +110,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
           ${renderVeraOnlineCoverPanelHtml({
             imgId: 'online-login-cover-art',
             captionId: 'online-login-cover-caption',
-            panelClass: 'h-52 md:h-auto md:w-[330px] lg:w-[390px]',
-            captionPaddingClass: 'p-4 lg:p-5',
+            panelClass: 'h-52 md:h-auto lg:h-full md:w-auto md:min-w-[180px] lg:min-w-0 md:max-w-[44%] md:aspect-[2/3]',
           })}
           <div class="flex-1 min-w-0 min-h-0 overflow-y-auto flex flex-col">
             <div class="my-auto p-6 sm:p-8 lg:p-11 text-left">

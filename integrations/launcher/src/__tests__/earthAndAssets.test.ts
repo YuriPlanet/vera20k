@@ -101,6 +101,7 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     const onlineCoverDims = readWebpDimensions(onlineCoverPath);
     expect(onlineCoverDims.width, 'vera-online-cover.webp width').toBeGreaterThanOrEqual(800);
     expect(onlineCoverDims.height, 'vera-online-cover.webp height').toBeGreaterThanOrEqual(1200);
+    expect(onlineCoverDims.width * 3, 'vera-online-cover.webp 2:3 aspect ratio').toBe(onlineCoverDims.height * 2);
 
     const referencedCampaignAssets = new Set<string>();
     for (const [key, src] of [

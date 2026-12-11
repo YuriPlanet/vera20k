@@ -310,8 +310,21 @@ html.atmo-violet-active .brand-logo-aurora {
 
 .vera-online-cover-scrim {
   background:
-    linear-gradient(180deg, rgba(4, 11, 24, 0.14) 0%, transparent 22%, transparent 66%, rgba(4, 10, 22, 0.9) 100%),
-    linear-gradient(90deg, transparent 84%, rgba(6, 15, 32, 0.52) 100%);
+    linear-gradient(180deg, rgba(4, 11, 24, 0.14) 0%, transparent 18%, transparent 94%, rgba(4, 10, 22, 0.72) 100%),
+    linear-gradient(90deg, transparent 86%, rgba(6, 15, 32, 0.48) 100%);
+}
+
+.vera-online-cover-caption-bar {
+  padding: 4px 12px 7px;
+}
+
+.vera-online-cover-caption {
+  font-size: 10.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .chat-drawer-panel {

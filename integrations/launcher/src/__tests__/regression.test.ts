@@ -5281,7 +5281,9 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('prof-badge-inspector')).toBeNull();
     expect(document.querySelector('#main-stage .rank-badge-hero')).toBeNull();
     document.getElementById('prof-signin-btn')!.click();
-    expect(document.querySelector('#modal-root #auth-cover-art')).not.toBeNull();
+    expect(document.querySelector('#modal-root #auth-signin-form')).not.toBeNull();
+    expect(document.querySelector('#modal-root #auth-cover-art')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
     app.closeModal();
     app.setTopSection('multiplayer', 'quickmatch');
     expect(document.getElementById('main-stage')!.querySelector('[data-rank-badge]')).toBeNull();
@@ -6075,21 +6077,27 @@ describe('Frontend regression suite', () => {
     app.closeModal();
     app.openOnlineAuthModal('signin');
     expect(document.getElementById('modal-root')!.textContent).toContain('Protokoll v4');
-    const authCoverDe = document.getElementById('auth-cover-art') as HTMLImageElement | null;
-    expect(authCoverDe).not.toBeNull();
-    expect(authCoverDe?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
-    expect(authCoverDe?.getAttribute('draggable')).toBe('false');
-    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — Titelbild für VERA 20000 Online');
-    expect(document.getElementById('auth-cover-caption')?.textContent?.trim()).toBe(
-      'Rangliste · Globale Lobbys · Live-Relay'
-    );
-    expect(document.getElementById('auth-cover-status-dot')).toBeNull();
+    expect(document.getElementById('auth-cover-art')).toBeNull();
+    expect(document.getElementById('auth-cover-caption')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+    expect(document.getElementById('auth-pass')).not.toBeNull();
     expect(document.getElementById('modal-root')?.textContent).not.toContain('VERA ONLINE');
-    document.querySelector<HTMLButtonElement>('[data-auth-tab="manage"]')?.click();
-    expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
+    for (const [authTab, expectedFormId] of [
+      ['register', 'auth-reg-form'],
+      ['forgot', 'auth-forgot-form'],
+      ['manage', 'auth-rename-form'],
+    ] as const) {
+      const tabBtn = document.querySelector<HTMLButtonElement>(`[data-auth-tab="${authTab}"]`);
+      expect(tabBtn, `auth tab ${authTab} should exist`).not.toBeNull();
+      tabBtn!.click();
+      expect(document.getElementById(expectedFormId), `${expectedFormId} should render on ${authTab}`).not.toBeNull();
+      expect(document.getElementById('auth-cover-art')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+    }
     app.state.online.connected = true;
     app.openOnlineAuthModal('signin');
-    expect(document.getElementById('auth-cover-status-dot')).toBeNull();
+    expect(document.getElementById('auth-cover-art')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
     app.state.online.connected = false;
     app.closeModal();
 
@@ -8258,9 +8266,12 @@ describe('Frontend regression suite', () => {
       expect(loginCoverEn?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
       expect(loginCoverEn?.getAttribute('draggable')).toBe('false');
       expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20000 Online cover art');
-      expect(document.getElementById('online-login-cover-caption')?.textContent?.trim()).toBe(
+      const loginCaptionEn = document.getElementById('online-login-cover-caption');
+      expect(loginCaptionEn?.textContent?.trim()).toBe(
         'Ranked Ladder · Global Lobbies · Live Relay'
       );
+      expect(loginCaptionEn?.classList.contains('vera-online-cover-caption')).toBe(true);
+      expect(loginCaptionEn?.classList.contains('text-[11px]')).toBe(false);
       expect(loginScreen?.querySelector('h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       expect(document.getElementById('online-login-cover-status-dot')).toBeNull();
       expect(loginScreen?.textContent).not.toContain('VERA ONLINE');
@@ -8270,10 +8281,12 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('empty-lobby-signin')).not.toBeNull();
       expect(document.getElementById('empty-lobby-guest')).not.toBeNull();
 
-      // Opening the Sign In modal on top keeps all cover DOM IDs unique
+      // Opening the Sign In / password modal keeps the cover art only on the signed-out login prompt (omitted from the password dialog)
       document.getElementById('empty-lobby-signin')!.click();
       expect(document.querySelectorAll('#online-login-cover-art')).toHaveLength(1);
-      expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
+      expect(document.getElementById('auth-cover-art')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+      expect(document.getElementById('auth-pass')).not.toBeNull();
       expect(document.getElementById('modal-root')?.textContent).toContain('VERA 20000 Online');
       app.closeModal();
 
