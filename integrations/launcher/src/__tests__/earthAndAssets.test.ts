@@ -141,8 +141,8 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(diskCampaignWebps.sort()).toEqual([...referencedCampaignAssets].sort());
 
     expect(MENU_MUSIC_PLAYLIST.map((t) => t.id)).toEqual([
-      'target-position',
       'claimed-by-the-void',
+      'target-position',
       'circuits',
       'anemo',
     ]);
