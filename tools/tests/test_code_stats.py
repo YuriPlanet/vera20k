@@ -109,13 +109,20 @@ pub fn trailing_prod() -> u32 {
             ("i18n/mod.rs", "Atomic*", 4, PLAY_STATE),
         ];
         """
-        r = code_stats.parse_arch_ratchets(mod_rs, owners_rs)
+        outside_rs = """
+        const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
+            ("rules/a.rs", "unwrap", 12, "reason"),
+            ("map/b.rs", "index", 30, "reason"),
+        ];
+        """
+        r = code_stats.parse_arch_ratchets(mod_rs, owners_rs, outside_rs)
         self.assertEqual(r["layer_exceptions"], 0)
         self.assertEqual(r["hot_knots"], 459)
         self.assertEqual(r["cold_knots"], 130)
         self.assertEqual(r["legacy_ini_reads"], 15)
         self.assertEqual(r["cells_to_remove"], 8)
         self.assertEqual(r["statics_to_remove"], 4)
+        self.assertEqual(r["outside_panic_pins"], 42)
 
     def test_end_to_end_crlf_parity_first_parent_and_drifted_rollup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

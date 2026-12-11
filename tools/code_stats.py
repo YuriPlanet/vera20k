@@ -388,7 +388,11 @@ def compute_weighted_pillar_score(pillars: dict[str, float]) -> float:
     return round(total, 1)
 
 
-def parse_arch_ratchets(mod_rs: str | None, client_owners_rs: str | None) -> dict[str, int | None]:
+def parse_arch_ratchets(
+    mod_rs: str | None,
+    client_owners_rs: str | None,
+    outside_data_rs: str | None = None,
+) -> dict[str, int | None]:
     """Extract ratcheted debt pins from src/architecture_guards when present."""
     out: dict[str, int | None] = {
         "layer_exceptions": None,
@@ -397,6 +401,7 @@ def parse_arch_ratchets(mod_rs: str | None, client_owners_rs: str | None) -> dic
         "legacy_ini_reads": None,
         "cells_to_remove": None,
         "statics_to_remove": None,
+        "outside_panic_pins": None,
     }
     if mod_rs:
         m_exc = re.search(r"const\s+FROZEN_EXCEPTIONS\s*:[^=]*=\s*&\[(.*?)\];", mod_rs, re.S)
@@ -424,6 +429,12 @@ def parse_arch_ratchets(mod_rs: str | None, client_owners_rs: str | None) -> dic
             out["statics_to_remove"] = sum(
                 int(n)
                 for n in re.findall(r'\(\s*"[^"]+"\s*,\s*"[^"]+"\s*,\s*(\d+)\s*,', m_statics.group(1))
+            )
+    if outside_data_rs:
+        m_panics = re.search(r"const\s+PANIC_PINS\s*:[^=]*=\s*&\[(.*?)\];", outside_data_rs, re.S)
+        if m_panics:
+            out["outside_panic_pins"] = sum(
+                int(n) for n in re.findall(r",\s*(\d+)\s*,", m_panics.group(1))
             )
     return out
 
@@ -520,6 +531,7 @@ class GitBlobScanner:
             if rel_path in (
                 "src/architecture_guards/mod.rs",
                 "src/architecture_guards/client_owners.rs",
+                "src/architecture_guards/outside_data.rs",
             ):
                 arch_blobs[rel_path] = blob_sha
             fm = self.metrics_for_blob(rel_path, blob_sha)
@@ -538,7 +550,14 @@ class GitBlobScanner:
             if "src/architecture_guards/client_owners.rs" in arch_blobs
             else None
         )
-        ratchets = parse_arch_ratchets(mod_txt, owners_txt)
+        outside_txt = (
+            self.read_blob(arch_blobs["src/architecture_guards/outside_data.rs"]).decode(
+                "utf-8", errors="replace"
+            )
+            if "src/architecture_guards/outside_data.rs" in arch_blobs
+            else None
+        )
+        ratchets = parse_arch_ratchets(mod_txt, owners_txt, outside_txt)
         return _assemble_snapshot(commit_sha, commit_date, by_sub, ratchets, detailed=detailed)
 
 
@@ -592,9 +611,11 @@ def scan_worktree(repo_root: Path) -> dict[str, Any]:
 
     mod_p = repo_root / "src/architecture_guards/mod.rs"
     own_p = repo_root / "src/architecture_guards/client_owners.rs"
+    out_p = repo_root / "src/architecture_guards/outside_data.rs"
     ratchets = parse_arch_ratchets(
         mod_p.read_text(encoding="utf-8", errors="replace") if mod_p.is_file() else None,
         own_p.read_text(encoding="utf-8", errors="replace") if own_p.is_file() else None,
+        out_p.read_text(encoding="utf-8", errors="replace") if out_p.is_file() else None,
     )
     extra_meta = _collect_repo_meta(repo_root)
     return _assemble_snapshot(
@@ -603,7 +624,7 @@ def scan_worktree(repo_root: Path) -> dict[str, Any]:
 
 
 def _collect_repo_meta(repo_root: Path) -> dict[str, int]:
-    """Read workspace crate count and git commit velocity (cheap, zero blob fetches)."""
+    """Read workspace crate count, retail oracle capture count, and git commit velocity."""
     crates = 0
     cargo_p = repo_root / "Cargo.toml"
     if cargo_p.is_file():
@@ -612,9 +633,16 @@ def _collect_repo_meta(repo_root: Path) -> dict[str, int]:
         if m_mem:
             crates = len(re.findall(r'"([^"]+)"', m_mem.group(1)))
 
+    retail_captures = 0
     commits_total = 0
     commits_30d = 0
     try:
+        raw_tools = subprocess.check_output(
+            ["git", "-C", str(repo_root), "ls-files", "-z", "tools/"]
+        )
+        retail_captures = sum(
+            1 for entry in raw_tools.split(b"\0") if entry.endswith(b".meta.json")
+        )
         commits_total = int(
             subprocess.check_output(
                 ["git", "-C", str(repo_root), "rev-list", "--count", "HEAD"], text=True
@@ -638,6 +666,7 @@ def _collect_repo_meta(repo_root: Path) -> dict[str, int]:
         pass
     return {
         "workspace_crates": crates,
+        "retail_captures": retail_captures,
         "commits_total": commits_total,
         "commits_30d": commits_30d,
     }
@@ -758,6 +787,7 @@ def _assemble_snapshot(
         "files": total_files,
         "subsystems_count": len(by_sub),
         "workspace_crates": meta.get("workspace_crates", 0),
+        "retail_captures": meta.get("retail_captures", 0),
         "commits_total": meta.get("commits_total", 0),
         "commits_30d": meta.get("commits_30d", 0),
         "raw_lines": total_raw,
@@ -1093,14 +1123,14 @@ def _stat_cell_svg(
     x: float, y: float, value: str, label: str, detail: str, value_color: str = "#111827"
 ) -> str:
     return (
-        f'<text x="{x:.1f}" y="{y:.1f}" fill="{value_color}" font-size="20" font-weight="700">{html.escape(value)}</text>'
-        f'<text x="{x:.1f}" y="{y + 18:.1f}" fill="#374151" font-size="12" font-weight="500">{html.escape(label)}</text>'
-        f'<text x="{x:.1f}" y="{y + 34:.1f}" fill="#6b7280" font-size="11">{html.escape(detail)}</text>'
+        f'<text x="{x:.1f}" y="{y:.1f}" fill="{value_color}" font-size="21" font-weight="700">{html.escape(value)}</text>'
+        f'<text x="{x:.1f}" y="{y + 18:.1f}" fill="#1f2937" font-size="12.5" font-weight="500">{html.escape(label)}</text>'
+        f'<text x="{x:.1f}" y="{y + 34:.1f}" fill="#6b7280" font-size="11.5">{html.escape(detail)}</text>'
     )
 
 
 def render_repo_stats_svg(payload: dict[str, Any]) -> str:
-    """Render a minimal, light-mode README figure: 1 Lines-of-Rust graph + concrete repo metrics."""
+    """Render a minimal, light-mode README figure: 1 Lines-of-Rust graph + 2x3 factual grid."""
     s = payload["summary"]
     daily = payload.get("daily_metrics") or []
     r = s.get("ratchets") or {}
@@ -1110,8 +1140,8 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
     test_str = format_compact_loc(s["test_sloc"])
     font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
 
-    # Single full-width chart: Lines of Rust (x: 62..846, y: 58..184)
-    x0, x1, y0, y1 = 62.0, 846.0, 58.0, 184.0
+    # Single full-width chart: Lines of Rust (x: 62..846, y: 56..182)
+    x0, x1, y0, y1 = 62.0, 846.0, 56.0, 182.0
     pw, ph = x1 - x0, y1 - y0
     max_sloc = max([p["total_sloc"] for p in daily] + [s["total_sloc"], 100_000])
     step_m = 500_000
@@ -1173,94 +1203,86 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
                     last_label_x = xx
 
     layer_viol = r.get("layer_exceptions")
-    layer_str = str(layer_viol) if layer_viol is not None else "—"
-    layer_color = "#15803d" if layer_viol == 0 else "#b91c1c"
+    layer_suffix = f" · {layer_viol} layer violations" if layer_viol is not None else ""
 
     hot_knots = r.get("hot_knots")
     cold_knots = r.get("cold_knots")
     if hot_knots is not None and cold_knots is not None:
         knots_val = f"{hot_knots + cold_knots:,}"
-        knots_sub = f"{hot_knots} hot · {cold_knots} cold (target 0)"
     else:
         knots_val = "—"
-        knots_sub = "architecture guard ratchet"
+
+    panic_pins = r.get("outside_panic_pins")
+    panic_val = f"{panic_pins:,}" if panic_pins is not None else f"{s['prod_unwraps']:,}"
 
     crates_n = s.get("workspace_crates", 0)
     crates_val = f"{crates_n} crates" if crates_n else f"{s['subsystems_count']} areas"
-    commits_30d = s.get("commits_30d", 0)
-    commits_tot = s.get("commits_total", 0)
+    captures = s.get("retail_captures", 0)
+    tests_detail = (
+        f"{s.get('test_share_pct', 0.0):.0f}% of code · {captures:,} retail captures"
+        if captures
+        else f"{s.get('test_share_pct', 0.0):.0f}% of codebase ({test_str} lines)"
+    )
 
     cells_svg = "".join(
         [
-            # Row 1: Scale, Tests, Velocity, Layer Boundary
+            # Row 1: Engine & Verification (3 spacious columns)
+            '<text x="32" y="238" fill="#6b7280" font-size="11" font-weight="600" letter-spacing="0.05em">ENGINE &amp; VERIFICATION</text>',
             _stat_cell_svg(
                 32.0,
-                254.0,
+                265.0,
                 f"{s.get('test_fns', 0):,}",
                 "Automated Rust tests",
-                f"{s.get('test_share_pct', 0.0):.0f}% of codebase ({test_str} lines)",
+                tests_detail,
             ),
             _stat_cell_svg(
-                240.0,
-                254.0,
+                314.0,
+                265.0,
                 crates_val,
-                "Workspace structure",
-                f"{s['files']:,} Rust source files",
+                "Workspace architecture",
+                f"{s['files']:,} Rust files{layer_suffix}",
             ),
             _stat_cell_svg(
-                448.0,
-                254.0,
-                f"{commits_30d:,}",
-                "Commits (last 30 days)",
-                f"{commits_tot:,} total commits",
+                596.0,
+                265.0,
+                f"{s.get('safe_files_pct', 0.0):.1f}%",
+                "Safe Rust files",
+                f"{s['unsafe_blocks']:,} unsafe blocks in {prod_str} engine lines",
             ),
-            _stat_cell_svg(
-                656.0,
-                254.0,
-                layer_str,
-                "Layer violations",
-                "Enforced by CI architecture guards",
-                value_color=layer_color,
-            ),
-            '<line x1="32" y1="304" x2="848" y2="304" stroke="#f1f5f9" stroke-width="1"/>',
-            # Row 2: Concrete Safety & Structural Debt Counters
+            '<line x1="32" y1="316" x2="848" y2="316" stroke="#f1f5f9" stroke-width="1"/>',
+            # Row 2: Technical Debt (3 spacious columns, all CI-tracked toward 0)
+            '<text x="32" y="338" fill="#6b7280" font-size="11" font-weight="600" letter-spacing="0.05em">TECHNICAL DEBT</text>',
+            '<text x="848" y="338" text-anchor="end" fill="#6b7280" font-size="11">CI-tracked toward 0</text>',
             _stat_cell_svg(
                 32.0,
-                332.0,
-                f"{s['unsafe_blocks']:,}",
-                "unsafe blocks",
-                f"{s.get('safe_files_pct', 0.0):.1f}% of files have zero unsafe",
-            ),
-            _stat_cell_svg(
-                240.0,
-                332.0,
-                f"{s['unwrap_per_1k']:.1f} / 1k",
-                "Engine .unwrap() density",
-                f"{s['prod_unwraps']:,} calls outside tests",
-            ),
-            _stat_cell_svg(
-                448.0,
-                332.0,
+                365.0,
                 f"{s['large_files_3000']:,}",
-                "Files ≥ 3,000 lines",
-                f"{s['large_files_1500']:,} ≥ 1,500 lines (cap 5,000)",
+                "Oversized files",
+                f"≥ 3,000 lines ({s['large_files_1500']:,} ≥ 1,500 · cap 5,000)",
             ),
             _stat_cell_svg(
-                656.0,
-                332.0,
+                314.0,
+                365.0,
                 knots_val,
-                "Whole-world sim fns",
-                knots_sub,
+                "Coupled sim functions",
+                "Take whole simulation state (target 0)",
+            ),
+            _stat_cell_svg(
+                596.0,
+                365.0,
+                panic_val,
+                "Input-parser panic pins",
+                "INI, map & net readers (target 0)",
             ),
         ]
     )
 
     title_attr = html.escape(
-        f"VERA20K repository statistics: {total_str} lines of Rust, {s.get('test_fns', 0):,} tests, {s['unsafe_blocks']} unsafe blocks, {s['large_files_3000']} files over 3,000 lines"
+        f"VERA20K repository statistics: {total_str} lines of Rust, {s.get('test_fns', 0):,} tests, {s.get('safe_files_pct', 0.0):.1f}% safe files, {s['large_files_3000']} files over 3,000 lines"
     )
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="880" height="386" viewBox="0 0 880 386" role="img" aria-label="{title_attr}">
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="880" height="418" viewBox="0 0 880 418" role="img" aria-label="{title_attr}">
   <title>{title_attr}</title>
-  <rect x="0.5" y="0.5" width="879" height="385" rx="8" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
+  <rect x="0.5" y="0.5" width="879" height="417" rx="8" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
   <g font-family="{font}">
     <!-- Header & single Lines-of-Rust chart -->
     <text x="32" y="36" fill="#111827" font-size="18" font-weight="700">{html.escape(total_str)}</text>
@@ -1273,7 +1295,7 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
 
     {"".join(chart_elems)}
 
-    <line x1="32" y1="220" x2="848" y2="220" stroke="#e5e7eb" stroke-width="1"/>
+    <line x1="32" y1="216" x2="848" y2="216" stroke="#e5e7eb" stroke-width="1"/>
     {cells_svg}
   </g>
 </svg>
