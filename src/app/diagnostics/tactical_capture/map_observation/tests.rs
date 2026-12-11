@@ -569,7 +569,7 @@ fn effect_snapshot_reads_filtered_live_owner_without_advancing_state() {
     let live = sim.anims().find(|(id, _)| **id == selected).unwrap().1;
     assert_eq!(
         rows[0]["runtime"],
-        serde_json::to_value(&live.runtime()).unwrap()
+        serde_json::to_value(live.runtime()).unwrap()
     );
     assert_eq!(sim.state_hash(), hash);
     assert_eq!(sim.rng_state(), rng);

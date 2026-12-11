@@ -204,7 +204,7 @@ pub(crate) fn first_valid_placement(
     })
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod placement_tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

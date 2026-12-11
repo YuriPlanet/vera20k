@@ -23,7 +23,7 @@ pub(crate) use super::integrity::{
 
 pub(crate) const PROFILE_SCHEMA: &str = "vera20k.tactical-profile.v3";
 pub(crate) const CONTRACT_SCHEMA: &str = "vera20k.tactical-capture-contract.v2";
-pub(crate) const CHECKPOINT_RADAR_ONLINE_V2: &str = "radar-online-v2";
+pub const CHECKPOINT_RADAR_ONLINE_V2: &str = "radar-online-v2";
 pub(crate) const EMBEDDED_CONTRACT: &str = include_str!("contract.v2.json");
 pub(crate) const ABSOLUTE_TIMEOUT_MAX_SECONDS: u32 = 900;
 pub(crate) const FRAME_FILE_NAME: &str = "frame.bgra";
@@ -195,7 +195,7 @@ pub(crate) struct TacticalCaptureSettings {
     pub(crate) output_height: u32,
     pub(crate) surface_formats: Vec<String>,
     /// Always true: a capture presents in step with the display whatever the
-    /// Options page's VSync box says (`App::sync_present_mode`). The
+    /// Options page's VSync box says (`renderer_state::sync_present_mode`). The
     /// sealed profiles keep the key.
     pub(crate) vsync: bool,
     /// Always false: a capture never zooms. The sealed profiles keep the key.
@@ -756,10 +756,9 @@ fn validate_options(options: &TacticalOptions) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn strict_json_rejects_duplicates_and_boolean_integer_substitution() {
@@ -776,7 +775,10 @@ mod tests {
 
     #[test]
     fn sealed_battle_mode_fails_when_the_roster_row_drifts() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("workspace root");
         let profile = TacticalCaptureProfile::load_strict(
             &root.join("tools/tactical_certification/profiles/soviet-radar-online-v3.json"),
         )
@@ -795,7 +797,10 @@ mod tests {
         use crate::ui::sidebar::{
             SidebarChromeLayoutSpec, SidebarPart, SidebarTheme, compute_layout_with_spec,
         };
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("workspace root");
         for (side, theme) in [
             ("soviet", SidebarTheme::Soviet),
             ("yuri", SidebarTheme::Yuri),

@@ -83,41 +83,41 @@ impl MapPresentationProfile {
     /// HD art's start use; a capture's cursor would move a cursor-anchored
     /// zoom), then the production ease (`animate_zoom`) until it settles, so
     /// every observed frame shows the selected distance.
-    pub(super) fn apply_wheel_zoom(&self, state: &mut AppState) -> Result<()> {
+    pub(super) fn apply_wheel_zoom(
+        &self,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        screen: &GameScreen,
+        match_state: &mut TacticalMatchMut<'_>,
+        settings: &RetailOptionsProfile,
+    ) -> Result<()> {
         use crate::app::input::camera;
         let Some(target) = self.wheel_camera_zoom()? else {
             return Ok(());
         };
         ensure!(
-            state.match_state.input.zoom_target() == 1.0,
+            match_state.input.zoom_target() == 1.0,
             "presentation.wheel_zoom requires the loaded battle at the stock view distance"
         );
         camera::ease_zoom_to_centre(
-            &state.platform,
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            &mut state.match_state.input,
-            state.match_state.match_presentation.sidebar_layout_spec(),
-            &state.settings,
+            platform,
+            renderer,
+            screen,
+            match_state.input,
+            match_state.match_presentation.sidebar_layout_spec(),
+            settings,
             target,
         );
         for _ in 0..256 {
-            if camera::zoom_settled(&state.match_state.input) {
+            if camera::zoom_settled(match_state.input) {
                 break;
             }
-            let (input, world) = state.match_state.camera_mut();
-            camera::animate_zoom(
-                &state.platform,
-                &state.renderer,
-                state.frontend.chrome.screen(),
-                input,
-                world,
-                &state.settings,
-            );
+            let (input, world) = match_state.camera_mut();
+            camera::animate_zoom(platform, renderer, screen, input, world, settings);
         }
-        let zoom = state.match_state.input.zoom_level();
+        let zoom = match_state.input.zoom_level();
         ensure!(
-            camera::zoom_settled(&state.match_state.input) && (zoom - target).abs() <= 1e-6,
+            camera::zoom_settled(match_state.input) && (zoom - target).abs() <= 1e-6,
             "presentation.wheel_zoom settled at zoom {zoom}, not {target} \
              (the GPU's texture limit can raise the minimum zoom)"
         );
@@ -140,7 +140,7 @@ impl MapPresentationProfile {
                 smooth_sidebar: self.smooth_sidebar,
                 map_picture: false,
             });
-        crate::app::App::sync_zoom_pass(platform, renderer, options_profile);
+        crate::app::renderer_state::sync_zoom_pass(platform, renderer, options_profile);
     }
 }
 

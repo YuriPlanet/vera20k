@@ -264,7 +264,7 @@ fn substitute_symbols(
     Ok((command, count))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod tests {
     use super::*;
     use crate::map::entities::EntityCategory;

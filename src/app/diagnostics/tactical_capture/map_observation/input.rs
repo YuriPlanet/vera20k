@@ -212,7 +212,7 @@ pub(super) struct MapLocalInputObservation {
 
 impl MapLocalInputObservation {
     pub(super) fn capture(
-        match_state: &MatchState,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         sim: &crate::sim::world::Simulation,
     ) -> Self {
@@ -277,7 +277,7 @@ impl MapLocalInputObservation {
 
 impl MapInputObservation {
     pub(super) fn capture(
-        match_state: &MatchState,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         local_input: bool,
     ) -> Result<Self> {
@@ -593,9 +593,12 @@ pub(super) struct MapCommandBarThumbState {
 }
 
 impl MapCommandBarThumbState {
-    pub(super) fn capture(match_state: &MatchState, handle: vera20k_gui::NodeId) -> Result<Self> {
+    pub(super) fn capture(
+        match_state: &TacticalMatchView<'_>,
+        handle: vera20k_gui::NodeId,
+    ) -> Result<Self> {
         let presentation = &match_state.match_presentation;
-        let (gui, nodes) = crate::app::input::chrome_input::chrome(&match_state.match_presentation)
+        let (gui, nodes) = crate::app::input::chrome_input::chrome(match_state.match_presentation)
             .context("thumb control disappeared")?;
         let control = ChromeControl::read(gui, handle).context("thumb control disappeared")?;
         let sim = &match_state
@@ -669,7 +672,10 @@ pub(super) struct MapCommandBarThumbEdge {
 }
 
 impl MapCommandBarThumbEdge {
-    pub(super) fn capture(match_state: &MatchState, handle: vera20k_gui::NodeId) -> Result<Self> {
+    pub(super) fn capture(
+        match_state: &TacticalMatchView<'_>,
+        handle: vera20k_gui::NodeId,
+    ) -> Result<Self> {
         let snapshot = MapCommandBarThumbState::capture(match_state, handle)?;
         // Both ordinary input ingress and the chrome return before routing
         // while Scenario input is locked. Do not mistake the record of an
@@ -721,8 +727,8 @@ impl MapCommandBarGestureReceipt {
     pub(super) fn capture(
         platform: &PlatformState,
         renderer: &RendererState,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         command: &str,
@@ -737,7 +743,7 @@ impl MapCommandBarGestureReceipt {
                 settings,
             )
             .context("command-bar layout is absent")?;
-        let (gui, nodes) = crate::app::input::chrome_input::chrome(&match_state.match_presentation)
+        let (gui, nodes) = crate::app::input::chrome_input::chrome(match_state.match_presentation)
             .context("command-bar controls are absent")?;
         let (mut receipt, handle) = Self::resolve(
             command,
@@ -848,106 +854,105 @@ pub(super) struct MapKeyboardGestureReceipt {
 
 impl MapKeyboardGestureReceipt {
     pub(super) fn dispatch(
-        state: &mut AppState,
+        host: &mut impl TacticalCaptureHost,
         key: &str,
         modifiers: &[String],
         key_edge: Option<MapKeyEdge>,
     ) -> Result<Self> {
         use crate::app::input::hotkeys::{self, HotkeyResolution};
-        use crate::app::input_driver::in_game_key_edge;
-        use crate::app::types::InGameKeyEdge;
         use winit::event::ElementState;
         use winit::keyboard::KeyLocation;
-        ensure!(
-            *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
-                && !state.match_state.paused()
-                && state.frontend.main_menu.keyboard_dialog().is_none(),
-            "key gesture requires ordinary unpaused in-game input"
-        );
         let (physical, logical) = literal_key(key)?;
-        let planning_before = state.match_state.input.planning().active();
-        let modifier_keys = literal_modifiers(modifiers)?;
-        literal_modifier_edges(
-            &mut state.platform,
-            &mut state.match_state.input,
-            &modifier_keys,
-            true,
-        );
         let location = KeyLocation::Standard;
         let encoded_key = hotkeys::logical_virtual_key(&logical, location)
             .context("literal key has no production virtual-key identity")?;
-        let resolution = state.match_state.input.hotkey_bindings().resolve_event(
-            &logical,
-            location,
-            state.match_state.input.hotkey_modifiers(),
-        );
-        if key_edge.is_some() {
+        let modifier_keys = literal_modifiers(modifiers)?;
+        let (planning_before, binding_command) = {
+            let state = host.owners_mut();
             ensure!(
-                resolution == HotkeyResolution::Command(hotkeys::HotkeyCommand::PlanningMode)
-                    || state.match_state.input.planning().owns_key(physical),
-                "separate key edges require the production planning binding or its owned release"
+                *state.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
+                    && !state.match_state.paused()
+                    && state.main_menu.keyboard_dialog().is_none(),
+                "key gesture requires ordinary unpaused in-game input"
             );
-        }
-        let binding_command = match resolution {
-            HotkeyResolution::Command(command) => hotkeys::catalog::registered_commands()
-                .iter()
-                .find(|metadata| metadata.command == command)
-                .map(|metadata| metadata.ini_name),
-            _ => None,
-        };
-        let edge = |state: &mut AppState, pressed, repeat| {
-            in_game_key_edge(
-                state,
-                InGameKeyEdge {
-                    physical,
-                    logical: &logical,
-                    unmodified: &logical,
-                    location,
-                    state: pressed,
-                    repeat,
-                    text: None,
-                },
-                false,
-            )
+            let planning_before = state.match_state.input.planning().active();
+            literal_modifier_edges(
+                state.platform,
+                state.match_state.input,
+                &modifier_keys,
+                true,
+            );
+            let resolution = state.match_state.input.hotkey_bindings().resolve_event(
+                &logical,
+                location,
+                state.match_state.input.hotkey_modifiers(),
+            );
+            if key_edge.is_some() {
+                ensure!(
+                    resolution == HotkeyResolution::Command(hotkeys::HotkeyCommand::PlanningMode)
+                        || state.match_state.input.planning().owns_key(physical),
+                    "separate key edges require the production planning binding or its owned release"
+                );
+            }
+            let binding_command = match resolution {
+                HotkeyResolution::Command(command) => hotkeys::catalog::registered_commands()
+                    .iter()
+                    .find(|metadata| metadata.command == command)
+                    .map(|metadata| metadata.ini_name),
+                _ => None,
+            };
+            (planning_before, binding_command)
         };
         if key_edge != Some(MapKeyEdge::Released) {
-            edge(
-                state,
-                ElementState::Pressed,
-                key_edge == Some(MapKeyEdge::Repeat),
-            );
+            host.dispatch(TacticalCaptureCommand::InGameKeyEdge {
+                physical,
+                logical: logical.clone(),
+                location,
+                state: ElementState::Pressed,
+                repeat: key_edge == Some(MapKeyEdge::Repeat),
+            })?;
         }
-        let press_held = state.match_state.input.is_key_held(physical);
+        let press_held = host.owners().match_state.input.is_key_held(physical);
         if key_edge.is_none() || key_edge == Some(MapKeyEdge::Released) {
-            edge(state, ElementState::Released, false);
+            host.dispatch(TacticalCaptureCommand::InGameKeyEdge {
+                physical,
+                logical: logical.clone(),
+                location,
+                state: ElementState::Released,
+                repeat: false,
+            })?;
         }
-        let release_cleared = !state.match_state.input.is_key_held(physical);
-        literal_modifier_edges(
-            &mut state.platform,
-            &mut state.match_state.input,
-            &modifier_keys,
-            false,
-        );
-        ensure!(
-            (key_edge == Some(MapKeyEdge::Released) || press_held)
-                && (matches!(key_edge, Some(MapKeyEdge::Pressed | MapKeyEdge::Repeat))
-                    || release_cleared)
-                && state.match_state.input.hotkey_modifiers().is_empty(),
-            "key gesture did not traverse ordinary held-key edges"
-        );
-        ensure!(
-            *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
-                && !state.match_state.paused()
-                && state.frontend.main_menu.keyboard_dialog().is_none(),
-            "key gesture left ordinary unpaused in-game input"
-        );
+        let (release_cleared, planning_after) = {
+            let state = host.owners_mut();
+            let release_cleared = !state.match_state.input.is_key_held(physical);
+            literal_modifier_edges(
+                state.platform,
+                state.match_state.input,
+                &modifier_keys,
+                false,
+            );
+            ensure!(
+                (key_edge == Some(MapKeyEdge::Released) || press_held)
+                    && (matches!(key_edge, Some(MapKeyEdge::Pressed | MapKeyEdge::Repeat))
+                        || release_cleared)
+                    && state.match_state.input.hotkey_modifiers().is_empty(),
+                "key gesture did not traverse ordinary held-key edges"
+            );
+            ensure!(
+                *state.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
+                    && !state.match_state.paused()
+                    && state.main_menu.keyboard_dialog().is_none(),
+                "key gesture left ordinary unpaused in-game input"
+            );
+            (release_cleared, state.match_state.input.planning().active())
+        };
         Ok(Self {
             encoded_key,
             binding_command,
             press_held,
             release_cleared,
             planning_before,
-            planning_after: state.match_state.input.planning().active(),
+            planning_after,
         })
     }
 }
