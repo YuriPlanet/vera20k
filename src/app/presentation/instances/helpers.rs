@@ -678,6 +678,20 @@ pub(crate) fn translucent_fog_viewer(
     sim.interner().get(&name)
 }
 
+/// `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
+/// lobby observer) drops `FogOfWar` blending and keeps only ground shroud.
+pub(crate) fn effective_fog_of_war(
+    sim: &crate::sim::world::Simulation,
+    viewer: Option<InternedId>,
+) -> bool {
+    sim.session().game_options().fog_of_war
+        && !viewer.is_some_and(|viewer| {
+            sim.houses()
+                .get(&viewer)
+                .is_some_and(|house| house.is_defeated())
+        })
+}
+
 /// [`object_shown_to_local_owner`] as VERA's translucent fog applies it to
 /// one live object: everyone but the viewer's allies follows the viewer's
 /// sight at the anchor cell, current sight under FogOfWar.
@@ -706,13 +720,7 @@ pub(crate) fn translucent_fog_conceals(
     if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
         return false;
     }
-    // `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
-    // lobby observer) drops FogOfWar blending and keeps only ground shroud.
-    let fog_of_war = sim.session().game_options().fog_of_war
-        && !sim
-            .houses()
-            .get(&viewer)
-            .is_some_and(|house| house.is_defeated());
+    let fog_of_war = effective_fog_of_war(sim, Some(viewer));
     let building = fog_of_war
         .then(|| sim.entities().get(id))
         .flatten()

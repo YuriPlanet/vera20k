@@ -1714,19 +1714,6 @@ pub(crate) fn quickplay_launch_session(
         log::info!(
             "RA2_QUICKPLAY: {ai_count} {difficulty:?} AI opponents on {selected_map}, local slot is an observer"
         );
-        // An observer owns no vision — its fog grid reveals nothing — and only
-        // a dashboard draws the map without shroud. Say why the picture is
-        // empty here instead of leaving it to be discovered on screen.
-        #[cfg(feature = "telemetry-dashboard")]
-        let dashboard = std::env::var_os(crate::app::telemetry_server::ENV_ADDR).is_some();
-        #[cfg(not(feature = "telemetry-dashboard"))]
-        let dashboard = false;
-        if !dashboard {
-            log::warn!(
-                "RA2_QUICKPLAY: this launch has no dashboard, so the observer has no vision and the \
-                 picture stays black (start a telemetry-dashboard build with VERA_TELEMETRY_ADDR)"
-            );
-        }
         return Some(session);
     }
     Some(SkirmishLaunchSession::from_rows(

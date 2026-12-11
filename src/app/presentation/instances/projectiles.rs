@@ -150,7 +150,7 @@ pub(crate) fn projectile_visitor<'a>(
                 [position.x, position.y, position.z],
                 local_owner.as_deref(),
                 viewer,
-                sim.session().game_options().fog_of_war,
+                super::helpers::effective_fog_of_war(sim, viewer),
             )
         {
             return;

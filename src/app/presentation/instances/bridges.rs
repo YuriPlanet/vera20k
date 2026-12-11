@@ -508,12 +508,13 @@ pub(crate) fn build_bridge_shadow_instances(
     // the same wall-cell concealment as the body sweep.
     let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
         .then(|| {
+            let viewer = crate::app::input::commands::preferred_local_owner_name(match_state)
+                .as_deref()
+                .and_then(|name| sim.interner().get(name));
             (
-                crate::app::input::commands::preferred_local_owner_name(match_state)
-                    .as_deref()
-                    .and_then(|name| sim.interner().get(name)),
+                viewer,
                 overlay_registry,
-                sim.session().game_options().fog_of_war,
+                super::helpers::effective_fog_of_war(sim, viewer),
             )
         });
     let shown = |entry: &&OverlayEntry| {

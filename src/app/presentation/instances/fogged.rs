@@ -50,6 +50,9 @@ pub(crate) fn build_fogged_instances(
     else {
         return ObjectLayerPass::default();
     };
+    if !super::helpers::effective_fog_of_war(sim, Some(viewer)) {
+        return ObjectLayerPass::default();
+    }
     let presentation = &match_state.match_presentation;
     let input = FrozenDrawInputs {
         interner: sim.interner(),

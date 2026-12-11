@@ -1650,3 +1650,115 @@ fn quick_coop_starts_seat_humans_first_and_ignore_preset_ai_starts() {
         vec![Some(1), Some(3), Some(0), Some(2), Some(2)]
     );
 }
+
+#[test]
+fn skirmish_ffa_host_observer_reveals_entire_map_on_first_frame() {
+    use crate::sim::power_system::has_active_radar;
+    use crate::sim::runtime::{SimResources, SimRuntime};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::{FrameEffects, SimSoundEvent, TickLane};
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchHumanRole};
+    use crate::skirmish_modes::MpModeClass;
+
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&launch_fixture_ini(
+        "[Clear]\nBuildable=yes\n\
+         [General]\nBaseUnit=AMCV\n\
+         [VehicleTypes]\n0=AMCV\n1=MTNK\n\
+         [BuildingTypes]\n0=GAPOWR\n\
+         [InfantryTypes]\n\
+         [AMCV]\nOwner=Americans,Russians,YuriCountry\nCost=3000\nTechLevel=1\nStrength=1000\nSight=6\n\
+         [MTNK]\nOwner=Americans,Russians,YuriCountry\nCost=700\nTechLevel=1\nStrength=300\nSight=6\n\
+         [GAPOWR]\nOwner=Americans,Russians,YuriCountry\nCost=800\nTechLevel=1\nStrength=750\nSight=4\n",
+    ))
+    .unwrap();
+    let mut session = crate::skirmish_launch::battle_session(
+        "observer_ffa.mmx",
+        &[
+            (LaunchCountry::Russia, AiDifficulty::Normal),
+            (LaunchCountry::Yuri, AiDifficulty::Normal),
+        ],
+    );
+    session.mode.class = MpModeClass::FreeForAll;
+    session.humans[0].name = "Host".to_string();
+    session.humans[0].role = LaunchHumanRole::from_observer(true);
+    session.options.shroud = true;
+    session.options.short_game = true;
+    session.options.bases = false;
+    session.options.unit_count = 0;
+
+    let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    let mut sim = Simulation::with_seed(91);
+    sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+    initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
+
+    let observer = sim.interner.get("Host").unwrap();
+    assert!(sim.session.is_observer_house(observer));
+    assert!(
+        !sim.houses[&observer].multiplay_passive(),
+        "an observer must not be MultiplayPassive, or MPlayer_Defeated never reveals its map"
+    );
+
+    let ai_names: Vec<String> = normalized_launch_slots(launch.session())
+        .into_iter()
+        .filter(|slot| !slot.observer)
+        .map(|slot| slot.owner_name)
+        .collect();
+    assert_eq!(ai_names.len(), 2);
+    sim.spawn_object("GAPOWR", &ai_names[0], 12, 12, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", &ai_names[1], 20, 20, 0, &rules)
+        .unwrap();
+
+    sim.finalize_scenario_post_map(crate::sim::scenario_post_map::ScenarioPostMapInput {
+        map_width: 32,
+        map_height: 32,
+        fill_silos: false,
+        rules: &rules,
+        overlay_registry: rules.overlay_registry(),
+        house_roster: &HouseRoster::default(),
+        construction_rules: sim.session.rule_policy(),
+        skirmish_session: Some(&launch),
+        campaign_map: None,
+        stage_home_global: None,
+    })
+    .unwrap();
+    assert!(
+        !sim.fog.is_cell_revealed(observer, 12, 12)
+            && !sim.fog.is_cell_revealed(observer, 20, 20),
+        "observer starts with no starting forces and an unrevealed map before frame 1"
+    );
+
+    let mut runtime = SimRuntime {
+        simulation: sim,
+        resources: std::sync::Arc::new(SimResources::new(rules)),
+    };
+    let mut effects = FrameEffects::default();
+    for _ in 0..2 {
+        let _ = runtime
+            .advance_frame(&[], 67, TickLane::Ordinary, &mut effects)
+            .unwrap();
+    }
+
+    let sim = &runtime.simulation;
+    assert!(
+        sim.houses[&observer].is_defeated(),
+        "frame 1 defeat gate moves the empty observer into spectator mode"
+    );
+    assert!(sim.houses[&observer].map_is_clear());
+    assert!(
+        sim.fog.is_cell_revealed(observer, 12, 12) && sim.fog.is_cell_revealed(observer, 20, 20),
+        "observer must have the map revealed after match start"
+    );
+    assert!(has_active_radar(sim.power_states.as_map(), observer));
+    assert!(
+        !sim.houses[&observer].has_lost() && !sim.houses[&observer].has_won(),
+        "FFA AI match continues while two hostile AIs survive"
+    );
+    assert!(
+        !sim.sound_events
+            .iter()
+            .any(|event| matches!(event, SimSoundEvent::PlayerDefeated { .. }))
+    );
+}

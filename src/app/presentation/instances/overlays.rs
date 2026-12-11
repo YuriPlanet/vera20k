@@ -1387,7 +1387,7 @@ pub(crate) fn build_overlay_instances(
                         config.translucent_fog_enabled() && !match_state.sandbox_full_visibility
                     }),
                     Some(sim.fog()),
-                    sim.session().game_options().fog_of_war,
+                    super::helpers::effective_fog_of_war(sim, viewer),
                 )
             });
     let terrain = match_state
