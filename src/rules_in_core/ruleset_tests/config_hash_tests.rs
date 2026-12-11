@@ -677,7 +677,7 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
         let ini = IniFile::from_str(&format!(
             "[General]\n{general}\n[Warheads]\n0=WH\n[WH]\nAnimList=A\n[Animations]\n0=A\n"
         ));
-        let art_ini = IniFile::from_str(&format!("[A]\n{art}\n"));
+        let art_ini = IniFile::from_str(&format!("[A]\nRate=900\n{art}\n"));
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).unwrap();
         rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
         rules
