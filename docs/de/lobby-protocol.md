@@ -192,6 +192,29 @@ Die Eröffnung von VERA Online bietet **Als Gast spielen** und **Anmelden und sp
 
 Eine gespeicherte Anmeldung befindet sich in `Account.json` neben `VERA.INI` als `{name, sign_in_token}` pro Lobby und ist nur für den Besitzer lesbar. Das Kontoformular zeigt ein maskiertes Passwort für den gespeicherten Benutzernamen an und kann es ohne Eingabe des Passworts übermitteln. Wenn Sie das Kontrollkästchen „Passwort merken“ deaktivieren, wird es hier und in der Lobby vergessen, ebenso wie eine Passwort-Anmeldung mit diesem Namen oder eine gespeicherte Anmeldung eines anderen Kontos. Eine `wrong_password` oder `no_account` Antwort darauf vergisst es auch. Wenn Sie sich unter einem anderen Namen anmelden, bleibt es bestehen.
 
+## Rangliste für Überleben <a id="survival-leaderboard"></a>
+
+Unabhängig von Saison und OS zählt für jedes Konto die Zahl der verschiedenen
+Überlebenskarten, die es geschafft hat. In öffentlichen Online-Räumen mit aktivierter
+Option **Ranked game** spielen angemeldete Verteidiger im selben Team mit getrennten Startplätzen
+gegen eine KI auf der für die Karte vorgesehenen Position. Das Feld `timing_confirmed.ranked`
+wird dabei nicht gesetzt. Es gelten die offiziellen
+Regeln für Battle oder Team Game in Yuri’s Revenge ohne persönliche Regeln. Die Lobby
+prüft die Datei anhand von `source_sha256` und erforderliche Karteneinstellungen.
+Jeder Verteidiger muss in `finish` einen Sieg melden. Eine mitgesendete Liste `winners`
+muss das gesamte Team nennen. Beobachter zählen nicht. Fehlende, fehlerhafte oder
+widersprüchliche Ergebnisse und Synchronisationsfehler zählen nicht. Wenn Relais den
+Abschluss bestätigen, müssen alle zustimmen. Der Server spielt die Partie nicht nach.
+
+`GET /v1/leaderboard/survival` liefert `{updated_at,total,players}`. Bis zu 1.000
+Einträge enthalten `{name,rank,maps,clears}`. Bei gleicher Kartenzahl wird der Rang
+geteilt. Wiederholte Siege erhöhen nur `clears`. `GET /v1/players/<name>/survival?page=<n>`
+liefert `{name,maps,total,page,pages,clears}` mit je 50 Siegen ab Seite 1, neueste zuerst.
+Jeder Sieg enthält `{sha256,map,cleared_at,defenders,first_clear}` mit Meldezeit in
+Unix-Sekunden, Anzahl der menschlichen Verteidiger und Kennzeichnung des ersten
+Siegs auf dieser Karte. Die öffentliche Liste folgt einer Umbenennung und wird mit
+dem Konto gelöscht.
+
 ## Ranglistenspiele <a id="ranked-games"></a>
 
 Während der Betreiber eine Saison durchführt, bewertet die Lobby ein 1-gegen-1-Quick-Match-Paar, das nur von zwei Spielern gespielt wird, und ein Spielzimmer-Match mit mindestens drei Spielern auf Seiten gleicher Größe: Teams in einem Modus, der es den Spielern ermöglicht, sich zu verbünden, oder jeden Spieler allein, in einem Modus, in dem dies nicht möglich ist. Drei oder mehr Teams müssen sich auch im Spiel verbünden. Das Spiel muss die Seiten auseinanderhalten: Spieler auf beiden Seiten dürfen nicht denselben Start wählen, was dazu führt, dass sie ein Haus teilen, und in einem Modus ohne Allianzen auch nicht dasselbe Team. Ein kooperativer Modus (`mode.class`) wird nie gerankt. Sofern nicht jede Seite ein Spieler ist, hat jede Seite mindestens eine 20-prozentige Chance, im direkten Duell gegeneinander anzutreten, wobei jeder Spieler anhand seines Betriebssystems gewichtet wird. Bei Ranglistenspielen gibt es keine KI, jeder Spieler ist bei einem Konto angemeldet und dieselben Kader haben in den letzten 24 Stunden nicht drei gewertete Spiele gegeneinander gespielt.
