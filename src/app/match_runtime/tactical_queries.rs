@@ -136,6 +136,7 @@ pub fn translucent_fog_viewer_for(
 /// (IsAllFogged `0x00457A10`), the moment FreezeInFog swaps in its saved
 /// picture. Following sight hid it from the first unseen frame until that
 /// picture appeared, and on and off at a moving sight edge.
+#[cfg(any(test, feature = "test-support"))]
 pub fn translucent_fog_conceals(
     sim: &Simulation,
     viewer: InternedId,
@@ -147,14 +148,62 @@ pub fn translucent_fog_conceals(
     if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
         return false;
     }
-    // `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
-    // lobby observer) drops FogOfWar blending and keeps only ground shroud.
     let fog_of_war = sim.effective_fog_of_war(Some(viewer));
     let building = fog_of_war
         .then(|| sim.entities().get(id))
         .flatten()
         .filter(|entity| entity.category() == EntityCategory::Structure);
-    if let Some(building) = building {
+    translucent_fog_conceals_with_building(sim, viewer, position, building, fog_of_war)
+}
+
+/// Translucent-fog concealment for a live entity without an extra entity-store
+/// lookup (used by picking on the live world).
+pub fn translucent_fog_conceals_entity(
+    sim: &Simulation,
+    viewer: InternedId,
+    entity: &crate::sim::game_entity::GameEntity,
+) -> bool {
+    let interner = sim.interner();
+    let owner = entity.owner();
+    if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
+        return false;
+    }
+    let fog_of_war = sim.effective_fog_of_war(Some(viewer));
+    translucent_fog_conceals_with_building(
+        sim,
+        viewer,
+        &entity.position,
+        (entity.category() == EntityCategory::Structure).then_some(entity),
+        fog_of_war,
+    )
+}
+
+/// [`translucent_fog_conceals_entity`] when the caller already verified the
+/// entity is neither owned by nor allied to `viewer` and computed
+/// `sim.effective_fog_of_war(Some(viewer))` once for the frame.
+pub fn translucent_fog_conceals_hostile_entity(
+    sim: &Simulation,
+    viewer: InternedId,
+    entity: &crate::sim::game_entity::GameEntity,
+    fog_of_war: bool,
+) -> bool {
+    translucent_fog_conceals_with_building(
+        sim,
+        viewer,
+        &entity.position,
+        (entity.category() == EntityCategory::Structure).then_some(entity),
+        fog_of_war,
+    )
+}
+
+fn translucent_fog_conceals_with_building(
+    sim: &Simulation,
+    viewer: InternedId,
+    position: &Position,
+    building: Option<&crate::sim::game_entity::GameEntity>,
+    fog_of_war: bool,
+) -> bool {
+    if fog_of_war && let Some(building) = building {
         let terrain = sim.resolved_terrain();
         let mut cells = building
             .seldom

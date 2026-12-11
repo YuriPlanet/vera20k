@@ -33,7 +33,7 @@ tests-root = []
 tests-ui = []
 
 [workspace]
-members = ["src", "src/architecture_guards", "src/util"]
+members = ["src", "src/sim/snapshot_crate", "src/architecture_guards", "src/util"]
 '''
 
 ARCH_GUARDS_MANIFEST = '''
@@ -78,7 +78,6 @@ path = "core_lib.rs"
 
 [package.metadata.test-groups]
 assets = ["assets"]
-release-save-tests = ["sim::snapshot::release_save_tests"]
 rules-a-n = ["rules::a", "rules::i"]
 rules-o-z = ["rules"]
 sim = ["sim"]
@@ -92,7 +91,6 @@ dev-overlays = []
 test-support = []
 test-focus = []
 tests-assets = []
-tests-release-save-tests = []
 tests-rules-a-n = []
 tests-rules-o-z = []
 tests-sim = []
@@ -102,9 +100,38 @@ tests-sim-world = []
 tests-sim-world-techno = []
 '''
 
+SNAPSHOT_MANIFEST = '''
+[package]
+name = "vera20k-sim-snapshot"
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+release-save-tests = ["sim::snapshot::release_save_tests"]
+sim-snapshot = ["sim::replay", "sim::snapshot"]
+
+[features]
+dev-overlays = []
+test-support = []
+test-focus = []
+tests-release-save-tests = []
+tests-sim-snapshot = []
+'''
+
 SOURCES = {
     'Cargo.toml': CLIENT_MANIFEST,
     'src/Cargo.toml': CORE_MANIFEST,
+    'src/sim/snapshot_crate/Cargo.toml': SNAPSHOT_MANIFEST,
+    'src/sim/snapshot_crate/lib.rs': '#[path = ".."]\npub mod sim {\n    pub mod replay;\n    pub mod snapshot;\n}\n',
+    'src/sim/snapshot.rs': (
+        'pub mod migration;\n'
+        '#[cfg(all(test, tests_release_save_tests))]\n'
+        '#[path = "snapshot/release_save_tests.rs"]\n'
+        'mod release_save_tests;\n'
+    ),
+    'src/sim/snapshot/migration.rs': '// snapshot migration\n',
+    'src/sim/snapshot/release_save_tests.rs': '// frozen save tests\n',
     'src/architecture_guards/Cargo.toml': ARCH_GUARDS_MANIFEST,
     'src/architecture_guards/lib.rs': '#[cfg(all(test, tests_architecture_guards))]\n#[path = "mod.rs"]\nmod architecture_guards;\n',
     'src/util/Cargo.toml': UTIL_MANIFEST,
@@ -254,7 +281,8 @@ class TestPrFastPlan(unittest.TestCase):
                 'tools/save_compatibility/fixtures/v0.4.0.sav',
             ],
         )
-        self.assertEqual(combined.run_for('vera20k-sim').groups, ('sim', 'sim-combat'))
+        self.assertEqual(combined.run_for('vera20k-sim').groups, ('sim-combat',))
+        self.assertEqual(combined.run_for('vera20k-sim-snapshot').groups, ('sim-snapshot',))
         self.assertEqual(combined.save_guard_filters, (pr_fast_plan.RELEASE_SAVE_TESTS_FILTER,))
         self.assertEqual(combined.client_diff_filters, ())
 
@@ -472,6 +500,38 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
 
+    def test_real_repo_tactical_capture_edit_runs_capture_and_frontend_parser_groups(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/diagnostics/tactical_capture/request.rs'],
+        )
+        run = plan.run_for('vera20k-app-tactical-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-tactical-capture',))
+        self.assertNotIn('video', run.features.split(','))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
+    def test_real_repo_replay_video_edit_enables_video_feature_and_frontend_group(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/diagnostics/replay_video/session.rs'],
+        )
+        run = plan.run_for('vera20k-app-tactical-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-replay-video',))
+        self.assertIn('video', run.features.split(','))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
+    def test_real_repo_shell_capture_edit_runs_capture_and_frontend_parser_groups(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/diagnostics/shell_capture/movies.rs'],
+        )
+        run = plan.run_for('vera20k-app-shell-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-shell-capture',))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
     def test_real_repo_rules_change_also_runs_the_rules_tests_that_need_the_engine(self):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])
         self.assertEqual(
@@ -497,32 +557,32 @@ class TestPrFastPlan(unittest.TestCase):
                 {
                     'vera20k-sim-pathfinding': ('sim-pathfinding',),
                     'vera20k-sim-bridge': ('sim-bridge',),
-                    'vera20k-sim': ('sim-bridge-sim', 'sim-pathfinding-sim'),
+                    'vera20k-sim-scenario-tests': ('sim-bridge-sim', 'sim-pathfinding-sim'),
                 },
             ),
             (
                 'src/sim/overlay_grid.rs',
                 {
                     'vera20k-sim-bridge': ('sim-bridge',),
-                    'vera20k-sim': ('sim-bridge-sim',),
+                    'vera20k-sim-scenario-tests': ('sim-bridge-sim',),
                 },
             ),
             (
                 'src/sim/bridge_state/mod.rs',
                 {
                     'vera20k-sim-bridge': ('sim-bridge',),
-                    'vera20k-sim': ('sim-bridge-sim',),
+                    'vera20k-sim-scenario-tests': ('sim-bridge-sim',),
                 },
             ),
-            ('src/sim/base_plan_generation.rs', {'vera20k-sim': ('sim-a-b',)}),
+            ('src/sim/base_plan_generation.rs', {'vera20k-sim-runtime': ('sim-a-b',)}),
             ('src/net/lockstep.rs', {'vera20k-net': ('net',)}),
             ('src/skirmish_launch/mod.rs', {'vera20k-skirmish-launch': ('skirmish-launch',)}),
             ('src/play_cli/mod.rs', {'vera20k-play-cli': ('play-cli',)}),
             ('src/headless_scenario/mod.rs', {'vera20k-headless': ('vera-ai',)}),
             ('src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs',
              {'vera20k-headless': ('sim-ext-modules',)}),
-            ('src/sim/headless_scenario/mod.rs', {'vera20k-sim': ('scenario',)}),
-            ('src/sim/scenario_tests/world/ice_tests.rs', {'vera20k-sim': ('sim-headless-world',)}),
+            ('src/sim/headless_scenario/mod.rs', {'vera20k-sim-snapshot': ('scenario',)}),
+            ('src/sim/scenario_tests/world/ice_tests.rs', {'vera20k-sim-scenario-tests': ('sim-headless-world',)}),
         )
         for path, expected in cases:
             with self.subTest(path=path):

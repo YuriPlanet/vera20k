@@ -33,7 +33,7 @@ mod effects;
 mod pickup;
 mod runtime;
 mod speed;
-mod state;
+pub(crate) use vera20k_sim_world::sim::crates::state;
 
 #[cfg(test)]
 pub(crate) use pickup::multiplayer_eligible_slot;
@@ -75,7 +75,7 @@ pub use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::overlay_mark_host::{OverlayRecalc, SimulationMarkHost};
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
-use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
+use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
@@ -2336,5 +2336,91 @@ pub(crate) mod tests {
             )),
         ));
         grid
+    }
+
+    #[test]
+    fn crate_authority_every_raw_word_changes_the_hash() {
+        use crate::sim::crates::state::CrateSlot;
+        use crate::sim::world::Simulation;
+
+        let baseline_current = Simulation::new().state_hash();
+        for slot in [
+            CrateSlot {
+                start_frame: 8,
+                ..CrateSlot::default()
+            },
+            CrateSlot {
+                aux: 9,
+                ..CrateSlot::default()
+            },
+            CrateSlot {
+                duration: -10,
+                ..CrateSlot::default()
+            },
+            CrateSlot {
+                cell_x: -11,
+                ..CrateSlot::default()
+            },
+            CrateSlot {
+                cell_y: 12,
+                ..CrateSlot::default()
+            },
+        ] {
+            let mut changed = Simulation::new();
+            *changed.crate_authority_mut_for_test().slot_mut_for_test(73) = slot;
+            assert_ne!(baseline_current, changed.state_hash());
+        }
+    }
+
+    #[test]
+    fn crate_authority_is_excluded_from_retail_multiplayer_checksum() {
+        use crate::sim::crates::state::CrateSlot;
+        use crate::sim::world::Simulation;
+
+        let mut baseline = Simulation::with_seed(0x1414);
+        let mut changed = Simulation::with_seed(0x1414);
+        *changed.crate_authority_mut_for_test().slot_mut_for_test(4) = CrateSlot {
+            start_frame: i32::MAX,
+            aux: u32::MAX,
+            duration: i32::MIN,
+            cell_x: -7,
+            cell_y: 31,
+        };
+        assert_eq!(
+            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+                &baseline.substrate.logic,
+                &baseline.substrate.display,
+                &baseline.substrate.entities,
+                &baseline.substrate.anims,
+                &baseline.substrate.voxel_anims,
+                &baseline.substrate.spotlights,
+                &baseline.substrate.particle_systems,
+                &baseline.terrain_objects,
+                &mut baseline.scenario_rng,
+                &baseline.projectiles,
+                &baseline.waves,
+                &baseline.houses,
+                baseline.map.smudge_grid.as_ref(),
+                baseline.session.binary_frame()
+            )
+            .expect("baseline checksum"),
+            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+                &changed.substrate.logic,
+                &changed.substrate.display,
+                &changed.substrate.entities,
+                &changed.substrate.anims,
+                &changed.substrate.voxel_anims,
+                &changed.substrate.spotlights,
+                &changed.substrate.particle_systems,
+                &changed.terrain_objects,
+                &mut changed.scenario_rng,
+                &changed.projectiles,
+                &changed.waves,
+                &changed.houses,
+                changed.map.smudge_grid.as_ref(),
+                changed.session.binary_frame()
+            )
+            .expect("changed checksum")
+        );
     }
 }

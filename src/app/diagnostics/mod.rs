@@ -4,9 +4,9 @@
 
 pub(crate) use vera20k_app_presentation::app::diagnostics::debug_overlays;
 #[cfg(feature = "video")]
-pub(crate) mod replay_video;
-pub(crate) mod shell_capture;
-pub(crate) mod tactical_capture;
+pub(crate) use vera20k_app_tactical_capture::app::diagnostics::replay_video;
+pub(crate) use vera20k_app_shell_capture::app::diagnostics::shell_capture;
+pub(crate) use vera20k_app_tactical_capture::app::diagnostics::tactical_capture;
 #[cfg(feature = "telemetry-dashboard")]
 pub(crate) use vera20k_app_leaf::app::diagnostics::map_view;
 #[cfg(feature = "perf")]

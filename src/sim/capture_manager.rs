@@ -673,23 +673,6 @@ fn capture_link_coordinates_inner(
     })
 }
 
-impl Simulation {
-    /// Whether `id`'s cloak is active (state 1..3), for draw consumers that
-    /// must not reveal a cloaked owner.
-    pub fn is_object_cloaked(&self, id: u64) -> bool {
-        is_object_cloaked(&self.substrate.entities, id)
-    }
-}
-
-/// Whether `id`'s cloak is active (state 1..3), for draw consumers that
-/// must not reveal a cloaked owner.
-pub fn is_object_cloaked(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .and_then(|entity| entity.cloak())
-        .is_some_and(|cloak| cloak.state() != 0)
-}
-
 /// Follow `TechnoClass+0x11C` links outward. A cycle or a missing hull
 /// keeps the last known controller position.
 pub(crate) fn outermost_transporter(entities: &EntityStore, id: u64) -> Option<u64> {
@@ -3269,7 +3252,7 @@ pub(crate) fn capture_overload_aftermath(
 /// caller (`update_attached_managers`, `world::techno_ai::common_body`) runs
 /// it: [`capture_overload_hit`], the hit's commit, then
 /// [`capture_overload_aftermath`].
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Simulation {
     pub(crate) fn capture_manager_update(
         &mut self,

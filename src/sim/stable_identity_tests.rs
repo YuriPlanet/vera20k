@@ -57,8 +57,8 @@ fn projectile(source_id: u64) -> ProjectileSpawn {
 fn gsi_05_01_runtime_objects_share_identity_and_continue_after_roundtrip() {
     let mut sim = Simulation::new();
 
-    let entity_id = sim.substrate.allocate_stable_id();
-    sim.substrate.entities.insert(GameEntity::test_default(
+    let entity_id = sim.substrate_mut_for_test().allocate_stable_id();
+    sim.test_parts_mut().substrate.entities.insert(GameEntity::test_default(
         entity_id,
         "MTNK",
         "Americans",
@@ -85,15 +85,15 @@ fn gsi_05_01_runtime_objects_share_identity_and_continue_after_roundtrip() {
         1
     );
     let terrain_id = *sim
-        .terrain_objects
+        .test_parts().terrain_objects
         .objects()
         .keys()
         .next()
         .expect("constructed terrain");
 
-    let projectile_id = sim.substrate.allocate_stable_id();
+    let projectile_id = sim.substrate_mut_for_test().allocate_stable_id();
     sim.admit_projectile(projectile_id, projectile(entity_id));
-    let wave_id = sim.substrate.allocate_stable_id();
+    let wave_id = sim.substrate_mut_for_test().allocate_stable_id();
     sim.admit_wave(
         wave_id,
         Wave::new(
@@ -112,7 +112,7 @@ fn gsi_05_01_runtime_objects_share_identity_and_continue_after_roundtrip() {
     // In-scenario retail load consumes the saved Scenario RNG bytes and then
     // resets that cursor to seed zero. Normalize the source at that proven
     // post-load baseline so this test isolates object identity preservation.
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.test_parts_mut().scenario_rng = crate::sim::rng::SimRng::new(0);
     let hash_before = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "identity", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("identity snapshot").sim;
@@ -121,29 +121,29 @@ fn gsi_05_01_runtime_objects_share_identity_and_continue_after_roundtrip() {
         .expect("one global restored namespace");
 
     assert_eq!(restored.state_hash(), hash_before);
-    assert!(restored.substrate.entities.contains(entity_id));
-    assert!(restored.terrain_objects.objects().contains_key(&terrain_id));
+    assert!(restored.test_parts_mut().substrate.entities.contains(entity_id));
+    assert!(restored.test_parts_mut().terrain_objects.objects().contains_key(&terrain_id));
     assert_eq!(
-        restored.projectiles.get(projectile_id).unwrap().id(),
+        restored.test_parts_mut().projectiles.get(projectile_id).unwrap().id(),
         projectile_id
     );
     assert_eq!(
         restored
-            .waves
+            .test_parts_mut().waves
             .iter()
             .next()
             .map(|(&id, wave)| (id, wave.id())),
         Some((wave_id, wave_id))
     );
     assert_eq!(restored.next_stable_object_id(), next_id);
-    assert_eq!(restored.substrate.allocate_stable_id(), next_id);
+    assert_eq!(restored.substrate_mut_for_test().allocate_stable_id(), next_id);
 }
 
 #[test]
 fn gsi_05_01_restore_rejects_zero_ids_in_each_added_store() {
     let mut terrain_sim = Simulation::new();
     terrain_sim
-        .terrain_objects
+        .test_parts_mut().terrain_objects
         .objects_mut_for_test()
         .insert(0, terrain(0));
     assert_eq!(
@@ -154,7 +154,7 @@ fn gsi_05_01_restore_rejects_zero_ids_in_each_added_store() {
     );
 
     let mut projectile_sim = Simulation::new();
-    projectile_sim.projectiles.spawn(0, projectile(0));
+    projectile_sim.test_parts_mut().projectiles.spawn(0, projectile(0));
     assert_eq!(
         projectile_sim.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::ReservedObjectId {
@@ -163,7 +163,7 @@ fn gsi_05_01_restore_rejects_zero_ids_in_each_added_store() {
     );
 
     let mut wave_sim = Simulation::new();
-    wave_sim.waves.spawn(
+    wave_sim.test_parts_mut().waves.spawn(
         0,
         Wave::new(
             3,
@@ -182,9 +182,9 @@ fn gsi_05_01_restore_rejects_zero_ids_in_each_added_store() {
 #[test]
 fn gsi_05_01_restore_rejects_mismatch_duplicate_and_counter_behind() {
     let mut mismatch = Simulation::new();
-    let registry_id = mismatch.substrate.allocate_stable_id();
+    let registry_id = mismatch.substrate_mut_for_test().allocate_stable_id();
     mismatch
-        .terrain_objects
+        .test_parts_mut().terrain_objects
         .objects_mut_for_test()
         .insert(registry_id, terrain(registry_id + 1));
     assert_eq!(
@@ -197,11 +197,11 @@ fn gsi_05_01_restore_rejects_mismatch_duplicate_and_counter_behind() {
     );
 
     let mut duplicate = Simulation::new();
-    let duplicate_id = duplicate.substrate.allocate_stable_id();
+    let duplicate_id = duplicate.substrate_mut_for_test().allocate_stable_id();
     duplicate
-        .projectiles
+        .test_parts_mut().projectiles
         .spawn(duplicate_id, projectile(duplicate_id));
-    duplicate.waves.spawn(
+    duplicate.test_parts_mut().waves.spawn(
         duplicate_id,
         Wave::new(
             3,
@@ -219,8 +219,8 @@ fn gsi_05_01_restore_rejects_mismatch_duplicate_and_counter_behind() {
     );
 
     let mut behind = Simulation::new();
-    let highest_id = behind.substrate.allocate_stable_id();
-    behind.waves.spawn(
+    let highest_id = behind.substrate_mut_for_test().allocate_stable_id();
+    behind.test_parts_mut().waves.spawn(
         highest_id,
         Wave::new(
             3,
@@ -228,7 +228,7 @@ fn gsi_05_01_restore_rejects_mismatch_duplicate_and_counter_behind() {
             ProjectileCoord::new(1, 0, 0),
         ),
     );
-    set_next_stable_object_id_for_test(&mut behind.substrate.next_stable_object_id, highest_id);
+    set_next_stable_object_id_for_test(&mut behind.test_parts_mut().substrate.next_stable_object_id, highest_id);
     assert_eq!(
         behind.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::ObjectIdCounterBehind {

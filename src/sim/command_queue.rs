@@ -186,7 +186,7 @@ impl<T: LocalCommandEvent, const CAPACITY: usize> LocalCommandStage<T, CAPACITY>
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::sim::command::{Command, CommandEnvelope};

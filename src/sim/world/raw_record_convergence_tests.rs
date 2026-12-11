@@ -66,19 +66,25 @@ fn gsi_04_07_wall_sell_raw_lockstep_replay_converges_with_semantic_execution() {
     let (mut raw, raw_rules, raw_overlays, raw_receiver) = seeded_world();
     let issued = encode_sell_wall_at_cell_record(&raw.session, &raw.houses, raw_receiver, 1, 1)
         .expect("registered receiver encodes");
-    let replay = crate::sim::replay::NativeReplay {
-        header: crate::sim::replay::NativeReplayHeader::new(1, "wall.map"),
-        frames: vec![crate::sim::replay::NativeReplayFrame::record(
-            crate::sim::replay::NativeReplayPresentation::new([0; 8], Vec::new(), [0; 2]),
+    let replay = vera20k_sim_world::sim::replay::NativeReplay {
+        header: vera20k_sim_world::sim::replay::NativeReplayHeader::new(1, "wall.map"),
+        frames: vec![vera20k_sim_world::sim::replay::NativeReplayFrame::record(
+            vera20k_sim_world::sim::replay::NativeReplayPresentation::new(
+                [0; 8],
+                Vec::new(),
+                [0; 2],
+            ),
             0,
             true,
             [&issued],
         )],
     };
     let replay_bytes = replay.encode().expect("native replay bytes");
-    let decoded =
-        crate::sim::replay::NativeReplay::decode_with_command_schedule(&replay_bytes, |_, _| true)
-            .expect("native replay decode");
+    let decoded = vera20k_sim_world::sim::replay::NativeReplay::decode_with_command_schedule(
+        &replay_bytes,
+        |_, _| true,
+    )
+    .expect("native replay decode");
     let replay_record = decoded.frames[0].commands.as_ref().unwrap()[0].clone();
 
     raw.advance_tick(

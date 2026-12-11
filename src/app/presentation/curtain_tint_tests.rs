@@ -1125,11 +1125,12 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
         .unwrap()
         .retain_deploy_anim_for_test(anim);
     let frame = PresentationFrame::of_test(&sim, &rules);
-    let object = sim.anim(anim).unwrap();
-    let unit_record = phobos_deploying_anim_unit(object, &frame, &sim, &rules)
+    let presentation = sim.presentation_copy(sim.session().current_house(), None);
+    let object = presentation.anim(anim).unwrap();
+    let unit_record = phobos_deploying_anim_unit(object, &frame, &rules)
         .expect("the retained DeployAnim is the Unit's");
     assert_eq!(
-        shp_colour_word(unit_record, &sim, &rules, || false),
+        shp_colour_word(unit_record, &presentation, &rules, || false),
         rules.color_add.phobos_word(1, false) | rules.color_add.phobos_word(4, false)
     );
 
@@ -1149,10 +1150,47 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
             },
         )
         .unwrap();
-    assert!(phobos_deploying_anim_unit(sim.anim(other).unwrap(), &frame, &sim, &rules).is_none());
+    // A non-Unit owner (such as Infantry) does not enter the vehicle
+    // deployment branch even if it retains a deployment animation id.
+    let infantry = GameEntity::test_default_of_category(
+        2,
+        "E1",
+        "Americans",
+        11,
+        10,
+        EntityCategory::Infantry,
+    );
+    sim.entities_mut_for_test().insert(infantry);
+    let infantry_anim = sim
+        .spawn_anim_at_world(
+            &rules,
+            AnimClassSpawnDescriptor {
+                owner: Some(2),
+                ..AnimClassSpawnDescriptor::new(type_id, 11, 10, SIM_ZERO, SIM_ZERO, 0)
+            },
+            AnimWorldCoord {
+                x: 11 * 256,
+                y: 10 * 256,
+                z: 0,
+            },
+        )
+        .unwrap();
+    sim.entities_mut_for_test()
+        .get_mut_for_test(2)
+        .unwrap()
+        .retain_deploy_anim_for_test(infantry_anim);
+
+    let frame = PresentationFrame::of_test(&sim, &rules);
+    let presentation = sim.presentation_copy(sim.session().current_house(), None);
+    assert!(phobos_deploying_anim_unit(presentation.anim(other).unwrap(), &frame, &rules).is_none());
+    assert!(
+        phobos_deploying_anim_unit(presentation.anim(infantry_anim).unwrap(), &frame, &rules)
+            .is_none(),
+        "only Units enter the Phobos deployment animation branch"
+    );
     rules.set_phobos_for_test(false);
     assert!(
-        phobos_deploying_anim_unit(sim.anim(anim).unwrap(), &frame, &sim, &rules).is_none(),
+        phobos_deploying_anim_unit(presentation.anim(anim).unwrap(), &frame, &rules).is_none(),
         "stock does not enter the Phobos Unit deployment branch"
     );
 }

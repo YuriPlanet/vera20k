@@ -314,7 +314,7 @@ fn interpolated_voxel_split_waits_for_the_displayed_bridge_cell() {
         .unwrap()
         .bridge_facts
         .raw_flags = 0x100;
-    let mut host = crate::app::match_runtime::sim_host::SimHost::default();
+    let mut host = crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test();
     let cache = crate::app::presentation::frame_cache::PresentationFrameCache::default();
     host.install(Some(rt));
     let frame = cache.frame(&host).unwrap();

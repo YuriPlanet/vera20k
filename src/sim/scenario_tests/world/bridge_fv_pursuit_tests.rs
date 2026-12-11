@@ -26,7 +26,7 @@ fn cell(value: &Value) -> (u16, u16) {
 
 fn spawn_fv(scene: &mut HeadlessScenario, xyz: [i32; 3]) -> u64 {
     let runtime = &mut scene.runtime;
-    let owner = runtime.simulation.session.current_house().unwrap();
+    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let id = runtime
         .simulation
@@ -42,7 +42,7 @@ fn spawn_fv(scene: &mut HeadlessScenario, xyz: [i32; 3]) -> u64 {
         .expect("ordinary FV bank placement");
     // Declared native Unlimbo coordinate input within this already admitted
     // Cell. The stock map and production placement/membership remain intact.
-    let actor = runtime.simulation.substrate.entities.get_mut(id).unwrap();
+    let actor = runtime.simulation.test_parts_mut().substrate.entities.get_mut(id).unwrap();
     actor
         .position
         .set_sub_x_for_test(SimFixed::from_num(xyz[0] % 256));
@@ -98,19 +98,19 @@ fn paid_diagnostic(
     ambient_anims: &std::collections::BTreeSet<crate::sim::anim_class::AnimId>,
 ) -> Value {
     let sim = scene.sim();
-    let actor = sim.substrate.entities.get(id).unwrap();
-    json!({"frame":sim.session.binary_frame(),
+    let actor = sim.test_parts().substrate.entities.get(id).unwrap();
+    json!({"frame":sim.test_parts().session.binary_frame(),
         "stable_id":id,
-        "game_speed":sim.session.game_options().game_speed,
+        "game_speed":sim.test_parts().session.game_options().game_speed,
         "native_id":actor.native_unique_id(),
-        "next_native_id":sim.native_unique_ids.as_ref().unwrap().current_raw(),
-        "mission":mission_state(&sim.substrate.entities, id),
-        "passive_scan":passive_scan_state(sim.substrate.entities.passive_scan(id).unwrap()),
-        "bullets":sim.projectiles.iter().filter(|(_,b)|b.source_id() == id)
+        "next_native_id":sim.test_parts().native_unique_ids.as_ref().unwrap().current_raw(),
+        "mission":mission_state(&sim.test_parts().substrate.entities, id),
+        "passive_scan":passive_scan_state(sim.test_parts().substrate.entities.passive_scan(id).unwrap()),
+        "bullets":sim.test_parts().projectiles.iter().filter(|(_,b)|b.source_id() == id)
             .map(|(_,b)|b).collect::<Vec<_>>(),
-        "anims":sim.substrate.anims.iter().filter(|(id, _)| !ambient_anims.contains(id))
+        "anims":sim.test_parts().substrate.anims.iter().filter(|(id, _)| !ambient_anims.contains(id))
             .map(|(_, anim)|anim).collect::<Vec<_>>(),
-        "anim_types":sim.substrate.anims.iter().filter(|(id, _)| !ambient_anims.contains(id))
+        "anim_types":sim.test_parts().substrate.anims.iter().filter(|(id, _)| !ambient_anims.contains(id))
             .map(|(_, anim)| {
                 let name = sim.resolve(anim.type_id());
                 json!({"name":name,"native_id":anim.native_unique_id(),
@@ -120,9 +120,9 @@ fn paid_diagnostic(
                             "loop_end":c.loop_end,"loop_count":c.loop_count,
                             "rate_logic_frames":c.rate_logic_frames,"normalized":c.normalized}))})
             }).collect::<Vec<_>>(),
-        "rng":{"main":sim.main_rng.native_state_hex(),
-            "scenario":sim.scenario_rng.native_state_hex(),
-            "mapgen":sim.mapgen_rng.native_state_hex()}})
+        "rng":{"main":sim.test_parts().main_rng.native_state_hex(),
+            "scenario":sim.test_parts().scenario_rng.native_state_hex(),
+            "mapgen":sim.test_parts().mapgen_rng.native_state_hex()}})
 }
 
 fn paid_snapshot(
@@ -131,7 +131,7 @@ fn paid_snapshot(
     ambient_anims: &std::collections::BTreeSet<crate::sim::anim_class::AnimId>,
 ) -> Value {
     let sim = scene.sim();
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let actor = sim.test_parts().substrate.entities.get(id).unwrap();
     let position = crate::sim::movement::ground_pose::position_world_coord(&actor.position);
     let dispatch = actor.mission.dispatch_timer();
     // Constructor storage is lazy until the first Drive Process.
@@ -150,15 +150,15 @@ fn paid_snapshot(
         "target_speed_fixed_bits":drive.target_speed_fraction().to_bits(),
     });
     let cell = sim
-        .map
+        .test_parts().map
         .resolved_terrain
         .as_ref()
         .unwrap()
         .cell(87, 54)
         .unwrap();
-    let live = sim.map.overlay_grid.as_ref().unwrap().cell(87, 54);
+    let live = sim.test_parts().map.overlay_grid.as_ref().unwrap().cell(87, 54);
     let bullets: Vec<_> = sim
-        .projectiles
+        .test_parts().projectiles
         .iter()
         .filter(|(_, b)| b.source_id() == id)
         .map(|(_, b)| {
@@ -172,7 +172,7 @@ fn paid_snapshot(
             "closing_accumulator_bits":guidance.closing_accumulator_bits})
         })
         .collect();
-    let anims: Vec<_> = sim.substrate.anims.iter()
+    let anims: Vec<_> = sim.test_parts().substrate.anims.iter()
         .filter(|(id, _)| !ambient_anims.contains(id))
         .map(|(_, a)| json!({"native_id":a.native_unique_id(),
             "type_name":sim.resolve(a.type_id()),"alive":true,
@@ -186,12 +186,12 @@ fn paid_snapshot(
                 "paused":a.runtime().paused}}))
         .collect();
     json!({
-        "next_frame":sim.session.binary_frame(),
-        "game_speed":sim.session.game_options().game_speed,
+        "next_frame":sim.test_parts().session.binary_frame(),
+        "game_speed":sim.test_parts().session.game_options().game_speed,
         "native_id":actor.native_unique_id(),
-        "next_native_id":sim.native_unique_ids.as_ref().unwrap().current_raw(),
-        "mission":mission_state(&sim.substrate.entities, id),
-        "passive_scan":passive_scan_state(sim.substrate.entities.passive_scan(id).unwrap()),
+        "next_native_id":sim.test_parts().native_unique_ids.as_ref().unwrap().current_raw(),
+        "mission":mission_state(&sim.test_parts().substrate.entities, id),
+        "passive_scan":passive_scan_state(sim.test_parts().substrate.entities.passive_scan(id).unwrap()),
         "actor": {"position":[position.x,position.y,position.z],
             "health":actor.health.current(),"mission":actor.mission.current().raw(),
             "queued":actor.mission.queued().raw(),
@@ -204,12 +204,12 @@ fn paid_snapshot(
         "target_present":actor.attack_target.target().is_some(),
         "live_bullet_positions":bullets.iter().map(|b|b["position"].clone()).collect::<Vec<_>>(),
         "bullets":bullets,"anims":anims,
-        "anim_count":sim.substrate.anims.iter().filter(|(id, _)| !ambient_anims.contains(id)).count(),
+        "anim_count":sim.test_parts().substrate.anims.iter().filter(|(id, _)| !ambient_anims.contains(id)).count(),
         "target_cell":{"land":cell.land_type,"zone_type":cell.zone_type,
             "level":cell.level,"tile":cell.final_tile_index,"subtile":cell.final_sub_tile,
             "overlay":live.overlay_id.map_or(-1,i32::from),
             "state":live.overlay_data},
-        "rng_sha256":{"main":rng_sha(sim.main_rng.native_state_hex()),"scenario":rng_sha(sim.scenario_rng.native_state_hex()),"mapgen":rng_sha(sim.mapgen_rng.native_state_hex())},
+        "rng_sha256":{"main":rng_sha(sim.test_parts().main_rng.native_state_hex()),"scenario":rng_sha(sim.test_parts().scenario_rng.native_state_hex()),"mapgen":rng_sha(sim.test_parts().mapgen_rng.native_state_hex())},
     })
 }
 
@@ -228,19 +228,19 @@ fn retained_behind_animations(scene: &HeadlessScenario) -> AmbientAnims {
         return AmbientAnims::new();
     };
     let sim = scene.sim();
-    sim.substrate
+    sim.test_parts().substrate
         .anims
         .iter()
         .filter_map(|(id, anim)| {
             let owner_retains_anim = anim
                 .owner_entity()
-                .and_then(|owner| sim.substrate.entities.get(owner))
+                .and_then(|owner| sim.test_parts().substrate.entities.get(owner))
                 .is_some_and(|owner| owner.behind_anim() == Some(*id));
             (owner_retains_anim
                 && sim
                     .resolve(anim.type_id())
                     .eq_ignore_ascii_case(behind_type)
-                && !sim.substrate.pending_delete.contains_object(id))
+                && !sim.test_parts().substrate.pending_delete.contains_object(id))
             .then_some(*id)
         })
         .collect()
@@ -253,7 +253,7 @@ fn prepared_paid_scene(stage: &str, map_path: Option<&Path>) -> (HeadlessScenari
     let mut scene = map_path.map_or_else(load_anytown_concrete, load_anytown_concrete_from_path);
     let mut ambient_anims: AmbientAnims = scene
         .sim()
-        .substrate
+        .test_parts().substrate
         .anims
         .iter()
         .map(|(id, _)| *id)
@@ -279,11 +279,11 @@ fn prepared_paid_scene(stage: &str, map_path: Option<&Path>) -> (HeadlessScenari
         let behind_anims = retained_behind_animations(&scene);
         if scene
             .sim()
-            .substrate
+            .test_parts().substrate
             .anims
             .iter()
             .all(|(id, _)| ambient_anims.contains(id) || behind_anims.contains(id))
-            && scene.sim().substrate.pending_delete.is_empty()
+            && scene.sim().test_parts().substrate.pending_delete.is_empty()
         {
             break;
         }
@@ -301,14 +301,14 @@ fn prepared_paid_scene(stage: &str, map_path: Option<&Path>) -> (HeadlessScenari
     assert!(
         scene
             .sim()
-            .substrate
+            .test_parts().substrate
             .anims
             .iter()
             .all(|(id, _)| ambient_anims.contains(id) || behind_anims.contains(id)),
         "{stage} prerequisite effects drain"
     );
     assert!(
-        scene.sim().substrate.pending_delete.is_empty(),
+        scene.sim().test_parts().substrate.pending_delete.is_empty(),
         "{stage} prerequisite deletions drain"
     );
     ambient_anims.extend(behind_anims);
@@ -322,27 +322,27 @@ fn command_paid_fv(
     game_speed: u8,
 ) -> u64 {
     let sim = &mut scene.runtime.simulation;
-    sim.session.set_binary_frame_for_test(0);
-    sim.session.set_tick_for_test(0);
+    sim.test_parts_mut().session.set_binary_frame_for_test(0);
+    sim.test_parts_mut().session.set_tick_for_test(0);
     // Match the declared original Options constructor input before any
     // measured constructor/AI. Normalized water-impact Anims use this
     // stored speed through native5FB2E0, independently of frame pacing.
     assert!(
-        sim.session
+        sim.test_parts_mut().session
             .game_options_mut_for_test()
             .apply_in_game_speed(game_speed)
     );
-    sim.main_rng = crate::sim::rng::SimRng::new(0);
-    sim.mapgen_rng = crate::sim::rng::SimRng::new(0);
-    sim.scenario_rng = crate::sim::rng::SimRng::new(scenario_seed);
+    *sim.test_parts_mut().main_rng = crate::sim::rng::SimRng::new(0);
+    *sim.test_parts_mut().mapgen_rng = crate::sim::rng::SimRng::new(0);
+    *sim.test_parts_mut().scenario_rng = crate::sim::rng::SimRng::new(scenario_seed);
     let id = spawn_fv(scene, xyz);
     // Native states[0] is the original Event receiver at frame1, before
     // its first Logic visit. Apply the same command owner at that boundary;
     // an extra frame0 AI visit would add a Guard cadence draw.
     let runtime = &mut scene.runtime;
     let sim = &mut runtime.simulation;
-    sim.session.set_binary_frame_for_test(1);
-    let owner = sim.resolve(sim.session.current_house().unwrap()).to_owned();
+    sim.test_parts_mut().session.set_binary_frame_for_test(1);
+    let owner = sim.resolve(sim.test_parts().session.current_house().unwrap()).to_owned();
     assert!(
         (sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),
@@ -415,14 +415,14 @@ fn retail_fv_paid_pursuit_fire_impacts_and_cleanup_match_native() {
         // the recorded raw Scenario Next calls (0x0065C780) before each pass.
         // Keep the outside world physically present but out of Logic, and
         // replay those calls below, so the FV's own draws read native words.
-        set_logic_order_for_test(
-            &mut scene.runtime.simulation.substrate,
-            &mut scene.runtime.simulation.terrain_objects,
-            &mut scene.runtime.simulation.projectiles,
-            &mut scene.runtime.simulation.waves,
-            scene.runtime.simulation.map.smudge_grid.as_ref(),
+        { let __tp = scene.runtime.simulation.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); set_logic_order_for_test(
+            __tp.substrate,
+            __tp.terrain_objects,
+            __tp.projectiles,
+            __tp.waves,
+            __tp_map.smudge_grid.as_ref(),
             vec![id],
-        );
+        ) };
         let mut actual_frames = Vec::new();
         let mut shots = Vec::new();
         let mut diagnostics = Vec::new();
@@ -430,7 +430,7 @@ fn retail_fv_paid_pursuit_fire_impacts_and_cleanup_match_native() {
         let export_requested = std::env::var_os("VERA20K_FV_PAID_EXPORT").is_some();
         for (index, expected) in case["frames"].as_array().unwrap().iter().enumerate() {
             if index != 0 {
-                let frame = scene.sim().session.binary_frame();
+                let frame = scene.sim().test_parts().session.binary_frame();
                 let advance = || {
                     for command in case["followup_commands"]
                         .as_array()
@@ -442,7 +442,7 @@ fn retail_fv_paid_pursuit_fire_impacts_and_cleanup_match_native() {
                         let runtime = &mut scene.runtime;
                         let sim = &mut runtime.simulation;
                         let owner = sim
-                            .resolve(sim.substrate.entities.get(id).unwrap().owner())
+                            .resolve(sim.test_parts().substrate.entities.get(id).unwrap().owner())
                             .to_owned();
                         assert!(
                             (sim.apply_command_with_overlays(
@@ -463,7 +463,7 @@ fn retail_fv_paid_pursuit_fire_impacts_and_cleanup_match_native() {
                         assert_eq!(native["stream"], "scenario");
                         // A word other than the recorded one means the
                         // selected owners drew a different count before it.
-                        let word = scene.runtime.simulation.scenario_rng.next_u32();
+                        let word = scene.runtime.simulation.test_parts_mut().scenario_rng.next_u32();
                         if native["value"] != word {
                             errors.push(format!(
                                 "{stage}/frame{frame}/outside{call}: Rust word {word}, native {}",
@@ -589,9 +589,9 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
             scene
                 .runtime
                 .simulation
-                .session
+                .test_parts_mut().session
                 .set_binary_frame_for_test(173);
-            scene.runtime.simulation.scenario_rng = crate::sim::rng::SimRng::new(31);
+            *scene.runtime.simulation.test_parts_mut().scenario_rng = crate::sim::rng::SimRng::new(31);
             let xyz = serde_json::from_value(row["source_xyz"].clone()).unwrap();
             let id = spawn_fv(&mut scene, xyz);
             let overridden_rules = if let Some(values) = row["input"].get("type_ini") {
@@ -617,7 +617,7 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                 .unwrap_or(&runtime.resources.rules);
             let sim = &mut runtime.simulation;
             sim.resolve_type_handles(rules);
-            let actor = sim.substrate.entities.get_mut(id).unwrap();
+            let actor = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
             actor
                 .attack_target
                 .set_for_test(Some(TargetKind::Cell(87, 54)));
@@ -643,7 +643,7 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                 ));
             }
             if let Some(values) = row["input"].get("nav_queue") {
-                sim.substrate
+                sim.test_parts_mut().substrate
                     .entities
                     .get_mut(id)
                     .unwrap()
@@ -665,7 +665,7 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
             if let Some(values) = row["input"].get("ground_occupation") {
                 for value in values.as_array().unwrap() {
                     let (x, y) = cell(value);
-                    sim.substrate.raw_cell_occupation.mark_ground(
+                    sim.test_parts_mut().substrate.raw_cell_occupation.mark_ground(
                         x,
                         y,
                         value[2].as_u64().unwrap() as u8,
@@ -675,23 +675,23 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
             if let Some(rect) = row["input"].get("block_rectangle") {
                 for y in rect[1].as_u64().unwrap()..=rect[3].as_u64().unwrap() {
                     for x in rect[0].as_u64().unwrap()..=rect[2].as_u64().unwrap() {
-                        sim.substrate
+                        sim.test_parts_mut().substrate
                             .raw_cell_occupation
                             .mark_ground(x as u16, y as u16, 0x40);
-                        sim.substrate
+                        sim.test_parts_mut().substrate
                             .raw_cell_occupation
                             .mark_deck(x as u16, y as u16, 0x40);
                     }
                 }
             }
             let before = (
-                sim.main_rng.logical_state(),
-                sim.scenario_rng.logical_state(),
-                sim.mapgen_rng.logical_state(),
+                sim.test_parts().main_rng.logical_state(),
+                sim.test_parts().scenario_rng.logical_state(),
+                sim.test_parts().mapgen_rng.logical_state(),
             );
-            let actor = sim.substrate.entities.get(id).unwrap();
+            let actor = sim.test_parts().substrate.entities.get(id).unwrap();
             assert_eq!(
-                mission_state(&sim.substrate.entities, id),
+                mission_state(&sim.test_parts().substrate.entities, id),
                 row["before_mission_state"],
                 "{name} supplied mission state"
             );
@@ -704,9 +704,9 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                     &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
-            let actor = sim.substrate.entities.get(id).unwrap();
+            let actor = sim.test_parts().substrate.entities.get(id).unwrap();
             assert_eq!(
-                mission_state(&sim.substrate.entities, id),
+                mission_state(&sim.test_parts().substrate.entities, id),
                 row["before_mission_state"],
                 "{name} direct Approach preserves mission/rearm state"
             );
@@ -793,9 +793,9 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
             );
             assert_eq!(
                 (
-                    sim.main_rng.logical_state(),
-                    sim.scenario_rng.logical_state(),
-                    sim.mapgen_rng.logical_state()
+                    sim.test_parts().main_rng.logical_state(),
+                    sim.test_parts().scenario_rng.logical_state(),
+                    sim.test_parts().mapgen_rng.logical_state()
                 ),
                 before,
                 "{name} Approach must not draw RNG"
@@ -823,7 +823,7 @@ fn retail_fv_approaches_a_firing_cell_before_its_first_paid_step() {
     let destination: [u16; 2] = serde_json::from_value(witness["nav_cell"].clone()).unwrap();
     let mut scene = load_anytown_concrete();
     let runtime = &mut scene.runtime;
-    let owner = runtime.simulation.session.current_house().unwrap();
+    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let id = runtime
         .simulation
@@ -839,7 +839,7 @@ fn retail_fv_approaches_a_firing_cell_before_its_first_paid_step() {
         .expect("ordinary FV bank placement");
     // Supplied native starting XYZ, in the same already-admitted Cell. Map
     // membership, rules, graph construction, command and AI remain production.
-    let actor = runtime.simulation.substrate.entities.get_mut(id).unwrap();
+    let actor = runtime.simulation.test_parts_mut().substrate.entities.get_mut(id).unwrap();
     actor
         .position
         .set_sub_x_for_test(SimFixed::from_num(xyz[0] % 256));
@@ -849,7 +849,7 @@ fn retail_fv_approaches_a_firing_cell_before_its_first_paid_step() {
     actor.position.set_exact_z_leptons_for_test(Some(xyz[2]));
     let command = CommandEnvelope::new(
         owner,
-        runtime.simulation.session.tick() + 1,
+        runtime.simulation.test_parts().session.tick() + 1,
         Command::ForceAttackCell {
             attacker_id: id,
             target_rx: 87,
@@ -872,7 +872,7 @@ fn retail_fv_approaches_a_firing_cell_before_its_first_paid_step() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let actor = runtime.simulation.substrate.entities.get(id).unwrap();
+    let actor = runtime.simulation.test_parts().substrate.entities.get(id).unwrap();
     assert_eq!(
         actor.navigation.nav_com(),
         Some(NavTargetRef::cell(destination[0], destination[1])),

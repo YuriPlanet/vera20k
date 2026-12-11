@@ -7,7 +7,10 @@
 //!
 //! Sits below `vera20k-skirmish-launch`, `vera20k-sim-pathfinding`, and
 //! `vera20k-sim`, preserving exact `src/sim/...` file paths and `sim::...`
-//! module paths.
+//! module paths. The exception is the records the client's interface reads
+//! (`production_types`, `radar_event_type`, `saved_local_view`,
+//! `superweapon_view`): they sit at `sim::` here, and `vera20k-sim`
+//! re-exports them at their old paths.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -61,12 +64,25 @@ pub mod sim {
     #[cfg(all(test, tests_sim_base, feature = "wasm", not(target_arch = "wasm32")))]
     #[path = "parallel_web.rs"]
     mod parallel_web_tests;
+    // The production and superweapon views, the radar event types and the
+    // saved local view the client's interface (`vera20k-ui`) reads: plain
+    // data the simulation fills, kept below it so an edit to the simulation
+    // does not rebuild the interface. `vera20k-sim` re-exports each at its
+    // old path.
+    #[path = "production/production_types.rs"]
+    pub mod production_types;
+    #[path = "base/radar_event_type.rs"]
+    pub mod radar_event_type;
     pub mod rng;
+    #[path = "snapshot/saved_local_view.rs"]
+    pub mod saved_local_view;
     #[path = "base/sim_geo.rs"]
     pub mod sim_geo;
     pub mod stage;
     pub use stage::StageClass;
     pub mod state_hasher;
+    #[path = "base/superweapon_view.rs"]
+    pub mod superweapon_view;
     pub mod timer;
     pub mod touch_log;
     pub use touch_log::{Touched, live_read_check_enabled};

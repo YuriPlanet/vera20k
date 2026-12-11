@@ -976,7 +976,7 @@ fn accept_destination(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     let timing =
         crate::sim::movement::DestinationTiming::from_rules(sim.session.binary_frame(), rules);
     let e = sim.substrate.entities.get_mut(id).unwrap();
-    timing.accept(e);
+    crate::sim::movement::movement_commands::accept_destination_timing(timing, e);
 }
 
 #[test]

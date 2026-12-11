@@ -420,7 +420,7 @@ fn a_unit_owns_one_bolt_whose_source_follows_it() {
     let owners: Vec<_> = bolts.live.iter().map(|bolt| bolt.birth.owner).collect();
     assert_eq!(owners, [Some(owner), None]);
 
-    let host = SimHost::default();
+    let host = SimHost::without_drivers_for_test();
     bolts.live[0].owner_source = Some(ProjectileCoord::new(99, 1, 2));
     bolts.follow_owners(&host);
     let sources: Vec<_> = bolts.live.iter().map(|bolt| bolt.birth.from.x).collect();
@@ -473,7 +473,7 @@ fn an_owned_bolt_follows_the_committed_muzzle_beside_a_lent_tick() {
     let mut bolts = ElectricBolts::default();
     bolts.create(birth);
 
-    let mut host = SimHost::default();
+    let mut host = SimHost::without_drivers_for_test();
     host.install(Some(SimRuntime {
         simulation: sim,
         resources: SimResources::new(rules).into(),
@@ -497,4 +497,58 @@ fn an_owned_bolt_follows_the_committed_muzzle_beside_a_lent_tick() {
         bolts.live[0].birth.from,
         ProjectileCoord::new(initial.x, initial.y, initial.z + 64)
     );
+}
+
+#[test]
+fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
+    let from = ProjectileCoord::new(1280, 1280, 0);
+    let to = ProjectileCoord::new(1360, 1280, 0);
+    let (fx, fy) = crate::util::lepton::absolute_leptons_to_screen(from.x, from.y, from.z);
+    let viewport = SurfaceLineViewport {
+        camera: [fx as i32 - 20, fy as i32 - 10],
+        clip: [120, 40, 200, 150],
+        z_origin_y: 80,
+        zoom: 1.0,
+    };
+    let palette = ElectricBoltPalette {
+        ordinary: 0xFFFF,
+        alternate: 0x07E0,
+        center: 0x001F,
+    };
+    let mut bolts = ElectricBolts::default();
+    bolts.create(ElectricBoltBirth {
+        frame: 0,
+        from,
+        to,
+        z_adjust: 0,
+        phase: 0,
+        alternate_color: false,
+        colors: [None; 3],
+        owner: None,
+    });
+    let main = crate::sim::rng::MainRng::new(5);
+    let lines = bolts.composite(viewport, Some(palette), &mut main.draws(), |_| true);
+    assert!(!lines.is_empty());
+
+    // A bolt past the client viewport's right edge (`x >= 200`, though `< 120 + 200`)
+    // must be rejected rather than accepted by the frame-offset clip rect.
+    let overflow_viewport = SurfaceLineViewport {
+        camera: [fx as i32 - 220, fy as i32 - 10],
+        clip: [120, 40, 200, 150],
+        z_origin_y: 80,
+        zoom: 1.0,
+    };
+    let mut overflow = ElectricBolts::default();
+    overflow.create(ElectricBoltBirth {
+        frame: 0,
+        from,
+        to,
+        z_adjust: 0,
+        phase: 0,
+        alternate_color: false,
+        colors: [None; 3],
+        owner: None,
+    });
+    let lines = overflow.composite(overflow_viewport, Some(palette), &mut main.draws(), |_| true);
+    assert!(lines.is_empty());
 }

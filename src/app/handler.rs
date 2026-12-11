@@ -274,8 +274,7 @@ impl App {
         gpu: &mut GpuContext,
         profile: &RetailOptionsProfile,
     ) {
-        let vsync = profile.vsync() || platform.capture.running();
-        gpu.set_vsync(vsync);
+        crate::app::renderer_state::sync_present_mode(platform, gpu, profile);
     }
 
     /// The Options page's Full Screen box: switch the window now. On macOS this
@@ -2581,19 +2580,8 @@ impl App {
                     }
                 }
                 if let Some(session) = self.shell_capture.as_mut() {
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    );
                     session.prepare_state(
-                        &mut state.frontend,
-                        &mut state.shell_layout,
-                        &mut state.maps,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
-                        &mut state.strings,
-                        &mut state.settings,
+                        &mut crate::app::shell_capture_driver::EntryShellCaptureHost(&mut state),
                     );
                 }
                 if let Some(session) = self.hidden_run.as_mut()

@@ -60,12 +60,12 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 mod arrival;
 mod definitions;
 mod dormant;
-mod house_creation;
+use vera20k_sim_world::sim::teams::house_creation;
 mod membership;
 pub mod orders;
 mod registry_install;
 mod saved;
-mod table;
+use vera20k_sim_world::sim::teams::table;
 
 pub use definitions::{
     TASK_FORCE_SLOTS, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions,
@@ -205,13 +205,9 @@ pub trait TeamView {
     /// The members, in the team's own order.
     fn members(&self) -> Box<dyn Iterator<Item = u64> + '_>;
     /// The TaskForce the team was built from.
-    #[cfg(feature = "telemetry")]
     fn task_force_id(&self) -> Option<InternedId>;
-    #[cfg(feature = "telemetry")]
     fn formed(&self) -> bool;
-    #[cfg(feature = "telemetry")]
     fn under_strength(&self) -> bool;
-    #[cfg(feature = "telemetry")]
     fn is_suspended(&self) -> bool;
 }
 

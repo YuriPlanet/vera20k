@@ -29,9 +29,9 @@ use std::ops::Deref;
 
 use crate::rules::locomotor_type::LocomotorKind;
 
-use super::super::drive_locomotion::{DriveRuntime, ShipRuntime, TrackStateMutation};
+use super::super::drive_state::{DriveRuntime, ShipRuntime, TrackStateMutation};
 use super::super::locomotor::LocomotorState;
-use super::super::track_process::TrackFamily;
+use super::super::track_state::TrackFamily;
 
 /// Walk MoveTo75ACB0 / Stop75ADA0 and Mech MoveTo5B0080 / Stop5B0120 retain destination independently of the
 /// committed head. Both XYZ values belong to this complete locomotor instance.
@@ -69,7 +69,7 @@ impl std::hash::Hash for WalkRuntime {
 impl WalkRuntime {
     /// A fixture's state.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn for_test(
+    pub const fn for_test(
         head: Option<crate::sim::components::DriveCoord>,
         destination: Option<crate::sim::components::DriveCoord>,
         moving: bool,
@@ -85,25 +85,25 @@ impl WalkRuntime {
     }
 
     /// See the field.
-    pub(crate) const fn head(&self) -> Option<crate::sim::components::DriveCoord> {
+    pub const fn head(&self) -> Option<crate::sim::components::DriveCoord> {
         self.head
     }
 
     /// Walk interface+24, the committed head: Process commits a fresh head
     /// and retires a paid or refused one.
-    pub(crate) fn store_head(&mut self, head: Option<crate::sim::components::DriveCoord>) {
+    pub fn store_head(&mut self, head: Option<crate::sim::components::DriveCoord>) {
         self.head = head;
     }
 
     /// See the field.
-    pub(crate) const fn destination(&self) -> Option<crate::sim::components::DriveCoord> {
+    pub const fn destination(&self) -> Option<crate::sim::components::DriveCoord> {
         self.destination
     }
 
     /// MoveTo (`0x0075ACB0`) and Stop (`0x0075ADA0`): a null coordinate
     /// clears the destination. IsMoving is set by a destination and survives
     /// a null one while a paid head exists (`0x0075AD77` / `0x0075ADE9`).
-    pub(crate) fn assign_destination(&mut self, coord: Option<crate::sim::components::DriveCoord>) {
+    pub fn assign_destination(&mut self, coord: Option<crate::sim::components::DriveCoord>) {
         self.destination = coord.filter(|c| c.x != 0 || c.y != 0 || c.z != 0);
         if self.destination.is_some() {
             self.moving = true;
@@ -114,7 +114,7 @@ impl WalkRuntime {
 
     /// Mech Move_To 0x005B00CB..0x005B0111 sets IsMoving even for a null
     /// coordinate. Stop_Moving 0x005B0120 clears it only with no paid head.
-    pub(crate) fn mech_move_to(&mut self, coord: crate::sim::components::DriveCoord) {
+    pub fn mech_move_to(&mut self, coord: crate::sim::components::DriveCoord) {
         self.assign_destination(Some(coord));
         self.moving = true;
     }
@@ -122,7 +122,7 @@ impl WalkRuntime {
     /// Stop (`0x0075ADA0`): a null MoveTo, and with no head also clears
     /// Is_Really_Moving_Now (`0x0075ADEC`). Answers whether it did, which
     /// admits the owner's +54C callback.
-    pub(crate) fn stop(&mut self) -> bool {
+    pub fn stop(&mut self) -> bool {
         self.assign_destination(None);
         if self.head.is_none() {
             self.animation_moving = false;
@@ -133,18 +133,18 @@ impl WalkRuntime {
 
     /// `Lock` (ILocomotion +0xB0, `0x0075CB30`) nulls the destination (+0x18)
     /// and head (+0x24) and writes nothing else.
-    pub(crate) fn lock(&mut self) {
+    pub fn lock(&mut self) {
         self.destination = None;
         self.head = None;
     }
 
     /// See the field.
-    pub(crate) const fn moving(&self) -> bool {
+    pub const fn moving(&self) -> bool {
         self.moving
     }
 
     /// See the field.
-    pub(crate) const fn animation_moving(&self) -> bool {
+    pub const fn animation_moving(&self) -> bool {
         self.animation_moving
     }
 
@@ -154,7 +154,7 @@ impl WalkRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_destination_for_test(
+    pub fn set_destination_for_test(
         &mut self,
         destination: Option<crate::sim::components::DriveCoord>,
     ) {
@@ -167,13 +167,13 @@ impl WalkRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_animation_moving_for_test(&mut self, animation_moving: bool) {
+    pub fn set_animation_moving_for_test(&mut self, animation_moving: bool) {
         self.animation_moving = animation_moving;
     }
 
     /// Process sets Is_Really_Moving_Now on a fresh head (`0x0075BC2A`) and a
     /// paid one (`0x0075BD25`), after a nonnull head is admitted.
-    pub(crate) fn begin_motion(&mut self) {
+    pub fn begin_motion(&mut self) {
         if self.head.is_some() {
             self.animation_moving = true;
         }
@@ -183,7 +183,7 @@ impl WalkRuntime {
     /// IsMoving byte, destination and head; Process makes the same write
     /// after a failed path search (`0x0075AFD5`) and on a refused fresh head
     /// (`0x0075B6A3`).
-    pub(crate) fn stop_movement_animation(&mut self) {
+    pub fn stop_movement_animation(&mut self) {
         self.animation_moving = false;
     }
 }
@@ -196,17 +196,17 @@ impl WalkRuntime {
 pub enum LocomotorRuntimePayload {
     Drive(DriveRuntime),
     Walk(WalkRuntime),
-    Teleport(Box<super::super::teleport_movement::TeleportRuntime>),
+    Teleport(Box<super::super::teleport_state::TeleportRuntime>),
     Rocket(Box<super::super::rocket_movement::RocketRuntime>),
-    Hover(Box<super::super::hover::HoverRuntime>),
+    Hover(Box<super::super::hover_state::HoverRuntime>),
     Ship(ShipRuntime),
     Fly(Box<super::super::fly_height::FlyRuntime>),
-    Jumpjet(Box<super::super::jumpjet_movement::JumpjetRuntime>),
+    Jumpjet(Box<super::super::jumpjet_state::JumpjetRuntime>),
     Tunnel(Box<super::super::tunnel_movement::TunnelRuntime>),
 }
 
 impl LocomotorRuntimePayload {
-    pub(crate) fn for_kind(kind: LocomotorKind, binary_frame: u32) -> Self {
+    pub fn for_kind(kind: LocomotorKind, binary_frame: u32) -> Self {
         match kind {
             LocomotorKind::Drive => Self::Drive(DriveRuntime::at_binary_frame(binary_frame)),
             LocomotorKind::Walk | LocomotorKind::Mech => Self::Walk(WalkRuntime::default()),
@@ -247,19 +247,19 @@ impl Deref for StashedLocomotor {
 impl StashedLocomotor {
     /// Box the object a BEGIN displaced
     /// ([`LocomotorState::suspend_beneath`]).
-    pub(in crate::sim::movement) fn new(displaced: LocomotorState) -> Self {
+    pub fn new(displaced: LocomotorState) -> Self {
         Self(Box::new(displaced))
     }
 
     /// The suspended object, unboxed for END to make active again
     /// ([`LocomotorState::end_piggyback`]).
-    pub(in crate::sim::movement) fn into_active(self) -> LocomotorState {
+    pub fn into_active(self) -> LocomotorState {
         *self.0
     }
 
     /// Rebind the Foot's derived type caches without resuming the suspended
     /// controller or exposing its private mutable state.
-    pub(in crate::sim::movement) fn rebind_type_caches(
+    pub fn rebind_type_caches(
         &mut self,
         object: &crate::rules::object_type::ObjectType,
     ) {
@@ -268,7 +268,7 @@ impl StashedLocomotor {
 
     /// Forward typed private-storage operations without exposing the boxed
     /// object's mutable state or dispatching its suspended Process.
-    pub(in crate::sim::movement) fn apply_track_state_mutation(
+    pub fn apply_track_state_mutation(
         &mut self,
         family: TrackFamily,
         mutation: TrackStateMutation,
@@ -278,30 +278,30 @@ impl StashedLocomotor {
 
     /// A suspended warp Teleport finishing its own Process step
     /// ([`LocomotorState::warp_teleport_mut`]).
-    pub(in crate::sim::movement) fn warp_teleport_mut(
+    pub fn warp_teleport_mut(
         &mut self,
-    ) -> Option<&mut super::super::teleport_movement::TeleportRuntime> {
+    ) -> Option<&mut super::super::teleport_state::TeleportRuntime> {
         self.0.warp_teleport_mut()
     }
 
     /// A suspended Teleport's own Stop_Moving after its relocation
     /// ([`LocomotorState::teleport_process_stop`]).
-    pub(in crate::sim::movement) fn teleport_process_stop(&mut self) {
+    pub fn teleport_process_stop(&mut self) {
         self.0.teleport_process_stop();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim::movement) fn install_drive_state_for_test(
+    pub fn install_drive_state_for_test(
         &mut self,
-        retained: Option<super::super::drive_locomotion::DriveLocomotionRuntime>,
+        retained: Option<super::super::drive_state::DriveLocomotionRuntime>,
     ) -> bool {
         self.0.install_drive_state_for_test(retained)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim::movement) fn install_ship_state_for_test(
+    pub fn install_ship_state_for_test(
         &mut self,
-        retained: Option<super::super::drive_locomotion::ShipLocomotionRuntime>,
+        retained: Option<super::super::drive_state::ShipLocomotionRuntime>,
     ) -> bool {
         self.0.install_ship_state_for_test(retained)
     }
@@ -309,7 +309,7 @@ impl StashedLocomotor {
     /// The suspended object, for fixtures. Production writes only a suspended
     /// warp Teleport's state ([`Self::warp_teleport_mut`]).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn suspended_mut_for_test(&mut self) -> &mut LocomotorState {
+    pub fn suspended_mut_for_test(&mut self) -> &mut LocomotorState {
         &mut self.0
     }
 }
@@ -317,13 +317,13 @@ impl StashedLocomotor {
 impl LocomotorState {
     /// WalkLocomotionClass::Is_Ok_To_End @ 0x0075C8E0 reads the movement
     /// and Process bytes, the stash and the Foot's lift latch.
-    pub(in crate::sim::movement) fn walk_can_end(&self) -> bool {
+    pub fn walk_can_end(&self) -> bool {
         self.piggyback().is_some()
             && matches!(self.runtime_payload(), LocomotorRuntimePayload::Walk(walk)
                 if !walk.moving && !walk.in_process)
     }
 
-    pub(crate) fn set_walk_processing(&mut self, processing: bool) {
+    pub fn set_walk_processing(&mut self, processing: bool) {
         // END cannot remove this Walk during its Process. A new controller
         // may have been put over it, so clear the original Walk in its stash.
         let mut loco = self;
@@ -353,7 +353,7 @@ pub enum BeginOutcome {
 /// BEGIN: stash the active object, with any stash of its own, and install
 /// `incoming` in its place ([`LocomotorState::suspend_beneath`]). An occupied
 /// slot on `incoming` is an atomic E_FAIL-style refusal.
-pub(in crate::sim::movement) fn begin_with(
+pub fn begin_with(
     state: &mut LocomotorState,
     incoming: Option<LocomotorState>,
 ) -> BeginOutcome {
@@ -382,7 +382,7 @@ pub fn suspend_effect_for_test(
     effect
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::rules::locomotor_type::SpeedType;
@@ -473,7 +473,7 @@ mod tests {
 
     #[test]
     fn piggyback_restores_complete_typed_special_payload() {
-        let mut hover = super::super::super::hover::HoverRuntime::default();
+        let mut hover = super::super::super::hover_state::HoverRuntime::default();
         hover.set_head(Some(crate::sim::components::DriveCoord::cell(4, 5, 0)));
         let mut state = LocomotorState::for_test_kind(LocomotorKind::Hover);
         state.set_runtime_payload_for_test(LocomotorRuntimePayload::Hover(Box::new(hover.clone())));
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn serde_round_trip_preserves_active_and_suspended_payloads() {
-        let mut hover = super::super::super::hover::HoverRuntime::default();
+        let mut hover = super::super::super::hover_state::HoverRuntime::default();
         hover.set_head(Some(crate::sim::components::DriveCoord::cell(6, 7, 0)));
         let mut state = LocomotorState::for_test_kind(LocomotorKind::Hover);
         state.set_runtime_payload_for_test(LocomotorRuntimePayload::Hover(Box::new(hover.clone())));

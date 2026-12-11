@@ -151,6 +151,11 @@ impl AnimStore {
         replaced
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_for_test(&mut self, object: AnimObject) -> Option<AnimObject> {
+        self.insert(object)
+    }
+
     pub(crate) fn remove(&mut self, id: AnimId) -> Option<AnimObject> {
         if is_local_anim_id(id) {
             let removed = self.local.remove(&id);

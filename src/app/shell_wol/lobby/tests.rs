@@ -341,7 +341,7 @@ fn failed_wol_host_setup_queues_single_leave_before_lobby_reentry() {
     let maps = Maps::new(ScenarioCatalog::from_records(Vec::new()), Vec::new());
     let mut session = MatchSession::default();
     session.enter_network(NetworkReturnContext::Wol);
-    let sim_runtime = SimHost::new();
+    let sim_runtime = SimHost::without_drivers_for_test();
     let process_assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
     let mut random = ProcessRandom::new(1);
 

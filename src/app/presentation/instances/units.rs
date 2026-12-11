@@ -1458,26 +1458,30 @@ pub(crate) fn unit_visitor<'a>(
                             true,
                             Some(geometry.depth_xyz),
                         ) as f32;
-                        let native_shadow = !matches!(texture_source, UnitTextureSource::Pose(_))
-                            && prepare_unit_shadow(
-                                renderer.unit_frame.poses(),
-                                &match_state.match_presentation,
-                                atlas,
-                                entity,
-                                type_str,
-                                body_facing,
-                                no_shadow,
-                                slope_state,
-                                band,
-                                [(entry, texture_source, [0.0, 0.0])],
-                            );
-                        if !native_shadow {
+                        let ground_shadow = prepare_ground_unit_shadow(
+                            renderer.unit_frame.poses(),
+                            match_state.match_presentation.voxel_images().flushes(),
+                            atlas,
+                            entity,
+                            type_str,
+                            body_facing,
+                            shadow_slope,
+                            no_shadow,
+                            slope_state,
+                            band,
+                            [(
+                                entry,
+                                texture_source,
+                                [body_point[0] - center_x, body_point[1] - center_y],
+                            )],
+                        );
+                        if matches!(ground_shadow, Some(GroundUnitShadow::UnmaskedFallback)) {
                             emit_unit_shadow_sprite(
                                 &match_state.match_presentation,
                                 drawer,
                                 false,
                                 locomotor_shadow_uncached(entity, slope_state, render_pose.angles),
-                                native_shadow,
+                                GroundUnitShadow::UnmaskedFallback,
                                 no_shadow,
                                 voxel_adjust,
                                 atlas,
@@ -1563,13 +1567,16 @@ pub(crate) fn unit_visitor<'a>(
                             }
                             None => push_unit_sprite(texture_source, sprite, pieces),
                         }
-                        if native_shadow {
+                        if let Some(
+                            shadow @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_)),
+                        ) = ground_shadow
+                        {
                             emit_unit_shadow_sprite(
                                 &match_state.match_presentation,
                                 drawer,
                                 false,
                                 locomotor_shadow_uncached(entity, slope_state, render_pose.angles),
-                                native_shadow,
+                                shadow,
                                 no_shadow,
                                 voxel_adjust,
                                 atlas,
@@ -2337,7 +2344,13 @@ fn emit_pose_sprite(
         Some(geometry.depth_xyz),
     ) as f32;
     let bounds = composite_draw_bounds([(entry, [center_x, center_y])]);
-    let (composite_rect, split) = bounds.depth_rect(false);
+    let (composite_rect, split) = bounds.depth_rect(super::foot_depth::unit_bridge_split(
+        match_state.sim_runtime,
+        Some(frame),
+        entity,
+        true,
+        geometry.depth_xyz,
+    ));
     let z_gradient = voxel_body_z_gradient(entity.category(), stored.is_none(), split);
     let body_draw_state = if crate::render::native_z::unit_composite(z_gradient) {
         unit_body_draw_state(
@@ -2560,55 +2573,90 @@ fn voxel_part_entry(
     )
 }
 
-/// First-fill mask owner for the supported ordinary flat ground path. The
-/// input entries are precisely the parts selected for this parent's draw;
-/// cache hits skip their pixel work and retain the first completed mask.
-fn prepare_unit_shadow(
+/// Resolved ground-unit shadow mask strategy: flat Drive units reuse the
+/// retained atlas mask, while sloped, rocking, naval, and tunnel units mask
+/// against their live body/turret/barrel silhouette in the pose cache so the
+/// shadow draws after the body without darkening translucent hulls.
+#[derive(Clone, Copy)]
+enum GroundUnitShadow {
+    Retained,
+    PoseMasked(UnitSpriteEntry),
+    UnmaskedFallback,
+}
+
+/// Prepare the body-masked ground-unit shadow for `entity` from its emitted
+/// `parts`, returning `None` when no ground shadow should draw.
+fn prepare_ground_unit_shadow(
     vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
-    presentation: &MatchPresentationState,
+    flushes: u32,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     entity: &crate::app::presentation::frame::ObjectRecord,
     type_id: &str,
     body_facing: u8,
+    shadow_slope: u8,
     no_shadow: bool,
     slope: UnitRenderSlopeState,
     band: EntityDrawBand,
     parts: impl IntoIterator<Item = (UnitSpriteEntry, UnitTextureSource, [f32; 2])>,
-) -> bool {
-    if !native_shadow_caller_eligible(entity, no_shadow, slope, band) {
-        return false;
+) -> Option<GroundUnitShadow> {
+    if !unit_shadow_admitted(entity, no_shadow, band) || has_lifted_unit_shadow(entity) {
+        return None;
     }
-    let key = shadow_lookup_key(
-        UnitSpriteKey {
-            type_id: type_id.into(),
-            turret_index: 0,
-            facing: canonical_unit_facing(body_facing),
-            layer: VxlLayer::Shadow,
-            frame: 0,
-            slope_type: 0,
-            barrel_pitch: 0,
-        },
-        true,
-    );
-    let flushes = presentation.voxel_images().flushes();
-    let pose_cache = vxl_pose_frame_cache.borrow();
-    // Only a mask not yet filled since the last flush stamps the parts.
-    atlas.prepare_native_shadow_with(&key, flushes, |body| {
-        let parts: Vec<_> = parts
-            .into_iter()
-            .map(
-                |(entry, source, offset)| crate::render::unit_atlas::UnitShadowPart {
-                    entry,
-                    point: [
-                        128 + entry.offset_x as i32 + offset[0] as i32,
-                        128 + entry.offset_y as i32 + offset[1] as i32,
-                    ],
-                    posed: !matches!(source, UnitTextureSource::Stable(_)),
-                },
-            )
-            .collect();
-        pose_cache.stamp_shadow_parts(atlas, &parts, body)
-    })
+    let collected: Vec<_> = parts.into_iter().collect();
+    let shadow_parts: Vec<_> = collected
+        .iter()
+        .map(
+            |&(entry, source, offset)| crate::render::unit_atlas::UnitShadowPart {
+                entry,
+                point: [
+                    128 + entry.offset_x as i32 + offset[0] as i32,
+                    128 + entry.offset_y as i32 + offset[1] as i32,
+                ],
+                posed: !matches!(source, UnitTextureSource::Stable(_)),
+            },
+        )
+        .collect();
+    let any_pose = collected
+        .iter()
+        .any(|(_, source, _)| matches!(source, UnitTextureSource::Pose(_)));
+    if !any_pose && shadow_slope == 0 && native_shadow_caller_eligible(entity, no_shadow, slope, band) {
+        let key = shadow_lookup_key(
+            UnitSpriteKey {
+                type_id: type_id.into(),
+                turret_index: 0,
+                facing: canonical_unit_facing(body_facing),
+                layer: VxlLayer::Shadow,
+                frame: 0,
+                slope_type: 0,
+                barrel_pitch: 0,
+            },
+            true,
+        );
+        let pose_cache = vxl_pose_frame_cache.borrow();
+        if atlas.prepare_native_shadow_with(&key, flushes, |body| {
+            pose_cache.stamp_shadow_parts(atlas, &shadow_parts, body)
+        }) {
+            return Some(GroundUnitShadow::Retained);
+        }
+    }
+    let pose_key = UnitSpriteKey {
+        type_id: type_id.into(),
+        turret_index: 0,
+        facing: canonical_unit_facing(body_facing),
+        layer: VxlLayer::Shadow,
+        frame: 0,
+        slope_type: shadow_slope,
+        barrel_pitch: 0,
+    };
+    if let Some(masked) = vxl_pose_frame_cache.borrow_mut().render_unit_shadow(
+        atlas,
+        &pose_key,
+        [0, 0],
+        &shadow_parts,
+    ) {
+        return Some(GroundUnitShadow::PoseMasked(masked));
+    }
+    Some(GroundUnitShadow::UnmaskedFallback)
 }
 
 fn native_shadow_caller_eligible(
@@ -2732,7 +2780,7 @@ fn emit_unit_shadow_sprite(
     drawer: VoxelDrawer,
     posed: bool,
     shadow_uncached: bool,
-    native_shadow: bool,
+    shadow: GroundUnitShadow,
     no_shadow: bool,
     voxel_adjust: f32,
     atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -2760,12 +2808,18 @@ fn emit_unit_shadow_sprite(
         slope_type: shadow_slope,
         barrel_pitch: 0,
     };
-    let lookup_key = shadow_lookup_key(key.clone(), native_shadow);
-    let Some((drawn, entry)) = [&lookup_key, &key]
-        .into_iter()
-        .find_map(|drawn| atlas.get(drawn).map(|entry| (drawn, entry)))
-    else {
-        return;
+    let lookup_key = shadow_lookup_key(key.clone(), matches!(shadow, GroundUnitShadow::Retained));
+    let (drawn, entry, source) = match shadow {
+        GroundUnitShadow::PoseMasked(entry) => (&key, entry, UnitTextureSource::Pose(entry.page)),
+        GroundUnitShadow::Retained | GroundUnitShadow::UnmaskedFallback => {
+            let Some((drawn, entry)) = [&lookup_key, &key]
+                .into_iter()
+                .find_map(|drawn| atlas.get(drawn).map(|entry| (drawn, entry)))
+            else {
+                return;
+            };
+            (drawn, entry, UnitTextureSource::Stable(entry.page))
+        }
     };
     let image = if shadow_uncached {
         None
@@ -2780,15 +2834,20 @@ fn emit_unit_shadow_sprite(
             extra: 1,
         })
     } else {
+        let cache_sprite = if matches!(shadow, GroundUnitShadow::PoseMasked(_)) {
+            shadow_lookup_key(drawn.clone(), true)
+        } else {
+            drawn.clone()
+        };
         Some(crate::render::voxel_image_cache::VoxelImageKey::new(
             crate::render::voxel_image_cache::VoxelCache::Shadow,
-            drawn.clone(),
+            cache_sprite,
         ))
     };
     let uncached_bit_blit = draw_voxel_shadow(presentation, atlas, drawer, image, drawn);
     emit_shadow_stencil(
         entry,
-        UnitTextureSource::Stable(entry.page),
+        source,
         [center_x, center_y],
         depth,
         voxel_adjust,
@@ -3673,32 +3732,30 @@ fn emit_turret_unit_sprites(
         .map(|part| (part.entry, part.source, offset))
     });
     let turret_layers = || turret_layers.iter().flatten().copied();
-    let native_shadow = body_entry_opt
-        .is_some_and(|(_, source)| !matches!(source, UnitTextureSource::Pose(_)))
-        && turret_layers().all(|(_, source, _)| !matches!(source, UnitTextureSource::Pose(_)))
-        && prepare_unit_shadow(
-            renderer.unit_frame.poses(),
-            &match_state.match_presentation,
-            atlas,
-            entity,
-            type_id,
-            body_facing,
-            no_shadow,
-            slope_state,
-            band,
-            body_entry_opt
-                .into_iter()
-                .map(|(entry, source)| (entry, source, [0.0, 0.0]))
-                .chain(turret_layers()),
-        );
+    let ground_shadow = prepare_ground_unit_shadow(
+        renderer.unit_frame.poses(),
+        match_state.match_presentation.voxel_images().flushes(),
+        atlas,
+        entity,
+        type_id,
+        body_facing,
+        shadow_slope,
+        no_shadow,
+        slope_state,
+        band,
+        body_entry_opt
+            .into_iter()
+            .map(|(entry, source)| (entry, source, [0.0, 0.0]))
+            .chain(turret_layers()),
+    );
     let shadow_uncached = locomotor_shadow_uncached(entity, slope_state, geometry.pose.angles);
-    if !native_shadow {
+    if matches!(ground_shadow, Some(GroundUnitShadow::UnmaskedFallback)) {
         emit_unit_shadow_sprite(
             &match_state.match_presentation,
             drawer,
             ground_pose.is_some(),
             shadow_uncached,
-            native_shadow,
+            GroundUnitShadow::UnmaskedFallback,
             no_shadow,
             voxel_adjust,
             atlas,
@@ -3723,7 +3780,7 @@ fn emit_turret_unit_sprites(
             ),
     );
     let (composite_rect, split) = bounds.depth_rect(super::foot_depth::unit_bridge_split(
-        &match_state.sim_runtime,
+        match_state.sim_runtime,
         Some(frame),
         entity,
         true,
@@ -3784,13 +3841,15 @@ fn emit_turret_unit_sprites(
             push_unit_sprite(texture_source, sprite, pieces);
         }
     }
-    if native_shadow {
+    if let Some(shadow @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_))) =
+        ground_shadow
+    {
         emit_unit_shadow_sprite(
             &match_state.match_presentation,
             drawer,
             ground_pose.is_some(),
             shadow_uncached,
-            native_shadow,
+            shadow,
             no_shadow,
             voxel_adjust,
             atlas,
@@ -4740,5 +4799,133 @@ mod tests {
         let tunnel = make(LocomotorKind::Tunnel);
         assert!(!locomotor_shadow_uncached(&tunnel, stable, level));
         assert!(!locomotor_shadow_uncached(&tunnel, transition, rocking));
+    }
+
+    #[test]
+    fn sloped_and_naval_ground_units_produce_pose_masked_shadows() {
+        use crate::render::unit_atlas::UnitAtlas;
+        let key = |layer, slope_type, frame| UnitSpriteKey {
+            type_id: "MTNK".into(),
+            turret_index: 0,
+            facing: 0,
+            layer,
+            frame,
+            slope_type,
+            barrel_pitch: 0,
+        };
+        let body_key = key(VxlLayer::Body, 0, 0);
+        let native_shadow_key = shadow_lookup_key(key(VxlLayer::Shadow, 0, 0), true);
+        let atlas = UnitAtlas::from_test_pixel_sprites(vec![
+            (body_key.clone(), vec![33; 16], 4, 4),
+            (key(VxlLayer::Shadow, 0, 0), vec![1; 36], 6, 6),
+            (native_shadow_key, vec![1; 36], 6, 6),
+            (key(VxlLayer::Shadow, 2, 0), vec![1; 36], 6, 6),
+        ]);
+        let body_entry = atlas.get(&body_key).unwrap();
+        let pose_cache = std::cell::RefCell::new(VxlPoseFrameCache::default());
+
+        let make_unit = |kind| {
+            let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+            unit.set_category_for_test(EntityCategory::Unit);
+            unit.locomotor = Some(LocomotorState::for_test_kind(kind));
+            ObjectRecord::of_test(&unit)
+        };
+
+        let flat_drive = make_unit(LocomotorKind::Drive);
+        assert!(matches!(
+            prepare_ground_unit_shadow(
+                &pose_cache,
+                0,
+                &atlas,
+                &flat_drive,
+                "MTNK",
+                0,
+                0,
+                false,
+                UnitRenderSlopeState::Stable(0),
+                EntityDrawBand::Ground,
+                [(body_entry, UnitTextureSource::Stable(body_entry.page), [0.0, 0.0])],
+            ),
+            Some(GroundUnitShadow::Retained)
+        ));
+
+        // Sloped Drive and Ship units receive pose-cached body-masked shadows
+        // (drawn after body) with the 4x4 body silhouette punched out of the 6x6 shadow.
+        let Some(GroundUnitShadow::PoseMasked(sloped_entry)) = prepare_ground_unit_shadow(
+            &pose_cache,
+            0,
+            &atlas,
+            &flat_drive,
+            "MTNK",
+            0,
+            2,
+            false,
+            UnitRenderSlopeState::Stable(2),
+            EntityDrawBand::Ground,
+            [(body_entry, UnitTextureSource::Stable(body_entry.page), [0.0, 0.0])],
+        ) else {
+            panic!("expected PoseMasked shadow for sloped Drive unit");
+        };
+        let sloped_texels = pose_cache.borrow().texels(sloped_entry);
+        assert_eq!(sloped_texels.iter().filter(|&&b| b == 0).count(), 16);
+        assert_eq!(sloped_texels.iter().filter(|&&b| b != 0).count(), 20);
+
+        let ship = make_unit(LocomotorKind::Ship);
+        let Some(GroundUnitShadow::PoseMasked(ship_entry)) = prepare_ground_unit_shadow(
+            &pose_cache,
+            0,
+            &atlas,
+            &ship,
+            "MTNK",
+            0,
+            0,
+            false,
+            UnitRenderSlopeState::Stable(0),
+            EntityDrawBand::Ground,
+            [(body_entry, UnitTextureSource::Stable(body_entry.page), [0.0, 0.0])],
+        ) else {
+            panic!("expected PoseMasked shadow for Ship unit");
+        };
+        let ship_texels = pose_cache.borrow().texels(ship_entry);
+        assert_eq!(ship_texels.iter().filter(|&&b| b == 0).count(), 16);
+        assert_eq!(ship_texels.iter().filter(|&&b| b != 0).count(), 20);
+
+        // When locomotor slope is still flat Stable(0) while the live cell
+        // shadow_slope is already sloped (e.g., smoothed ramp entry or cliff
+        // collapse), do not fall into Retained (which only masks slope 0).
+        assert!(matches!(
+            prepare_ground_unit_shadow(
+                &pose_cache,
+                0,
+                &atlas,
+                &flat_drive,
+                "MTNK",
+                0,
+                2,
+                false,
+                UnitRenderSlopeState::Stable(0),
+                EntityDrawBand::Ground,
+                [(body_entry, UnitTextureSource::Stable(body_entry.page), [0.0, 0.0])],
+            ),
+            Some(GroundUnitShadow::PoseMasked(_))
+        ));
+
+        let tunnel = make_unit(LocomotorKind::Tunnel);
+        assert!(matches!(
+            prepare_ground_unit_shadow(
+                &pose_cache,
+                0,
+                &atlas,
+                &tunnel,
+                "MTNK",
+                0,
+                0,
+                false,
+                UnitRenderSlopeState::Stable(0),
+                EntityDrawBand::Ground,
+                [(body_entry, UnitTextureSource::Stable(body_entry.page), [0.0, 0.0])],
+            ),
+            Some(GroundUnitShadow::PoseMasked(_))
+        ));
     }
 }

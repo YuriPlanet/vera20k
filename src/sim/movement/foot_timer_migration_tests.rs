@@ -134,7 +134,10 @@ fn accepted_direct_and_regular_orders_keep_signed_rules_delays_and_retry_word() 
                     path_runtime.set_retries_left_for_test(u32::MAX);
                     let timing = DestinationTiming::from_rules(frame, &rules);
                     match command {
-                        0 => timing.accept(sim.substrate.entities.get_mut(1).unwrap()),
+                        0 => super::movement_commands::accept_destination_timing(
+                            timing,
+                            sim.substrate.entities.get_mut(1).unwrap(),
+                        ),
                         1 => {
                             sim.session.set_binary_frame_for_test(frame);
                             sim.assign_destination_represented(
@@ -266,7 +269,10 @@ fn rules_driven_sentinel_timers_survive_snapshot_and_same_frame_process() {
         sim.session.set_tick_for_test(u64::from(u32::MAX));
         assert_eq!(rules.general.path_delay_ticks(), expected_path);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
-        DestinationTiming::from_rules(u32::MAX, &rules).accept(entity);
+        super::movement_commands::accept_destination_timing(
+            DestinationTiming::from_rules(u32::MAX, &rules),
+            entity,
+        );
         entity
             .navigation
             .path_runtime_mut()

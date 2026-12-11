@@ -2,7 +2,7 @@
 //! CanBuild owner ([`super::can_build`]), and factory matching.
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::{BuildCategory, FactoryType, ObjectCategory, ObjectType};
+use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
@@ -509,16 +509,6 @@ fn sidebar_state(
     None
 }
 
-/// What `StripClass::Draw` reads for one retained cameo: the unavailable
-/// overlay and the build-limit gate a press reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CameoDrawState {
-    /// The unlinked cameo keeps its normal brightness.
-    pub enabled: bool,
-    /// `check_build_limit`, the independent gate `Select6AB656` reads.
-    pub at_build_limit: bool,
-}
-
 /// `StripClass::Draw`'s per-entry unavailability (`0x006A97A8..0x006A97F9`)
 /// for one retained cameo of `owner`: the unlinked entry is drawn dark while
 /// no online factory may build it (`FindFactory(1, 1, 1)`), or while it is at
@@ -729,55 +719,9 @@ pub fn build_options_for_types(
     out
 }
 
-pub(super) fn production_category_for_object(
-    obj: &crate::rules::object_type::ObjectType,
-) -> ProductionCategory {
-    match obj.category {
-        ObjectCategory::Infantry => ProductionCategory::Infantry,
-        ObjectCategory::Vehicle if obj.naval => ProductionCategory::Ship,
-        ObjectCategory::Vehicle => ProductionCategory::Vehicle,
-        ObjectCategory::Aircraft => ProductionCategory::Aircraft,
-        ObjectCategory::Building => match obj.build_cat {
-            Some(BuildCategory::Combat) => ProductionCategory::Defense,
-            _ => ProductionCategory::Building,
-        },
-    }
-}
-
-/// House GetPrimaryFactory500510 category projection for a building's
-/// Factory RTTI/Naval and the lifecycle callbacks' literal BuildCat=0.
-/// Defense is a separate House slot selected only by an explicit Combat
-/// category; a yard's ordinary state callback therefore selects Building.
-pub(crate) fn factory_category_for_building(object: &ObjectType) -> Option<ProductionCategory> {
-    Some(match object.factory_type()? {
-        FactoryType::BuildingType => ProductionCategory::Building,
-        FactoryType::InfantryType => ProductionCategory::Infantry,
-        FactoryType::UnitType if object.naval => ProductionCategory::Ship,
-        FactoryType::UnitType => ProductionCategory::Vehicle,
-        FactoryType::AircraftType => ProductionCategory::Aircraft,
-    })
-}
-
-/// Check if a structure is a production factory for the given category.
-///
-/// Uses the BuildingType's `Factory=` (`ObjectType::factory_type`).
-/// A building with `Factory=InfantryType` produces infantry, `Factory=UnitType`
-/// produces vehicles, etc. Buildings without Factory= are never factories.
-pub(super) fn is_production_factory(
-    rules: &RuleSet,
-    structure_id: &str,
-    category: ProductionCategory,
-) -> bool {
-    let Some(factory_category) = rules
-        .object(structure_id)
-        .and_then(factory_category_for_building)
-    else {
-        return false;
-    };
-    factory_category == category
-        || (category == ProductionCategory::Defense
-            && factory_category == ProductionCategory::Building)
-}
+pub(crate) use super::routing::{
+    factory_category_for_building, is_production_factory, production_category_for_object,
+};
 
 /// VERA-only: the producer-focus list (`CycleProducerFocus`): the owner's
 /// structures that build `category`, less dying, limboed and constructing ones, from the store.

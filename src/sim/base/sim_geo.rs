@@ -814,3 +814,15 @@ impl NeighborCountChanges {
         })
     }
 }
+
+/// Retail power ratio left in x87 precision: output at least drain or zero drain
+/// yields 1.0, zero output yields 0.0, otherwise `output / drain` under 53-bit chop.
+pub fn native_power_ratio(output: i32, drain: i32) -> MaskedX87Value {
+    if output >= drain || drain == 0 {
+        X87::load_f64(NativeF64Bits::ONE)
+    } else if output == 0 {
+        X87::load_f64(NativeF64Bits::POSITIVE_ZERO)
+    } else {
+        X87::div(X87::load_i32(output), X87::load_i32(drain))
+    }
+}

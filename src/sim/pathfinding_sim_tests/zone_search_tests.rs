@@ -365,7 +365,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     }));
     sim.set_playfield_size_height_for_test(Some(4));
     sim.install_resolved_terrain_for_new_map(terrain);
-    sim.map.zone_grid = Some(zone_grid.into());
+    *sim.test_parts_mut().map.zone_grid = Some(zone_grid.into());
     let engineer_id = sim
         .spawn_object("ENGINEER", "Americans", 1, 0, 0, &rules)
         .expect("engineer should spawn");
@@ -375,7 +375,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     sim.spawn_object("BLOCK", "Russians", 0, 2, 0, &rules)
         .expect("dynamic blocker should spawn");
 
-    install_fixture_path_grid(&mut sim.map.path_grid, Some(&path_grid));
+    install_fixture_path_grid(&mut sim.test_parts_mut().map.path_grid, Some(&path_grid));
     assert!(sim.apply_command(
         "Americans",
         &crate::sim::command::Command::CaptureBuilding {
@@ -385,7 +385,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         Some(&rules),
     ));
 
-    let engineer = sim.substrate.entities.get(engineer_id).unwrap();
+    let engineer = sim.test_parts().substrate.entities.get(engineer_id).unwrap();
     assert_eq!(
         engineer.navigation.nav_com(),
         Some(NavTargetRef::object(target_id))
@@ -415,9 +415,9 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     // The direct Process seam omits Object/Techno AI. Run the production
     // Ready -> Commence checkpoint first: Infantry51C300 reads CURRENT
     // mission when admitting the Building NavCom, not its queued Capture.
-    sim.mission_host_promote(engineer_id, sim.session.binary_frame(), &rules);
+    sim.mission_host_promote(engineer_id, sim.test_parts().session.binary_frame(), &rules);
     assert_eq!(
-        sim.substrate
+        sim.test_parts().substrate
             .entities
             .get(engineer_id)
             .unwrap()
@@ -429,9 +429,9 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     // Publish the same navigation used by order admission for shared world
     // receivers, which take their grid from Simulation rather than the
     // locomotor test seam's optional fallback.
-    sim.map.path_grid = Some(std::sync::Arc::new(path_grid));
+    *sim.test_parts_mut().map.path_grid = Some(std::sync::Arc::new(path_grid));
     let target_cell = sim
-        .map
+        .test_parts().map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -440,20 +440,20 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         infantry_can_enter(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+            &sim.test_parts().substrate.occupancy,
+            &sim.test_parts().substrate.raw_cell_occupation,
+            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+            &sim.test_parts().interner,
+            &sim.test_parts().terrain_objects,
+            &sim.test_parts().session,
+            &sim.test_parts().debug_tools,
+            &sim.test_parts().fog,
+            &sim.test_parts().house_alliances,
+            &*sim.test_parts().team_script_vm,
+            &sim.test_parts().houses,
+            sim.test_parts().map.resolved_terrain.as_ref(),
+            sim.test_parts().map.overlay_grid.as_ref(),
+            &sim.test_parts().ares_firestorm,
             engineer_id,
             target_cell,
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
@@ -464,7 +464,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     );
 
     let destination = sim
-        .substrate
+        .test_parts().substrate
         .entities
         .get(engineer_id)
         .unwrap()
@@ -477,12 +477,12 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         foot_path_zone_precheck(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &*sim.team_script_vm,
-            sim.map.zone_grid.as_ref(),
-            sim.map.resolved_terrain.as_ref(),
+            &sim.test_parts().substrate.entities,
+            &sim.test_parts().interner,
+            &sim.test_parts().session,
+            &*sim.test_parts().team_script_vm,
+            sim.test_parts().map.zone_grid.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
             engineer_id,
             destination,
             &rules
@@ -501,25 +501,25 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         ((4, 2), (5, 2), 2),
         ((5, 1), (5, 0), 0),
     ] {
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
         assert_eq!(
             foot_can_enter(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.fog,
-                &sim.house_alliances,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
+                &sim.test_parts().substrate.occupancy,
+                &sim.test_parts().substrate.raw_cell_occupation,
+                &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+                &sim.test_parts().interner,
+                &sim.test_parts().terrain_objects,
+                &sim.test_parts().session,
+                &sim.test_parts().debug_tools,
+                &sim.test_parts().fog,
+                &sim.test_parts().house_alliances,
+                &*sim.test_parts().team_script_vm,
+                &sim.test_parts().houses,
+                sim.test_parts().map.resolved_terrain.as_ref(),
+                sim.test_parts().map.overlay_grid.as_ref(),
+                &sim.test_parts().ares_firestorm,
                 engineer_id,
                 terrain.native_cell_identity(candidate),
                 crate::sim::movement::infantry_entry::InfantryEntryArgs {
@@ -539,7 +539,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     sim.process_ground_locomotor_for_test(engineer_id, Some(&rules), None, None)
         .expect("Capture Process retains the fixture's native map inputs");
 
-    let engineer = sim.substrate.entities.get(engineer_id).unwrap();
+    let engineer = sim.test_parts().substrate.entities.get(engineer_id).unwrap();
     assert_eq!(
         engineer.navigation.nav_com(),
         Some(NavTargetRef::object(target_id))

@@ -51,8 +51,10 @@ pub type TeamReinforcementFn = fn(
 /// `vera20k_core::sim_drivers()` gives them all. Every way a match starts or
 /// loads passes them on: the headless scenario loader, the client's
 /// `SimHost::install`, and [`StagedPlayerSave::load`], which takes them so
-/// the restore can re-create the save's modules. Only `vera20k-sim`'s own
-/// tests, which cannot link those crates, use `SimDrivers::NONE`.
+/// the restore can re-create the save's modules. Only tests that do not step
+/// commanders, modules or team scripts use `SimDrivers::NONE` (debug/test
+/// builds above `vera20k-sim` stop loudly if any commander or team work runs
+/// without drivers).
 ///
 /// [`StagedPlayerSave::load`]: crate::sim::snapshot::player_restore::StagedPlayerSave::load
 #[derive(Clone, Copy)]
@@ -66,9 +68,10 @@ pub struct SimDrivers {
 }
 
 impl SimDrivers {
-    /// No drivers, for `vera20k-sim`'s own tests.
-    #[cfg(test)]
-    pub(crate) const NONE: Self = Self {
+    /// No drivers, for tests that do not run VERA AI commanders, simulation
+    /// modules or team scripts.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const NONE: Self = Self {
         commander: None,
         ext: None,
         teams: None,

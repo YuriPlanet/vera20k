@@ -34,7 +34,7 @@ fn native_double_ordered_gt_zero(bits: u64) -> bool {
 /// Drive and Ship intentionally remain distinct variants even though their
 /// final predicates match: their native producers and virtual slots do not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum LocomotorReadyState {
+pub enum LocomotorReadyState {
     Drive {
         turning_active: bool,
         slot_moving: bool,
@@ -74,7 +74,7 @@ pub(crate) enum LocomotorReadyState {
 
 impl LocomotorReadyState {
     /// Return the result of the active locomotor's native "moving now" slot.
-    pub(crate) fn is_moving_now(self) -> bool {
+    pub fn is_moving_now(self) -> bool {
         match self {
             Self::Drive {
                 turning_active,
@@ -112,7 +112,7 @@ impl LocomotorReadyState {
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};

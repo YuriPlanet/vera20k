@@ -47,10 +47,10 @@ use crate::sim::timer::CdTimer;
 use crate::util::fixed_math::SimFixed;
 
 /// Native's null coordinate (`0x00B0F910`).
-pub(crate) const NULL_COORD: DriveCoord = DriveCoord { x: 0, y: 0, z: 0 };
+pub const NULL_COORD: DriveCoord = DriveCoord { x: 0, y: 0, z: 0 };
 /// ProcessDigging's step, `[0x007F5B20]` = 19.0 leptons a frame
 /// (`0x00729893`, `0x007298B1`).
-pub(crate) const TUNNEL_MOVEMENT_SPEED: i32 = 19;
+pub const TUNNEL_MOVEMENT_SPEED: i32 = 19;
 /// The owner's Z underground: DugIn sinks to it (`0x00728FB0..0x00728FCB`)
 /// and ProcessDigging aims at it (`0x007295E6`).
 pub const TUNNEL_DEPTH_Z: i32 = -0x100;
@@ -59,7 +59,7 @@ pub const TUNNEL_DEPTH_Z: i32 = -0x100;
 pub const TUNNEL_DIG_Z_ADJUST_ROWS: i32 = 45;
 /// Height above which ProcessDigging plays the dig-out sound and
 /// ProcessPreDigOut its dig effects (`0x007297BC`, `0x00729A0C`).
-pub(crate) const TUNNEL_SURFACE_EFFECT_HEIGHT: i32 = -0x32;
+pub const TUNNEL_SURFACE_EFFECT_HEIGHT: i32 = -0x32;
 
 /// State (`+0x18`). The names follow Process's dispatch (`0x007291AC`).
 #[derive(
@@ -79,7 +79,7 @@ pub enum TunnelState {
 
 impl TunnelState {
     /// The native State value.
-    pub(crate) const fn raw(self) -> u8 {
+    pub const fn raw(self) -> u8 {
         self as u8
     }
 }
@@ -89,25 +89,25 @@ impl TunnelState {
 /// pair with the type's `DigInSound`/`DigIn` or `DigOutSound`/`DigOut`
 /// (`PlayDigEffects`, Ares.dll `0x100443E0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DigEffects {
-    pub(crate) dig_in: bool,
-    pub(crate) anim: bool,
+pub struct DigEffects {
+    pub dig_in: bool,
+    pub anim: bool,
 }
 
 impl DigEffects {
     /// ProcessPreDigIn's start (`0x007292DD..0x00729365`) and DiggingIn's end
     /// (`0x00728EF0..0x00728F74`).
-    pub(crate) const DIG_IN: Self = Self {
+    pub const DIG_IN: Self = Self {
         dig_in: true,
         anim: true,
     };
     /// ProcessDigging's arrival, a sound only (`0x007297C4..0x007297EE`).
-    pub(crate) const SURFACING: Self = Self {
+    pub const SURFACING: Self = Self {
         dig_in: false,
         anim: false,
     };
     /// ProcessPreDigOut's rise past the effect height (`0x007299A9..0x00729A34`).
-    pub(crate) const DIG_OUT: Self = Self {
+    pub const DIG_OUT: Self = Self {
         dig_in: false,
         anim: true,
     };
@@ -132,7 +132,7 @@ pub struct TunnelRuntime {
 impl TunnelRuntime {
     /// The constructor (`0x00728A00`): Idle, the null Destination, and
     /// DigTimer started at the frame with no duration and no rate.
-    pub(crate) fn constructed(binary_frame: u32) -> Self {
+    pub fn constructed(binary_frame: u32) -> Self {
         Self {
             state: TunnelState::Idle,
             destination: NULL_COORD,
@@ -145,18 +145,18 @@ impl TunnelRuntime {
         self.state
     }
 
-    pub(crate) fn set_state(&mut self, state: TunnelState) {
+    pub fn set_state(&mut self, state: TunnelState) {
         self.state = state;
     }
 
     /// `Is_Moving` (`0x00728A50`): State is not Idle.
-    pub(crate) fn is_moving(&self) -> bool {
+    pub fn is_moving(&self) -> bool {
         self.state != TunnelState::Idle
     }
 
     /// `Destination` (`0x00728A90`): the stored coordinate while moving, else
     /// the owner's `location`.
-    pub(crate) fn destination_or(&self, location: DriveCoord) -> DriveCoord {
+    pub fn destination_or(&self, location: DriveCoord) -> DriveCoord {
         if self.is_moving() {
             self.destination
         } else {
@@ -165,18 +165,18 @@ impl TunnelRuntime {
     }
 
     /// `+0x1C` as stored.
-    pub(crate) fn raw_destination(&self) -> DriveCoord {
+    pub fn raw_destination(&self) -> DriveCoord {
         self.destination
     }
 
-    pub(crate) fn set_destination(&mut self, destination: DriveCoord) {
+    pub fn set_destination(&mut self, destination: DriveCoord) {
         self.destination = destination;
     }
 
     /// Start DigTimer for `frames` and keep them as its rate
     /// (ProcessPreDigIn `0x007292A9..0x007292DD`, ProcessPreDigOut
     /// `0x00729A5B..0x00729A81`).
-    pub(crate) fn start_dig_timer(&mut self, binary_frame: u32, frames: i32) {
+    pub fn start_dig_timer(&mut self, binary_frame: u32, frames: i32) {
         self.dig_timer = CdTimer::started(binary_frame as i32, frames);
         self.dig_timer_rate = frames;
     }
@@ -184,7 +184,7 @@ impl TunnelRuntime {
     /// Process's timed-phase test (`0x00728E9B..0x00728ECA`, and States 6
     /// and 7): `(rate - left) / rate == 1.0`, or a zero rate. For a nonzero
     /// rate the quotient is exactly 1.0 only when nothing is left.
-    pub(crate) fn dig_timer_done(&self, binary_frame: u32) -> bool {
+    pub fn dig_timer_done(&self, binary_frame: u32) -> bool {
         self.dig_timer_rate == 0 || self.dig_timer.remaining(binary_frame as i32) == 0
     }
 
@@ -247,12 +247,12 @@ impl TunnelRuntime {
 
     /// `Can_Fire` (`0x0072A1C0`): the base answer, or 7 (FireError) while
     /// State is not Idle.
-    pub(crate) fn blocks_fire(&self) -> bool {
+    pub fn blocks_fire(&self) -> bool {
         self.is_moving()
     }
 
     /// `Is_Surfacing` (`0x0072A1E0`): PreDigOut or DiggingOut.
-    pub(crate) fn is_surfacing(&self) -> bool {
+    pub fn is_surfacing(&self) -> bool {
         matches!(self.state, TunnelState::PreDigOut | TunnelState::DiggingOut)
     }
 
@@ -293,7 +293,7 @@ impl TunnelRuntime {
     /// PreDigIn, PreDigOut, DiggingOut and DugOut (and those two after
     /// their change) null Destination. Answers whether the State 4 arm
     /// applies.
-    pub(crate) fn stop_moving(&mut self) -> bool {
+    pub fn stop_moving(&mut self) -> bool {
         match self.state {
             TunnelState::Idle => return false,
             TunnelState::Digging => return true,
@@ -309,7 +309,7 @@ impl TunnelRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn for_test(state: TunnelState, destination: DriveCoord) -> Self {
+    pub fn for_test(state: TunnelState, destination: DriveCoord) -> Self {
         Self {
             state,
             destination,
@@ -318,7 +318,7 @@ impl TunnelRuntime {
     }
 
     /// A phase with a running dig timer, for the presentation tests in
-    /// `vera20k`, which cannot reach this crate's `pub(crate)` writers.
+    /// `vera20k`, which cannot reach this crate's `pub` writers.
     /// `progress(frame)` is `(frames - (frame - start)) / frames`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test_dig(state: TunnelState, start_frame: u32, frames: i32) -> Self {
@@ -332,7 +332,7 @@ impl TunnelRuntime {
 /// `64.0 / ROT / TunnelSpeed`, cut by ftol: ProcessPreDigIn's dig-in frames
 /// (`0x0072929F..0x007292B5`; `[0x007F5B18]` = 64.0, TechnoType `+0x71C`,
 /// Rules `+0x20`). A zero divisor gives ftol's integer indefinite.
-pub(crate) fn dig_in_frames(rot: i32, tunnel_speed: SimFixed) -> i32 {
+pub fn dig_in_frames(rot: i32, tunnel_speed: SimFixed) -> i32 {
     if rot == 0 || tunnel_speed == SimFixed::ZERO {
         return i32::MIN;
     }
@@ -342,7 +342,7 @@ pub(crate) fn dig_in_frames(rot: i32, tunnel_speed: SimFixed) -> i32 {
 
 /// `64.0 / ROT`, cut by ftol: ProcessPreDigOut's dig-out frames
 /// (`0x00729A4E..0x00729A5B`).
-pub(crate) fn dig_out_frames(rot: i32) -> i32 {
+pub fn dig_out_frames(rot: i32) -> i32 {
     if rot == 0 {
         return i32::MIN;
     }
@@ -352,7 +352,7 @@ pub(crate) fn dig_out_frames(rot: i32) -> i32 {
 /// DugIn's and PreDigOut's vertical step: `ftol(GetCurrentSpeed *
 /// TunnelSpeed)`, and 5 for anything below 6 (`0x00728FD0..0x00728FEC`,
 /// `0x00729948..0x0072996B`).
-pub(crate) fn vertical_step(current_speed: i32, tunnel_speed: SimFixed) -> i32 {
+pub fn vertical_step(current_speed: i32, tunnel_speed: SimFixed) -> i32 {
     let step = (SimFixed::saturating_from_num(current_speed) * tunnel_speed).to_num::<i32>();
     if step < 6 { 5 } else { step }
 }
@@ -360,7 +360,7 @@ pub(crate) fn vertical_step(current_speed: i32, tunnel_speed: SimFixed) -> i32 {
 /// The facing word from `from` toward `to`: `atan2(-(dy), dx)` through
 /// `(angle - pi/2) * -10430.06` and ftol (ProcessPreDigIn
 /// `0x00729229..0x0072926B`, ProcessDigging `0x0072980F..0x00729850`).
-pub(crate) fn facing_toward(from: DriveCoord, to: DriveCoord) -> u16 {
+pub fn facing_toward(from: DriveCoord, to: DriveCoord) -> u16 {
     crate::util::direction_tables::facing16_from_delta(
         to.x.wrapping_sub(from.x),
         to.y.wrapping_sub(from.y),
@@ -371,7 +371,7 @@ pub(crate) fn facing_toward(from: DriveCoord, to: DriveCoord) -> u16 {
 /// speed along [`facing_toward`] through the sine and cosine tables, Z
 /// unchanged. `speed` is whole leptons/frame: stock 19, or Phobos'
 /// `SubterraneanSpeed` after the getter's modifiers.
-pub(crate) fn underground_step(from: DriveCoord, to: DriveCoord, speed: i32) -> DriveCoord {
+pub fn underground_step(from: DriveCoord, to: DriveCoord, speed: i32) -> DriveCoord {
     let [x, y] = crate::util::native_trig::facing_step_world_xy(
         [from.x, from.y],
         facing_toward(from, to),
@@ -384,7 +384,7 @@ pub(crate) fn underground_step(from: DriveCoord, to: DriveCoord, speed: i32) -> 
 /// the owner's current speed. Phobos' `0x72958E` hook replaces the original
 /// hardcoded 0x14-lepton test with the live `GetCurrentSpeed`, so a faster
 /// Tunnel type travels its whole step instead of overshooting and oscillating.
-pub(crate) fn beyond_travel_step(from: DriveCoord, to: DriveCoord, speed: i32) -> bool {
+pub fn beyond_travel_step(from: DriveCoord, to: DriveCoord, speed: i32) -> bool {
     crate::util::native_x87::sqrt_approx_length([
         to.x.wrapping_sub(from.x),
         to.y.wrapping_sub(from.y),
@@ -394,7 +394,7 @@ pub(crate) fn beyond_travel_step(from: DriveCoord, to: DriveCoord, speed: i32) -
 /// Stop_Moving's State 4 test (`0x00728C2D..0x00728C7E`): the owner is
 /// farther from Destination than the cell diagonal (`[0x00B0F8F8]`,
 /// Sqrt_Approx of `2 * 256²`, static initializer `0x007287F0`).
-pub(crate) fn beyond_cell_diagonal(from: DriveCoord, to: DriveCoord) -> bool {
+pub fn beyond_cell_diagonal(from: DriveCoord, to: DriveCoord) -> bool {
     use crate::util::native_x87::{X87Chop53, X87Ordering, sqrt_approx_f32, sqrt_approx_length};
     let distance = sqrt_approx_length([from.y.wrapping_sub(to.y), from.x.wrapping_sub(to.x)]);
     let diagonal = sqrt_approx_f32(X87Chop53::load_i32(2 * 256 * 256))
@@ -403,7 +403,7 @@ pub(crate) fn beyond_cell_diagonal(from: DriveCoord, to: DriveCoord) -> bool {
     X87Chop53::compare(diagonal, X87Chop53::load_i32(distance)) == X87Ordering::Less
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

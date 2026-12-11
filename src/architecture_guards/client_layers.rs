@@ -8,9 +8,11 @@
 //! its caller. The layers, top to bottom ([`Layer`] says what each holds):
 //!
 //! 1. entry: the process roots, `App`, the frame loop, the window handler,
-//!    the containers, the rebuild steps and the appliers of returned steps,
-//!    and the captures and tools that drive the whole client;
-//! 2. navigation: the shell navigator;
+//!    the containers, the rebuild steps and the appliers of returned steps;
+//! 2. capture: offline capture harnesses and replay video (`tactical_capture`,
+//!    `replay_video`, and later `shell_capture`), sitting strictly below entry
+//!    via narrow host seams;
+//! 3. navigation: the shell navigator;
 //! 3. pages: the shell and result pages, the updater, the shell and in-game
 //!    menu draws and the loading screen;
 //! 4. menus: the in-game menus;
@@ -70,6 +72,9 @@ enum Layer {
     /// steps lower code returns, and the captures and tools that drive the
     /// whole client as the frame loop does.
     Entry,
+    /// Offline capture and replay-video harnesses driving the client through
+    /// narrow host seams strictly below `Layer::Entry`.
+    Capture,
     /// The shell navigator: route, slides, exit and the quit cascade.
     Navigation,
     /// The shell pages, result pages, the updater, every shell draw, the
@@ -137,9 +142,9 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/device_loss.rs", Layer::Entry),
     ("app/diagnostics/debug_overlays.rs", Layer::Presentation),
     ("app/diagnostics/mod.rs", Layer::Entry),
-    ("app/diagnostics/replay_video/", Layer::Entry),
-    ("app/diagnostics/shell_capture", Layer::Entry),
-    ("app/diagnostics/tactical_capture/", Layer::Entry),
+    ("app/diagnostics/replay_video/", Layer::Capture),
+    ("app/diagnostics/shell_capture", Layer::Capture),
+    ("app/diagnostics/tactical_capture/", Layer::Capture),
     ("app/external_launch.rs", Layer::Leaf),
     ("app/frame.rs", Layer::Entry),
     ("app/frontend/", Layer::Pages),
@@ -248,6 +253,8 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/services_layer/", Layer::Services),
     ("app/services_protocol.rs", Layer::Services),
     ("app/shell_campaign.rs", Layer::Pages),
+    ("app/shell_capture_driver.rs", Layer::Entry),
+    ("app/shell_capture_layer/", Layer::Capture),
     ("app/shell_cursor_context.rs", Layer::Entry),
     ("app/shell_driver.rs", Layer::Entry),
     ("app/shell_lan.rs", Layer::Pages),
@@ -274,6 +281,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/spawn_probe.rs", Layer::Entry),
     ("app/spawn_room.rs", Layer::Services),
     ("app/state.rs", Layer::Entry),
+    ("app/tactical_capture_layer/", Layer::Capture),
     ("app/telemetry_capture.rs", Layer::Entry),
     ("app/telemetry_map_view.rs", Layer::Entry),
     ("app/ui_modules/", Layer::Presentation),
@@ -1862,5 +1870,102 @@ fn layer_scan_exempts_closures_over_app_state() {
     assert!(
         direct[&page].contains(&"App::finish".to_string()),
         "{direct:?}"
+    );
+}
+
+fn assert_manifest_excludes_deps(manifest_rel: &str, forbidden: &[&str]) {
+    let manifest_path = super::src_root().join(manifest_rel);
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let mut section = String::new();
+    let mut in_dep_table = false;
+    for (idx, raw) in manifest.lines().enumerate() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_string();
+            let parts: Vec<&str> = section.split('.').map(str::trim).collect();
+            let dep_table = |s: &str| {
+                matches!(s, "dependencies" | "dev-dependencies" | "build-dependencies")
+            };
+            in_dep_table = parts.iter().any(|part| dep_table(part));
+            // Check dotted dependency subtable name: e.g. `[dependencies.vera20k-core]`
+            if let Some(pos) = parts.iter().position(|part| dep_table(part))
+                && let Some(&subkey) = parts.get(pos + 1)
+            {
+                let subkey = subkey.trim_matches('"').trim_matches('\'');
+                assert!(
+                    !forbidden.contains(&subkey),
+                    "{}:{} declares forbidden dependency `{subkey}` in [{section}]",
+                    manifest_path.display(),
+                    idx + 1,
+                );
+            }
+            continue;
+        }
+        if !in_dep_table {
+            continue;
+        }
+        if let Some((lhs, rhs)) = line.split_once('=') {
+            let key = lhs.trim().trim_matches('"').trim_matches('\'');
+            if key == "package" {
+                let pkg = rhs.trim().trim_matches('"').trim_matches('\'');
+                assert!(
+                    !forbidden.contains(&pkg),
+                    "{}:{} renames forbidden dependency `{pkg}` in [{section}]",
+                    manifest_path.display(),
+                    idx + 1,
+                );
+            } else {
+                assert!(
+                    !forbidden.contains(&key),
+                    "{}:{} declares forbidden dependency `{key}` in [{section}]",
+                    manifest_path.display(),
+                    idx + 1,
+                );
+                // Check inline table rename: `foo = { package = "vera20k-core", ... }`
+                if let Some(rest) = rhs.split("package").nth(1)
+                    && let Some((_, val)) = rest.split_once('=')
+                {
+                    let pkg = val
+                        .split([',', '}'])
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .trim_matches('"')
+                        .trim_matches('\'');
+                    assert!(
+                        !forbidden.contains(&pkg),
+                        "{}:{} renames forbidden dependency `{pkg}` in [{section}]",
+                        manifest_path.display(),
+                        idx + 1,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `vera20k-app-tactical-capture` stays independent of `vera20k-app-services`,
+/// `vera20k-app-online`, and the full `vera20k-core` facade (its layer ranks
+/// above `Navigation` and `Services`, so the upward layer check alone would not
+/// block a future dependency on them).
+#[test]
+fn tactical_capture_manifest_excludes_services_online_and_core() {
+    assert_manifest_excludes_deps(
+        "app/tactical_capture_layer/Cargo.toml",
+        &["vera20k-app-services", "vera20k-app-online", "vera20k-core"],
+    );
+}
+
+/// `vera20k-app-shell-capture` stays independent of the full `vera20k-core`
+/// facade and sibling `vera20k-app-tactical-capture` crate.
+#[test]
+fn shell_capture_manifest_excludes_core_and_tactical_capture() {
+    assert_manifest_excludes_deps(
+        "app/shell_capture_layer/Cargo.toml",
+        &["vera20k-core", "vera20k-app-tactical-capture"],
     );
 }

@@ -264,6 +264,8 @@ const SPLIT_CRATES: &[(&str, &str)] = &[
     ("vera20k_app_menus::", "vera20k::"),
     ("vera20k_app_frontend::", "vera20k::"),
     ("vera20k_app_online::", "vera20k::"),
+    ("vera20k_app_tactical_capture::", "vera20k::"),
+    ("vera20k_app_shell_capture::", "vera20k::"),
     ("vera20k_asset_tools::", "vera20k::"),
     (
         "vera20k::app::in_game_dispatch::",
@@ -687,6 +689,14 @@ mod tests {
             Filter::parse("warn,vera20k::app::input::dispatch=info")
                 .level_for(&canonical_target("vera20k::app::in_game_dispatch::hotkeys")),
             LevelFilter::Info
+        );
+        assert_eq!(
+            canonical_target("vera20k_app_tactical_capture::app::diagnostics::tactical_capture::session"),
+            "vera20k::app::diagnostics::tactical_capture::session"
+        );
+        assert_eq!(
+            canonical_target("vera20k_app_shell_capture::app::diagnostics::shell_capture::movies"),
+            "vera20k::app::diagnostics::shell_capture::movies"
         );
         assert_eq!(
             canonical_target("vera20k_asset_tools::asset_tools::verb_ls"),

@@ -30,6 +30,35 @@ mod ground_fallout;
 #[path = "bridge_publication.rs"]
 pub mod live_publication;
 
+/// Rebuild the derived bridge record vector after a crate overlay mark batch.
+pub fn refresh_bridge_runtime_after_crate_mark(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    bridge_state_slot: &mut Option<BridgeRuntimeState>,
+) -> bool {
+    let Some((destroyable, bridge_strength)) = bridge_state_slot
+        .as_ref()
+        .map(|state| (state.is_destroyable(), state.bridge_strength()))
+    else {
+        return false;
+    };
+    let Some(terrain) = resolved_terrain else {
+        return false;
+    };
+    let (Some(bounds), Some(size_height)) = (playfield_bounds, playfield_size_height) else {
+        return false;
+    };
+    let bridges = BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        terrain,
+        destroyable,
+        bridge_strength,
+        (bounds.base, size_height),
+    );
+    crate::sim::world::install_bridge_runtime(bridge_state_slot, bridges);
+    true
+}
+
 pub use live_publication::repair_from_engineer;
 
 #[cfg(test)]
@@ -62,7 +91,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
-use crate::sim::scenario_bootstrap::NativeStartBounds;
+use crate::sim::cell_rect::NativeStartBounds;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -505,7 +534,7 @@ fn run_hut_fallback(
         .as_ref()
         .expect("bridge damage terrain");
     let tiles = hut_tile_keys(terrain, family);
-    let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(sim.session(), terrain);
+    let bounds = crate::sim::cell_rect::native_start_bounds_from_session(sim.session(), terrain);
     let Some(ramp) = find_hut_fallback_ramp(terrain, bounds, tiles, anchor, forward) else {
         return HutFallbackExecution {
             zones_dirty: true,

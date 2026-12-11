@@ -15,8 +15,10 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use super::foot_path::coord_cell;
-#[path = "jumpjet_flight.rs"]
-pub mod jumpjet_flight;
+pub use vera20k_sim_world::sim::movement::jumpjet_flight;
+pub use vera20k_sim_world::sim::movement::jumpjet_state::{
+    JumpjetOrderHost, JumpjetRuntime, MoveToOutcome, StopOutcome,
+};
 
 use crate::sim::cell_kernel::{WorldCoordinate, cell_center};
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -37,371 +39,8 @@ use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
 use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
 
-/// Persistent Jumpjet instance fields: cached XYZ at +40, moving at +4C,
-/// phase at +50 (interface-relative offsets are four bytes smaller).
-/// Constructor54AC40 and stream54B750/54B7E0 retain these independently.
-/// AirMovePhase describes the older motion adapter and is not this authority.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct JumpjetRuntime {
-    destination: DriveCoord,
-    moving: bool,
-    phase: i32,
-    /// The type block `Link_To_Object @ 0x0054AD30` copies (`+0x1C..+0x3C`).
-    params: jumpjet_flight::JumpjetFlightParams,
-    /// Facing, speeds, target height and bob (`+0x54..+0x8C`).
-    flight: jumpjet_flight::JumpjetFlight,
-    /// Locomotor `+0x90`: State 4 sets this once it has admitted a landing, so
-    /// later descent frames stop re-testing the cell. Touchdown clears it.
-    #[serde(default)]
-    landing_latched: bool,
-}
-
-impl Default for JumpjetRuntime {
-    fn default() -> Self {
-        Self {
-            destination: Self::NULL,
-            moving: false,
-            phase: 0,
-            params: Default::default(),
-            flight: Default::default(),
-            landing_latched: false,
-        }
-    }
-}
-
-/// What `Move_To` made of a request.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct MoveToOutcome {
-    /// A descent was lifted back into the climb (`0x0054B455..0x0054B46D`),
-    /// after which an unloading owner gives up its Unload
-    /// ([`jumpjet_move_to`]).
-    pub lifted: bool,
-}
-
-/// What `Stop_Moving` did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StopOutcome {
-    /// The moving byte was clear, so nothing ran (`0x0054B4EC`).
-    Idle,
-    /// The search answered a cell and `Move_To` ran on it (`0x0054B683`).
-    Retargeted(MoveToOutcome),
-    /// The search answered NullCell (`0x0054B68F`). A live owner then takes
-    /// the C4 damage and loses its destination, which the caller runs.
-    SearchFailed,
-}
-
-/// The owner and map seams `Move_To` and `Stop_Moving` reach. Coordinates are
-/// world leptons.
-pub(crate) trait JumpjetOrderHost {
-    /// Owner virtual+F4 at the retained landing destination, before either
-    /// order changes the destination or calls FNPC.
-    fn withdraw_landing(&mut self, destination: DriveCoord);
-    /// Owner RTTI (vtable `+0x2C`).
-    fn owner_kind(&self) -> FlightOwnerKind;
-    /// `TechnoTypeClass+0xD6A` `BalloonHover=`.
-    fn balloon_hover(&self) -> bool;
-    /// Owner `+0xB4` (the queued mission) or `GetCurrentMission` (vtable
-    /// `+0x184`, `0x005B3040`) is Enter (7).
-    fn mission_is_enter(&self) -> bool;
-    /// Owner `+0x9C`.
-    fn location(&self) -> DriveCoord;
-    /// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` as `Stop_Moving`
-    /// asks it (`0x0054B549..0x0054B5DF`): the owner type's `SpeedType=`
-    /// (`+0x67C`) and `MovementZone=` (`+0x5B4`), zone -1, a 1x1 footprint,
-    /// `alt` clear, bridges allowed and no target cell. `None` is NullCell.
-    fn stop_search(&mut self, seed: (i16, i16)) -> Option<(i16, i16)>;
-    /// The same search as `Move_To` asks it (`0x0054B275..0x0054B36F`):
-    /// SpeedType Hover (3), MovementZone Fly (9), zone -1, 1x1 and no target
-    /// cell, with the sixth (`alt`) and twelfth (bridges allowed) arguments
-    /// given. `None` is NullCell.
-    fn move_search(
-        &mut self,
-        seed: (i16, i16),
-        alt: bool,
-        allow_bridge: bool,
-    ) -> Option<(i16, i16)>;
-    /// XY of `CellClass::GetCoords` (vtable `+0x48`, `0x00486840`) for the
-    /// cell `MapClass::Get_CellClass_At_Coord @ 0x00565730` finds at `xy`.
-    fn cell_coords(&self, xy: [i32; 2]) -> [i32; 2];
-    /// `0x00578080`: the floor height at a coordinate, deck excluded.
-    fn floor_height(&self, xy: [i32; 2]) -> i32;
-    /// `CellClass+0x140 & 0x100` of the cell holding `xy`.
-    fn cell_high_bridge(&self, xy: [i32; 2]) -> bool;
-    fn bridge_deck_z(&self, xy: [i32; 2], ground: i32) -> Option<i32> {
-        self.cell_high_bridge(xy)
-            .then(|| ground.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS))
-    }
-    /// `0x0054D6D0`'s arm for an owner that is not a Unit: `0x004ACA10`
-    /// picks the sub-cell, drawing on the Scenario RNG, and the floor is
-    /// sampled again at its XY ([`infantry_destination_coordinate`]).
-    fn infantry_destination(&mut self, centre: DriveCoord) -> Option<DriveCoord>;
-    /// Owner `+0x5A4` NavCom: the cell holding `destination`
-    /// (`0x0054B43A..0x0054B44B`).
-    fn set_nav_com(&mut self, destination: DriveCoord);
-}
-
-/// Owner `+0xB4` (the queued mission) or `GetCurrentMission` (vtable
-/// `+0x184`, `0x005B3040`) is Enter (7): the test both orders and State 4's
-/// landing admission (`0x0054C6C5..0x0054C6D9`) make.
 pub(crate) fn owner_mission_is_enter(owner: &crate::sim::game_entity::GameEntity) -> bool {
     owner.mission.queued().raw() == 7 || owner.mission.effective().raw() == 7
-}
-
-/// `0x0054D6D0`'s Unit arm: the `GetCoords` centre of the cell the coordinate
-/// falls in, at the floor height there (`0x0054D746`), on the deck over a high
-/// bridge (`0x0054D759..0x0054D776`). `GetCoords` never answers NullCoord for
-/// a cell, so the arm's NullCoord return (`0x0054D736`) is unreachable.
-fn unit_destination(centre: DriveCoord, host: &impl JumpjetOrderHost) -> DriveCoord {
-    let [x, y] = host.cell_coords([centre.x, centre.y]);
-    let ground = host.floor_height([x, y]);
-    let z = host.bridge_deck_z([x, y], ground).unwrap_or(ground);
-    DriveCoord { x, y, z }
-}
-
-impl JumpjetRuntime {
-    pub(crate) const NULL: DriveCoord = DriveCoord { x: 0, y: 0, z: 0 };
-
-    pub fn destination(&self) -> DriveCoord {
-        self.destination
-    }
-
-    pub fn moving(&self) -> bool {
-        self.moving
-    }
-
-    pub fn phase(&self) -> i32 {
-        self.phase
-    }
-
-    pub fn params(&self) -> jumpjet_flight::JumpjetFlightParams {
-        self.params
-    }
-
-    pub fn flight(&self) -> jumpjet_flight::JumpjetFlight {
-        self.flight
-    }
-
-    pub fn landing_latched(&self) -> bool {
-        self.landing_latched
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_destination_for_test(mut self, destination: DriveCoord) -> Self {
-        self.destination = destination;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_moving_for_test(mut self, moving: bool) -> Self {
-        self.moving = moving;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_phase_for_test(mut self, phase: i32) -> Self {
-        self.phase = phase;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_params_for_test(mut self, params: jumpjet_flight::JumpjetFlightParams) -> Self {
-        self.params = params;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_flight_for_test(mut self, flight: jumpjet_flight::JumpjetFlight) -> Self {
-        self.flight = flight;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_landing_latched_for_test(mut self, landing_latched: bool) -> Self {
-        self.landing_latched = landing_latched;
-        self
-    }
-
-    /// Jumpjet54D9B0, before Foot4DBDF0 applies its full NullCoord fallback.
-    pub(crate) fn coordinate(&self, current: DriveCoord) -> DriveCoord {
-        if self.phase == 0 {
-            current
-        } else {
-            self.destination
-        }
-    }
-
-    /// `Link_To_Object @ 0x0054AD30`: copy the type block and rebuild the
-    /// locomotor facing at the type's turn rate, snapped to `0x4000`.
-    pub(crate) fn link(&mut self, type_params: &crate::rules::jumpjet_params::JumpjetParams) {
-        self.params = jumpjet_flight::JumpjetFlightParams::link(type_params);
-        self.flight = jumpjet_flight::JumpjetFlight::linked(&self.params);
-    }
-
-    /// Phobos: aim the locomotor facing at a firing target while not in the
-    /// cruise state. Native's `UpdateFiring` hook checks the Jumpjet state
-    /// against Cruising; hover, ground, climb and descent all accept the set.
-    pub(crate) fn aim_facing(&mut self, facing: u16, frame: u32) -> bool {
-        if self.phase == jumpjet_flight::STATE_TRANSLATE {
-            return false;
-        }
-        self.flight.set_facing_destination(facing, frame);
-        true
-    }
-
-    /// Phobos type flags applied after [`Self::link`].
-    pub(crate) fn set_type_flags(
-        &mut self,
-        climb_ignore_building: bool,
-        rotate_on_crash: bool,
-        allow_layer_deviation: bool,
-        crash_rot: i32,
-    ) {
-        self.params.set_type_flags(
-            climb_ignore_building,
-            rotate_on_crash,
-            allow_layer_deviation,
-            crash_rot,
-        );
-    }
-
-    /// The prologue both orders share (`0x0054B1C3..0x0054B21A`,
-    /// `0x0054B4F2..0x0054B537`): a landing State 4 admitted is withdrawn
-    /// before the destination moves. Native withdraws it through the owner's
-    /// vtable `+0xF4` (a Unit clears its cell occupation bit `0x20`,
-    /// `0x00744210`). The callback precedes clearing the admission byte.
-    fn withdraw_landing(&mut self, host: &mut impl JumpjetOrderHost) {
-        if self.destination != Self::NULL && self.phase != 0 && self.landing_latched {
-            host.withdraw_landing(self.destination);
-            self.landing_latched = false;
-        }
-    }
-
-    /// `Mark_All_Occupation_Bits @ 0x0054D930` with REMOVE, as Foot Limbo
-    /// calls it (`0x004DB324`). Head_To_Coord (`0x0054D9B0`) is the owner's
-    /// Location in State 0. The owner's vtable `+0xF4` runs there while
-    /// grounded, or at Head_To_Coord for an admitted landing, and the landing
-    /// byte clears (`0x0054D97B..0x0054D99C`). The null-coordinate skip
-    /// (`0x0054D962..0x0054D979`) leaves the latch unchanged. The callback
-    /// precedes its clear at54D99C. Nonzero/latch flow is instruction-established;
-    /// the composed UnInit control executes the phase0 path.
-    fn mark_all_occupation_bits_remove(
-        &mut self,
-        current: DriveCoord,
-        remove: impl FnOnce(DriveCoord),
-    ) -> bool {
-        let head = self.coordinate(current);
-        if head == Self::NULL || (self.phase != 0 && !self.landing_latched) {
-            return false;
-        }
-        remove(head);
-        self.landing_latched = false;
-        true
-    }
-
-    /// `JumpjetLocomotionClass::Move_To @ 0x0054B1C0`.
-    ///
-    /// The request is stored first (`0x0054B22F`); NullCoord clears the moving
-    /// byte (`0x0054B4C1`). Otherwise FNPC relocates the request's cell — a
-    /// Unit that is not a balloon without bridges (`0x0054B275..0x0054B2D9`),
-    /// everyone else with them and with the requested cell's high-bridge flag
-    /// as `alt` (`0x0054B2DE..0x0054B369`) — and `0x0054D6D0` places the owner
-    /// in the answer, NullCell included (`0x0054B374..0x0054B3B0`). A refused
-    /// placement leaves the request and the moving byte as they were
-    /// (`0x0054B3D4`). An accepted one replaces the request, except for a Unit
-    /// that is a balloon or entering (`0x0054B3DA..0x0054B41E`), sets the
-    /// NavCom unless entering (`0x0054B421..0x0054B44B`) and the moving byte
-    /// (`0x0054B451`), and lifts a descent back into the climb at
-    /// `JumpjetHeight=` (`0x0054B455..0x0054B467`).
-    ///
-    /// The host clears the same landing-for-deploy byte134 at54B46D
-    /// before the lift ends Unload; the runtime owns only locomotion state.
-    pub(crate) fn move_to(
-        &mut self,
-        request: DriveCoord,
-        host: &mut impl JumpjetOrderHost,
-    ) -> MoveToOutcome {
-        self.withdraw_landing(host);
-        self.destination = request;
-        if request == Self::NULL {
-            self.moving = false;
-            return MoveToOutcome::default();
-        }
-        let unit = host.owner_kind() == FlightOwnerKind::Unit;
-        let balloon = host.balloon_hover();
-        let seed = coord_cell(request);
-        let cell = if unit && !balloon {
-            host.move_search(seed, false, false)
-        } else {
-            let alt = host.cell_high_bridge([request.x, request.y]);
-            host.move_search(seed, alt, true)
-        }
-        .unwrap_or((0, 0));
-        let centre = DriveCoord::from(cell_center(cell.into(), 0));
-        let adjusted = if unit {
-            Some(unit_destination(centre, host))
-        } else {
-            host.infantry_destination(centre)
-        };
-        let Some(adjusted) = adjusted.filter(|adjusted| *adjusted != Self::NULL) else {
-            return MoveToOutcome::default();
-        };
-        let entering = host.mission_is_enter();
-        if !unit || !(balloon || entering) {
-            self.destination = adjusted;
-        }
-        if !entering {
-            host.set_nav_com(self.destination);
-        }
-        self.moving = true;
-        let lifted = self.phase == STATE_DESCEND;
-        if lifted {
-            self.phase = STATE_ASCEND;
-            self.flight.lift_to(self.params.height());
-        }
-        MoveToOutcome { lifted }
-    }
-
-    /// `JumpjetLocomotionClass::Stop_Moving @ 0x0054B4D0`: while moving, the
-    /// nearest passable cell to the owner (`0x0054B5DF`) becomes a `Move_To`
-    /// at its centre, at the floor height there and on the deck over a high
-    /// bridge (`0x0054B605..0x0054B683`).
-    ///
-    /// Simulation's shared caller scope handles54B4D0's A8E7AC gate before
-    /// this runtime body; factory/transport/destruction brackets also raise it.
-    pub(crate) fn stop_moving(&mut self, host: &mut impl JumpjetOrderHost) -> StopOutcome {
-        if !self.moving {
-            return StopOutcome::Idle;
-        }
-        self.withdraw_landing(host);
-        let here = host.location();
-        let Some(cell) = host.stop_search(coord_cell(here)) else {
-            return StopOutcome::SearchFailed;
-        };
-        let WorldCoordinate { x, y, .. } = cell_center(cell.into(), 0);
-        let ground = host.floor_height([x, y]);
-        let z = host.bridge_deck_z([x, y], ground).unwrap_or(ground);
-        StopOutcome::Retargeted(self.move_to(DriveCoord { x, y, z }, host))
-    }
-
-    /// State0 handler54B980, after its owner callbacks. House53A130 is the
-    /// original constantfalse leaf, not a house-policy input.
-    ///
-    /// Test-only since the locomotor took over the tick. Production reaches the
-    /// same promotion through [`jumpjet_flight::state0_ground`], which
-    /// `world::jumpjet_cruise` dispatches from `Process 0x0054AEC0`; that is the
-    /// single authority. This mirror survives only because the
-    /// `jumpjet_coordinates` corpus drives `activate` as one of its actions.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn activate(&mut self) {
-        if self.phase == 0 && self.moving {
-            self.phase = 1;
-        }
-    }
-
-    /// 54B6BC runs after the failed Stop search's damage callback.
-    pub(crate) fn clear_failed_stop_destination(&mut self) {
-        self.destination = Self::NULL;
-    }
 }
 
 /// Publish `runtime`, the in-progress instance, before an owner call; after
@@ -1040,7 +679,10 @@ pub(super) fn jumpjet_foot_destination(
     if let Some(entity) = substrate.entities.get_mut(id) {
         // Infantry51B1D2 returns through Foot4D96C2 after the locomotor's
         // Move_To; the Move_To inside Stop cannot own this.
-        super::DestinationTiming::from_rules(binary_frame, rules).accept(entity);
+        super::movement_commands::accept_destination_timing(
+            super::DestinationTiming::from_rules(binary_frame, rules),
+            entity,
+        );
     }
     true
 }
@@ -1073,16 +715,18 @@ mod tests {
         let mut calls = Vec::new();
         let mut runtime = JumpjetRuntime::default();
         assert!(runtime.mark_all_occupation_bits_remove(current, |head| calls.push(head)));
-        runtime.phase = 4;
-        runtime.destination = destination;
+        runtime = runtime
+            .with_phase_for_test(4)
+            .with_destination_for_test(destination);
         assert!(!runtime.mark_all_occupation_bits_remove(current, |head| calls.push(head)));
-        runtime.landing_latched = true;
+        runtime = runtime.with_landing_latched_for_test(true);
         assert!(runtime.mark_all_occupation_bits_remove(current, |head| calls.push(head)));
-        assert!(!runtime.landing_latched);
-        runtime.destination = JumpjetRuntime::NULL;
-        runtime.landing_latched = true;
+        assert!(!runtime.landing_latched());
+        runtime = runtime
+            .with_destination_for_test(JumpjetRuntime::NULL)
+            .with_landing_latched_for_test(true);
         assert!(!runtime.mark_all_occupation_bits_remove(current, |head| calls.push(head)));
-        assert!(runtime.landing_latched);
+        assert!(runtime.landing_latched());
         assert_eq!(calls, [current, destination]);
     }
 
@@ -1206,10 +850,8 @@ mod tests {
                 y: 2624,
                 z: 0,
             };
-            let mut state = JumpjetRuntime {
-                phase: input["phase"].as_i64().unwrap_or(0) as i32,
-                ..Default::default()
-            };
+            let mut state = JumpjetRuntime::default()
+                .with_phase_for_test(input["phase"].as_i64().unwrap_or(0) as i32);
             let snapshot = |state: &JumpjetRuntime| {
                 let getter = state.coordinate(current);
                 let foot = if getter == JumpjetRuntime::NULL {
@@ -1217,7 +859,8 @@ mod tests {
                 } else {
                     getter
                 };
-                json!({"destination":[state.destination.x,state.destination.y,state.destination.z],"moving":state.moving,"phase":state.phase,"getter":[getter.x,getter.y,getter.z],"foot":[foot.x,foot.y,foot.z]})
+                let dest = state.destination();
+                json!({"destination":[dest.x,dest.y,dest.z],"moving":state.moving(),"phase":state.phase(),"getter":[getter.x,getter.y,getter.z],"foot":[foot.x,foot.y,foot.z]})
             };
             let mut trace = vec![snapshot(&state)];
             for action in input["actions"].as_array().unwrap() {

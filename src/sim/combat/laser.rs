@@ -81,6 +81,9 @@ pub enum LaserColor {
     /// The general54FE60 caller4A7526 copies the same House RGB and half
     /// of it for the outer lines. It does not select DrawBeamSpecial.
     HouseWithHalfOuter { owner: InternedId, spread: [u8; 3] },
+    /// Single-color beam (Phobos `IsSingleColor=yes`): draws through the
+    /// house-color special renderer using the weapon's explicit inner RGB.
+    SingleColor([u8; 3]),
     Explicit {
         inner: [u8; 3],
         outer: [u8; 3],
@@ -182,7 +185,7 @@ pub(crate) fn fired(
         shared_cell_dummy,
         rules,
         source_id,
-        target.projectile_target(terrain_objects, terrain),
+        crate::sim::combat::target_projectile_target(target, terrain_objects, terrain),
         weapon_index,
         weapon,
         None,
@@ -370,14 +373,9 @@ pub(crate) fn create_with_options<'w>(
     let color = if weapon.is_house_color {
         LaserColor::House(source.owner())
     } else if single_color {
-        // Phobos `TechnoClass_LaserZap_IsSingleColor` (`0x6FD446`) flips
-        // `IsHouseColor` after the constructor; the special draw keeps the
-        // stored inner colour and drops the outer pair.
-        LaserColor::Explicit {
-            inner: weapon.laser_inner_color,
-            outer: [0; 3],
-            spread: [0; 3],
-        }
+        // Phobos `IsSingleColor=yes` uses the special house-color beam draw
+        // with the weapon's explicit inner color instead of outer lines.
+        LaserColor::SingleColor(weapon.laser_inner_color)
     } else {
         LaserColor::Explicit {
             inner: weapon.laser_inner_color,
@@ -473,11 +471,7 @@ pub(crate) fn create_effect(
     {
         let color = match (weapon.is_house_color, house) {
             (true, Some(house)) => LaserColor::House(house),
-            _ => LaserColor::Explicit {
-                inner: weapon.laser_inner_color,
-                outer: [0; 3],
-                spread: [0; 3],
-            },
+            _ => LaserColor::SingleColor(weapon.laser_inner_color),
         };
         let width = weapon.phobos_laser_thickness;
         (color, width, width > 3)

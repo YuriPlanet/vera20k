@@ -237,13 +237,7 @@ impl PickSource for PresentedWorld<'_> {
     }
     fn conceals(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
         self.translucent_viewer.is_some_and(|viewer| {
-            tactical_queries::translucent_fog_conceals(
-                self.sim,
-                viewer,
-                entity.stable_id(),
-                &entity.position,
-                entity.owner(),
-            )
+            tactical_queries::translucent_fog_conceals_entity(self.sim, viewer, entity)
         })
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {

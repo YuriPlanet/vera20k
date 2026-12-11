@@ -2,6 +2,10 @@
 //!
 //! Shared types used across production sub-modules: queue items, build options,
 //! placement previews and sidebar projections.
+//!
+//! Compiled in `vera20k-sim-base`, below the simulation, so the client's
+//! interface reads these records without depending on the simulation crate;
+//! `vera20k-sim` re-exports them as `sim::production::*`.
 
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +68,32 @@ pub struct QueueItemView {
     /// the sidebar through `0x004CA120`); `0` for a queued item.
     #[cfg(any(test, feature = "test-support"))]
     pub progress: u16,
+}
+
+impl QueueItemView {
+    /// One queued item. `progress` is kept only where `progress` exists, in
+    /// test builds: the field's gate is this crate's, so the simulation above
+    /// builds the view here instead of naming the field under its own gate.
+    pub fn new(
+        type_id: InternedId,
+        display_name: String,
+        queue_category: ProductionCategory,
+        state: BuildQueueState,
+        source: QueueItemSource,
+        progress: u16,
+    ) -> Self {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = progress;
+        Self {
+            type_id,
+            display_name,
+            queue_category,
+            state,
+            source,
+            #[cfg(any(test, feature = "test-support"))]
+            progress,
+        }
+    }
 }
 
 /// One completed building waiting for placement.
@@ -179,7 +209,7 @@ impl ProductionSelection {
     }
 
     /// Completed object WhatAmI, as used by4ABB41 and6A8EB6.
-    pub(crate) fn object_rtti(self) -> i32 {
+    pub fn object_rtti(self) -> i32 {
         match self.rtti {
             7 => 6,
             16 => 15,
@@ -189,7 +219,7 @@ impl ProductionSelection {
         }
     }
 
-    pub(crate) fn object_type(self, rules: &RuleSet) -> Option<&ObjectType> {
+    pub fn object_type(self, rules: &RuleSet) -> Option<&ObjectType> {
         let category = match FactoryType::for_production_rtti(self.rtti)? {
             FactoryType::BuildingType => ObjectCategory::Building,
             FactoryType::InfantryType => ObjectCategory::Infantry,
@@ -199,7 +229,7 @@ impl ProductionSelection {
         rules.type_array_at(category, self.type_index)
     }
 
-    pub(crate) fn category(self, rules: &RuleSet) -> Option<ProductionCategory> {
+    pub fn category(self, rules: &RuleSet) -> Option<ProductionCategory> {
         Some(match FactoryType::for_production_rtti(self.rtti)? {
             FactoryType::BuildingType => {
                 let combat = self.type_index >= 0
@@ -261,7 +291,7 @@ pub enum BuildQueueState {
 impl ProductionCategory {
     /// The type family retained by this Factory slot. Naval and BuildCat
     /// still select independent slots within that family (House4FA350).
-    pub(crate) fn object_category(self) -> ObjectCategory {
+    pub fn object_category(self) -> ObjectCategory {
         match self {
             Self::Building | Self::Defense => ObjectCategory::Building,
             Self::Infantry => ObjectCategory::Infantry,
@@ -308,5 +338,250 @@ impl BuildOption {
             self.reason,
             Some(BuildDisabledReason::NoFactory | BuildDisabledReason::CannotBuild)
         )
+    }
+}
+
+/// Build completes at exactly this many progress steps (the engine's step count).
+pub const PRODUCTION_STEPS: u16 = 54;
+
+/// What `StripClass::Draw` reads for one retained cameo: the unavailable
+/// overlay and the build-limit gate a press reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CameoDrawState {
+    /// The unlinked cameo keeps its normal brightness.
+    pub enabled: bool,
+    /// `check_build_limit`, the independent gate `Select6AB656` reads.
+    pub at_build_limit: bool,
+}
+
+/// Read-only projection of one player factory building's queue slot for the
+/// client's bottom production bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerFactorySlotView {
+    pub building_id: u64,
+    pub type_id: InternedId,
+    pub display_name: String,
+    /// Native factory category of the building (`Building`, `Infantry`, `Vehicle`, `Aircraft`, `Ship`).
+    pub factory_category: ProductionCategory,
+    /// Queue slot category: identical to `factory_category`, except each
+    /// Construction Yard emits both a `Building` slot and a `Defense` slot.
+    pub queue_category: ProductionCategory,
+    pub is_primary: bool,
+    pub active_type_id: Option<InternedId>,
+    pub active_display_name: Option<String>,
+    pub progress: f32,
+    pub is_ready: bool,
+    pub is_on_hold: bool,
+    /// The product in this slot (if any) plus the waiting orders bound to
+    /// this factory (its scope includes it).
+    pub queued_count: usize,
+    /// The types of the waiting orders bound to this factory, oldest first.
+    pub bound_types: Vec<InternedId>,
+    /// How many of them are bound to this factory alone (a group's orders
+    /// belong to the group).
+    pub own_waiting: usize,
+    pub world_cell: (u16, u16),
+    /// The building is online: not EMPed, powered off or cut from its
+    /// `PoweredBy=` source, so it takes orders.
+    pub online: bool,
+    /// Frames left on a running build: the steps left times the current step
+    /// rate. None when idle, held or finished.
+    pub eta_frames: Option<u32>,
+}
+
+#[cfg(all(test, tests_sim_base))]
+mod tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::intern::StringInterner;
+
+    #[test]
+    fn queue_item_source_shown_in_matches_empty_and_sorted_scopes() {
+        assert!(QueueItemSource::House.shown_in(&[]));
+        assert!(QueueItemSource::House.shown_in(&[10, 20]));
+
+        assert!(QueueItemSource::Factory(10).shown_in(&[]));
+        assert!(QueueItemSource::Factory(10).shown_in(&[5, 10, 20]));
+        assert!(!QueueItemSource::Factory(15).shown_in(&[5, 10, 20]));
+
+        let bound = QueueItemSource::Demand(vec![7, 20]);
+        assert!(bound.shown_in(&[]));
+        assert!(bound.shown_in(&[1, 7, 9]));
+        assert!(bound.shown_in(&[20, 30]));
+        assert!(!bound.shown_in(&[1, 8, 19]));
+        assert!(QueueItemSource::Demand(Vec::new()).shown_in(&[]));
+        assert!(!QueueItemSource::Demand(Vec::new()).shown_in(&[7]));
+    }
+
+    #[test]
+    fn queue_item_view_new_preserves_fields_and_test_progress() {
+        let mut interner = StringInterner::new();
+        let type_id = interner.intern("MTNK");
+        let view = QueueItemView::new(
+            type_id,
+            "Grizzly Tank".to_string(),
+            ProductionCategory::Vehicle,
+            BuildQueueState::Building,
+            QueueItemSource::Factory(42),
+            27,
+        );
+        assert_eq!(view.type_id, type_id);
+        assert_eq!(view.display_name, "Grizzly Tank");
+        assert_eq!(view.queue_category, ProductionCategory::Vehicle);
+        assert_eq!(view.state, BuildQueueState::Building);
+        assert_eq!(view.source, QueueItemSource::Factory(42));
+        assert_eq!(view.progress, 27);
+    }
+
+    #[test]
+    fn build_option_visible_in_sidebar_hides_only_no_factory_and_cannot_build() {
+        let mut interner = StringInterner::new();
+        let type_id = interner.intern("E1");
+        let make = |reason: Option<BuildDisabledReason>| BuildOption {
+            type_id,
+            cost: 200,
+            object_category: ObjectCategory::Infantry,
+            queue_category: ProductionCategory::Infantry,
+            enabled: reason.is_none(),
+            at_build_limit: matches!(reason, Some(BuildDisabledReason::AtBuildLimit)),
+            reason,
+        };
+        assert!(make(None).visible_in_sidebar());
+        assert!(make(Some(BuildDisabledReason::NoReadyFactory)).visible_in_sidebar());
+        assert!(make(Some(BuildDisabledReason::AtBuildLimit)).visible_in_sidebar());
+        assert!(!make(Some(BuildDisabledReason::NoFactory)).visible_in_sidebar());
+        assert!(!make(Some(BuildDisabledReason::CannotBuild)).visible_in_sidebar());
+    }
+
+    #[test]
+    fn production_selection_maps_rtti_category_and_object_type() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            r#"
+[BuildingTypes]
+0=GAPOWR
+1=GAPILL
+
+[InfantryTypes]
+0=E1
+
+[VehicleTypes]
+0=MTNK
+1=DEST
+
+[AircraftTypes]
+0=ORCA
+
+[GAPOWR]
+Name=Power Plant
+BuildCat=Power
+
+[GAPILL]
+Name=Pillbox
+BuildCat=Combat
+
+[E1]
+Name=GI
+
+[MTNK]
+Name=Grizzly
+
+[DEST]
+Name=Destroyer
+Naval=yes
+
+[ORCA]
+Name=Harrier
+"#,
+        ))
+        .expect("parse rules");
+
+        let cases = [
+            (
+                "GAPOWR",
+                7,
+                6,
+                ProductionCategory::Building,
+                ObjectCategory::Building,
+            ),
+            (
+                "GAPILL",
+                7,
+                6,
+                ProductionCategory::Defense,
+                ObjectCategory::Building,
+            ),
+            (
+                "E1",
+                16,
+                15,
+                ProductionCategory::Infantry,
+                ObjectCategory::Infantry,
+            ),
+            (
+                "MTNK",
+                40,
+                1,
+                ProductionCategory::Vehicle,
+                ObjectCategory::Vehicle,
+            ),
+            (
+                "DEST",
+                40,
+                1,
+                ProductionCategory::Ship,
+                ObjectCategory::Vehicle,
+            ),
+            (
+                "ORCA",
+                3,
+                2,
+                ProductionCategory::Aircraft,
+                ObjectCategory::Aircraft,
+            ),
+        ];
+
+        for (id, expected_rtti, expected_obj_rtti, expected_cat, expected_obj_cat) in cases {
+            let obj = rules.object(id).expect("registered object");
+            let sel = ProductionSelection::for_type(&rules, obj).expect("selection");
+            assert_eq!(sel.rtti, expected_rtti);
+            assert_eq!(sel.object_rtti(), expected_obj_rtti);
+            assert_eq!(sel.object_type(&rules).map(|o| o.id.as_str()), Some(id));
+            assert_eq!(sel.category(&rules), Some(expected_cat));
+            assert_eq!(expected_cat.object_category(), expected_obj_cat);
+        }
+
+        // Negative building index skips the BuildCat read and stays in Building.
+        let neg_building = ProductionSelection {
+            rtti: 7,
+            type_index: -1,
+            naval: false,
+        };
+        assert!(neg_building.object_type(&rules).is_none());
+        assert_eq!(
+            neg_building.category(&rules),
+            Some(ProductionCategory::Building)
+        );
+
+        // Out-of-bounds positive building index fails lookup and returns None.
+        let oob_building = ProductionSelection {
+            rtti: 7,
+            type_index: 99,
+            naval: false,
+        };
+        assert!(oob_building.object_type(&rules).is_none());
+        assert_eq!(oob_building.category(&rules), None);
+
+        let mut unregistered = rules.object("E1").expect("registered object").clone();
+        unregistered.id = "UNREGISTERED".to_string();
+        assert_eq!(ProductionSelection::for_type(&rules, &unregistered), None);
+
+        let unknown = ProductionSelection {
+            rtti: 99,
+            type_index: 0,
+            naval: false,
+        };
+        assert_eq!(unknown.object_rtti(), 99);
+        assert!(unknown.object_type(&rules).is_none());
+        assert_eq!(unknown.category(&rules), None);
     }
 }

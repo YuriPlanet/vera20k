@@ -54,7 +54,7 @@ pub const fn quarry_mask(quarry: i32) -> u32 {
 
 /// Unit `+0x3C4` (`0x00743190`), past its dormant human `DeployToFire=`
 /// return: the weapon class bits join a mask with no quarry bit.
-pub(super) fn unit_override(mask: u32, class_bits: impl FnOnce() -> u32) -> u32 {
+pub fn unit_override(mask: u32, class_bits: impl FnOnce() -> u32) -> u32 {
     if mask & QUARRY_BITS == 0 {
         mask | class_bits()
     } else {
@@ -63,34 +63,34 @@ pub(super) fn unit_override(mask: u32, class_bits: impl FnOnce() -> u32) -> u32 
 }
 
 /// What the Infantry override (`0x0051E140`) reads of its scanner.
-pub(super) struct InfantryScanner<C, W, L> {
+pub struct InfantryScanner<C, W, L> {
     /// `HouseClass::IsControlledByHuman @ 0x0050B730` of the owner.
-    pub(super) human: bool,
+    pub human: bool,
     /// `Engineer=` (`+0xEC3`).
-    pub(super) engineer: bool,
+    pub engineer: bool,
     /// The owner's House+54E0 building when it lies within `0xF00` leptons
     /// (`0x0051E16E..0x0051E1F6`).
-    pub(super) lost_building: L,
+    pub lost_building: L,
     /// `Is_Armed` (vt+0x2AC, `0x00701120`).
-    pub(super) armed: bool,
+    pub armed: bool,
     /// `Infiltrate=` (`+0xEBE`).
-    pub(super) infiltrate: bool,
+    pub infiltrate: bool,
     /// `VehicleThief=` (`+0xEC6`).
-    pub(super) vehicle_thief: bool,
+    pub vehicle_thief: bool,
     /// `Thief=` (`+0xEC5`), the final mask rewrite51E37C..51E38C.
-    pub(super) thief: bool,
+    pub thief: bool,
     /// `C4=` (`+0xEC2`) or `HasWeaponAbility(C4)` (`0x0070D0D0`).
-    pub(super) c4: bool,
+    pub c4: bool,
     /// Slots 0 and 1's class bits.
-    pub(super) class_bits: C,
+    pub class_bits: C,
     /// Slot 0's warhead `+0x149`.
-    pub(super) primary_warhead_spares_medium_and_wood: W,
+    pub primary_warhead_spares_medium_and_wood: W,
 }
 
 /// Infantry `+0x3C4` (`0x0051E140`). It breaks with what it returns before
 /// any scan: a computer engineer's lost building, or nothing for an unarmed
 /// scanner that neither infiltrates nor steals vehicles.
-pub(super) fn infantry_override<C, W, L>(
+pub fn infantry_override<C, W, L>(
     mask: u32,
     scanner: InfantryScanner<C, W, L>,
 ) -> ControlFlow<Option<u64>, u32>
@@ -137,14 +137,14 @@ where
 
 /// Building `+0x3C4` (`0x00445F00`): both slots' class bits and bit 0,
 /// whatever the mask.
-pub(super) fn building_override(mask: u32, class_bits: u32) -> u32 {
+pub fn building_override(mask: u32, class_bits: u32) -> u32 {
     mask | class_bits | 1
 }
 
 /// `Greatest_Threat`'s class rewrites (`0x006F8EC8..0x006F8F25`), which
 /// discard the quarry: a healer (`0x006F3970(-1) < 0`) scans allies only;
 /// an Infantry `Engineer=` drops infantry and vehicles.
-pub(super) fn preamble_rewrite(
+pub fn preamble_rewrite(
     mask: u32,
     category: EntityCategory,
     healer: bool,
@@ -166,7 +166,7 @@ pub(super) fn preamble_rewrite(
 }
 
 /// The flags word, `0x006F8F29..0x006F8F72`.
-pub(super) fn flags_for(mask: u32) -> u32 {
+pub fn flags_for(mask: u32) -> u32 {
     let mut flags = 0;
     if mask & 0x100 != 0 {
         flags = 0x8042;
@@ -200,7 +200,7 @@ fn class_bit(category: EntityCategory) -> u32 {
 /// candidate's class bit, or the Unit bit and the candidate's `vt+0x80`
 /// ([`super::vehicle_like`]), which runs only when the class bit is clear and
 /// the Unit bit set (`0x006F8242`).
-pub(super) fn admits_class(
+pub fn admits_class(
     flags: u32,
     category: EntityCategory,
     vehicle_like: impl FnOnce() -> bool,
@@ -208,7 +208,7 @@ pub(super) fn admits_class(
     flags & class_bit(category) != 0 || (flags & 2 != 0 && vehicle_like())
 }
 
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

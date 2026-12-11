@@ -96,7 +96,7 @@ fn retained_cursor_and_paid_samples_match_original_drive_and_ship() {
     for (name, family) in [("drive", TrackFamily::Drive), ("ship", TrackFamily::Ship)] {
         let data = &corpus[name];
         for (index, expected) in data["tables"].as_array().unwrap().iter().enumerate() {
-            let actual = family.turn(index as i32).unwrap();
+            let actual = family_turn(family, index as i32).unwrap();
             assert_eq!(
                 [
                     i32::from(actual.normal_track),
@@ -309,7 +309,7 @@ fn rejected_chain_cannot_publish_the_null_raw_record_as_a_curve() {
     for family in [TrackFamily::Drive, TrackFamily::Ship] {
         for rejected in [-1, 0, 3, 72] {
             let mut candidate = retained;
-            assert!(!candidate.accept_chain(family, rejected));
+            assert!(!accept_chain_progress(&mut candidate, family, rejected));
             assert_eq!(candidate, retained);
         }
     }
@@ -410,7 +410,7 @@ fn callback_mutations_keep_paid_raw_cache_but_transform_and_residual_use_live_st
                 "{name} live transform: {input}"
             );
             assert_eq!(i32::from(facing), integer(&transformed["facing"]));
-            if progress.selected_raw(family).unwrap().0 != second.raw_index {
+            if selected_raw(&progress, family).unwrap().0 != second.raw_index {
                 changed_raw_cases += 1;
             }
             assert!(!call.finish_surviving_point(&mut progress));
@@ -418,7 +418,7 @@ fn callback_mutations_keep_paid_raw_cache_but_transform_and_residual_use_live_st
             let expected = &output["residual"];
             assert_progress(&progress, &expected["progress"]);
             assert_eq!(progress.residual(), integer(&expected["budget"]));
-            let residual = progress.residual_step(family, head, head).unwrap();
+            let residual = residual_step(&progress, family, head, head).unwrap();
             assert_eq!(
                 [residual.full.x, residual.full.y],
                 [
@@ -509,9 +509,7 @@ fn residual_only_continuation_uses_current_pose_and_preserves_height_and_selecto
         y: 2169,
         z: 731,
     };
-    let first = progress
-        .residual_step(TrackFamily::Drive, current, head)
-        .unwrap();
+    let first = residual_step(&progress, TrackFamily::Drive, current, head).unwrap();
     assert_eq!(
         first.full,
         DriveCoord {
@@ -520,9 +518,7 @@ fn residual_only_continuation_uses_current_pose_and_preserves_height_and_selecto
             z: 731
         }
     );
-    let second = progress
-        .residual_step(TrackFamily::Drive, first.interpolated, head)
-        .unwrap();
+    let second = residual_step(&progress, TrackFamily::Drive, first.interpolated, head).unwrap();
     assert_ne!(
         first.interpolated, second.interpolated,
         "each residual-only pass starts from current XYZ"
@@ -530,12 +526,16 @@ fn residual_only_continuation_uses_current_pose_and_preserves_height_and_selecto
     assert_eq!(second.interpolated.z, 731);
     assert_eq!(progress.cursor(), 0);
     assert!(
-        {
-            let mut value = progress;
-            value.set_cursor(23);
-            value
-        }
-        .residual_step(TrackFamily::Drive, current, head)
+        residual_step(
+            &{
+                let mut value = progress;
+                value.set_cursor(23);
+                value
+            },
+            TrackFamily::Drive,
+            current,
+            head
+        )
         .is_none(),
         "unpaid sentinel cannot interpolate to the head"
     );

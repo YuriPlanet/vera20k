@@ -65,7 +65,8 @@ use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
-use super::factory::{FactoryHolder, PRODUCTION_STEPS};
+use super::PRODUCTION_STEPS;
+use super::factory::FactoryHolder;
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, start_active_production,
 };
@@ -744,28 +745,7 @@ fn clear_rejected_choice(
 /// duration (`0x0043B7A7`, `0x0043B7AD`); a placement that must wait restarts
 /// it for `[General] PlacementDelay=` (`0x004501CB..0x004501F7`). Only this
 /// module writes or reads it.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(transparent)]
-pub(crate) struct AiPlacementTimer {
-    timer: CdTimer,
-}
-
-impl AiPlacementTimer {
-    /// The timer, for the state hash.
-    pub(crate) fn timer(self) -> CdTimer {
-        self.timer
-    }
-
-    fn restart(&mut self, frame: i32, delay: i32) {
-        self.timer = CdTimer::started(frame, delay);
-    }
-
-    fn expired(self, frame: i32) -> bool {
-        self.timer.expired(frame)
-    }
-}
+pub(crate) use vera20k_sim_world::sim::production::AiPlacementTimer;
 
 /// `BuildingClass::Detach_All(1) @ 0x0044EBF0`'s factory arm
 /// (`0x0044EC01..0x0044EC21`) and `BuildingClass::ChangeOwner`'s

@@ -2700,9 +2700,11 @@ pub(super) fn emit_admitted_fire(
             i32::from(target_ry) * 256 + target_sub_y.to_num::<i32>(),
             impact_world_z_leptons,
         );
-        let target = snap
-            .target
-            .projectile_target(&world.terrain_objects, world.map.resolved_terrain.as_ref());
+        let target = crate::sim::combat::target_projectile_target(
+            snap.target,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+        );
         // The bullet leaves from the launch source (the fire coordinate, or for
         // a `Dropping=` projectile the firer's GetCoords, `0x006FE2E2`); the
         // delta aims at the target, led when it is a moving vehicle
@@ -2735,7 +2737,7 @@ pub(super) fn emit_admitted_fire(
                     world.map.resolved_terrain.as_ref(),
                     &world.map.shared_cell_dummy,
                     rules,
-                    snap.target.projectile_target(
+                    crate::sim::combat::target_projectile_target(snap.target,
                         &world.terrain_objects,
                         world.map.resolved_terrain.as_ref(),
                     ),
@@ -3028,7 +3030,7 @@ pub(super) fn emit_admitted_fire(
                 },
                 target_on_bridge: super::projectile_delivery::target_on_bridge(
                     &world.substrate.entities,
-                    entry_target.projectile_target(
+                    crate::sim::combat::target_projectile_target(entry_target,
                         &world.terrain_objects,
                         world.map.resolved_terrain.as_ref(),
                     ),
@@ -4210,36 +4212,7 @@ impl FireCommitBoundary {
 ///
 /// Not folded into `world_hash`: its two consumers' results are, so a
 /// divergence surfaces one tick later through `barrel_facing` or `gattling`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct LastFireFrame {
-    frame: i64,
-}
-
-impl Default for LastFireFrame {
-    /// The constructor's `-100` (`0x006F2B9C`).
-    fn default() -> Self {
-        Self { frame: -100 }
-    }
-}
-
-impl LastFireFrame {
-    /// The frame of the last shot.
-    pub const fn frame(self) -> i64 {
-        self.frame
-    }
-
-    /// `Fire_At @ 0x006FF743`: a shot at `frame`.
-    fn record(&mut self, frame: u32) {
-        self.frame = i64::from(frame);
-    }
-
-    /// Install a fixture's frame.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, frame: i64) {
-        self.frame = frame;
-    }
-}
+pub use vera20k_sim_world::sim::combat::LastFireFrame;
 
 /// Call-local native trigger; no variant stores a future shot.
 pub enum FireVisit {
@@ -4638,6 +4611,7 @@ pub(crate) fn tick_combat(
     // Production Bullet transactions install their sites synchronously through
     // DamageConsequences.
     if radiation_enabled(&world.receiver_fixture) {
+        let mut discarded_deltas = Vec::new();
         for det in effects.rad_detonations.drain(..) {
             world.radiation.apply_detonation(
                 det,
@@ -4645,7 +4619,7 @@ pub(crate) fn tick_combat(
                 &world.session.theater(),
                 rules,
                 world.map.resolved_terrain.as_ref(),
-                &mut crate::sim::light_sources::LightingSources::default(),
+                &mut discarded_deltas,
             );
         }
     }

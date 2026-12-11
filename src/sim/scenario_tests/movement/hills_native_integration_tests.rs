@@ -104,7 +104,7 @@ fn load_hills() -> crate::headless_scenario::HeadlessScenario {
     );
     let scenario = headless_scenario::load(&retail, "Hills.mmx", SEED)
         .expect("ordinary staged authored-scenario loader");
-    let terrain = scenario.sim().map.resolved_terrain.as_ref().unwrap();
+    let terrain = scenario.sim().test_parts().map.resolved_terrain.as_ref().unwrap();
     // These cells are empty in the native input fixture. Comparing terrain
     // fields does not claim native equivalence of map object placement.
     for row in native["after_overlay"].as_array().unwrap() {
@@ -152,8 +152,8 @@ fn load_hills() -> crate::headless_scenario::HeadlessScenario {
         );
         let sim = scenario.sim();
         let live = crate::sim::world::cell_overlay(
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
+            sim.test_parts().map.overlay_grid.as_ref(),
             identity,
         );
         assert_eq!(
@@ -220,25 +220,25 @@ fn spawn_supplied_ground_mtnk(
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     assert_eq!(
         foot_can_enter(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+            &sim.test_parts().substrate.occupancy,
+            &sim.test_parts().substrate.raw_cell_occupation,
+            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+            &sim.test_parts().interner,
+            &sim.test_parts().terrain_objects,
+            &sim.test_parts().session,
+            &sim.test_parts().debug_tools,
+            &sim.test_parts().fog,
+            &sim.test_parts().house_alliances,
+            &*sim.test_parts().team_script_vm,
+            &sim.test_parts().houses,
+            sim.test_parts().map.resolved_terrain.as_ref(),
+            sim.test_parts().map.overlay_grid.as_ref(),
+            &sim.test_parts().ares_firestorm,
             id,
             terrain.native_cell_identity((cell.0 as i16, cell.1 as i16)),
             InfantryEntryArgs {
@@ -352,7 +352,7 @@ fn await_stopped_deck_pose(
             "accepted Stop clears NavCom"
         );
         if actor.passive_acquire_mission() == crate::sim::mission::MissionType::Guard
-            && !actor.body_facing.is_rotating(sim.session.binary_frame())
+            && !actor.body_facing.is_rotating(sim.test_parts().session.binary_frame())
             && crate::sim::movement::motion_query::is_moving(actor) == Some(false)
         {
             return;
@@ -371,7 +371,7 @@ fn hills_native_fields_and_mtnk_admission_feed_an_ordinary_ramp_move() {
     let native = receipt();
     let rng = scenario.sim().rng_state();
     let sim = scenario.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let actor = sim.entities().get(id).unwrap();
     assert_eq!(actor.position.z(), 6);
     assert!(!actor.on_bridge());
@@ -384,20 +384,20 @@ fn hills_native_fields_and_mtnk_admission_feed_an_ordinary_ramp_move() {
         let result = foot_can_enter(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+            &sim.test_parts().substrate.occupancy,
+            &sim.test_parts().substrate.raw_cell_occupation,
+            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+            &sim.test_parts().interner,
+            &sim.test_parts().terrain_objects,
+            &sim.test_parts().session,
+            &sim.test_parts().debug_tools,
+            &sim.test_parts().fog,
+            &sim.test_parts().house_alliances,
+            &*sim.test_parts().team_script_vm,
+            &sim.test_parts().houses,
+            sim.test_parts().map.resolved_terrain.as_ref(),
+            sim.test_parts().map.overlay_grid.as_ref(),
+            &sim.test_parts().ares_firestorm,
             id,
             terrain.native_cell_identity(coord),
             InfantryEntryArgs {
@@ -540,7 +540,7 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
         assert_eq!(entity.position.z(), 6);
         assert!(entity.navigation.nav_com().is_none());
     }
-    assert!(!parked.body_facing.is_rotating(sim.session.binary_frame()));
+    assert!(!parked.body_facing.is_rotating(sim.test_parts().session.binary_frame()));
     assert_eq!(
         crate::sim::movement::motion_query::is_moving(parked),
         Some(false)
@@ -715,16 +715,16 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             simulation: sim,
             resources,
         } = &mut scenario.runtime;
-        let frame = sim.session.binary_frame();
+        let frame = sim.test_parts_mut().session.binary_frame();
         for id in [peer, mover] {
-            sim.substrate
+            sim.substrate_mut_for_test()
                 .mission_assign_exact(id, MissionId::from_known(MissionType::Move), frame)
                 .unwrap();
-            let actor = sim.substrate.entities.get(id).unwrap();
+            let actor = sim.test_parts().substrate.entities.get(id).unwrap();
             assert!(!actor.on_bridge());
             assert_eq!(actor.position.z(), case["height"].as_u64().unwrap() as u8);
             assert!(actor.navigation.nav_com().is_none());
-            assert!(sim.substrate.entities.foot_occupation_enabled(id));
+            assert!(sim.test_parts().substrate.entities.foot_occupation_enabled(id));
             assert_eq!(
                 crate::sim::movement::motion_query::is_moving(actor),
                 Some(false)
@@ -750,7 +750,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 z: word(offset + 8),
             }
         };
-        let actor = sim.substrate.entities.get_mut(peer).unwrap();
+        let actor = sim.test_parts_mut().substrate.entities.get_mut(peer).unwrap();
         // Drive constructor storage is lazy in VERA. Materialize it through
         // the existing active-instance Stop owner, whose constructor-rest
         // inputs leave head/NavCom/applied speed unchanged. The native packet
@@ -802,10 +802,10 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
         );
         let peer_queue = actor.navigation.path_replay().clone();
         assert_eq!(
-            sim.substrate.entities.get(peer).unwrap().type_ref(),
-            sim.substrate.entities.get(mover).unwrap().type_ref()
+            sim.test_parts_mut().substrate.entities.get(peer).unwrap().type_ref(),
+            sim.test_parts_mut().substrate.entities.get(mover).unwrap().type_ref()
         );
-        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+        let rng = rng_state(&sim.test_parts().scenario_rng, &sim.test_parts().main_rng, &sim.test_parts().mapgen_rng);
         // Concrete Unit73F0A0 produces code2 for both supplied Foot+578
         // speed controls; no class answer is substituted in the Rust search.
         // The live chain from the peer's ground list prices it as 429830 did:
@@ -817,30 +817,30 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 "3ff0000000000000" => SIM_ONE,
                 value => panic!("unrepresented native speed control {value}"),
             };
-            sim.substrate
+            sim.test_parts_mut().substrate
                 .entities
                 .get_mut(peer)
                 .unwrap()
                 .foot_speed
                 .set_speed_fraction(speed);
-            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+            let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
             let entry = foot_can_enter(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.fog,
-                &sim.house_alliances,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
+                &sim.test_parts().substrate.occupancy,
+                &sim.test_parts().substrate.raw_cell_occupation,
+                &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+                &sim.test_parts().interner,
+                &sim.test_parts().terrain_objects,
+                &sim.test_parts().session,
+                &sim.test_parts().debug_tools,
+                &sim.test_parts().fog,
+                &sim.test_parts().house_alliances,
+                &*sim.test_parts().team_script_vm,
+                &sim.test_parts().houses,
+                sim.test_parts().map.resolved_terrain.as_ref(),
+                sim.test_parts().map.overlay_grid.as_ref(),
+                &sim.test_parts().ares_firestorm,
                 mover,
                 terrain.native_cell_identity((peer_cell.0 as i16, peer_cell.1 as i16)),
                 InfantryEntryArgs {
@@ -860,11 +860,11 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             let urgency = control["urgency"].as_u64().unwrap() as u8;
             let multiplier = crate::sim::pathfinding::code2_multiplier(urgency, || {
                 astar_code2_chain(
-                    &sim.substrate.occupancy,
-                    &sim.substrate.entities,
-                    &sim.terrain_objects,
-                    sim.map.resolved_terrain.as_ref(),
-                    sim.session.binary_frame(),
+                    &sim.test_parts().substrate.occupancy,
+                    &sim.test_parts().substrate.entities,
+                    &sim.test_parts().terrain_objects,
+                    sim.test_parts().map.resolved_terrain.as_ref(),
+                    sim.test_parts().session.binary_frame(),
                     peer_cell,
                     crate::sim::movement::locomotor::MovementLayer::Ground,
                     None,
@@ -880,7 +880,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             );
             assert_eq!(control["rng_before"], control["rng_after"]);
         }
-        sim.substrate
+        sim.test_parts_mut().substrate
             .entities
             .get_mut(peer)
             .unwrap()
@@ -888,7 +888,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             .set_speed_fraction(SIM_ZERO);
         assert_eq!(
             u64::from(
-                sim.substrate
+                sim.test_parts().substrate
                     .raw_cell_occupation
                     .ground_bits(peer_cell.0, peer_cell.1)
             ),
@@ -896,7 +896,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
         );
         assert_eq!(
             u64::from(
-                sim.substrate
+                sim.test_parts().substrate
                     .raw_cell_occupation
                     .deck_bits(peer_cell.0, peer_cell.1)
             ),
@@ -912,25 +912,25 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             Some(resources.rules.overlay_registry())
         ));
         {
-            let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
+            let grid = path_grid_snapshot(&sim.test_parts().map.path_grid).unwrap();
             let peer = bridge_marker_peer(
-                &sim.substrate.entities,
+                &sim.test_parts().substrate.entities,
                 mover,
                 &resources.rules,
-                &sim.interner,
+                &sim.test_parts().interner,
             );
             let context = DeferredBridgeMarker {
                 mover_id: mover,
                 mover: peer.as_ref(),
                 rules: &resources.rules,
-                interner: &sim.interner,
+                interner: &sim.test_parts().interner,
                 grid: &grid,
-                terrain: sim.map.resolved_terrain.as_ref(),
+                terrain: sim.test_parts().map.resolved_terrain.as_ref(),
                 playfield_bounds: sim.playfield_bounds(),
             }
-            .reading(&sim.substrate.entities, &sim.substrate.raw_cell_occupation);
+            .reading(&sim.test_parts().substrate.entities, &sim.test_parts().substrate.raw_cell_occupation);
             let search = context.build(
-                &sim.substrate.occupancy,
+                &sim.test_parts().substrate.occupancy,
                 mover,
                 source,
                 0,
@@ -954,28 +954,28 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             }
             assert_eq!(search.overlay, expected);
         }
-        assert!(foot_mark_put(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.houses,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &sim.map.structure_navigation_cells,
-            &mut sim.map.resolved_terrain,
-            &mut sim.map.overlay_grid,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
+        assert!({ let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); foot_mark_put(
+            __h_0_playfield_bounds,
+            __h_0_object_placement_scope_depth,
+            __tp.substrate,
+            &*__tp.interner,
+            &*__tp.session,
+            &*__tp.fog,
+            __tp.lifecycle_test_events,
+            __tp.houses,
+            __tp_map.zone_grid,
+            __tp_map.path_grid,
+            &*__tp_map.structure_navigation_cells,
+            __tp_map.resolved_terrain,
+            __tp_map.overlay_grid,
+            __tp.power_states,
+            &*__tp.trigger_runtime,
             mover,
             &resources.rules,
             Some(resources.rules.overlay_registry())
-        ));
+        ) });
         let marker_flags: Vec<_> = sim
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -983,7 +983,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             .map(|cell| (cell.rx, cell.ry, cell.bridge_facts.raw_flags & 0x40000))
             .collect();
         let request = FootPathRequest::track(
-            &sim.substrate.entities,
+            &sim.test_parts().substrate.entities,
             mover,
             crate::sim::components::DriveCoord {
                 x: i32::from(goal.0) * 256 + 128,
@@ -1004,7 +1004,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             .unwrap(),
             FindPathResult::Route
         );
-        let actor = sim.substrate.entities.get(mover).unwrap();
+        let actor = sim.test_parts().substrate.entities.get(mover).unwrap();
         let queue = actor.navigation.path_replay();
         assert_eq!(queue.cursor(), 0, "Find_Path installs an unconsumed queue");
         assert_original_route(
@@ -1013,21 +1013,21 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
         );
         assert_eq!(case["rng_before"], case["rng_after"]);
         assert_eq!(
-            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng_state(&sim.test_parts().scenario_rng, &sim.test_parts().main_rng, &sim.test_parts().mapgen_rng),
             rng,
             "search/entry/markers/cleanup are RNG-neutral"
         );
         for id in [mover, peer] {
-            let actor = sim.substrate.entities.get(id).unwrap();
+            let actor = sim.test_parts().substrate.entities.get(id).unwrap();
             assert!(actor.lifecycle.cell_marked());
-            assert!(sim.substrate.occupancy.contains_entity(
+            assert!(sim.test_parts().substrate.occupancy.contains_entity(
                 actor.position.rx(),
                 actor.position.ry(),
                 id
             ));
         }
         assert_eq!(
-            sim.substrate
+            sim.test_parts().substrate
                 .entities
                 .get(peer)
                 .unwrap()
@@ -1036,7 +1036,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 .clone(),
             peer_queue
         );
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
         for (x, y, flags) in marker_flags {
             assert_eq!(
                 terrain.cell(x, y).unwrap().bridge_facts.raw_flags & 0x40000,

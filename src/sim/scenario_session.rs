@@ -907,7 +907,7 @@ impl ScenarioDescriptor {
     /// Map bounds, theater, objects, and active registration order are rebuilt
     /// by the ordinary map loader; a recording is never a snapshot restore.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn from_native_replay_header(header: &crate::sim::replay::NativeReplayHeader) -> Self {
+    pub fn from_native_replay_header(header: &vera20k_sim_world::sim::replay::NativeReplayHeader) -> Self {
         Self {
             seed: header.seed,
             map_name: header.scenario_name(),
@@ -1144,7 +1144,7 @@ pub struct LocalViewIdentity {
     /// 67F802/67F9F3 save/load the pointer and 67FA0E swizzles it. It is not
     /// the presentation viewer and cannot be rebound from selection each frame.
     /// Evidence: docs/research/PHASE3_CURRENT_HOUSE_IDENTITY_GHIDRA_REPORT.md.
-    pub(crate) current_house: Option<InternedId>,
+    pub current_house: Option<InternedId>,
     /// This process's own sender while players share Houses; `None`
     /// otherwise, when its sender is its current House's index. Local
     /// identity, like `current_house`.
@@ -1153,12 +1153,12 @@ pub struct LocalViewIdentity {
     /// the match and sends no command records, so no record's sender is its
     /// own, not even the followed player's. Local identity, like
     /// `current_house`, outside the shared hash.
-    pub(crate) watching: bool,
+    pub watching: bool,
     /// VERA watching: the watcher shows the observer's sidebar, Tab's stop
     /// after the last player ([`crate::sim::world::Simulation::observe`]),
     /// while its world keeps the House it last followed. Local identity, like
     /// the current House, outside the shared hash.
-    pub(crate) observer_sidebar: bool,
+    pub observer_sidebar: bool,
     /// Full-map presentation of a replay opened by the game shell.
     #[serde(skip)]
     replay_observer: bool,
@@ -1419,12 +1419,12 @@ impl ScenarioSession {
 
     /// A83D4C at House creation: the launch participant index0 or the
     /// campaign's Basic.Player. Never rebound from selection.
-    pub(crate) fn install_current_house(&mut self, owner: Option<InternedId>) {
+    pub fn install_current_house(&mut self, owner: Option<InternedId>) {
         self.view.current_house = owner;
     }
 
     /// Fresh Scenario identity; ownership/viewer changes do not rebind it.
-    pub(crate) fn install_scenario_side(&mut self, side: i32) {
+    pub fn install_scenario_side(&mut self, side: i32) {
         self.scenario_side = side;
     }
 
@@ -1612,7 +1612,7 @@ impl ScenarioSession {
 
     /// A campaign recording clears the process view. Playback keeps the view
     /// supplied by the fresh loader while replacing the shared admission.
-    pub(super) fn with_replay_view(mut self, reconstructed: Option<&Self>) -> Self {
+    pub fn with_replay_view(mut self, reconstructed: Option<&Self>) -> Self {
         self.view = reconstructed.map_or_else(LocalViewIdentity::default, |session| session.view);
         self
     }
@@ -1766,7 +1766,7 @@ impl ScenarioSession {
 
     /// A save retains the admitted grants, but it cannot bypass the source
     /// roster and stable House-slot checks used by a fresh launch.
-    pub(crate) fn validate_restored_control_grants(
+    pub fn validate_restored_control_grants(
         &self,
         houses: &Houses,
     ) -> Result<(), ControlGrantError> {
@@ -1835,11 +1835,11 @@ impl ScenarioSession {
         })
     }
 
-    pub(crate) fn admitted_control_source_count(&self) -> Option<usize> {
+    pub fn admitted_control_source_count(&self) -> Option<usize> {
         self.control_authority.admitted_source_count()
     }
 
-    pub(crate) fn control_grants(&self) -> &[ControlGrant] {
+    pub fn control_grants(&self) -> &[ControlGrant] {
         self.control_authority.grants()
     }
 
@@ -1882,7 +1882,7 @@ impl ScenarioSession {
     }
 
     /// This process's sender while players share Houses.
-    pub(crate) fn local_shared_house_source(&self) -> Option<i8> {
+    pub fn local_shared_house_source(&self) -> Option<i8> {
         self.view.shared_house_source
     }
 
@@ -1967,7 +1967,7 @@ impl ScenarioSession {
         self.start_header
     }
 
-    pub(crate) fn install_start_header(
+    pub fn install_start_header(
         &mut self,
         header: crate::map::preview::ScenarioStartHeader,
     ) {
@@ -1987,7 +1987,7 @@ impl ScenarioSession {
     pub fn observer_houses(&self) -> &[InternedId] {
         &self.observers
     }
-    pub(crate) fn install_multiplayer_house_identity(
+    pub fn install_multiplayer_house_identity(
         &mut self,
         class: crate::skirmish_modes::MpModeClass,
         observers: Vec<InternedId>,
@@ -2099,11 +2099,11 @@ impl ScenarioSession {
         self.game_mode == ScenarioGameMode::Wol && self.wol_tournament != 0
     }
 
-    pub(crate) const fn wol_tournament(&self) -> i32 {
+    pub const fn wol_tournament(&self) -> i32 {
         self.wol_tournament
     }
 
-    pub(crate) fn wol_squad_lists(&self) -> &[Vec<String>; 2] {
+    pub fn wol_squad_lists(&self) -> &[Vec<String>; 2] {
         &self.wol_squad_lists
     }
 
@@ -3058,7 +3058,7 @@ mod tests {
         let mut json = serde_json::to_value(&sim.session).unwrap();
         json.as_object_mut().unwrap().remove("free_radar");
         assert!(serde_json::from_value::<ScenarioSession>(json).is_err());
-        let header = crate::sim::replay::NativeReplayHeader::new(0, "radar.map");
+        let header = vera20k_sim_world::sim::replay::NativeReplayHeader::new(0, "radar.map");
         assert!(
             !ScenarioDescriptor::from_native_replay_header(&header).free_radar,
             "recording header does not contain this map field"
@@ -3067,7 +3067,7 @@ mod tests {
 
     #[test]
     fn gsi_04_10_replay_scenario_no_damage_roundtrips_and_changes_hash() {
-        let mut header = crate::sim::replay::NativeReplayHeader::new(0x1234_5678, "inert.map");
+        let mut header = vera20k_sim_world::sim::replay::NativeReplayHeader::new(0x1234_5678, "inert.map");
         header.special_flags = 0x20;
         let descriptor = ScenarioDescriptor::from_native_replay_header(&header);
         assert!(descriptor.no_damage);
@@ -3098,7 +3098,7 @@ mod tests {
     /// lockstep-visible, and survive a snapshot.
     #[test]
     fn gsi_09_04_tiberium_flag_bits_roundtrip_and_change_hash() {
-        let mut header = crate::sim::replay::NativeReplayHeader::new(0x1234_5678, "skirmish.map");
+        let mut header = vera20k_sim_world::sim::replay::NativeReplayHeader::new(0x1234_5678, "skirmish.map");
         header.special_flags = 0xC0;
         let descriptor = ScenarioDescriptor::from_native_replay_header(&header);
         assert!(descriptor.tiberium_grows_flag);
@@ -3136,7 +3136,7 @@ mod tests {
     /// with the field defaulting clear like an older snapshot's absent word.
     #[test]
     fn scenario_harvester_immune_bit_roundtrips_and_changes_hash() {
-        let mut header = crate::sim::replay::NativeReplayHeader::new(0x1234_5678, "truce.map");
+        let mut header = vera20k_sim_world::sim::replay::NativeReplayHeader::new(0x1234_5678, "truce.map");
         header.special_flags = 0x800;
         let descriptor = ScenarioDescriptor::from_native_replay_header(&header);
         assert!(descriptor.harvester_immune);

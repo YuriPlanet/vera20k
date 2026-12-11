@@ -37,7 +37,7 @@ def base_features(crate: group_tests.Crate) -> tuple[str, ...]:
     return tuple(name for name in SPLIT_BASE_FEATURES if name in crate.features)
 
 # Engine crate and test group that own `release_save_tests` (compiled without `app` or `net`).
-SAVE_GUARD_PACKAGE = 'vera20k-sim'
+SAVE_GUARD_PACKAGE = 'vera20k-sim-snapshot'
 SAVE_GUARD_GROUP = 'release-save-tests'
 
 SAVE_FIXTURES_PREFIX = 'tools/save_compatibility/fixtures/'
@@ -271,6 +271,23 @@ def _followers(root: Path, crates: dict[str, group_tests.Crate]) -> list[tuple[s
     return found
 
 
+def _group_features(root: Path, crates: dict[str, group_tests.Crate]) -> dict[tuple[str, str], tuple[str, ...]]:
+    """Extra Cargo features from `[package.metadata.test-groups-features]`
+    that a focused test group requires to compile (e.g. `app-replay-video = ["video"]`)."""
+    extra: dict[tuple[str, str], tuple[str, ...]] = {}
+    try:
+        listed = group_tests.manifests(root)
+    except (OSError, ValueError, KeyError):
+        return extra
+    for package, (_, _, data) in listed.items():
+        if package not in crates:
+            continue
+        table = data.get('package', {}).get('metadata', {}).get('test-groups-features', {})
+        for group, features in table.items():
+            extra[(package, group)] = tuple(features)
+    return extra
+
+
 def _leader_matched(found: dict[str, set[str]], leader: str) -> bool:
     if ':' in leader:
         package, group = leader.split(':', 1)
@@ -418,6 +435,7 @@ def plan_for_files(
         save_guard_filters = (RELEASE_SAVE_TESTS_FILTER,)
         found[SAVE_GUARD_PACKAGE].discard(SAVE_GUARD_GROUP)
 
+    group_features = _group_features(root, crates)
     crate_runs: list[CrateRun] = []
     for package, groups in found.items():
         if package in (CLIENT, 'vera20k-arch-guards') or not groups:
@@ -429,14 +447,17 @@ def plan_for_files(
             )
             continue
         ordered = tuple(sorted(groups))
+        features: list[str] = list(base_features(crates[package]))
+        for group in ordered:
+            for extra in group_features.get((package, group), ()):
+                if extra not in features:
+                    features.append(extra)
+        features.append(group_tests.FOCUS_FEATURE)
+        features.extend(group_tests.feature(g) for g in ordered)
         crate_runs.append(CrateRun(
             package,
             ordered,
-            ','.join([
-                *base_features(crates[package]),
-                group_tests.FOCUS_FEATURE,
-                *(group_tests.feature(g) for g in ordered),
-            ]),
+            ','.join(features),
             _filters_for_groups(crates[package], ordered),
         ))
 

@@ -890,7 +890,7 @@ fn default_base_plan_type_index() -> i32 {
 impl TypeFacts {
     /// A new object's facts before the construction stamp: a building's
     /// empty hidden-occupancy profile, no other type's.
-    pub(crate) fn new(category: EntityCategory) -> Self {
+    pub fn new(category: EntityCategory) -> Self {
         let mut building = crate::util::sparse::Sparse::default();
         if category == EntityCategory::Structure {
             *building = BuildingTypeFacts {

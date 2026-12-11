@@ -179,6 +179,11 @@ pub(crate) struct SidebarSimInputs {
     /// the bottom production bar and the sidebar's busy checks never read an entity-less
     /// presentation copy.
     pub(crate) factory_slots: Vec<crate::sim::production::PlayerFactorySlotView>,
+    /// Sorted local factory building IDs currently able to take each sidebar
+    /// or waiting-demand type under `[General] PerFactoryQueues=yes`, captured
+    /// from the live world so the bottom bar's hover marker and `NEXT FREE`
+    /// badge never touch detached entities or trigger state.
+    pub(crate) factories_able_to_take: std::collections::HashMap<InternedId, Vec<u64>>,
     /// The observer strip's Houses while the local player is an observer
     /// ([`crate::app::presentation::observer_strip::observer_houses`]).
     pub(crate) observers: Option<Vec<crate::app::presentation::observer_strip::ObserverHouse>>,
@@ -194,10 +199,30 @@ impl SidebarSimInputs {
         use crate::sim::production;
         let (power_produced, power_drained) =
             production::power_balance_for_owner(sim, rules, owner);
-        let factory_slots = if rules.general.per_factory_queues {
-            production::player_factory_slots_for_owner(sim, rules, owner)
+        let (factory_slots, factories_able_to_take) = if rules.general.per_factory_queues {
+            let slots = production::player_factory_slots_for_owner(sim, rules, owner);
+            let mut able = std::collections::HashMap::new();
+            if !slots.is_empty() {
+                let owner_id = sim.interner().get(owner);
+                for type_id in types.iter().chain(
+                    sim.production()
+                        .demands()
+                        .iter()
+                        .filter(|demand| Some(demand.owner()) == owner_id)
+                        .map(|demand| demand.type_id()),
+                ) {
+                    let Some(type_name) = sim.interner().try_resolve(type_id) else {
+                        continue;
+                    };
+                    able.entry(type_id).or_insert_with(|| {
+                        production::factories_able_to_take(sim, rules, owner, type_name)
+                    });
+                }
+                able.retain(|_, factories| !factories.is_empty());
+            }
+            (slots, able)
         } else {
-            Vec::new()
+            (Vec::new(), std::collections::HashMap::new())
         };
         Self {
             build_options: production::build_options_for_types(sim, rules, owner, types.iter()),
@@ -217,6 +242,7 @@ impl SidebarSimInputs {
                 &sim.interner().get(owner).unwrap_or_default(),
             ),
             factory_slots,
+            factories_able_to_take,
             observers: sim.interner().get(owner).and_then(|owner| {
                 crate::app::presentation::observer_strip::observer_houses(sim, owner)
             }),

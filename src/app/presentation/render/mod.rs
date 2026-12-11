@@ -498,6 +498,14 @@ pub fn render_game<S>(
     // F10 cone: the render feed reads through SimView getters. This site
     // holds `&mut state.shroud_buffer`, so it keeps the field chain and views
     // the runtime directly for split borrows.
+    let shroud_frame = (!sandbox)
+        .then(|| {
+            state
+                .match_state
+                .match_presentation
+                .frame(state.match_state.sim_runtime)
+        })
+        .flatten();
     if let Some(shroud_buf) = state
         .match_state
         .match_presentation
@@ -522,16 +530,12 @@ pub fn render_game<S>(
                 .and_then(|house| view.houses().get(&house))
                 .is_some_and(|house| house.is_defeated()),
         };
-        let rules = &rt.resources.rules;
-        shroud_buf.set_alpha_shapes(view.simulation().alpha_shape_draws(rules).filter_map(
-            |shape| {
-                Some(crate::render::shroud_buffer::AlphaShapeDraw {
-                    origin: shape.origin,
-                    image: rules.alpha_image(shape.image)?.clone(),
-                    frame: shape.frame,
-                })
-            },
-        ));
+        shroud_buf.set_alpha_shapes(
+            shroud_frame
+                .as_deref()
+                .into_iter()
+                .flat_map(|frame| frame.scene.alpha_shapes.iter().cloned()),
+        );
         shroud_buf.rebuild_if_needed(
             state.renderer.gpu.device(),
             state.renderer.gpu.queue(),

@@ -3896,6 +3896,8 @@ dependencies = [
  "vera20k-app-online",
  "vera20k-app-presentation",
  "vera20k-app-services",
+ "vera20k-app-shell-capture",
+ "vera20k-app-tactical-capture",
  "vera20k-asset-tools",
  "vera20k-audio",
  "vera20k-core",
@@ -3951,11 +3953,16 @@ dependencies = [
  "vera20k-app-menus",
  "vera20k-app-presentation",
  "vera20k-audio",
- "vera20k-core",
  "vera20k-gui",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
  "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
  "vera20k-ui",
+ "vera20k-util",
  "wgpu",
  "winit",
 ]
@@ -3971,11 +3978,17 @@ dependencies = [
  "vera20k-app-leaf",
  "vera20k-app-match",
  "vera20k-audio",
- "vera20k-core",
  "vera20k-gui",
+ "vera20k-headless",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
  "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
  "vera20k-ui",
+ "vera20k-util",
  "winit",
 ]
 
@@ -4008,11 +4021,16 @@ dependencies = [
  "ureq",
  "vera20k-asset-tools",
  "vera20k-audio",
- "vera20k-core",
  "vera20k-gui",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
  "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
  "vera20k-ui",
+ "vera20k-util",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -4035,11 +4053,16 @@ dependencies = [
  "thiserror 2.0.18",
  "vera20k-app-leaf",
  "vera20k-audio",
- "vera20k-core",
  "vera20k-gui",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
  "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
  "vera20k-ui",
+ "vera20k-util",
 ]
 
 [[package]]
@@ -4053,11 +4076,15 @@ dependencies = [
  "vera20k-app-match",
  "vera20k-app-presentation",
  "vera20k-audio",
- "vera20k-core",
  "vera20k-gui",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
  "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
  "vera20k-ui",
+ "vera20k-util",
  "winit",
 ]
 
@@ -4078,11 +4105,16 @@ dependencies = [
  "vera20k-app-presentation",
  "vera20k-app-services",
  "vera20k-audio",
- "vera20k-core",
  "vera20k-gui",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
  "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
  "vera20k-ui",
+ "vera20k-util",
  "wasm-bindgen-futures",
  "wgpu",
  "winit",
@@ -4104,11 +4136,18 @@ dependencies = [
  "vera20k-app-leaf",
  "vera20k-app-match",
  "vera20k-audio",
- "vera20k-core",
  "vera20k-gui",
+ "vera20k-headless",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
  "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-sim-ext",
+ "vera20k-skirmish-launch",
  "vera20k-ui",
+ "vera20k-util",
  "vera20k-wasm-ext",
  "wgpu",
  "winit",
@@ -4133,12 +4172,78 @@ dependencies = [
  "ureq",
  "vera20k-app-leaf",
  "vera20k-app-match",
- "vera20k-core",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
  "vera20k-ui",
+ "vera20k-util",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "webpki-roots",
+]
+
+[[package]]
+name = "vera20k-app-shell-capture"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-app-frontend",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-app-menus",
+ "vera20k-app-online",
+ "vera20k-app-presentation",
+ "vera20k-app-services",
+ "vera20k-audio",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-net",
+ "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
+ "vera20k-ui",
+ "vera20k-util",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-app-tactical-capture"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "vera20k-app-frontend",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-app-menus",
+ "vera20k-app-presentation",
+ "vera20k-audio",
+ "vera20k-gui",
+ "vera20k-map",
+ "vera20k-net",
+ "vera20k-render",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
+ "vera20k-ui",
+ "vera20k-util",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]
@@ -4334,7 +4439,7 @@ dependencies = [
  "vera20k-map",
  "vera20k-relay-protocol",
  "vera20k-rules",
- "vera20k-sim",
+ "vera20k-sim-runtime",
  "vera20k-skirmish-launch",
  "vera20k-util",
  "wasm-bindgen",
@@ -4351,7 +4456,7 @@ dependencies = [
  "vera20k-headless",
  "vera20k-map",
  "vera20k-rules",
- "vera20k-sim",
+ "vera20k-sim-runtime",
  "vera20k-skirmish-launch",
  "vera20k-util",
 ]
@@ -4433,32 +4538,7 @@ dependencies = [
 name = "vera20k-sim"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "fixed",
- "flate2",
- "getrandom 0.3.4",
- "glam",
- "libc",
- "libm",
- "log",
- "rayon",
- "same-file",
- "serde",
- "serde_json",
- "smallvec",
- "tempfile",
- "thiserror 2.0.18",
- "vera20k-assets",
- "vera20k-map",
- "vera20k-rules",
- "vera20k-sim-base",
- "vera20k-sim-bridge",
- "vera20k-sim-pathfinding",
- "vera20k-skirmish-launch",
- "vera20k-util",
- "vera20k-wasm-ext-abi",
- "wasm_sync",
- "web-time",
+ "vera20k-sim-snapshot",
 ]
 
 [[package]]
@@ -4469,6 +4549,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "thiserror 2.0.18",
  "vera20k-map",
  "vera20k-rules",
  "vera20k-util",
@@ -4496,10 +4577,11 @@ dependencies = [
  "serde_json",
  "vera20k-map",
  "vera20k-rules",
- "vera20k-sim",
  "vera20k-sim-base",
  "vera20k-sim-bridge",
  "vera20k-sim-pathfinding",
+ "vera20k-sim-runtime",
+ "vera20k-sim-snapshot",
  "vera20k-util",
  "vera20k-wasm-ext-abi",
 ]
@@ -4538,6 +4620,110 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-sim-production"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-world",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-radiation"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fixed",
+ "getrandom 0.3.4",
+ "glam",
+ "libc",
+ "libm",
+ "log",
+ "rayon",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror 2.0.18",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-sim-production",
+ "vera20k-sim-radiation",
+ "vera20k-sim-world",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+ "vera20k-wasm-ext-abi",
+ "wasm_sync",
+ "web-time",
+]
+
+[[package]]
+name = "vera20k-sim-scenario-tests"
+version = "0.1.0"
+dependencies = [
+ "fixed",
+ "flate2",
+ "glam",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-sim-runtime",
+ "vera20k-sim-snapshot",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-snapshot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "log",
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-sim-runtime",
+ "vera20k-sim-world",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-sim-teams"
 version = "0.1.0"
 dependencies = [
@@ -4547,7 +4733,32 @@ dependencies = [
  "serde_json",
  "vera20k-map",
  "vera20k-rules",
- "vera20k-sim",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-sim-runtime",
+ "vera20k-sim-snapshot",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+ "vera20k-wasm-ext-abi",
+]
+
+[[package]]
+name = "vera20k-sim-world"
+version = "0.1.0"
+dependencies = [
+ "fixed",
+ "getrandom 0.3.4",
+ "glam",
+ "libm",
+ "log",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror 2.0.18",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
  "vera20k-sim-base",
  "vera20k-sim-bridge",
  "vera20k-sim-pathfinding",
@@ -4563,7 +4774,6 @@ dependencies = [
  "serde",
  "serde_json",
  "vera20k-map",
- "vera20k-relay-protocol",
  "vera20k-rules",
  "vera20k-sim-base",
  "vera20k-util",
@@ -4581,7 +4791,7 @@ dependencies = [
  "vera20k-i18n",
  "vera20k-map",
  "vera20k-rules",
- "vera20k-sim",
+ "vera20k-sim-base",
  "vera20k-skirmish-launch",
  "vera20k-util",
  "wgpu",

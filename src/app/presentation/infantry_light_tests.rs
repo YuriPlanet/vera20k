@@ -295,7 +295,7 @@ fn debug_first_frame_draws_infantry_from_the_published_snapshot() {
     use crate::app::match_runtime::sim_host::SimHost;
 
     let (runtime, id) = gi_render_fixture();
-    let mut host = SimHost::default();
+    let mut host = SimHost::without_drivers_for_test();
     let mut cache = crate::app::presentation::frame_cache::PresentationFrameCache::default();
     host.install(Some(runtime));
     cache.ensure_frame(&mut host);
@@ -318,7 +318,7 @@ fn a_camera_jump_draws_the_newly_visible_gi_on_the_same_lent_frame() {
     use crate::app::match_runtime::sim_host::SimHost;
 
     let (runtime, id) = gi_render_fixture();
-    let mut host = SimHost::default();
+    let mut host = SimHost::without_drivers_for_test();
     let mut cache = crate::app::presentation::frame_cache::PresentationFrameCache::default();
     host.install(Some(runtime));
     let prep = cache.prepare_lend(&mut host);

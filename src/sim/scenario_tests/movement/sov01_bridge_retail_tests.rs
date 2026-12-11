@@ -20,7 +20,7 @@ fn sov01_transport_crosses_water_below_golden_gate() {
         .entities()
         .values()
         .find(|b| {
-            scenario.sim().interner.resolve(b.type_ref()) == "CASANF10"
+            scenario.sim().test_parts().interner.resolve(b.type_ref()) == "CASANF10"
                 && (b.position.rx(), b.position.ry()) == (65, 99)
         })
         .expect("authored collapsed bridge segment")
@@ -51,31 +51,31 @@ fn sov01_transport_crosses_water_below_golden_gate() {
     };
     {
         let sim = scenario.sim();
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
         let receiver = foot_entry_receiver(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+            &sim.test_parts().substrate.occupancy,
+            &sim.test_parts().substrate.raw_cell_occupation,
+            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+            &sim.test_parts().interner,
+            &sim.test_parts().terrain_objects,
+            &sim.test_parts().session,
+            &sim.test_parts().debug_tools,
+            &sim.test_parts().fog,
+            &sim.test_parts().house_alliances,
+            &*sim.test_parts().team_script_vm,
+            &sim.test_parts().houses,
+            sim.test_parts().map.resolved_terrain.as_ref(),
+            sim.test_parts().map.overlay_grid.as_ref(),
+            &sim.test_parts().ares_firestorm,
             id,
             &scenario.runtime.resources.rules,
             None,
         )
         .unwrap();
         let zones = sim
-            .map
+            .test_parts().map
             .zone_grid
             .as_ref()
             .unwrap()
@@ -115,7 +115,7 @@ fn sov01_transport_crosses_water_below_golden_gate() {
                     crate::sim::movement::locomotor::MovementLayer::Ground,
                 )
                 .and_then(|id| sim.entities().get(id))
-                .map(|b| (sim.interner.resolve(b.type_ref()), b.health.current()));
+                .map(|b| (sim.test_parts().interner.resolve(b.type_ref()), b.health.current()));
             println!(
                 "cell=({}, {y}) land={} zone={} flags={:#x} level={} slope={} groundzone={} entry={entry} building={building:?}",
                 start.0,
@@ -132,8 +132,8 @@ fn sov01_transport_crosses_water_below_golden_gate() {
             );
         }
     }
-    let owner = scenario.sim().interner.get(&owner_name).unwrap();
-    let tick = scenario.sim().session.tick() + 1;
+    let owner = scenario.sim().test_parts().interner.get(&owner_name).unwrap();
+    let tick = scenario.sim().test_parts().session.tick() + 1;
     scenario
         .runtime
         .advance_frame(

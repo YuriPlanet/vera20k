@@ -99,7 +99,7 @@ fn radar_movie_service_cannot_add_or_release_a_recorded_pause() {
     use crate::sim::runtime::SimRuntime;
     use crate::sim::world::Simulation;
 
-    let mut runtime = SimHost::default();
+    let mut runtime = SimHost::without_drivers_for_test();
     runtime.install(Some(SimRuntime::from_simulation(Simulation::with_seed(7))));
     let mut diagnostics = MatchDiagnosticsState::default();
     let apply = |runtime: &mut SimHost, diagnostics: &mut MatchDiagnosticsState, input| {

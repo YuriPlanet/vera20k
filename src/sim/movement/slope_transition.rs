@@ -9,114 +9,10 @@
 
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
-use crate::sim::timer::CdTimer;
 
-/// Literal Drive/Ship slope interpolation duration installed by both native
-/// `Process` implementations.
-pub const SLOPE_TRANSITION_FRAMES: u8 = 3;
-
-/// Defined, persistent state owned by one active or stashed Drive/Ship
-/// locomotor. The native unused timer dword is deliberately not represented.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct SlopeTransitionState {
-    previous_slope: u8,
-    current_slope: u8,
-    start_frame: i32,
-    transition_total: u8,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlopeRenderPhase {
-    Stable(u8),
-    Transition {
-        from_slope: u8,
-        to_slope: u8,
-        phase_num: i32,
-        phase_den: u8,
-    },
-}
-
-impl SlopeTransitionState {
-    /// Drive/Ship constructor defaults use the current signed global frame.
-    pub(crate) fn at_binary_frame(binary_frame: u32) -> Self {
-        Self {
-            previous_slope: 0,
-            current_slope: 0,
-            start_frame: binary_frame as i32,
-            transition_total: 0,
-        }
-    }
-
-    /// `Force_Slope`/successful Foot unlimbo synchronizes immediately.
-    pub fn snap(&mut self, sampled_slope: u8, binary_frame: u32) {
-        self.previous_slope = sampled_slope;
-        self.current_slope = sampled_slope;
-        self.start_frame = binary_frame as i32;
-        self.transition_total = 0;
-    }
-
-    /// Drive/Ship `Process` entry starts a literal three-frame timer only when
-    /// the current containing-cell slope differs from the cached target.
-    pub fn sample_process_entry(&mut self, sampled_slope: u8, binary_frame: u32) {
-        if sampled_slope == self.current_slope {
-            return;
-        }
-        self.previous_slope = self.current_slope;
-        self.current_slope = sampled_slope;
-        self.start_frame = binary_frame as i32;
-        self.transition_total = SLOPE_TRANSITION_FRAMES;
-    }
-
-    /// The timer's time left. Native starts it (`+0x24`/`+0x2C`) with the
-    /// same value it writes to the total (`+0x30`), so the total stands for
-    /// both.
-    pub(crate) fn remaining(&self, binary_frame: u32) -> i32 {
-        CdTimer::from_raw(self.start_frame, i32::from(self.transition_total))
-            .remaining(binary_frame as i32)
-    }
-
-    pub fn render_phase(&self, binary_frame: u32) -> SlopeRenderPhase {
-        let remaining = self.remaining(binary_frame);
-        if self.transition_total == 0 || remaining == 0 {
-            return SlopeRenderPhase::Stable(self.current_slope);
-        }
-        let phase_num = i32::from(self.transition_total).wrapping_sub(remaining);
-        if phase_num >= i32::from(self.transition_total) {
-            SlopeRenderPhase::Stable(self.current_slope)
-        } else {
-            SlopeRenderPhase::Transition {
-                from_slope: self.previous_slope,
-                to_slope: self.current_slope,
-                phase_num,
-                phase_den: self.transition_total,
-            }
-        }
-    }
-
-    pub(crate) fn hash_fields(&self) -> (u8, u8, i32, u8) {
-        (
-            self.previous_slope,
-            self.current_slope,
-            self.start_frame,
-            self.transition_total,
-        )
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_fields_for_test(
-        previous_slope: u8,
-        current_slope: u8,
-        start_frame: i32,
-        transition_total: u8,
-    ) -> Self {
-        Self {
-            previous_slope,
-            current_slope,
-            start_frame,
-            transition_total,
-        }
-    }
-}
+pub use vera20k_sim_world::sim::movement::slope_state::{
+    SLOPE_TRANSITION_FRAMES, SlopeRenderPhase, SlopeTransitionState,
+};
 
 fn foot_equivalent(category: EntityCategory) -> bool {
     matches!(
@@ -171,9 +67,9 @@ pub(crate) fn process_entry_changes(entity: &GameEntity, sampled_slope: u8) -> b
     state_for_entity(entity).is_some_and(|state| {
         if entity.on_bridge() {
             // Cancel an unfinished approach tilt when reaching the deck.
-            state.current_slope != 0 || state.previous_slope != 0
+            state.current_slope() != 0 || state.previous_slope() != 0
         } else {
-            state.current_slope != sampled_slope
+            state.current_slope() != sampled_slope
         }
     })
 }
@@ -206,11 +102,12 @@ mod tests {
     #[test]
     fn slope_timer_preserves_signed_minus_one_and_negative_phase() {
         assert_eq!(super::SLOPE_TRANSITION_FRAMES, 3);
-        let mut state = SlopeTransitionState::at_binary_frame(0);
-        state.previous_slope = 4;
-        state.current_slope = 9;
-        state.start_frame = 0;
-        state.transition_total = super::SLOPE_TRANSITION_FRAMES;
+        let mut state = SlopeTransitionState::from_fields_for_test(
+            4,
+            9,
+            0,
+            super::SLOPE_TRANSITION_FRAMES,
+        );
 
         assert_eq!(
             state.render_phase(u32::MAX),
@@ -232,7 +129,12 @@ mod tests {
             }
         );
 
-        state.start_frame = -1;
+        state = SlopeTransitionState::from_fields_for_test(
+            4,
+            9,
+            -1,
+            super::SLOPE_TRANSITION_FRAMES,
+        );
         assert_eq!(state.remaining(0), 3);
         assert_eq!(state.remaining(u32::MAX), 3);
     }

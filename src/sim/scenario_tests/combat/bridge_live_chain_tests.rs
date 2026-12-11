@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 /// The loaded geometry must provide this shot; no terrain or rules are edited.
 fn firing_sites(scenario: &HeadlessScenario) -> Vec<((u16, u16), (u16, u16))> {
     let sim = scenario.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let navigation = sim.path_grid().unwrap();
     let mut sites = Vec::new();
     for target in terrain.cells() {
@@ -81,43 +81,43 @@ fn restore_saved_scenario(
     let map_hash = scenario.map.ini.content_hash();
     let rules_hash = resources.rules.simulation_config_hash();
     let mut restored =
-        GameSnapshot::load_validated(bytes, map_hash, rules_hash, live.session.map_name())
+        GameSnapshot::load_validated(bytes, map_hash, rules_hash, live.test_parts().session.map_name())
             .expect("saved retail scenario validates")
             .sim;
     assert_eq!(
-        save_codec::serialize(&restored.projectiles).unwrap(),
-        save_codec::serialize(&live.projectiles).unwrap(),
+        save_codec::serialize(&restored.test_parts().projectiles).unwrap(),
+        save_codec::serialize(&live.test_parts().projectiles).unwrap(),
         "serialized Bullet fields survive before native load fixups"
     );
 
     // The simulation-owned portion of the app's PreparedLoad transaction:
     // detached Resize dummy, stable-reference fixups, pristine map caches,
     // then saved overlay/bridge authority and canonical navigation.
-    retain_process_state_for_load(
-        &mut restored.substrate.raw_cell_occupation,
-        &mut restored.session,
-        &mut restored.main_rng,
-        &mut restored.mapgen_rng,
-        &mut restored.map.resolved_terrain,
-        &mut restored.map.shared_cell_dummy,
+    { let __tp = restored.test_parts_mut(); retain_process_state_for_load(
+        __tp.substrate.raw_cell_occupation,
+        __tp.session,
+        __tp.main_rng,
+        __tp.mapgen_rng,
+        __tp.map.resolved_terrain,
+        __tp.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(live),
-    );
+    ) };
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    reconstruct_cellclass_dummy_for_map_resize(
-        &mut restored.substrate.raw_cell_occupation,
-        &mut restored.substrate.base_reservations,
-        restored.map.resolved_terrain.as_ref(),
-        &restored.map.shared_cell_dummy,
-        &mut restored.trigger_runtime,
-    );
+    { let __tp = restored.test_parts_mut(); reconstruct_cellclass_dummy_for_map_resize(
+        __tp.substrate.raw_cell_occupation,
+        __tp.substrate.base_reservations,
+        __tp.map.resolved_terrain.as_ref(),
+        &*__tp.map.shared_cell_dummy,
+        __tp.trigger_runtime,
+    ) };
     restored
         .restore_after_snapshot_load()
         .expect("saved object identities restore");
     crate::sim::production::validate_restored_factory_state(
-        &restored.substrate.entities,
-        &restored.substrate.slave_managers,
-        &restored.interner,
-        &restored.production,
+        &restored.test_parts().substrate.entities,
+        &restored.test_parts().substrate.slave_managers,
+        &restored.test_parts().interner,
+        &restored.test_parts().production,
         &resources.rules,
     )
     .expect("saved production identities restore");
@@ -134,13 +134,13 @@ fn restore_saved_scenario(
         )
         .expect("saved map and bridge authority restore");
     restored.resolve_type_handles(&resources.rules);
-    rebuild_lighting_sources_after_load(
-        &restored.substrate.entities,
-        &restored.interner,
-        &restored.session,
-        &mut restored.lighting_sources,
+    { let __tp = restored.test_parts_mut(); rebuild_lighting_sources_after_load(
+        &*__tp.substrate.entities,
+        &*__tp.interner,
+        &*__tp.session,
+        __tp.lighting_sources,
         &resources.rules,
-    );
+    ) };
     restored
 }
 
@@ -168,8 +168,8 @@ fn assert_collapsed_bridge_restores(
     );
     let restored = restore_saved_scenario(scenario, template, &bytes);
 
-    let terrain = live.map.resolved_terrain.as_ref().unwrap();
-    let restored_terrain = restored.map.resolved_terrain.as_ref().unwrap();
+    let terrain = live.test_parts().map.resolved_terrain.as_ref().unwrap();
+    let restored_terrain = restored.test_parts().map.resolved_terrain.as_ref().unwrap();
     assert_eq!(
         restored_terrain
             .cell(target.0, target.1)
@@ -240,7 +240,7 @@ fn assert_live_projectile_restore_continuation(
 
     let saved_shell = scenario
         .sim()
-        .projectiles
+        .test_parts().projectiles
         .get(projectile_id)
         .expect("save contains the already-moved live Bullet")
         .clone();
@@ -264,17 +264,17 @@ fn assert_live_projectile_restore_continuation(
     let mut second = restore_saved_scenario(scenario, template, &bytes);
     for restored in [&first, &second] {
         assert_eq!(
-            restored.native_unique_ids.as_ref().unwrap().current_raw(),
+            restored.test_parts().native_unique_ids.as_ref().unwrap().current_raw(),
             scenario
                 .sim()
-                .native_unique_ids
+                .test_parts().native_unique_ids
                 .as_ref()
                 .unwrap()
                 .current_raw(),
             "the restored Bullet's future siblings share the saved native cursor"
         );
         let mut retained = restored
-            .projectiles
+            .test_parts().projectiles
             .get(projectile_id)
             .expect("saved live Bullet restores")
             .clone();
@@ -283,7 +283,7 @@ fn assert_live_projectile_restore_continuation(
         // must remain identical after the complete production restore.
         assert_eq!(
             *retained.arm_timer(),
-            crate::sim::timer::CdTimer::started(restored.session.binary_frame() as i32, 0)
+            crate::sim::timer::CdTimer::started(restored.test_parts().session.binary_frame() as i32, 0)
         );
         retained.set_arm_timer_for_test(*saved_shell.arm_timer());
         assert_eq!(retained, saved_shell);
@@ -316,7 +316,7 @@ fn assert_live_projectile_restore_continuation(
             )
             .expect("first restored Bullet continuation frame");
         assert!(first_output.tick.frame_committed);
-        if let Some(shell) = scenario.sim().projectiles.get(projectile_id) {
+        if let Some(shell) = scenario.sim().test_parts().projectiles.get(projectile_id) {
             moved |= shell.position() != saved_shell.position();
         }
         std::mem::swap(&mut scenario.runtime.simulation, &mut second);
@@ -336,11 +336,11 @@ fn assert_live_projectile_restore_continuation(
             "restored Bullet continuation frame {frame}"
         );
         assert_eq!(
-            scenario.sim().projectiles.get(projectile_id),
-            second.projectiles.get(projectile_id),
+            scenario.sim().test_parts().projectiles.get(projectile_id),
+            second.test_parts().projectiles.get(projectile_id),
             "same restored Bullet fields at frame {frame}"
         );
-        if scenario.sim().projectiles.get(projectile_id).is_none() {
+        if scenario.sim().test_parts().projectiles.get(projectile_id).is_none() {
             for restored in [scenario.sim(), &second] {
                 assert_eq!(restored.display_layers().layer_of(projectile_id), None);
                 assert!(
@@ -474,26 +474,26 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
     // the pristine production load before any spawn or damage, as the app does.
     let pristine_terrain = scenario
         .sim()
-        .map
+        .test_parts().map
         .resolved_terrain
         .as_ref()
         .unwrap()
         .clone();
     let owner = scenario
         .sim()
-        .houses
+        .test_parts().houses
         .order()
         .iter()
         .copied()
         .find(|id| {
             scenario
                 .sim()
-                .houses
+                .test_parts().houses
                 .get(id)
                 .is_some_and(|house| house.is_human())
         })
         .expect("ordinary human launch house");
-    let owner_name = scenario.sim().interner.resolve(owner).to_owned();
+    let owner_name = scenario.sim().test_parts().interner.resolve(owner).to_owned();
     let sites = firing_sites(&scenario);
     assert!(
         !sites.is_empty(),
@@ -533,7 +533,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             .wall
     );
     let expected_aim = crate::sim::projectile::cell_target_coord(
-        simulation.map.resolved_terrain.as_ref(),
+        simulation.test_parts().map.resolved_terrain.as_ref(),
         target.0,
         target.1,
     );
@@ -568,7 +568,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             issued = true;
             vec![CommandEnvelope::new(
                 owner,
-                scenario.sim().session.tick() + 1,
+                scenario.sim().test_parts().session.tick() + 1,
                 Command::ForceAttackCell {
                     attacker_id: attacker,
                     target_rx: target.0,
@@ -597,7 +597,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
                 LifecycleOutput::LineTrailConstructed { stable_id, .. }
                     if scenario
                         .sim()
-                        .projectiles
+                        .test_parts().projectiles
                         .get(*stable_id)
                         .is_some_and(|bullet| bullet.source_id() == attacker) =>
                 {
@@ -606,7 +606,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
                 LifecycleOutput::LineTrailDetached { stable_id } if trails.contains(stable_id) => {
                     detached_trails += 1;
                     assert!(
-                        scenario.sim().projectiles.get(*stable_id).is_none(),
+                        scenario.sim().test_parts().projectiles.get(*stable_id).is_none(),
                         "trail detach follows the physical deferred Bullet destructor"
                     );
                 }
@@ -619,11 +619,11 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             .filter(|fire| fire.attacker_id == attacker)
         {
             assert_eq!(fire.target, TargetKind::Cell(target.0, target.1));
-            assert_eq!(scenario.sim().interner.resolve(fire.weapon_id), weapon_name);
+            assert_eq!(scenario.sim().test_parts().interner.resolve(fire.weapon_id), weapon_name);
             shots += 1;
         }
         for (&id, &(launched_at, previous)) in &live {
-            if let Some(shell) = scenario.sim().projectiles.get(id) {
+            if let Some(shell) = scenario.sim().test_parts().projectiles.get(id) {
                 flight_observed |= shell.position() != previous;
                 assert!(
                     frame - launched_at < 300,
@@ -638,10 +638,10 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
                 disappeared += 1;
             }
         }
-        live.retain(|id, _| scenario.sim().projectiles.get(*id).is_some());
+        live.retain(|id, _| scenario.sim().test_parts().projectiles.get(*id).is_some());
         for (id, shell) in scenario
             .sim()
-            .projectiles
+            .test_parts().projectiles
             .iter()
             .filter(|(_, shell)| shell.source_id() == attacker)
         {
@@ -659,13 +659,13 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             });
         }
         if !live_flight_restore_checked {
-            let moved_projectile = scenario.sim().projectiles.iter().find_map(|(&id, shell)| {
+            let moved_projectile = scenario.sim().test_parts().projectiles.iter().find_map(|(&id, shell)| {
                 (shell.source_id() == attacker
                     && shell.position() != shell.launch_origin()
                     && shell
                         .payload()
                         .projectile_type()
-                        .map(|kind| scenario.sim().interner.resolve(kind))
+                        .map(|kind| scenario.sim().test_parts().interner.resolve(kind))
                         == Some(projectile_name))
                 .then_some(id)
             });
@@ -680,7 +680,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
         );
         let cell = scenario
             .sim()
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -690,7 +690,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             cell.bridge_facts.raw_flags,
             scenario
                 .sim()
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -724,7 +724,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             assert!(
                 !scenario
                     .sim()
-                    .map
+                    .test_parts().map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()

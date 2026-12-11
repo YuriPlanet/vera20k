@@ -24,7 +24,8 @@ app-services = ["app"]
 
 [features]
 wasm = [
-    "vera20k-core/wasm",
+    "vera20k-sim/wasm",
+    "vera20k-net/wasm",
     "vera20k-i18n/wasm",
     "vera20k-ui/wasm",
     "vera20k-app-leaf/wasm",
@@ -34,39 +35,40 @@ wasm = [
     "dep:wasm-bindgen-futures",
     "dep:js-sys",
 ]
-wasm-net = ["wasm", "vera20k-core/wasm-net"]
-wasm-lan = ["wasm-net", "vera20k-core/wasm-lan"]
+wasm-net = ["wasm", "vera20k-map/wasm-net", "vera20k-net/wasm-net"]
+wasm-lan = ["wasm-net", "vera20k-net/wasm-lan"]
 wasm-threads = [
     "wasm",
-    "vera20k-core/wasm-threads",
+    "vera20k-sim/wasm-threads",
     "vera20k-app-leaf/wasm-threads",
     "vera20k-app-match/wasm-threads",
 ]
 dev-overlays = [
-    "vera20k-core/dev-overlays",
+    "vera20k-sim/dev-overlays",
     "vera20k-app-leaf/dev-overlays",
     "vera20k-app-match/dev-overlays",
 ]
 telemetry-dashboard = [
-    "vera20k-core/telemetry",
+    "vera20k-sim/telemetry",
     "vera20k-app-leaf/telemetry-dashboard",
     "vera20k-app-match/telemetry-dashboard",
 ]
 debug-tools = [
     "telemetry-dashboard",
     "dev-overlays",
-    "vera20k-core/debug-tools",
+    "vera20k-sim/debug-tools",
     "vera20k-app-leaf/debug-tools",
     "vera20k-app-match/debug-tools",
 ]
 perf = [
-    "vera20k-core/telemetry",
+    "vera20k-sim/telemetry",
     "vera20k-app-leaf/perf",
     "vera20k-app-match/perf",
 ]
 # Test helpers higher client crates' tests use; their dev-dependencies enable it.
 test-support = [
-    "vera20k-core/test-support",
+    "vera20k-sim/test-support",
+    "vera20k-net/test-support",
     "vera20k-i18n/test-support",
     "vera20k-ui/test-support",
     "vera20k-app-leaf/test-support",
@@ -77,7 +79,17 @@ test-focus = []
 tests-app-services = []
 
 [dependencies]
-vera20k-core = { path = "../.." }
+# The engine crates the layer names, rather than `vera20k-core`, which also
+# carries the crates above the simulation (VERA AI, the team scripts, the
+# module host, the headless loader, play-cli): an edit to one of them rebuilds
+# only the crates that name it. The client crate plugs their drivers into each
+# match (`SimHost::new`).
+vera20k-util = { path = "../../util" }
+vera20k-rules = { path = "../../rules" }
+vera20k-map = { path = "../../map" }
+vera20k-skirmish-launch = { path = "../../skirmish_launch" }
+vera20k-sim = { path = "../../sim" }
+vera20k-net = { path = "../../net" }
 vera20k-i18n = { path = "../../i18n" }
 vera20k-ui = { path = "../../ui" }
 vera20k-app-leaf = { path = "../leaf" }
@@ -104,7 +116,8 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }
 
 [dev-dependencies]
-vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
+vera20k-sim = { path = "../../sim", features = ["dev-overlays", "test-support"] }
+vera20k-net = { path = "../../net", features = ["test-support"] }
 vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
 vera20k-ui = { path = "../../ui", features = ["test-support"] }
 vera20k-app-leaf = { path = "../leaf", features = ["test-support"] }
