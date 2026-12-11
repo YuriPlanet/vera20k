@@ -847,12 +847,22 @@ fn voxel_needs_manual_depth(
     } else {
         [instance.position[1], instance.size[1]]
     };
+    let rect_top = rect[0].round() as i32;
+    let rect_height = (rect[1].round() as i32).max(1);
     let mut clip = camera.view_rows(instance.draw_state.fx_params[3]);
     if instance.draw_state.fx_flags & crate::render::draw_state::FX_SINKING_CLIP != 0 {
         clip[1] = clip[1].min(instance.draw_state.sinking_row.round_ties_even() as i32);
     }
+    if instance.z_gradient
+        & (crate::render::native_z::Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG
+            | crate::render::native_z::Z_GRADIENT_VOXEL_BRIDGE_SPLIT_FLAG)
+        != 0
+        && (clip[1] <= clip[0] || clip[1] <= rect_top)
+    {
+        return false;
+    }
     crate::render::native_z::voxel_depth_range(
-        [rect[0].round() as i32, (rect[1].round() as i32).max(1)],
+        [rect_top, rect_height],
         instance.z_gradient,
         instance.z_adjust.round() as i32,
         camera.native_z_origin_row(),
@@ -985,6 +995,13 @@ mod tests {
         assert!(
             !voxel_needs_manual_depth(&sinking, camera),
             "waterline clip at row 45 keeps bottom-seeded Z non-negative"
+        );
+        // Once fully submerged at or below the waterline, every fragment is
+        // clipped away and does not need a manual-depth replay pass.
+        crate::render::sinking::apply_waterline_clip(&mut sinking.draw_state, Some(20));
+        assert!(
+            !voxel_needs_manual_depth(&sinking, camera),
+            "fully submerged sinking unit skips manual-depth replay"
         );
     }
 

@@ -2113,7 +2113,10 @@ fn emit_building_turret_vxl(
         let zshape_origin = entry
             .native_draw_bounds
             .map_or([0.0, 0.0], |[_, y, _, h]| {
-                [((building_sy + anim_y as f32 + oy) as i32 + y) as f32, h as f32]
+                [
+                    ((building_sy + anim_y as f32 + oy + 0.5).floor() as i32 + y) as f32,
+                    h as f32,
+                ]
             });
         let policy = BlitPolicy::z_read(SpriteEncoding::Voxel);
         pieces.push(PlannedBuildingPieceInstance {

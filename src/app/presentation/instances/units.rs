@@ -1476,6 +1476,7 @@ pub(crate) fn unit_visitor<'a>(
                                 &match_state.match_presentation,
                                 drawer,
                                 false,
+                                locomotor_shadow_uncached(entity, slope_state, render_pose.angles),
                                 native_shadow,
                                 no_shadow,
                                 voxel_adjust,
@@ -1567,6 +1568,7 @@ pub(crate) fn unit_visitor<'a>(
                                 &match_state.match_presentation,
                                 drawer,
                                 false,
+                                locomotor_shadow_uncached(entity, slope_state, render_pose.angles),
                                 native_shadow,
                                 no_shadow,
                                 voxel_adjust,
@@ -1598,6 +1600,7 @@ pub(crate) fn unit_visitor<'a>(
                         type_str,
                         [center_x, center_y],
                         &geometry,
+                        slope_state,
                         no_shadow,
                         draw_state,
                         band,
@@ -2701,10 +2704,34 @@ fn shadow_lookup_key(mut key: UnitSpriteKey, native_shadow: bool) -> UnitSpriteK
 /// Cloak states suppress this shadow; aircraft and building VXL paths remain
 /// separate. The voxel pipeline reads depth and uses FX_SHADOW alpha darkening;
 /// packed RGB565 half and full native cache lifecycle remain outside this fix.
+/// Whether a unit's locomotor leaves its shadow uncached while tilting or
+/// transitioning between slopes: Drive and Ship clear the shadow cache key on
+/// rocking tilt or unsettled slope transitions, and Hover clears it on rocking
+/// tilt; Tunnel inherits the default shadow matrix and keeps its cached key.
+fn locomotor_shadow_uncached(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    slope: UnitRenderSlopeState,
+    angles: [f32; 2],
+) -> bool {
+    use crate::rules::locomotor_type::LocomotorKind;
+    let Some(kind) = entity.locomotor.as_ref().map(|l| l.active_kind()) else {
+        return false;
+    };
+    let tilted = crate::map::voxel_pose::voxel_tilt_applies(angles);
+    match kind {
+        LocomotorKind::Drive | LocomotorKind::Ship => {
+            tilted || matches!(slope, UnitRenderSlopeState::Transition { .. })
+        }
+        LocomotorKind::Hover => tilted,
+        _ => false,
+    }
+}
+
 fn emit_unit_shadow_sprite(
     presentation: &MatchPresentationState,
     drawer: VoxelDrawer,
     posed: bool,
+    shadow_uncached: bool,
     native_shadow: bool,
     no_shadow: bool,
     voxel_adjust: f32,
@@ -2740,11 +2767,10 @@ fn emit_unit_shadow_sprite(
     else {
         return;
     };
-    // The shadow key is the locomotor's key without its frame bits
-    // (`0x0073B619`), so a body drawn posed (key -1) keys `0x3FF`: one image
-    // per type. Ground units take the grounded bit (`0x0073C468`).
-    let image = if posed {
-        crate::render::voxel_image_cache::VoxelImageKey {
+    let image = if shadow_uncached {
+        None
+    } else if posed {
+        Some(crate::render::voxel_image_cache::VoxelImageKey {
             cache: crate::render::voxel_image_cache::VoxelCache::Shadow,
             sprite: UnitSpriteKey {
                 facing: 0,
@@ -2752,14 +2778,14 @@ fn emit_unit_shadow_sprite(
                 ..key.clone()
             },
             extra: 1,
-        }
+        })
     } else {
-        crate::render::voxel_image_cache::VoxelImageKey::new(
+        Some(crate::render::voxel_image_cache::VoxelImageKey::new(
             crate::render::voxel_image_cache::VoxelCache::Shadow,
             drawn.clone(),
-        )
+        ))
     };
-    let uncached_bit_blit = draw_voxel_shadow(presentation, atlas, drawer, Some(image), drawn);
+    let uncached_bit_blit = draw_voxel_shadow(presentation, atlas, drawer, image, drawn);
     emit_shadow_stencil(
         entry,
         UnitTextureSource::Stable(entry.page),
@@ -2827,7 +2853,7 @@ fn emit_shadow_stencil(
     let zshape_origin = entry
         .native_draw_bounds
         .map_or([0.0, 0.0], |[_, y, _, h]| {
-            [(anchor[1] as i32 + y) as f32, h as f32]
+            [((anchor[1] + 0.5).floor() as i32 + y) as f32, h as f32]
         });
     let sprite = SpriteInstance {
         position: [anchor[0] + entry.offset_x, anchor[1] + entry.offset_y],
@@ -2974,6 +3000,7 @@ fn emit_lifted_unit_shadow(
     type_id: &str,
     body_anchor: [f32; 2],
     geometry: &VehicleGeometry,
+    slope_state: UnitRenderSlopeState,
     no_shadow: bool,
     draw_state: DrawState,
     band: EntityDrawBand,
@@ -3015,13 +3042,17 @@ fn emit_lifted_unit_shadow(
                         | crate::rules::locomotor_type::SpeedType::Wheel
                 )
         });
-    let image = match (keyed_by_mask, pose.mask) {
-        (true, UnitShadowMask::Fresh) => None,
-        (true, _) => Some(key.clone()),
-        (false, _) => Some(UnitSpriteKey {
-            frame: 0,
-            ..key.clone()
-        }),
+    let image = if locomotor_shadow_uncached(entity, slope_state, geometry.pose.angles) {
+        None
+    } else {
+        match (keyed_by_mask, pose.mask) {
+            (true, UnitShadowMask::Fresh) => None,
+            (true, _) => Some(key.clone()),
+            (false, _) => Some(UnitSpriteKey {
+                frame: 0,
+                ..key.clone()
+            }),
+        }
     };
     let uncached_bit_blit = draw_voxel_shadow(
         &match_state.match_presentation,
@@ -3660,11 +3691,13 @@ fn emit_turret_unit_sprites(
                 .map(|(entry, source)| (entry, source, [0.0, 0.0]))
                 .chain(turret_layers()),
         );
+    let shadow_uncached = locomotor_shadow_uncached(entity, slope_state, geometry.pose.angles);
     if !native_shadow {
         emit_unit_shadow_sprite(
             &match_state.match_presentation,
             drawer,
             ground_pose.is_some(),
+            shadow_uncached,
             native_shadow,
             no_shadow,
             voxel_adjust,
@@ -3756,6 +3789,7 @@ fn emit_turret_unit_sprites(
             &match_state.match_presentation,
             drawer,
             ground_pose.is_some(),
+            shadow_uncached,
             native_shadow,
             no_shadow,
             voxel_adjust,
@@ -4672,5 +4706,39 @@ mod tests {
             instance.palette_light,
             crate::render::palette_light::PaletteLight::plain(53, 1000)
         );
+    }
+
+    #[test]
+    fn locomotor_shadow_uncached_matches_drive_ship_hover_and_tunnel() {
+        let make = |kind| {
+            let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+            unit.locomotor = Some(LocomotorState::for_test_kind(kind));
+            ObjectRecord::of_test(&unit)
+        };
+        let transition = UnitRenderSlopeState::Transition {
+            from_slope: 0,
+            to_slope: 2,
+            phase_num: 1,
+            phase_den: SLOPE_TRANSITION_FRAMES,
+        };
+        let stable = UnitRenderSlopeState::Stable(0);
+        let level = [0.0, 0.0];
+        let rocking = [0.02, 0.0];
+
+        for kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
+            let record = make(kind);
+            assert!(!locomotor_shadow_uncached(&record, stable, level));
+            assert!(locomotor_shadow_uncached(&record, transition, level));
+            assert!(locomotor_shadow_uncached(&record, stable, rocking));
+        }
+
+        let hover = make(LocomotorKind::Hover);
+        assert!(!locomotor_shadow_uncached(&hover, stable, level));
+        assert!(!locomotor_shadow_uncached(&hover, transition, level));
+        assert!(locomotor_shadow_uncached(&hover, stable, rocking));
+
+        let tunnel = make(LocomotorKind::Tunnel);
+        assert!(!locomotor_shadow_uncached(&tunnel, stable, level));
+        assert!(!locomotor_shadow_uncached(&tunnel, transition, rocking));
     }
 }
