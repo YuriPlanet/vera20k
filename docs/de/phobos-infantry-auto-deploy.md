@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um computergesteuerte GI-ähnliche Infanterie bei einem Angriff einzusetzen, wie sie es in Alarmstufe Rot 2 getan haben.
+Diese Phobos-Erweiterung ist in jedem Build enthalten und wird aus den Spieldaten über den Phobos-Schalter aktiviert. Sie lässt computergesteuerte GI-ähnliche Infanterie bei einem Angriff den Einsatz ausführen, wie in Alarmstufe Rot 2. Mit Retail-Regeln, in denen keiner der Schlüssel gesetzt ist, bleibt der automatische Wiedereintritt nach dem Fußkörper wie in Yuri's Revenge tot; der Zweig selbst bedient weiterhin den eingesetzten Doing-27..30-Eintrag.
 
 ```ini
 [General]
@@ -26,12 +26,12 @@ Quelle: `src/Ext/Infantry/Hooks.cpp`, `src/Ext/InfantryType/Body.cpp` und `src/E
 
 ## Wo VERA20K es besitzt
 
-- `rules/ruleset.rs` — `[General] InfantryAutoDeploy` und `RuleSet::infantry_auto_deploy_for`.
-- `rules/object_type.rs` – der Schlüssel pro Typ, nur für `InfantryTypes` lesbar.
+- `rules/ruleset.rs` — `[General] InfantryAutoDeploy`, über `phobos_read` gelesen, damit der Schlüssel den Schalter öffnet, und `RuleSet::infantry_auto_deploy_for`, das zusätzlich den Schalter verlangt.
+- `rules/object_type.rs` – der Schlüssel pro Typ, nur für `InfantryTypes` und nur über `phobos_read` lesbar.
 - `sim/movement/foot_approach.rs` – `approach_target` gibt `approach_infantry_deploy_arm` ein, den einen Port von `0x00522378..0x005224C6`, den der Retail-Doing-Eintrag 27..30 ebenfalls verwendet, nach dem Fußkörper, wenn der Schlüssel als wahr aufgelöst wird.
 
 ## Reste
 
 - Die Bereitstellungsanforderung selbst gehört dem vorhandenen `Do_Action(27)`-Eigentümer. Der Zweig entscheidet nur, wann er fragt.
-- Ein Test der Retail-Regeln treibt den Einsatz eines stillen Computer-GI voran; der bewegliche Zweig (Stop, Pending Deploy, RandomRanged) folgt den genannten Anweisungen ohne Test.
+- Tests der Retail-Regeln treiben den Einsatz eines stillen Computer-GI und den beweglichen Zweig (Stop, Pending Deploy, ein RandomRanged(0,2)-Zug) voran.
 - `Get_MissionControl` bei `0x005224A8` liefert nur einen Zeiger, den der Zweig verwirft, hat also keinen Port.

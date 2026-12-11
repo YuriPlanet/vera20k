@@ -538,11 +538,13 @@ impl RuleSet {
     /// Phobos `InfantryAutoDeploy`, resolved the way `InfantryClass::
     /// Approach_Target`'s hook resolves it: the TechnoType's own value, then
     /// `[General]`, defaulting to `false` (the retail YR behaviour). `true`
-    /// re-enables the deploy arm at original `0x00522434`.
-    #[cfg(feature = "phobos")]
+    /// re-enables the deploy arm at original `0x00522434`. The whole feature
+    /// stays off while the Phobos switch is off.
     pub fn infantry_auto_deploy_for(&self, ty: &ObjectType) -> bool {
-        ty.infantry_auto_deploy()
-            .unwrap_or(self.general.infantry_auto_deploy)
+        self.phobos()
+            && ty
+                .infantry_auto_deploy()
+                .unwrap_or(self.general.infantry_auto_deploy)
     }
 
     /// Phobos `ProneSpeed`, resolved the way the hook at original `0x00521D94`

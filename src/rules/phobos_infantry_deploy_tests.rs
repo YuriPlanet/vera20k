@@ -21,6 +21,9 @@ fn auto_deploy_resolves_the_techno_key_then_the_general_default() {
         ("", "InfantryAutoDeploy=yes\n", true),
         ("InfantryAutoDeploy=no\n", "InfantryAutoDeploy=yes\n", true),
         ("InfantryAutoDeploy=yes\n", "InfantryAutoDeploy=no\n", false),
+        ("Phobos=no\nInfantryAutoDeploy=yes\n", "", false),
+        ("Phobos=no\n", "InfantryAutoDeploy=yes\n", false),
+        ("Phobos=yes\n", "", false),
     ] {
         let rules = rules(global, techno, "InfantryTypes");
         let ty = rules.object("TEST").expect("TEST type");
@@ -30,4 +33,15 @@ fn auto_deploy_resolves_the_techno_key_then_the_general_default() {
             "global {global:?} techno {techno:?}"
         );
     }
+}
+
+#[test]
+fn auto_deploy_keys_open_the_phobos_switch() {
+    let global = rules("InfantryAutoDeploy=yes\n", "", "InfantryTypes");
+    assert!(global.phobos(), "the global key is a Phobos input");
+    let per_type = rules("", "InfantryAutoDeploy=yes\n", "InfantryTypes");
+    assert!(per_type.phobos(), "the InfantryType key is a Phobos input");
+    let off = rules("Phobos=no\nInfantryAutoDeploy=yes\n", "", "InfantryTypes");
+    assert!(!off.phobos(), "[General] Phobos=no still wins");
+    assert!(!off.infantry_auto_deploy_for(off.object("TEST").unwrap()));
 }

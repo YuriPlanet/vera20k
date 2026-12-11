@@ -74,9 +74,10 @@
 //! a VehicleType's `CrateGoodie.RerollChance`), custom water wakes
 //! (`[General] Wake.Grapple`/`Wake.Sinking`, the four `[AudioVisual]`
 //! `*LocomotorMakesWake` switches and a TechnoType's
-//! `MakesWake`/`Wake`/`Wake.Grapple`/`Wake.Sinking`), and the warhead
-//! animation enhancements (a WarheadType's
-//! `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
+//! `MakesWake`/`Wake`/`Wake.Grapple`/`Wake.Sinking`), the infantry auto-deploy
+//! key (`[General] InfantryAutoDeploy` and an InfantryType's
+//! `InfantryAutoDeploy`), and the warhead animation enhancements (a
+//! WarheadType's `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
 //! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
 //! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,
 //! `Conventional.IgnoreUnits`, `PlayAnimAboveSurface`, `PlayAnimUnderground`
