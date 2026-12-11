@@ -48,50 +48,13 @@ fn is_entity_selling(entity: &GameEntity) -> bool {
 
 use super::CancelOutcome;
 use super::can_build::{available_factories, check_build_limit};
-use super::factory::{
-    EnqueueOutcome, FactoryHolder, PRODUCTION_STEPS, held_time_to_build_with_speed,
-};
+use super::factory::{EnqueueOutcome, FactoryHolder, held_time_to_build_with_speed};
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, settle_abandoned, start_active_production,
 };
 use super::production_queue::exit_produced_object;
 use super::production_tech::{factory_category_for_building, production_category_for_object};
-use super::production_types::ProductionCategory;
-
-/// Read-only projection of one player factory building's queue slot for the
-/// client's bottom production bar.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlayerFactorySlotView {
-    pub building_id: u64,
-    pub type_id: InternedId,
-    pub display_name: String,
-    /// Native factory category of the building (`Building`, `Infantry`, `Vehicle`, `Aircraft`, `Ship`).
-    pub factory_category: ProductionCategory,
-    /// Queue slot category: identical to `factory_category`, except each
-    /// Construction Yard emits both a `Building` slot and a `Defense` slot.
-    pub queue_category: ProductionCategory,
-    pub is_primary: bool,
-    pub active_type_id: Option<InternedId>,
-    pub active_display_name: Option<String>,
-    pub progress: f32,
-    pub is_ready: bool,
-    pub is_on_hold: bool,
-    /// The product in this slot (if any) plus the waiting orders bound to
-    /// this factory (its scope includes it).
-    pub queued_count: usize,
-    /// The types of the waiting orders bound to this factory, oldest first.
-    pub bound_types: Vec<InternedId>,
-    /// How many of them are bound to this factory alone (a group's orders
-    /// belong to the group).
-    pub own_waiting: usize,
-    pub world_cell: (u16, u16),
-    /// The building is online: not EMPed, powered off or cut from its
-    /// `PoweredBy=` source, so it takes orders.
-    pub online: bool,
-    /// Frames left on a running build: the steps left times the current step
-    /// rate. None when idle, held or finished.
-    pub eta_frames: Option<u32>,
-}
+use super::production_types::{PRODUCTION_STEPS, PlayerFactorySlotView, ProductionCategory};
 
 /// All live owned factory slots for `owner`, in deterministic house building
 /// order. Each Construction Yard emits both a `Building` slot and a `Defense`

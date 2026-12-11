@@ -1,4 +1,6 @@
 //! Saved local view facts, independent of window, renderer and input devices.
+//! Compiled in `vera20k-sim-base`, below the simulation, so the client's
+//! interface reads them without depending on the simulation crate.
 //!
 //! Active-retail authorities: ScenarioSave689310/Load689470 (four cell
 //! bookmarks), MiscSave67F82A/Load67FA2A (ordered selection),
@@ -12,6 +14,16 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+
+use crate::sim::intern::InternedId;
+
+/// Neutral type identity shared by the retained sidebar and its save envelope.
+/// The kind matters: a SuperWeapon and an object never share a cameo entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SavedCameoId {
+    Object(InternedId),
+    SuperWeapon(InternedId),
+}
 
 /// Mouse5BE715/5BE092 preserves Power's semantic state in its raw display
 /// stream. Geometry is derived; Sidebar NoInit6A4F8E/94 overwrites slide start
@@ -39,7 +51,7 @@ pub struct SavedRadarEvents {
 /// decisions into sim. The render owner validates and hydrates this record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedRadarEvent {
-    pub event_type: crate::sim::radar::RadarEventType,
+    pub event_type: crate::sim::radar_event_type::RadarEventType,
     pub cell: (u16, u16),
     pub radar_pixel: (i32, i32),
     pub created_frame: u64,

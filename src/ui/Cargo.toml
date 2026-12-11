@@ -28,7 +28,7 @@ wasm = [
     "vera20k-rules/wasm",
     "vera20k-map/wasm",
     "vera20k-skirmish-launch/wasm",
-    "vera20k-sim/wasm",
+    "vera20k-sim-base/wasm",
     "vera20k-i18n/wasm",
     "getrandom/wasm_js",
 ]
@@ -38,7 +38,7 @@ test-support = [
     "vera20k-rules/test-support",
     "vera20k-map/test-support",
     "vera20k-skirmish-launch/test-support",
-    "vera20k-sim/test-support",
+    "vera20k-sim-base/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
@@ -49,7 +49,7 @@ vera20k-util = { path = "../util" }
 vera20k-rules = { path = "../rules" }
 vera20k-map = { path = "../map" }
 vera20k-skirmish-launch = { path = "../skirmish_launch" }
-vera20k-sim = { path = "../sim" }
+vera20k-sim-base = { path = "../sim/base" }
 vera20k-i18n = { path = "../i18n" }
 vera20k-gui = { path = "../../crates/gui" }
 serde = { workspace = true }
@@ -72,7 +72,7 @@ vera20k-util = { path = "../util", features = ["test-support"] }
 vera20k-rules = { path = "../rules", features = ["test-support"] }
 vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
-vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+vera20k-sim-base = { path = "../sim/base", features = ["test-support"] }
 
 [lints]
 workspace = true
