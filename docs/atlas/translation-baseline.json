@@ -2,6 +2,16 @@
   "generated": "2026-12-12",
   "schema": 1,
   "translations": {
+    "de/phobos-parasite-water-exit.md": {
+      "source": "en/phobos-parasite-water-exit.md",
+      "sourceHash": "3de64e6de9f47495dd68cd416ba8d6d797dd5eeada8bf9bd24ff5e912f68c21f",
+      "translationHash": "1413f99fe5756202e3a0fd811dfac775b78726130b71219d80f35ad4896f2136"
+    },
+    "zh-CN/phobos-parasite-water-exit.md": {
+      "source": "en/phobos-parasite-water-exit.md",
+      "sourceHash": "3de64e6de9f47495dd68cd416ba8d6d797dd5eeada8bf9bd24ff5e912f68c21f",
+      "translationHash": "4f2b54e8c263a1519cd0d875b9cdbbea13fc53d9231e97ee0bbfb737d670b382"
+    },
     "ar/aarch64-linux.md": {
       "source": "en/aarch64-linux.md",
       "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
@@ -694,8 +704,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "db9f32d58496b279c901a97f371679d22568bf4a4b6cbaf92b1bf71f881cd3a8",
-      "translationHash": "fe4c2a3223d814b9868709dcff8453ea3127b864d3665bdc188a9a31e8e5ad69"
+      "sourceHash": "2efed8a87843ca99575d845b6ef6bd76178d53d75f2da060977af5113f537276",
+      "translationHash": "c1637c889aa277aecaba3336826f1a086c40363adb8943376f7340b402066056"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1599,8 +1609,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "db9f32d58496b279c901a97f371679d22568bf4a4b6cbaf92b1bf71f881cd3a8",
-      "translationHash": "22f6a32f29caf6d1ef5d24eac1428df780898a0e4af0d9487d220c4468eeaa25"
+      "sourceHash": "2efed8a87843ca99575d845b6ef6bd76178d53d75f2da060977af5113f537276",
+      "translationHash": "143337fc4efc3c3189af937ab23ae1a2b2973927955c8b40b260a7a0d9c27d79"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",

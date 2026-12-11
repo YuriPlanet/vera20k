@@ -597,6 +597,9 @@ impl ObjectType {
             } else {
                 None
             },
+            phobos_parasite_allow_water_exit: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
+            }),
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),

@@ -119,6 +119,7 @@ Supported extensions:
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` per warhead and globally, and the airborne `DamageSelf` fix)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in a `[Projectiles]` entry)
 - [Custom explosion behaviour](phobos-explodes-customization.md) (`Explodes.KillPassengers` and `Explodes.DuringBuildup`, globally and per type)
+- [Parasite water exit](phobos-parasite-water-exit.md) (`Parasite.AllowWaterExit` globally and per TechnoType)
 - [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)

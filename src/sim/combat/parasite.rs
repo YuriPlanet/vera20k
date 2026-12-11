@@ -311,7 +311,8 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities, &mut self.substrate.slave_managers,
+            &mut self.substrate.entities,
+            &mut self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -827,7 +828,8 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                &mut self.substrate.entities,
+                &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1056,7 +1058,8 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                &mut self.substrate.entities,
+                &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1205,11 +1208,18 @@ fn parasite_release_coords(
         victim_cell.0.wrapping_add(dx as i16),
         victim_cell.1.wrapping_add(dy as i16),
     );
-    let naval_owner = substrate
+    let owner_object = substrate
         .entities
         .get(owner)
-        .and_then(|o| interner.object_type(o.type_ref(), rules))
-        .is_some_and(|o| o.naval);
+        .and_then(|o| interner.object_type(o.type_ref(), rules));
+    // Phobos' hook stops at `CanExistOnVictimCell`. The adjacent fallback
+    // reads `Naval=` again at `0x62AD5A`, before the Phobos hook, so a
+    // `Naval=yes` owner would still release beside the victim. VERA applies
+    // the documented `no` answer here too, so `no` refuses both release paths.
+    if owner_object.and_then(|object| object.parasite_allow_water_exit(rules)) == Some(false) {
+        return None;
+    }
+    let naval_owner = owner_object.is_some_and(|o| o.naval);
     if !naval_owner
         && land_blocks_release(resolved_terrain.as_ref(), overlays, adjacent, victim_cell)
     {
@@ -1282,19 +1292,32 @@ fn parasite_can_place_at_victim(
         victim_entity.position.ry() as i16,
     );
     let owner_entity = entities.get(owner);
-    let naval = owner_entity
-        .and_then(|o| interner.object_type(o.type_ref(), rules))
-        .is_some_and(|o| o.naval);
-    if !naval {
-        if owner_entity.is_some_and(|o| o.category() == EntityCategory::Unit)
-            && terrain_objects
-                .cell_index()
-                .contains_key(&(cell.0 as u16, cell.1 as u16))
-        {
-            return false;
-        }
-        if land_blocks_release(terrain, overlays, cell, cell) {
-            return false;
+    let owner_object = owner_entity.and_then(|o| interner.object_type(o.type_ref(), rules));
+    // Phobos `ParasiteClass_CanExistOnVictimCell_AllowWaterExit @ 0x0062AB69`
+    // (`src/Ext/Techno/Hooks.cpp`, hook length 6): the type's key, else
+    // `[General]`'s, else the native `Naval=` byte at `TechnoType+0xCCE`.
+    // `no` jumps to ForceFail `0x0062AB4B`; `yes` jumps over the non-naval
+    // Unit/terrain-object test at `0x0062AB77..0x0062ABA4` and the
+    // Water/Beach/Rock plus bridge tests at `0x0062ABA5..0x0062AC04` straight
+    // to the final `CellClass::GetBuilding 0x0047C520` test at `0x0062AC0F`,
+    // which every answer keeps.
+    match owner_object.and_then(|object| object.parasite_allow_water_exit(rules)) {
+        Some(false) => return false,
+        Some(true) => {}
+        None => {
+            let naval = owner_object.is_some_and(|o| o.naval);
+            if !naval {
+                if owner_entity.is_some_and(|o| o.category() == EntityCategory::Unit)
+                    && terrain_objects
+                        .cell_index()
+                        .contains_key(&(cell.0 as u16, cell.1 as u16))
+                {
+                    return false;
+                }
+                if land_blocks_release(terrain, overlays, cell, cell) {
+                    return false;
+                }
+            }
         }
     }
     occupancy
@@ -1447,7 +1470,8 @@ fn parasite_unlimbo_request(
         object_placement_scope.depth(),
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,

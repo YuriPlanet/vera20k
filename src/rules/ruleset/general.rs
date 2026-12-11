@@ -249,6 +249,10 @@ pub struct GeneralRules {
     /// building can explode while it is being built or sold. A building type's
     /// own `Explodes.DuringBuildup` overrides it.
     pub explodes_during_buildup: bool,
+    /// Phobos `[General] Parasite.AllowWaterExit=` (nullable): whether a
+    /// parasite let go in water may exit. `None` keeps the original answer,
+    /// the owner type's `Naval=` byte; a type's own key overrides this value.
+    pub parasite_allow_water_exit: Option<bool>,
     /// Phobos `[AudioVisual] Pips.SelfHeal.Infantry=` — the PIPS.SHP frame
     /// pair: X is the infantry self-heal arm, Y the vehicle arm.
     pub self_heal_pips_infantry: [i32; 2],
@@ -2263,6 +2267,7 @@ impl Default for GeneralRules {
             gain_self_heal_from_allies: false,
             explodes_kill_passengers: true,
             explodes_during_buildup: true,
+            parasite_allow_water_exit: None,
             self_heal_pips_infantry: [13, 20],
             self_heal_pips_units: [13, 20],
             self_heal_pips_buildings: [13, 20],
@@ -3459,6 +3464,9 @@ impl GeneralRules {
             }),
             explodes_during_buildup: phobos_read(|| {
                 general.read_bool("Explodes.DuringBuildup", defaults.explodes_during_buildup)
+            }),
+            parasite_allow_water_exit: phobos_read(|| {
+                general.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
             }),
             // Phobos reads these Point2D values from `[AudioVisual]`.
             self_heal_pips_infantry: phobos_read(|| {
