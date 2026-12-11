@@ -384,7 +384,7 @@ fn arcing_reaches(
         return false;
     }
     let rise = (target.2 as i32).wrapping_sub(src.2 as i32);
-    let gravity = match projectile.gravity() {
+    let gravity = match projectile.gravity(rules.phobos()) {
         Some(bits) => BallisticGravity::Value(bits),
         None => BallisticGravity::Rules(rules.general.gravity),
     };

@@ -1617,7 +1617,7 @@ fn fireat_launch_aim(
             .map(|projectile| LaunchSpeedProjectile {
                 rot: projectile.rot,
                 floater: projectile.floater,
-                gravity: projectile.gravity(),
+                gravity: projectile.gravity(rules.phobos()),
             })
     };
     let speed = weapon_launch_speed(

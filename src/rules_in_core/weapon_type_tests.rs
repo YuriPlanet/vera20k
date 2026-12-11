@@ -327,6 +327,26 @@ fn weapon_fire_flags_keep_read_bool_defaults_across_rules_passes() {
 }
 
 #[test]
+fn skip_weapon_picking_is_derived_from_every_target_filter() {
+    let weapon = |body: &str| {
+        let ini = IniFile::from_str(&format!("[W]\nDamage=10\n{body}"));
+        WeaponType::from_ini_section("W", ini.section("W").unwrap())
+    };
+    assert!(
+        weapon("").skip_weapon_picking(),
+        "constructor defaults skip weapon picking"
+    );
+    assert!(!weapon("CanTarget=units\n").skip_weapon_picking());
+    assert!(!weapon("CanTargetHouses=allies\n").skip_weapon_picking());
+    assert!(!weapon("CanTarget.MinHealth=.5\n").skip_weapon_picking());
+    assert!(!weapon("CanTargetVeterancy=veteran\n").skip_weapon_picking());
+    assert!(
+        !weapon("AttachEffect.RequiredTypes=AE\n").skip_weapon_picking(),
+        "an AttachEffect list is part of the derivation"
+    );
+}
+
+#[test]
 #[ignore = "slow; CI runs it"]
 fn weapon_fire_flags_retail_battle_defaults_and_map_overrides() {
     let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {

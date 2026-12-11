@@ -48,12 +48,17 @@ ClusterScatter.Max=2.0
 
 BallisticScatter.Min=0.0          ; cells; FlakScatter= + Inviso= only
 BallisticScatter.Max=              ; defaults to [CombatDamage] BallisticScatter
+Gravity=6.5                       ; ballistic gravity; ignored when Phobos is off
 ```
 
 `ClusterScatter` replaces the native `RandomRanged(0x100, 0x200)` after each
 cluster. `BallisticScatter` replaces the `0..[CombatDamage] BallisticScatter`
 bounds of Fire's flak placement; the native `*2` conversion still applies to
 both bounds.
+
+`Gravity=` is a Phobos-only override of the projectile's ballistic gravity.
+The key is retained when Phobos is off, but the native `[General] Gravity=`
+path is used then; the override applies only while `rules.phobos()` is on.
 
 ## Shrapnel
 
@@ -81,18 +86,23 @@ building, which later ring fragments skip. `IgnoreHitBuildings` stops later
 fragments from targeting a multi-cell building already hit by this emission.
 `UseWeaponTargeting` replaces the stock ally test with the shrapnel weapon's
 own `LegalTarget`, `Verses`, `CanTargetHouses`, `CanTarget` health/veterancy and
-AttachEffect gates. `ObeyWarheadTriggerConditions` applies the warhead's
+AttachEffect gates. Phobos derives `SkipWeaponPicking` for a weapon whose
+`CanTarget`, `CanTargetHouses`, health range, `CanTargetVeterancy` and
+AttachEffect lists all hold their defaults; such a weapon keeps `LegalTarget`
+and `Verses` but skips the rest, including cell eligibility. Terrain is walked
+through the same arm: it has no Techno, so the house, category, health,
+veterancy and AttachEffect gates never apply. `ObeyWarheadTriggerConditions`
+applies the warhead's
 `AffectsAbovePercent`/`AffectsBelowPercent`, `AffectsVeterancy`, neutral and
 `AffectsInvokerOnly` conditions to a Techno impact before the shake draws and
 the warhead body; failing them jumps to the impact extras (`0x469AA4`).
 
 ## Residuals
 
-- The random-cell phase of the shrapnel walk still targets a building's
-  foundation even with `Shrapnel.IgnoreHitBuildings=yes`, matching Phobos'
-  fallback when too few ring targets exist.
-- Terrain is still admitted without `Shrapnel.UseWeaponTargeting`; Phobos
-  gives Terrain no weapon-targeting filter either.
+- The random-cell phase picks a cell, not an object, so a building occupying
+  that cell can still take the impact even with
+  `Shrapnel.IgnoreHitBuildings=yes`. Phobos' fallback has no object filter
+  either, so this is the native/Phobos behavior rather than an extra gate.
 - `Splits.UseWeaponTargeting` applies the child projectile's `AA`/`AAOnly`
   after the weapon's own filters, as Phobos does; the shrapnel arm reads only
   the child weapon.

@@ -403,9 +403,12 @@ impl ProjectileType {
         }
     }
 
-    /// Phobos `BulletTypeExt::Gravity`, unset when the key is absent.
-    pub fn gravity(&self) -> Option<NativeF64Bits> {
-        self.gravity
+    /// Phobos `BulletTypeExt::Gravity`, unset when the key is absent and when
+    /// the Phobos switch is off. With the switch off the key is still read
+    /// into the type (so the configuration identity is stable), but the
+    /// native `[General] Gravity=` path must not see it.
+    pub fn gravity(&self, phobos: bool) -> Option<NativeF64Bits> {
+        if phobos { self.gravity } else { None }
     }
 
     /// `Airburst=` or, in a Phobos build or a game read the Ares way,
@@ -636,22 +639,22 @@ mod tests {
     }
 
     /// Phobos `Nullable<double> Gravity`: absent keeps the Rules fallback
-    /// (None), `<default>` clears it, a value keeps its exact binary64, and an
-    /// infinite one is dropped.
-    #[cfg(feature = "phobos")]
+    /// (None), `<default>` clears it, a value keeps its exact binary64, an
+    /// infinite one is dropped, and the switch off hides a retained value.
     #[test]
     fn phobos_gravity_reads_nullable_double_and_clears() {
         let ini =
             IniFile::from_str("[P]\nGravity=6.5\n[Q]\nGravity=<default>\n[R]\nGravity=1e39\n");
-        let gravity = |name: &str| {
-            ProjectileType::from_ini_section(name, ini.section(name).unwrap(), None).gravity()
+        let gravity = |name: &str, phobos| {
+            ProjectileType::from_ini_section(name, ini.section(name).unwrap(), None).gravity(phobos)
         };
         assert_eq!(
-            gravity("P"),
+            gravity("P", true),
             Some(NativeF64Bits::from_bits(6.5f64.to_bits()))
         );
-        assert_eq!(gravity("Q"), None);
-        assert_eq!(gravity("R"), None);
+        assert_eq!(gravity("P", false), None);
+        assert_eq!(gravity("Q", true), None);
+        assert_eq!(gravity("R", true), None);
     }
 
     #[test]

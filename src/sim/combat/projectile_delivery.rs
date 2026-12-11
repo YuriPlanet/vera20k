@@ -160,7 +160,7 @@ pub(super) fn classify_projectile_type(
             explodes_airburst: Some(projectile.airburst_arm(rules.phobos())),
             inaccurate: projectile.inaccurate,
             floater: projectile.floater,
-            gravity: projectile.gravity(),
+            gravity: projectile.gravity(rules.phobos()),
             elasticity_bits: projectile.elasticity.to_bits(),
             arcing: projectile.arcing,
             subject_to_solid: rules.ares() && projectile.bullet_type_ext.subject_to_solid,

@@ -352,6 +352,27 @@ impl WeaponType {
         self.phobos_weapon_targeting
     }
 
+    /// Phobos `WeaponTypeExt::SkipWeaponPicking`
+    /// (`Ext/WeaponType/Body.cpp:224-237`): `CanTarget`, `CanTargetHouses`,
+    /// the health range, `CanTargetVeterancy` and the AttachEffect lists all
+    /// hold their defaults, so `Splits.UseWeaponTargeting` and
+    /// `Shrapnel.UseWeaponTargeting` can skip the per-Techno picking pass and
+    /// only keep `LegalTarget`/`Verses`.
+    ///
+    /// Phobos also folds `CanTarget.DriverKilled` into this derivation. VERA
+    /// does not model that key; its constructor value is true, so the other
+    /// terms decide, and the shrapnel hook itself never tests the flag.
+    pub fn skip_weapon_picking(&self) -> bool {
+        let targeting = self.weapon_targeting();
+        targeting.can_target.bits() == crate::rules::phobos_crit::AffectedTarget::ALL.bits()
+            && self.can_target_houses().bits()
+                == crate::rules::phobos_shields::AffectedHouse::ALL.bits()
+            && targeting.min_health <= 0.0
+            && targeting.max_health >= 1.0
+            && targeting.veterancy == crate::rules::phobos_airburst::AffectedVeterancy::ALL
+            && !self.has_attach_effect_gates()
+    }
+
     pub fn ammo_cost(&self) -> i32 {
         self.ares_ammo_cost
     }

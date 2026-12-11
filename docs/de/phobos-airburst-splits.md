@@ -49,12 +49,18 @@ ClusterScatter.Max=2.0
 
 BallisticScatter.Min=0.0          ; Zellen; nur FlakScatter= und Inviso=
 BallisticScatter.Max=              ; Standard [CombatDamage] BallisticScatter
+Gravity=6.5                       ; Ballistik-Gravitation; bei Phobos aus ignoriert
 ```
 
 `ClusterScatter` ersetzt das native `RandomRanged(0x100, 0x200)` nach jedem
 Cluster. `BallisticScatter` ersetzt die Grenzen `0..[CombatDamage]
 BallisticScatter` der Flak-Platzierung; die native `*2`-Umrechnung gilt weiter
 für beide Grenzen.
+
+`Gravity=` ist eine Phobos-spezifische Überschreibung der
+Projektil-Gravitation. Der Schlüssel wird auch bei ausgeschaltetem Phobos
+gelesen, aber dann läuft der native Pfad über `[General] Gravity=`; die
+Überschreibung gilt nur bei aktivem `rules.phobos()`.
 
 ## Shrapnel
 
@@ -82,7 +88,13 @@ Gebäude, das spätere Ringfragmente überspringen. `IgnoreHitBuildings`
 verhindert, dass spätere Fragmente dasselbe mehrzellige Gebäude erneut
 anvisieren. `UseWeaponTargeting` ersetzt den Alliierten-Test durch
 `LegalTarget`, `Verses`, `CanTargetHouses`, `CanTarget`-Lebens-/Veteranzen-
-und AttachEffect-Filter der Shrapnel-Waffe.
+und AttachEffect-Filter der Shrapnel-Waffe. Phobos leitet
+`SkipWeaponPicking` für eine Waffe ab, deren `CanTarget`, `CanTargetHouses`,
+Lebensbereich, `CanTargetVeterancy` und AttachEffect-Listen alle ihre
+Standardwerte haben; dann bleiben `LegalTarget` und `Verses`, der Rest
+einschließlich der Zellprüfung entfällt. Terrain läuft durch denselben Zweig:
+Ohne Techno entfallen Haus-, Kategorie-, Lebens-, Veteranzen- und
+AttachEffect-Prüfungen.
 `ObeyWarheadTriggerConditions` prüft vor den Shake-Zügen und dem
 Warhead-Körper die Bedingungen `AffectsAbovePercent`/`AffectsBelowPercent`,
 `AffectsVeterancy`, neutral und `AffectsInvokerOnly`; bei Fehlschlag springt
@@ -90,10 +102,9 @@ die Detonation zu den Einschlag-Extras (`0x469AA4`).
 
 ## Restpunkte
 
-- Die Zufalls-Zellphase der Fragmente kann weiterhin ein Gebäudefundament
-  anvisieren, auch mit `Shrapnel.IgnoreHitBuildings=yes`; das entspricht dem
-  Phobos-Fallback bei zu wenigen Ringzielen.
-- Terrain wird weiterhin ohne `Shrapnel.UseWeaponTargeting` zugelassen;
-  Phobos filtert Terrain ebenfalls nicht über die Waffe.
+- Die Zufalls-Zellphase wählt eine Zelle, kein Objekt; ein Gebäude in dieser
+  Zelle kann daher auch mit `Shrapnel.IgnoreHitBuildings=yes` getroffen werden.
+  Auch Phobos' Fallback filtert keine Objekte, das ist also das native/
+  Phobos-Verhalten und keine zusätzlich fehlende Prüfung.
 - `Splits.UseWeaponTargeting` wendet `AA`/`AAOnly` des Kindprojektils nach den
   Waffenfiltern an; der Shrapnel-Zweig liest nur die Kindwaffe.

@@ -82,6 +82,62 @@ fn a_failing_trigger_target_skips_the_body_and_its_shake_draw() {
     assert_eq!(sim.main_rng.native_state_hex(), main, "no shake draw");
 }
 
+/// `Shrapnel.UseWeaponTargeting` reaches Terrain too: the target's
+/// `LegalTarget` and the warhead's Verses against its armor always apply,
+/// while the Techno-only gates stay out of the walk.
+#[test]
+fn terrain_use_weapon_targeting_checks_legal_target_and_verses() {
+    let terrain_rules = |legal_target: &str, wood_verse: &str, weapon_body: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n\
+             [TerrainTypes]\n0=TREE\n\
+             [TREE]\nStrength=100\nArmor=wood\nLegalTarget={legal_target}\n\
+             [VehicleTypes]\n0=UNIT\n\
+             [UNIT]\nStrength=100\nPrimary=Gun\n\
+             [WeaponTypes]\n0=Gun\n\
+             [Gun]\nDamage=10\nROF=50\nRange=5\nProjectile=Shell\nWarhead=WH\n{weapon_body}\
+             [Projectiles]\n0=Shell\n[Shell]\n\
+             [Warheads]\n0=WH\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,{wood_verse},100%,100%,100%,100%\n"
+        )))
+        .expect("terrain weapon-targeting rules")
+    };
+    let probe = |legal_target: &str, wood_verse: &str, weapon_body: &str| {
+        let rules = terrain_rules(legal_target, wood_verse, weapon_body);
+        let mut sim = Simulation::new();
+        let tree = sim.interner.intern("TREE");
+        sim.terrain_objects.insert_constructed(
+            crate::sim::terrain_object::TerrainObjectState::for_test(900, tree, 5, 5),
+            false,
+        );
+        sim.terrain_objects.add_to_cell(900, (5, 5));
+        crate::sim::combat::phobos_airburst::terrain_picking_allows(
+            &sim,
+            &rules,
+            rules.weapon("Gun").unwrap(),
+            rules.warhead("WH").unwrap(),
+            900,
+            true,
+        )
+    };
+    assert!(
+        probe("yes", "100%", ""),
+        "LegalTarget and a nonzero verse admit"
+    );
+    assert!(
+        !probe("no", "100%", ""),
+        "LegalTarget=false refuses the Terrain"
+    );
+    assert!(
+        !probe("yes", "0%", ""),
+        "a zero verse against Terrain armor refuses"
+    );
+    assert!(
+        !probe("yes", "100%", "CanTarget=units\n"),
+        "a non-default CanTarget runs the cell gate, and empty terrain has no content bit"
+    );
+}
+
 /// `Shrapnel.ObeyWarheadTriggerConditions=no` on the bullet type: the body
 /// runs, so the bystander inside CellSpread takes area damage and the shake
 /// draws advance Main.

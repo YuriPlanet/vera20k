@@ -581,7 +581,7 @@ mod tests {
                 arcing: kind.arcing,
                 gravity: super::super::projectile_gravity(
                     rules.general.gravity,
-                    kind.gravity(),
+                    kind.gravity(rules.phobos()),
                     kind.floater,
                 ),
                 high_root: false,

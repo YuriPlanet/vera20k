@@ -274,7 +274,7 @@ pub(super) fn emit_projectile_shrapnel(
                 explodes_airburst: Some(child_projectile.airburst_arm(rules.phobos())),
                 inaccurate: child_projectile.inaccurate,
                 floater: child_projectile.floater,
-                gravity: child_projectile.gravity(),
+                gravity: child_projectile.gravity(rules.phobos()),
                 elasticity_bits: child_projectile.elasticity.to_bits(),
                 arcing: child_projectile.arcing,
                 subject_to_solid: rules.ares() && child_projectile.bullet_type_ext.subject_to_solid,
@@ -412,10 +412,26 @@ pub(super) fn emit_projectile_shrapnel(
                 }
                 ProjectileTarget::Entity(id)
             }
-            // 46A4D7 reads the literal head; Terrain's owner virtual4104A0
+            // 46A4D7 reads the literal head; Terrain's owner virtual 4104A0
             // returns null, so House4F9A90 rejects alliance, not the target.
-            // No Techno, LegalTarget or health filter belongs in this walk.
+            // `UseWeaponTargeting` still applies Phobos' Terrain gates:
+            // LegalTarget/Verses always, cell eligibility unless the weapon
+            // derives `SkipWeaponPicking`.
             Some(crate::sim::occupancy::CellObjectMember::Terrain(id)) => {
+                if use_weapon_targeting
+                    && !child_warhead.is_some_and(|warhead| {
+                        super::phobos_airburst::terrain_picking_allows(
+                            world,
+                            rules,
+                            child_weapon,
+                            warhead,
+                            id,
+                            true,
+                        )
+                    })
+                {
+                    continue;
+                }
                 ProjectileTarget::Terrain(id)
             }
             None => continue,
