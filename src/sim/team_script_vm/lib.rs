@@ -41,12 +41,14 @@ use vera20k_rules::test_fixture;
 use vera20k_skirmish_launch::skirmish_launch;
 // The core's test loads, at the path the team tests use.
 #[cfg(test)]
-use vera20k_sim::sim::headless_scenario::driverless as headless_scenario;
+use vera20k_sim_snapshot::sim::headless_scenario::driverless as headless_scenario;
 
 #[path = "."]
 pub mod sim {
     pub use vera20k_sim::sim::ext_state as ext_modules;
     pub use vera20k_sim::sim::*;
+    #[cfg(test)]
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
 
     #[path = "mod.rs"]
     pub mod team_script_vm;

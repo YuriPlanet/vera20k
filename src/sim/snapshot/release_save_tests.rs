@@ -208,7 +208,7 @@ fn prepare(
     main: &MainRng,
 ) -> PreparedPlayerSave {
     let bytes = repository.read(path).unwrap();
-    assets
+    let mut prepared = assets
         .prepare_saved_load(|assets| {
             StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
                 None,
@@ -218,7 +218,11 @@ fn prepare(
                 assets,
             )
         })
-        .unwrap_or_else(|error| panic!("restoring {}: {error}", path.display()))
+        .unwrap_or_else(|error| panic!("restoring {}: {error}", path.display()));
+    // `vera20k-sim-snapshot` sits below `vera20k-sim-commander` and exercises
+    // driverless restore (`SimDrivers::NONE`), so commanders run idle here.
+    prepared.simulation.run_commanders_idle_for_test();
+    prepared
 }
 
 fn fixture_owner() -> NativeRulesProcessOwner {

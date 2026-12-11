@@ -24,6 +24,7 @@
 //! - `sim_frame_upkeep.rs` — vision and fog, building-down visits, wakes, hash cadence
 
 pub(crate) mod authored_load_host;
+mod replay_hooks;
 pub mod bounce_terrain;
 pub mod bridge_orchestrator;
 mod building_after_destruction;
@@ -309,7 +310,8 @@ pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
 pub use world_map::WorldMap;
 pub(in crate::sim) use world_spawn::TypeProjectionWrite;
-pub(crate) use world_spawn::{CrushableFacts, MoverFacts, TypeFacts};
+pub(crate) use world_spawn::{CrushableFacts, MoverFacts};
+pub use world_spawn::TypeFacts;
 pub use world_spawn::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
 
 use std::collections::{BTreeMap, BTreeSet};

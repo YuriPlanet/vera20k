@@ -33,6 +33,7 @@ pub use vera20k_rules::test_fixture;
 pub mod sim {
     pub use vera20k_sim::sim::*;
     pub use vera20k_sim_ext::sim::ext_modules;
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
 }
 pub use vera20k_sim_commander as sim_commander;
 pub use vera20k_sim_ext as sim_ext;

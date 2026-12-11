@@ -39,6 +39,7 @@ use vera20k_util::util;
 #[path = "."]
 pub mod sim {
     pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
 
     #[path = "mod.rs"]
     pub mod ext_modules;

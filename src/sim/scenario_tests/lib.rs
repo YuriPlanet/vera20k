@@ -46,6 +46,8 @@ pub mod sim {
     pub use vera20k_sim::sim::*;
     #[cfg(test)]
     pub use vera20k_sim_base::sim::estimated_health;
+    #[cfg(test)]
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
 
     #[cfg(all(test, tests_sim_cross_system))]
     #[path = "../ai_buildable_parent_tests.rs"]

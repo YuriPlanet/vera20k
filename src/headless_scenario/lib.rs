@@ -37,6 +37,7 @@ pub(crate) mod sim {
     pub use vera20k_sim::sim::*;
     #[cfg(test)]
     pub use vera20k_sim_ext::sim::ext_modules;
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
     #[cfg(test)]
     pub use vera20k_sim_teams::sim::team_script_vm;
 }

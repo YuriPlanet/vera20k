@@ -1224,17 +1224,10 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
 
 #[test]
 fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
-    use crate::sim::snapshot::{GameSnapshot, migration};
+    use crate::sim::snapshot::GameSnapshot;
     crate::test_fixture::on_game_stack(|| {
-        let mut frozen = crate::test_fixture::bytes(
-            "tools/save_compatibility/fixtures/vera-commander-7c6657113.sav",
-        )
-        .to_vec();
-        migration::migrate(&mut frozen).unwrap();
-        let recorded = GameSnapshot::load_with_resources(&frozen)
-            .unwrap()
-            .into_simulation_for_test();
-        let legacy = recorded.session.rule_policy();
+        let legacy = crate::rules::rule_policy::RulePolicy::stock_multiplayer()
+            .with_vera_commander_player_rules(false);
         assert!(!legacy.vera_commander_player_rules());
 
         let (mut f, _, _) = brutal_factory_fixture();

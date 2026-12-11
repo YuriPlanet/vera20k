@@ -1,6 +1,6 @@
 //! Explicit conversions between audited player-save layouts.
 
-use super::manager_stores::ManagerStores;
+use crate::sim::snapshot_restore::ManagerStores;
 use super::{
     GameSnapshot, GameSnapshotHeader, GameSnapshotPreamble, SNAPSHOT_ENVELOPE_VERSION,
     SNAPSHOT_PRODUCT_MAGIC, SnapshotError, save_codec, snapshot_layout,
@@ -2665,13 +2665,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
 }
 
 fn validate_old_power_latches(snapshot: &GameSnapshot) -> Result<(), MigrationError> {
-    if snapshot
-        .sim
-        .substrate
-        .entities
-        .iter_sorted()
-        .any(|(_, entity)| entity.building.building_online.is_derelict())
-    {
+    if snapshot.sim.has_derelict_building() {
         return Err(MigrationError::InvalidBuildingPower);
     }
     Ok(())
@@ -2747,23 +2741,14 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | AUTO_DEATH_AND_PASSENGER_DELETION
                 | PHOBOS_MOVE_TEAM_STATE
                 | UPGRADE_CRATE_LIMIT
-        ) && decoded
-            .sim
-            .production
-            .factories()
-            .holders_insertion_ordered()
-            .any(|(_, factory)| {
-                factory
-                    .object()
-                    .is_some_and(|object| object.commander_order)
-            })
+        ) && decoded.sim.has_commander_ordered_factory()
         {
             return Err(MigrationError::InvalidFactoryCompletion);
         }
         GameSnapshot::validate_admitted(&mut decoded)?;
         let resources = decoded.require_player_resources()?;
         if preamble.layout == V0_3_8_AND_0_3_9 {
-            for (id, entity) in decoded.sim.substrate.entities.iter_sorted() {
+            for (id, entity) in decoded.sim.entities().iter_sorted() {
                 if let Some(transit) = entity.low_bridge_tube_state.as_deref()
                     && !valid_old_transit(*transit, resources.terrain())
                 {
@@ -2899,7 +2884,7 @@ fn valid_old_transit(
         })
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_snapshot))]
 mod tests {
     use super::*;
     use crate::sim::world::Simulation;
@@ -3029,6 +3014,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
         assert_eq!(
@@ -3133,6 +3119,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
 
@@ -3178,6 +3165,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
 
@@ -3213,6 +3201,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
     }
@@ -3239,6 +3228,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
     }
@@ -3266,6 +3256,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
 
@@ -3302,6 +3293,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
 
@@ -3339,6 +3331,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
 
@@ -3393,6 +3386,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
 
@@ -3447,6 +3441,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
 
@@ -3490,6 +3485,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
 
@@ -3529,6 +3525,7 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
             ]
         );
     }
@@ -3738,41 +3735,17 @@ mod tests {
     /// those writers stored it, converts and loads with it intact.
     #[test]
     fn alternate_flh_and_radiation_saves_with_derelicts_and_commander_orders_convert() {
-        use crate::map::entities::EntityCategory;
-
         fn holds_commander_order(snapshot: &GameSnapshot) -> bool {
-            snapshot
-                .sim
-                .production
-                .factories()
-                .holders_insertion_ordered()
-                .any(|(_, factory)| {
-                    factory
-                        .object()
-                        .is_some_and(|object| object.commander_order)
-                })
+            snapshot.sim.has_commander_ordered_factory()
         }
         fn holds_derelict(snapshot: &GameSnapshot) -> bool {
-            snapshot
-                .sim
-                .substrate
-                .entities
-                .iter_sorted()
-                .any(|(_, entity)| entity.building.building_online.is_derelict())
+            snapshot.sim.has_derelict_building()
         }
         fn keep(_: &mut GameSnapshot) {}
         // The commander world's one building, its war factory, left derelict
         // as a random map leaves an offline building.
         fn make_derelict(snapshot: &mut GameSnapshot) {
-            let entities = &mut snapshot.sim.substrate.entities;
-            let id = entities
-                .iter_sorted()
-                .find(|(_, entity)| entity.category() == EntityCategory::Structure)
-                .map(|(id, _)| id)
-                .expect("the commander world's WEAP");
-            let factory = entities.get_mut_for_test(id).unwrap();
-            factory.set_building_online_for_test(false);
-            factory.building.building_online.mark_derelict_if_offline();
+            snapshot.sim.mark_first_structure_derelict_for_test();
         }
         type Check = fn(&GameSnapshot) -> bool;
         type Edit = fn(&mut GameSnapshot);
@@ -3829,7 +3802,7 @@ mod tests {
             migrate(&mut current).unwrap();
             let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
             let id = 0x00F0_0000;
-            let type_id = snapshot.sim.interner.intern("TESTANIM");
+            let type_id = snapshot.sim.intern("TESTANIM");
             let anim = AnimObject::new_unattached_for_test(
                 id,
                 0x00F0_0000,
@@ -3855,7 +3828,7 @@ mod tests {
                 },
             );
             assert_eq!(anim.invoker_house(), None);
-            assert!(snapshot.sim.substrate.anims.insert(anim.clone()).is_none());
+            assert!(snapshot.sim.anims_mut_for_test().insert_for_test(anim.clone()).is_none());
             for layout in [
                 PHOBOS_ALTERNATE_FLH,
                 PHOBOS_AIRSTRIKE_MARKER,
@@ -3873,7 +3846,11 @@ mod tests {
                 migrate(&mut old).unwrap_or_else(|error| panic!("from {layout:#X}: {error}"));
                 let converted = GameSnapshot::load_with_resources(&old).unwrap();
                 assert_eq!(
-                    converted.sim.substrate.anims.get(id),
+                    converted
+                        .sim
+                        .anims()
+                        .find(|&(anim_id, _)| *anim_id == id)
+                        .map(|(_, anim)| anim),
                     Some(&anim),
                     "from {layout:#X}"
                 );
@@ -3998,7 +3975,7 @@ mod tests {
 
         fn assert_unstarted(snapshot: &GameSnapshot) {
             let mut objects = 0;
-            for (id, entity) in snapshot.sim.substrate.entities.iter_sorted() {
+            for (id, entity) in snapshot.sim.entities().iter_sorted() {
                 assert_eq!(entity.auto_death_timer(), CdTimer::default(), "{id}");
                 assert_eq!(
                     entity.passenger_deletion_timer(),

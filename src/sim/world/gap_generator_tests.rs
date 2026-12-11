@@ -507,7 +507,6 @@ pub fn gap_operational_power_loss_views() -> Vec<(
     assert!(!sim.fog.is_cell_revealed(viewer, 12, 12));
     sim.scenario_rng = crate::sim::rng::SimRng::new(0); // native Scenario load reset
     let before = sim.state_hash();
-    let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "gap-power-order", 0);
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/gap_admission.json",
     ))
@@ -519,9 +518,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
         .iter()
         .zip([vec![10, 30], vec![30, 10]])
     {
-        let mut live = crate::sim::snapshot::GameSnapshot::load(&saved)
-            .unwrap()
-            .sim;
+        let mut live = sim.roundtrip_simulation_for_test();
         assert_eq!(live.state_hash(), before);
         live.restore_after_snapshot_load().unwrap();
         assert_eq!(live.state_hash(), before);

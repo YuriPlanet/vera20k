@@ -77,6 +77,7 @@ vera20k-sim-base = { path = "../base", features = ["test-support"] }
 vera20k-sim-pathfinding = { path = "../pathfinding", features = ["test-support"] }
 vera20k-sim-bridge = { path = "../bridge_state", features = ["test-support"] }
 vera20k-sim = { path = "..", features = ["test-support"] }
+vera20k-sim-snapshot = { path = "../snapshot_crate", features = ["test-support"] }
 serde_json = { workspace = true }
 
 [lints]

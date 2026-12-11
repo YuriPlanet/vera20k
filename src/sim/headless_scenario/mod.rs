@@ -1499,7 +1499,7 @@ mod retail_construction_tests {
         };
         let mut sim = ScenarioBootstrapRng::new(descriptor.seed).into_simulation(&descriptor);
         // This synthetic fixture omits the production native Rules prefix.
-        sim.native_unique_ids =
+        *sim.native_unique_ids_mut_for_test() =
             Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
         let resolved = {
             let (mut scenario_fill_rng, variant_main_rng) = sim.terrain_load_draws();
@@ -1590,8 +1590,8 @@ mod retail_construction_tests {
                         crate::map::basic::BridgeDestroyabilityMode::CampaignOrEditor,
                         descriptor,
                         |sim| {
-                            let americans = sim.interner.intern("Americans");
-                            sim.houses
+                            let americans = sim.intern("Americans");
+                            sim.houses_mut_for_test()
                                 .register(crate::sim::house_state::HouseState::new(
                                     americans, 0, None, true, 0, 10,
                                 ));
@@ -1601,7 +1601,7 @@ mod retail_construction_tests {
                 },
             )
             .unwrap();
-            assert_eq!(playback.state.session.free_radar(), expected);
+            assert_eq!(playback.state.session().free_radar(), expected);
             // House 0x00508DF0 reads Scenario FreeRadar when the House's
             // first update rechecks radar.
             let mut sim = playback.state;
@@ -1610,7 +1610,7 @@ mod retail_construction_tests {
                 crate::sim::radar::has_radar_for_owner(&sim, &rules, "Americans"),
                 expected
             );
-            assert_eq!(sim.session.map_name(), "radar.map");
+            assert_eq!(sim.session().map_name(), "radar.map");
         }
     }
 
@@ -1801,7 +1801,7 @@ mod retail_construction_tests {
                 .collect::<Vec<_>>(),
             [ordinary_id, alias_id]
         );
-        let warhead_ref = loaded.interner.intern("HE");
+        let warhead_ref = loaded.intern("HE");
         loaded.commit_direct_terrain_damage_receiver(
             rules,
             Some(rules.overlay_registry()),
@@ -1822,7 +1822,7 @@ mod retail_construction_tests {
             loaded.terrain_objects().get(alias_id).unwrap().health(),
             alias.health() - 1
         );
-        loaded.dirty_cells.clear_radar_for_test();
+        loaded.dirty_cells_mut_for_test().clear_radar_for_test();
         loaded.uninit_with_context(alias_id, UninitContext::new(rules));
         assert_eq!(
             loaded
@@ -1831,7 +1831,7 @@ mod retail_construction_tests {
                 .collect::<Vec<_>>(),
             [ordinary_id]
         );
-        assert_eq!(loaded.dirty_cells.radar(), [alias.cell()]);
+        assert_eq!(loaded.dirty_cells_for_test().radar(), [alias.cell()]);
         loaded.process_pending_delete_with(rules, &mut Default::default(), 1, true);
         assert!(loaded.terrain_objects().get(alias_id).is_none());
         assert!(loaded.terrain_objects().get(ordinary_id).unwrap().is_live());
@@ -1846,7 +1846,7 @@ mod retail_construction_tests {
         let terrain = loaded.resolved_terrain().unwrap();
         assert!(terrain.native_fixed_cell_index(26, 101).is_none());
         assert!(terrain.native_fixed_cell_index(101, 96).is_some());
-        let zones = loaded.map.zone_grid.as_mut().unwrap();
+        let zones = loaded.zone_grid_mut_for_test().as_mut().unwrap();
         let width = usize::from(zones.width());
         let target = 96 * width + 101;
         let base = zones.base_topology_mut_for_test();
@@ -1863,8 +1863,7 @@ mod retail_construction_tests {
         loaded.uninit_with_context(hole_id, UninitContext::new(rules));
         assert_eq!(
             loaded
-                .map
-                .zone_grid
+                .zone_grid_mut_for_test()
                 .as_mut()
                 .unwrap()
                 .base_topology_mut_for_test()
@@ -1902,10 +1901,10 @@ mod retail_construction_tests {
         {
             let id = a
                 .sim()
-                .interner
+                .interner()
                 .get(name)
                 .expect("bound unspawned type identity");
-            assert!(a.sim().interner.resolve(id).eq_ignore_ascii_case(name));
+            assert!(a.sim().interner().resolve(id).eq_ignore_ascii_case(name));
             assert_eq!(
                 a.sim().object_type(id, rules).map(|object| &object.id),
                 rules.object(name).map(|object| &object.id)
@@ -1940,19 +1939,19 @@ mod retail_construction_tests {
             "same map+seed must produce an identical construction fingerprint"
         );
         assert!(
-            !a.sim().houses.is_empty(),
+            !a.sim().houses().is_empty(),
             "map-roster houses must be constructed before objects"
         );
         assert!(
-            a.sim().map.overlay_grid.is_some(),
+            a.sim().overlay_grid().is_some(),
             "overlay authority must be installed by the shared finalization"
         );
         assert!(
-            a.sim().map.smudge_grid.is_some(),
+            a.sim().smudge_grid().is_some(),
             "smudge authority must be installed by the shared finalization"
         );
         assert!(
-            a.sim().map.bridge_state.is_some(),
+            a.sim().bridge_state().is_some(),
             "bridge runtime state must be constructed by the funnel"
         );
         assert!(
@@ -1974,7 +1973,7 @@ mod retail_construction_tests {
         // Queue_AI route: both instances store an identical retail sync
         // checksum every frame.
         for scenario in [&mut a, &mut b] {
-            let session = &mut scenario.runtime.simulation.session;
+            let session = scenario.runtime.simulation.session_mut_for_test();
             session.set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
             session.install_network_timing(10);
         }
@@ -2012,7 +2011,7 @@ mod retail_construction_tests {
             .filter(|(_, anim)| anim.terrain_attached())
         {
             terrain_anims += 1;
-            let name = scenario.sim().interner.resolve(anim.type_id());
+            let name = scenario.sim().interner().resolve(anim.type_id());
             let config = rules
                 .art()
                 .anim_runtime_config(name)
@@ -2057,7 +2056,7 @@ mod retail_construction_tests {
         let scenario = load_session(&ra2, map, 0x00C0_FFEE, session).unwrap();
         let computers: Vec<InternedId> = scenario
             .sim()
-            .houses
+            .houses()
             .iter()
             .filter(|(_, house)| !house.is_human() && !house.multiplay_passive())
             .map(|(&id, _)| id)
@@ -2100,12 +2099,12 @@ mod retail_construction_tests {
             sim.separate_turn_streams(true);
             sim.sleep_idle_objects(sleep);
             let sim = scenario.sim();
-            let owner = sim.interner.get("Computer1").expect("the computer house");
+            let owner = sim.interner().get("Computer1").expect("the computer house");
             let mcv = sim
                 .entities()
                 .iter_sorted()
                 .find(|(_, entity)| {
-                    entity.owner() == owner && sim.interner.resolve(entity.type_ref()) == "SMCV"
+                    entity.owner() == owner && sim.interner().resolve(entity.type_ref()) == "SMCV"
                 })
                 .expect("the computer's MCV")
                 .0;
@@ -2129,7 +2128,7 @@ mod retail_construction_tests {
                 let sim = scenario.sim();
                 hashes.push(sim.state_hash());
                 if waiting && !sim.entities().contains(mcv) {
-                    deploy = Some((sim.session.binary_frame(), asleep));
+                    deploy = Some((sim.session().binary_frame(), asleep));
                 }
             }
             (hashes, deploy)
@@ -2149,8 +2148,8 @@ mod retail_construction_tests {
 
     /// The first house of `country`.
     fn house_of(sim: &Simulation, country: &str) -> crate::sim::intern::InternedId {
-        let country_id = sim.interner.get(country).expect("retail country interned");
-        sim.houses
+        let country_id = sim.interner().get(country).expect("retail country interned");
+        sim.houses()
             .iter()
             .find(|(_, house)| house.country() == Some(country_id))
             .map(|(&id, _)| id)
@@ -2168,7 +2167,7 @@ mod retail_construction_tests {
     ) -> Vec<u64> {
         use crate::sim::movement::locomotor::MovementLayer;
 
-        let owner = sim.interner.resolve(house).to_string();
+        let owner = sim.interner().resolve(house).to_string();
         let free: Vec<(u16, u16)> = cells
             .into_iter()
             .filter_map(|(rx, ry)| {
@@ -2249,7 +2248,7 @@ mod retail_construction_tests {
                     entity.owner() == soviet
                         && !entity.death.is_dying()
                         && !entity.lifecycle.in_limbo()
-                        && sim.interner.resolve(entity.type_ref()) == "NAPOWR"
+                        && sim.interner().resolve(entity.type_ref()) == "NAPOWR"
                 })
                 .map(|entity| entity.stable_id());
             if reactor.is_some() {
@@ -2275,7 +2274,7 @@ mod retail_construction_tests {
             .into_iter()
             .filter(|&(rx, ry)| (rx - at.0).abs().max((ry - at.1).abs()) >= 3);
         let spy = spawn_on_free_cells(sim, rules, america, cells, &["SPY"])[0];
-        let tick = sim.session.tick();
+        let tick = sim.session().tick();
         sim.queue_command(CommandEnvelope::new(
             america,
             tick + 1,
@@ -2307,8 +2306,8 @@ mod retail_construction_tests {
             "the spy never went in"
         );
         assert!(sim.entities().get(spy).is_none(), "the spy stayed");
-        let frame = sim.session.binary_frame();
-        assert!(sim.power_states[&soviet].blackout_remaining(frame) > 0);
+        let frame = sim.session().binary_frame();
+        assert!(sim.power_states()[&soviet].blackout_remaining(frame) > 0);
     }
 
     /// A Normal American house's Tanya (retail `[TANY]`: `C4=yes`,
@@ -2381,7 +2380,7 @@ mod retail_construction_tests {
             .into_iter()
             .filter(|&(x, y)| (x - rx).abs().max((y - ry).abs()) >= 6);
         let tanya = spawn_on_free_cells(sim, rules, america, cells, &["TANY"])[0];
-        let now = sim.session.binary_frame();
+        let now = sim.session().binary_frame();
         sim.substrate_mut_for_test()
             .mission_assign_exact(tanya, MissionId::from_known(MissionType::Attack), now)
             .unwrap();
@@ -2407,7 +2406,7 @@ mod retail_construction_tests {
                 && let Some(pending) = sim
                     .entities()
                     .get(reactor)
-                    .and_then(|reactor| reactor.building.pending_c4_detonation.pending())
+                    .and_then(|reactor| reactor.building.pending_c4_detonation_for_test().pending())
             {
                 planted = Some((frame, pending));
             }
@@ -2460,7 +2459,7 @@ mod retail_construction_tests {
                 .find(|entity| {
                     entity.owner() == soviet
                         && !entity.death.is_dying()
-                        && sim.interner.resolve(entity.type_ref()) == "HARV"
+                        && sim.interner().resolve(entity.type_ref()) == "HARV"
                         && entity.seldom.radio_contacts.is_empty()
                         && entity.mission.current() == harvest
                         && sim
@@ -2489,7 +2488,7 @@ mod retail_construction_tests {
             .into_iter()
             .filter(|&(rx, ry)| (rx - at.0).abs().max((ry - at.1).abs()) >= 2);
         let tank = spawn_on_free_cells(sim, rules, america, cells, &["MTNK"])[0];
-        let tick = sim.session.tick();
+        let tick = sim.session().tick();
         sim.queue_command(CommandEnvelope::new(
             america,
             tick + 1,
@@ -2506,7 +2505,7 @@ mod retail_construction_tests {
             let entity = sim.entities().get(miner).expect("the miner lives");
             let refinery = entity.seldom.radio_contacts.slot(0).filter(|&dock| {
                 sim.entities().get(dock).is_some_and(|dock| {
-                    dock.owner() == soviet && sim.interner.resolve(dock.type_ref()) == "NAREFN"
+                    dock.owner() == soviet && sim.interner().resolve(dock.type_ref()) == "NAREFN"
                 })
             });
             if entered.is_none()
@@ -2552,7 +2551,7 @@ mod retail_construction_tests {
                     !entity.death.is_dying()
                         && (limbo || !entity.lifecycle.in_limbo())
                         && entity.owner() == soviet
-                        && sim.interner.resolve(entity.type_ref()) == name
+                        && sim.interner().resolve(entity.type_ref()) == name
                 })
                 .map(crate::sim::game_entity::GameEntity::stable_id)
                 .collect()
@@ -2594,7 +2593,7 @@ mod retail_construction_tests {
         // A yard's house can make money above the refinery's price, and must
         // rebuild below it.
         for (credits, need) in [(price + 1, false), (price - 1, true)] {
-            sim.houses
+            sim.houses_mut_for_test()
                 .get_mut(&soviet)
                 .unwrap()
                 .economy_mut()
@@ -2633,13 +2632,13 @@ mod retail_construction_tests {
                     && entity.mission.current() == selling
                 {
                     sold.entry(entity.stable_id()).or_insert_with(|| {
-                        (frame, sim.interner.resolve(entity.type_ref()).to_string())
+                        (frame, sim.interner().resolve(entity.type_ref()).to_string())
                     });
                 }
             }
             if chosen.is_none()
                 && managed.is_some()
-                && sim.houses[&soviet].ai_production().building_choice() == refinery
+                && sim.houses()[&soviet].ai_production().building_choice() == refinery
             {
                 chosen = Some(frame);
             }
@@ -2661,7 +2660,7 @@ mod retail_construction_tests {
         }
         let calls = MANAGE_CALLS.take().unwrap_or(0);
         let sim = scenario.sim();
-        let hunting = sim.houses[&soviet].strategy_emergency().all_to_hunt_bias();
+        let hunting = sim.houses()[&soviet].strategy_emergency().all_to_hunt_bias();
         let yards = of_type(sim, "NACNST", false).len();
         eprintln!(
             "base standing at {standing:?}; Manage_Build_Queue first at {managed:?} ({calls} \
@@ -2705,7 +2704,7 @@ mod launch_special_flags_tests {
         battle.tick();
 
         let types = &battle.runtime.resources.rules.tiberium_types;
-        let state = battle.sim().ore_growth_state.native_tiberium_state();
+        let state = battle.sim().ore_growth_state_for_test().native_tiberium_state();
         let durations = ["Riparius", "Cruentus"].map(|name| {
             let id = types.id_by_name(name).expect("stock resource type");
             state.classes[id.0 as usize].growth_timer.duration()
@@ -2780,7 +2779,7 @@ mod launch_special_flags_tests {
         let scene = load_session(&root, "XMP03T4.MAP", 0x1234_5678, truce)
             .expect("launch with Harvester Truce on");
         assert!(
-            scene.sim().session.harvester_immune(),
+            scene.sim().session().harvester_immune(),
             "the session's truce byte replaces the map's bit"
         );
 
@@ -2798,7 +2797,7 @@ mod launch_special_flags_tests {
         )
         .expect("launch with the default options");
         assert!(
-            !plain.sim().session.harvester_immune(),
+            !plain.sim().session().harvester_immune(),
             "the default skirmish session leaves the bit clear"
         );
     }

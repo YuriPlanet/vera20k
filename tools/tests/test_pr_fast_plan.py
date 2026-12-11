@@ -33,7 +33,7 @@ tests-root = []
 tests-ui = []
 
 [workspace]
-members = ["src", "src/architecture_guards", "src/util"]
+members = ["src", "src/sim/snapshot_crate", "src/architecture_guards", "src/util"]
 '''
 
 ARCH_GUARDS_MANIFEST = '''
@@ -78,7 +78,6 @@ path = "core_lib.rs"
 
 [package.metadata.test-groups]
 assets = ["assets"]
-release-save-tests = ["sim::snapshot::release_save_tests"]
 rules-a-n = ["rules::a", "rules::i"]
 rules-o-z = ["rules"]
 sim = ["sim"]
@@ -92,7 +91,6 @@ dev-overlays = []
 test-support = []
 test-focus = []
 tests-assets = []
-tests-release-save-tests = []
 tests-rules-a-n = []
 tests-rules-o-z = []
 tests-sim = []
@@ -102,9 +100,38 @@ tests-sim-world = []
 tests-sim-world-techno = []
 '''
 
+SNAPSHOT_MANIFEST = '''
+[package]
+name = "vera20k-sim-snapshot"
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+release-save-tests = ["sim::snapshot::release_save_tests"]
+sim-snapshot = ["sim::replay", "sim::snapshot"]
+
+[features]
+dev-overlays = []
+test-support = []
+test-focus = []
+tests-release-save-tests = []
+tests-sim-snapshot = []
+'''
+
 SOURCES = {
     'Cargo.toml': CLIENT_MANIFEST,
     'src/Cargo.toml': CORE_MANIFEST,
+    'src/sim/snapshot_crate/Cargo.toml': SNAPSHOT_MANIFEST,
+    'src/sim/snapshot_crate/lib.rs': '#[path = ".."]\npub mod sim {\n    pub mod replay;\n    pub mod snapshot;\n}\n',
+    'src/sim/snapshot.rs': (
+        'pub mod migration;\n'
+        '#[cfg(all(test, tests_release_save_tests))]\n'
+        '#[path = "snapshot/release_save_tests.rs"]\n'
+        'mod release_save_tests;\n'
+    ),
+    'src/sim/snapshot/migration.rs': '// snapshot migration\n',
+    'src/sim/snapshot/release_save_tests.rs': '// frozen save tests\n',
     'src/architecture_guards/Cargo.toml': ARCH_GUARDS_MANIFEST,
     'src/architecture_guards/lib.rs': '#[cfg(all(test, tests_architecture_guards))]\n#[path = "mod.rs"]\nmod architecture_guards;\n',
     'src/util/Cargo.toml': UTIL_MANIFEST,
@@ -254,7 +281,8 @@ class TestPrFastPlan(unittest.TestCase):
                 'tools/save_compatibility/fixtures/v0.4.0.sav',
             ],
         )
-        self.assertEqual(combined.run_for('vera20k-sim').groups, ('sim', 'sim-combat'))
+        self.assertEqual(combined.run_for('vera20k-sim').groups, ('sim-combat',))
+        self.assertEqual(combined.run_for('vera20k-sim-snapshot').groups, ('sim-snapshot',))
         self.assertEqual(combined.save_guard_filters, (pr_fast_plan.RELEASE_SAVE_TESTS_FILTER,))
         self.assertEqual(combined.client_diff_filters, ())
 
@@ -505,7 +533,7 @@ class TestPrFastPlan(unittest.TestCase):
             ('src/headless_scenario/mod.rs', {'vera20k-headless': ('vera-ai',)}),
             ('src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs',
              {'vera20k-headless': ('sim-ext-modules',)}),
-            ('src/sim/headless_scenario/mod.rs', {'vera20k-sim': ('scenario',)}),
+            ('src/sim/headless_scenario/mod.rs', {'vera20k-sim-snapshot': ('scenario',)}),
             ('src/sim/scenario_tests/world/ice_tests.rs', {'vera20k-sim-scenario-tests': ('sim-headless-world',)}),
         )
         for path, expected in cases:

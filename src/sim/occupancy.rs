@@ -457,7 +457,7 @@ impl RawCellOccupationGrid {
     /// particular, a later missing lookup does not allocate a cell. `owner` is
     /// the object's vtable `+0x38` answer: an infantryman's house, `None` (-1)
     /// for an anim (`0x00410490`).
-    pub(crate) fn write_occupant(
+    pub fn write_occupant(
         &mut self,
         key: RawCellKey,
         layer: MovementLayer,
@@ -512,7 +512,7 @@ impl RawCellOccupationGrid {
         *self.dummy_mut() = RawCellOccupation::default();
     }
 
-    pub(crate) fn dummy_for_hash(
+    pub fn dummy_for_hash(
         &self,
     ) -> Option<(u8, u8, Option<InternedId>, Option<InternedId>)> {
         (self.dummy != RawCellOccupation::default()).then_some((

@@ -628,7 +628,24 @@ fn retail_layout_save_gains_site_identities_on_conversion() {
 
     // The writer immediately before custom radiation keyed sites by center
     // and had no `RadSite.id`.
-    let previous = crate::sim::snapshot::migration::previous_layout(0x9F61_3D16).unwrap();
+    let previous = crate::util::save_codec::PreviousLayout {
+        absent_fields: &[
+            (
+                "RadiationStateWire",
+                &[
+                    "site_cells",
+                    "sites_by_id",
+                    "creation_order_by_id",
+                    "next_site_id",
+                ],
+            ),
+            ("RadSite", &["id"]),
+        ],
+        common_absent_fields: &[],
+        absent_fills: &[],
+        removed_fields: &[],
+        absent_variants: &[],
+    };
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
     let mut missing = Vec::new();
     let (restored, rest) = crate::util::save_codec::deserialize_previous::<RadiationState>(
@@ -662,7 +679,24 @@ fn a_phobos_load_moves_a_converted_stock_field_into_site_levels() {
         state.tick_decay(frame, &stock, None, &mut lights);
     }
     state.cells.insert((20, 20), 0.5);
-    let previous = crate::sim::snapshot::migration::previous_layout(0x9F61_3D16).unwrap();
+    let previous = crate::util::save_codec::PreviousLayout {
+        absent_fields: &[
+            (
+                "RadiationStateWire",
+                &[
+                    "site_cells",
+                    "sites_by_id",
+                    "creation_order_by_id",
+                    "next_site_id",
+                ],
+            ),
+            ("RadSite", &["id"]),
+        ],
+        common_absent_fields: &[],
+        absent_fills: &[],
+        removed_fields: &[],
+        absent_variants: &[],
+    };
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
     let (mut converted, _) = crate::util::save_codec::deserialize_previous::<RadiationState>(
         &old,

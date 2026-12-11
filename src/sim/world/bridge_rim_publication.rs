@@ -24,7 +24,7 @@ pub(super) fn update(publication: &mut LivePublication<'_>, input: RimCoord, fam
             };
             RimBounds::Diamond { width, height }
         }
-        Family::Low => RimBounds::Rect(crate::sim::scenario_bootstrap::native_start_bounds_from_session(
+        Family::Low => RimBounds::Rect(crate::sim::cell_rect::native_start_bounds_from_session(
             publication.sim.session(),
             publication.terrain(),
         )),

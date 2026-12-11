@@ -27,6 +27,7 @@ wasm = [
     "vera20k-util/wasm",
     "vera20k-rules/wasm",
     "vera20k-sim/wasm",
+    "vera20k-sim-snapshot/wasm",
     "dep:wasm-bindgen",
     "dep:js-sys",
     "dep:web-sys",
@@ -35,7 +36,7 @@ wasm = [
 # feature of the same name.
 video = []
 # Test helpers other crates' tests use; their dev-dependencies enable it.
-test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-sim/test-support"]
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-sim/test-support", "vera20k-sim-snapshot/test-support"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-audio = []
@@ -44,6 +45,7 @@ tests-audio = []
 vera20k-util = { path = "../util" }
 vera20k-rules = { path = "../rules" }
 vera20k-sim = { path = "../sim" }
+vera20k-sim-snapshot = { path = "../sim/snapshot_crate" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
@@ -61,6 +63,7 @@ vera20k-util = { path = "../util", features = ["test-support"] }
 vera20k-rules = { path = "../rules", features = ["test-support"] }
 vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+vera20k-sim-snapshot = { path = "../sim/snapshot_crate", features = ["dev-overlays", "test-support"] }
 
 [lints]
 workspace = true

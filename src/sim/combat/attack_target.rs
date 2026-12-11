@@ -400,8 +400,10 @@ mod tests {
             Some(TargetKind::Cell(1, 2)),
         ] {
             let before = target.map(|target| AttackTargetBefore { target });
+            let mut tar_com = TarCom::default();
+            tar_com.set_for_test(target);
             assert_eq!(
-                crate::util::save_codec::serialize(&TarCom { target }).unwrap(),
+                crate::util::save_codec::serialize(&tar_com).unwrap(),
                 crate::util::save_codec::serialize(&before).unwrap(),
                 "{target:?}"
             );

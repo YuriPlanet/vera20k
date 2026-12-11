@@ -86,7 +86,7 @@ pub(crate) mod factory_owners;
 pub(crate) mod flashing;
 pub mod frame_profile;
 pub mod game_entity;
-pub mod headless_scenario; // a retail map loaded into a Simulation, no GPU or window
+// `headless_scenario`, `replay`, and `snapshot` live above `vera20k-sim` in `vera20k-sim-snapshot`.
 pub(crate) mod house_threat;
 pub(crate) mod hunter_seeker;
 pub(crate) mod kamikaze; // missiles out of their launcher's control (0x00ABC5F8)
@@ -101,6 +101,7 @@ pub(crate) mod radar_jammer; // Ares RadarJamRadius= jammers (JammerClass 100685
 pub(crate) mod reverse_engineering; // Ares grinder reverse engineering (10022360)
 pub mod scenario_bootstrap;
 pub mod scenario_post_map;
+pub mod scenario_services;
 pub mod scenario_session; // app->sim launch descriptor (per-match seed pipeline)
 pub mod score;
 pub(crate) mod secret_lab;
@@ -232,13 +233,18 @@ pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;
 pub mod drivers;
 pub(crate) mod naval_base_placement;
-pub mod replay;
 pub mod runtime;
 pub use vera20k_sim_world::sim::selection;
 pub mod skirmish_cheats;
 
-// --- Snapshot serialization (mid-match save/load) ---
-pub mod snapshot;
+// --- Snapshot restoration seams (outer GameSnapshot envelope lives in vera20k-sim-snapshot) ---
+pub mod snapshot_restore;
+#[cfg(test)] // shared by test groups
+mod snapshot_test_shim;
+#[cfg(test)]
+pub(crate) use snapshot_test_shim::replay_shim as replay;
+#[cfg(test)]
+pub(crate) use snapshot_test_shim::snapshot_shim as snapshot;
 
 // --- Particle systems (visual + damage particle effects: smoke, gas, fire) ---
 pub mod particles;

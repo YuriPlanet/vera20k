@@ -14,15 +14,13 @@
 //! does not record or play native streams yet; only tests build
 //! [`NativeReplay`], which is kept for native recording playback.
 
-use std::num::NonZeroI32;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::rules::ruleset::RuleSet;
-use crate::sim::command::{COMMAND_RECORD_LEN, CommandEnvelope, CommandRecord};
+use crate::sim::command::{CommandEnvelope, CommandRecord};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::ScenarioPauseChange;
@@ -31,734 +29,8 @@ use crate::sim::world::Simulation;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::TickLane;
 
-/// Value written by the compiled legacy recorder at the start of a stream.
-///
-/// Active retail YR playback does not reject other values, and its record bit
-/// is unreachable; this constant is therefore a tooling default, not a
-/// playback version gate.
-pub const NATIVE_REPLAY_VERSION: u32 = 10;
-/// Exact byte width of the seven-field retail recording header.
-pub const NATIVE_REPLAY_HEADER_LEN: usize = 0x1d0;
-/// Fixed scenario-name buffer stored in the native header.
-pub const NATIVE_REPLAY_SCENARIO_NAME_LEN: usize = 0x104;
-/// Raw retail options block stored at the end of the native header.
-pub const NATIVE_REPLAY_OPTIONS_LEN: usize = 0xb8;
-
-/// Malformed native recording data.
-#[derive(Debug, Error)]
-pub enum NativeReplayError {
-    #[error("native replay header must be {expected} bytes, got {actual}")]
-    HeaderLength { expected: usize, actual: usize },
-    #[error("native replay ended at byte {offset} while reading {field}")]
-    Truncated { offset: usize, field: &'static str },
-    #[error("native replay {field} count does not fit in i32: {count}")]
-    CountOverflow { field: &'static str, count: usize },
-    #[error("native replay command record is malformed: {0}")]
-    Command(#[from] crate::sim::command::CommandRecordError),
-    #[error("native replay frame order does not allow {operation}")]
-    FrameOrder { operation: &'static str },
-}
-
-/// Exact seven-field startup header used by retail recordings.
-///
-/// Three fields do not yet have a verified semantic name, so they remain
-/// literal rather than acquiring an inferred meaning. The raw options block is
-/// likewise preserved byte-for-byte.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeReplayHeader {
-    pub version: u32,
-    pub seed: u32,
-    pub scenario_value: u32,
-    scenario_name: [u8; NATIVE_REPLAY_SCENARIO_NAME_LEN],
-    pub session_value: u32,
-    pub special_flags: u32,
-    options: [u8; NATIVE_REPLAY_OPTIONS_LEN],
-}
-
-impl Default for NativeReplayHeader {
-    /// An explicit zero-initialized destination for best-effort header reads.
-    ///
-    /// Callers that need native-like preexisting values should supply those
-    /// values instead; short reads preserve the unread suffix of that
-    /// destination.
-    fn default() -> Self {
-        Self {
-            version: 0,
-            seed: 0,
-            scenario_value: 0,
-            scenario_name: [0; NATIVE_REPLAY_SCENARIO_NAME_LEN],
-            session_value: 0,
-            special_flags: 0,
-            options: [0; NATIVE_REPLAY_OPTIONS_LEN],
-        }
-    }
-}
-
-impl NativeReplayHeader {
-    /// Build a recording header for a normally initialized scenario.
-    pub fn new(seed: u32, scenario_name: &str) -> Self {
-        let mut header = Self {
-            version: NATIVE_REPLAY_VERSION,
-            seed,
-            scenario_value: 0,
-            scenario_name: [0; NATIVE_REPLAY_SCENARIO_NAME_LEN],
-            session_value: 0,
-            special_flags: 0,
-            options: [0; NATIVE_REPLAY_OPTIONS_LEN],
-        };
-        header.set_scenario_name(scenario_name);
-        header
-    }
-
-    /// Decode the fixed native header without assigning meaning to opaque data.
-    pub fn decode(bytes: &[u8]) -> std::result::Result<Self, NativeReplayError> {
-        if bytes.len() != NATIVE_REPLAY_HEADER_LEN {
-            return Err(NativeReplayError::HeaderLength {
-                expected: NATIVE_REPLAY_HEADER_LEN,
-                actual: bytes.len(),
-            });
-        }
-
-        // The fields in file order, as `encode` writes them.
-        let cursor = &mut 0;
-        Ok(Self {
-            version: u32::from_le_bytes(take(bytes, cursor, "version")?),
-            seed: u32::from_le_bytes(take(bytes, cursor, "seed")?),
-            scenario_value: u32::from_le_bytes(take(bytes, cursor, "scenario value")?),
-            scenario_name: take(bytes, cursor, "scenario name")?,
-            session_value: u32::from_le_bytes(take(bytes, cursor, "session value")?),
-            special_flags: u32::from_le_bytes(take(bytes, cursor, "special flags")?),
-            options: take(bytes, cursor, "options")?,
-        })
-    }
-
-    /// Encode the seven native writes as one contiguous header.
-    pub fn encode(&self) -> [u8; NATIVE_REPLAY_HEADER_LEN] {
-        let mut bytes = [0; NATIVE_REPLAY_HEADER_LEN];
-        bytes[0x00..0x04].copy_from_slice(&self.version.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.seed.to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&self.scenario_value.to_le_bytes());
-        bytes[0x0c..0x110].copy_from_slice(&self.scenario_name);
-        bytes[0x110..0x114].copy_from_slice(&self.session_value.to_le_bytes());
-        bytes[0x114..0x118].copy_from_slice(&self.special_flags.to_le_bytes());
-        bytes[0x118..0x1d0].copy_from_slice(&self.options);
-        bytes
-    }
-
-    /// Scenario file name up to the first native NUL terminator.
-    pub fn scenario_name(&self) -> String {
-        let len = self
-            .scenario_name
-            .iter()
-            .position(|byte| *byte == 0)
-            .unwrap_or(self.scenario_name.len());
-        String::from_utf8_lossy(&self.scenario_name[..len]).into_owned()
-    }
-
-    /// Replace the native C-string buffer, truncating to leave a NUL byte.
-    pub fn set_scenario_name(&mut self, name: &str) {
-        self.scenario_name.fill(0);
-        let len = name.len().min(NATIVE_REPLAY_SCENARIO_NAME_LEN - 1);
-        self.scenario_name[..len].copy_from_slice(&name.as_bytes()[..len]);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_options_bytes(&mut self, options: [u8; NATIVE_REPLAY_OPTIONS_LEN]) {
-        self.options = options;
-    }
-}
-
-/// Per-frame replay data read before the active-object pass.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeReplayPresentation {
-    /// Opaque eight-byte scenario sync value written by the recording path.
-    pub scenario_hash: [u8; 8],
-    /// Additive checksum recorded from the selection vector.
-    pub selection_checksum: u32,
-    /// Packed selection identities in current-selection order.
-    pub selected_objects: Vec<u32>,
-    /// Two raw cursor/mouse dwords consumed by the playback render path.
-    pub cursor: [u32; 2],
-}
-
-impl NativeReplayPresentation {
-    pub fn new(scenario_hash: [u8; 8], selected_objects: Vec<u32>, cursor: [u32; 2]) -> Self {
-        let selection_checksum = selection_checksum(&selected_objects);
-        Self {
-            scenario_hash,
-            selection_checksum,
-            selected_objects,
-            cursor,
-        }
-    }
-
-    /// Capture the two cursor words and clear their live accumulator, matching
-    /// the recording path's post-write reset.
-    pub fn record(
-        scenario_hash: [u8; 8],
-        selected_objects: Vec<u32>,
-        live_cursor: &mut [u32; 2],
-    ) -> Self {
-        let cursor = *live_cursor;
-        *live_cursor = [0; 2];
-        Self::new(scenario_hash, selected_objects, cursor)
-    }
-}
-
-/// One complete native recording frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeReplayFrame {
-    pub presentation: NativeReplayPresentation,
-    /// A command-transfer record when that scheduler rung wrote one.
-    ///
-    /// `Some(empty)` is distinct from `None`: the former writes a zero count;
-    /// the latter writes no command bytes before the next presentation record.
-    pub commands: Option<Vec<CommandRecord>>,
-}
-
-impl NativeReplayFrame {
-    /// Construct the frame exactly as the recorder does: only unprocessed
-    /// synchronized commands stamped for the current frame are emitted without
-    /// sorting.
-    pub fn record<'a>(
-        presentation: NativeReplayPresentation,
-        current_frame: i32,
-        write_command_batch: bool,
-        do_list: impl IntoIterator<Item = &'a CommandRecord>,
-    ) -> Self {
-        let commands = write_command_batch.then(|| {
-            do_list
-                .into_iter()
-                .filter(|record| record.frame_stamp() == current_frame && !record.is_processed())
-                .cloned()
-                .collect()
-        });
-        Self {
-            presentation,
-            commands,
-        }
-    }
-}
-
-/// Eager legacy-format document codec used by fixtures.
-///
-/// Active retail YR cannot enter the corresponding recording path, and its
-/// playback path is streaming and tolerant of presentation short reads. Use
-/// [`NativeReplayStream`] when reproducing playback behavior.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeReplay {
-    pub header: NativeReplayHeader,
-    pub frames: Vec<NativeReplayFrame>,
-}
-
-impl NativeReplay {
-    pub fn encode(&self) -> std::result::Result<Vec<u8>, NativeReplayError> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&self.header.encode());
-        for frame in &self.frames {
-            encode_frame(frame, &mut bytes)?;
-        }
-        Ok(bytes)
-    }
-
-    /// Decode using the running session's command-transfer schedule.
-    ///
-    /// The native stream has no tag for an omitted command batch. Its presence
-    /// is known from session mode, frame, and network cadence, so the scheduler
-    /// supplies that decision after each presentation record is decoded.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn decode_with_command_schedule(
-        bytes: &[u8],
-        mut has_command_batch: impl FnMut(usize, &NativeReplayPresentation) -> bool,
-    ) -> std::result::Result<Self, NativeReplayError> {
-        if bytes.len() < NATIVE_REPLAY_HEADER_LEN {
-            return Err(NativeReplayError::HeaderLength {
-                expected: NATIVE_REPLAY_HEADER_LEN,
-                actual: bytes.len(),
-            });
-        }
-        let header = NativeReplayHeader::decode(&bytes[..NATIVE_REPLAY_HEADER_LEN])?;
-        let mut cursor = NATIVE_REPLAY_HEADER_LEN;
-        let mut frames = Vec::new();
-        while cursor < bytes.len() {
-            let presentation = decode_presentation(bytes, &mut cursor)?;
-            let commands = if has_command_batch(frames.len(), &presentation) {
-                Some(decode_command_batch(bytes, &mut cursor)?)
-            } else {
-                None
-            };
-            frames.push(NativeReplayFrame {
-                presentation,
-                commands,
-            });
-        }
-        Ok(Self { header, frames })
-    }
-
-    /// Initialize playback through the normal scenario-loading owner.
-    ///
-    /// No snapshot or serialized active-object vector is accepted here. The
-    /// caller must rebuild the scenario from the header, after which frames are
-    /// exposed in stream order for the scheduler's presentation and command
-    /// rungs.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn initialize_playback<S, E>(
-        &self,
-        initialize_scenario: impl FnOnce(&NativeReplayHeader) -> std::result::Result<S, E>,
-    ) -> std::result::Result<NativeReplayPlayback<'_, S>, E> {
-        let state = initialize_scenario(&self.header)?;
-        Ok(NativeReplayPlayback {
-            state,
-            frames: self.frames.iter(),
-            pending_tail: None,
-        })
-    }
-}
-
-/// A normally reinitialized scenario consuming native frames in file order.
-pub struct NativeReplayPlayback<'a, S> {
-    pub state: S,
-    frames: std::slice::Iter<'a, NativeReplayFrame>,
-    pending_tail: Option<&'a NativeReplayFrame>,
-}
-
-impl<'a, S> NativeReplayPlayback<'a, S> {
-    /// Read the presentation/sync record at the pre-object scheduler rung.
-    pub fn begin_frame(&mut self) -> Option<&'a NativeReplayPresentation> {
-        assert!(
-            self.pending_tail.is_none(),
-            "native replay frame tail must be consumed before beginning another frame"
-        );
-        self.pending_tail = self.frames.next();
-        self.pending_tail.map(|frame| &frame.presentation)
-    }
-
-    /// Read and admit this frame's command batch at the late command rung.
-    pub fn finish_frame(&mut self) -> Option<&'a [CommandRecord]> {
-        self.pending_tail
-            .take()
-            .expect("native replay frame must begin before its tail is consumed")
-            .commands
-            .as_deref()
-    }
-}
-
-/// Exact successful updates from the pre-object playback reads of one frame.
-///
-/// Retail ignores the return value of several reads. A corrupt short read can
-/// therefore leave native stack/storage bytes stale. This safe translation
-/// consumes the same available bytes but exposes only fully read values; it
-/// never manufactures updates from a partial value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeReplayPresentationUpdate {
-    pub view: Option<[u8; 8]>,
-    pub selection_count: Option<i32>,
-    pub selection_checksum: Option<u32>,
-    pub selected_objects: Vec<u32>,
-    pub cursor: [Option<u32>; 2],
-}
-
-/// Session-owned command-transfer cadence for attract playback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NativeReplayCadence {
-    pub game_mode: i32,
-    pub timing_mode: i32,
-    pub frame_send_rate: NonZeroI32,
-}
-
-impl NativeReplayCadence {
-    /// Whether retail's late command rung reads a batch on this frame.
-    ///
-    /// VERIFIED gamemd.exe `Process_Command_Queues` caller at `0x00647260`:
-    /// frame zero reads only in game mode zero. Positive frames in modes other
-    /// than zero/five use the negotiated send-rate divisor only for timing
-    /// selector two; negative frames and all remaining paths read every frame.
-    pub fn reads_command_batch(self, frame: i32) -> bool {
-        if frame == 0 {
-            return self.game_mode == 0;
-        }
-        if frame > 0 && self.game_mode != 0 && self.game_mode != 5 && self.timing_mode == 2 {
-            return frame % self.frame_send_rate.get() == 0;
-        }
-        true
-    }
-}
-
-/// On-demand active-retail playback cursor over one shared byte stream.
-///
-/// The header initializes a normal scenario first. Each frame then has a
-/// best-effort presentation rung and an optional, fatal-boundary command rung.
-pub struct NativeReplayStream<'a, S> {
-    pub state: S,
-    header: NativeReplayHeader,
-    bytes: &'a [u8],
-    cursor: usize,
-    frame_open: bool,
-}
-
-impl<'a, S> NativeReplayStream<'a, S> {
-    /// Consume the seven header reads and initialize the scenario normally.
-    ///
-    /// VERIFIED gamemd.exe attract playback initialization: the seven reads
-    /// total `0x1D0` bytes when complete, but neither read counts nor the
-    /// version word are checked. Partial reads overwrite only their returned
-    /// prefix, so the caller supplies the initialized destination explicitly.
-    pub fn initialize<E>(
-        bytes: &'a [u8],
-        mut header: NativeReplayHeader,
-        initialize_scenario: impl FnOnce(&NativeReplayHeader) -> std::result::Result<S, E>,
-    ) -> std::result::Result<Self, E> {
-        let mut cursor = 0;
-        read_stream_u32(bytes, &mut cursor, &mut header.version);
-        read_stream_u32(bytes, &mut cursor, &mut header.seed);
-        read_stream_u32(bytes, &mut cursor, &mut header.scenario_value);
-        read_stream_into(bytes, &mut cursor, &mut header.scenario_name);
-        read_stream_u32(bytes, &mut cursor, &mut header.session_value);
-        read_stream_u32(bytes, &mut cursor, &mut header.special_flags);
-        read_stream_into(bytes, &mut cursor, &mut header.options);
-
-        let state = initialize_scenario(&header)?;
-        Ok(Self {
-            state,
-            header,
-            bytes,
-            cursor,
-            frame_open: false,
-        })
-    }
-
-    pub fn header(&self) -> &NativeReplayHeader {
-        &self.header
-    }
-
-    /// Consume the pre-object presentation reads for one frame.
-    ///
-    /// VERIFIED gamemd.exe main-tick playback rung: view and selection count
-    /// update only on exact reads; an exact selection count causes the ignored-
-    /// return checksum read and a strictly-positive token loop. Cursor read
-    /// returns are ignored. Partial bytes are still consumed from the stream.
-    pub fn begin_frame(
-        &mut self,
-    ) -> std::result::Result<NativeReplayPresentationUpdate, NativeReplayError> {
-        if self.frame_open {
-            return Err(NativeReplayError::FrameOrder {
-                operation: "begin_frame while the previous frame is open",
-            });
-        }
-        self.frame_open = true;
-
-        let view = self.read_best_effort::<8>();
-        let selection_count = self.read_best_effort::<4>().map(i32::from_le_bytes);
-        let mut selection_checksum = None;
-        let mut selected_objects = Vec::new();
-        if let Some(count) = selection_count {
-            selection_checksum = self.read_best_effort::<4>().map(u32::from_le_bytes);
-            if count > 0 {
-                // Once EOF is reached, further native reads cannot advance or
-                // produce a successful token. Breaking is output/cursor
-                // equivalent and avoids a corrupt count becoming an OOM/DoS.
-                for _ in 0..count {
-                    match self.read_best_effort::<4>() {
-                        Some(token) => selected_objects.push(u32::from_le_bytes(token)),
-                        None => break,
-                    }
-                }
-            }
-        }
-        let cursor = [
-            self.read_best_effort::<4>().map(u32::from_le_bytes),
-            self.read_best_effort::<4>().map(u32::from_le_bytes),
-        ];
-
-        Ok(NativeReplayPresentationUpdate {
-            view,
-            selection_count,
-            selection_checksum,
-            selected_objects,
-            cursor,
-        })
-    }
-
-    /// Consume the late command rung when the session schedule selects it.
-    ///
-    /// An omitted rung reads no bytes. A selected rung requires an exact count
-    /// and exact `0x6F` bytes per positive-count command; any short read is the
-    /// retail game-stop boundary. Admission clears only command flag bit zero.
-    pub fn finish_frame(
-        &mut self,
-        read_batch: bool,
-    ) -> std::result::Result<Option<Vec<CommandRecord>>, NativeReplayError> {
-        if !self.frame_open {
-            return Err(NativeReplayError::FrameOrder {
-                operation: "finish_frame before begin_frame",
-            });
-        }
-        self.frame_open = false;
-        if !read_batch {
-            return Ok(None);
-        }
-
-        let command_count = i32::from_le_bytes(self.read_exact::<4>("command count")?);
-        let mut commands = Vec::new();
-        if command_count > 0 {
-            for _ in 0..command_count {
-                let record = self.read_exact::<COMMAND_RECORD_LEN>("command record")?;
-                commands.push(CommandRecord::admit_exact(&record)?);
-            }
-        }
-        Ok(Some(commands))
-    }
-
-    /// Finish through the verified native caller/session cadence.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn finish_scheduled_frame(
-        &mut self,
-        frame: i32,
-        cadence: NativeReplayCadence,
-    ) -> std::result::Result<Option<Vec<CommandRecord>>, NativeReplayError> {
-        self.finish_frame(cadence.reads_command_batch(frame))
-    }
-
-    fn read_best_effort<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let mut value = [0; N];
-        read_stream_into(self.bytes, &mut self.cursor, &mut value).then_some(value)
-    }
-
-    fn read_exact<const N: usize>(
-        &mut self,
-        field: &'static str,
-    ) -> std::result::Result<[u8; N], NativeReplayError> {
-        let offset = self.cursor;
-        self.read_best_effort::<N>()
-            .ok_or(NativeReplayError::Truncated { offset, field })
-    }
-}
-
-/// Native wrapping selection checksum.
-pub fn selection_checksum(selected_objects: &[u32]) -> u32 {
-    selected_objects
-        .iter()
-        .fold(0_u32, |sum, packed| sum.wrapping_add(*packed))
-}
-
-/// Pack the value written for one selected object.
-///
-/// A zero kind is the native null sentinel. Other kinds occupy the high byte
-/// and the object's heap-pool identity (or the kind-specific raw value) is
-/// truncated to 24 bits.
-#[cfg(any(test, feature = "test-support"))]
-pub fn pack_selection_identity(kind: u8, raw_value: u32) -> u32 {
-    if kind == 0 {
-        u32::MAX
-    } else {
-        (u32::from(kind) << 24) | (raw_value & 0x00ff_ffff)
-    }
-}
-
-fn encode_frame(
-    frame: &NativeReplayFrame,
-    bytes: &mut Vec<u8>,
-) -> std::result::Result<(), NativeReplayError> {
-    bytes.extend_from_slice(&frame.presentation.scenario_hash);
-    let selection_count =
-        i32::try_from(frame.presentation.selected_objects.len()).map_err(|_| {
-            NativeReplayError::CountOverflow {
-                field: "selection",
-                count: frame.presentation.selected_objects.len(),
-            }
-        })?;
-    bytes.extend_from_slice(&selection_count.to_le_bytes());
-    bytes.extend_from_slice(&frame.presentation.selection_checksum.to_le_bytes());
-    for selected in &frame.presentation.selected_objects {
-        bytes.extend_from_slice(&selected.to_le_bytes());
-    }
-    for cursor_word in frame.presentation.cursor {
-        bytes.extend_from_slice(&cursor_word.to_le_bytes());
-    }
-
-    if let Some(commands) = &frame.commands {
-        let command_count =
-            i32::try_from(commands.len()).map_err(|_| NativeReplayError::CountOverflow {
-                field: "command",
-                count: commands.len(),
-            })?;
-        bytes.extend_from_slice(&command_count.to_le_bytes());
-        for command in commands {
-            bytes.extend_from_slice(command.as_bytes());
-        }
-    }
-    Ok(())
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn decode_presentation(
-    bytes: &[u8],
-    cursor: &mut usize,
-) -> std::result::Result<NativeReplayPresentation, NativeReplayError> {
-    let scenario_hash = take::<8>(bytes, cursor, "scenario hash")?;
-    let selection_count = i32::from_le_bytes(take::<4>(bytes, cursor, "selection count")?);
-    // Retail enters the selection loop only when 0 < count. Corrupt negative
-    // values therefore consume no object records, exactly like zero.
-    let selection_count = usize::try_from(selection_count).unwrap_or(0);
-    let selection_checksum = u32::from_le_bytes(take::<4>(bytes, cursor, "selection checksum")?);
-    let mut selected_objects = Vec::with_capacity(selection_count);
-    for _ in 0..selection_count {
-        selected_objects.push(u32::from_le_bytes(take::<4>(
-            bytes,
-            cursor,
-            "selected object",
-        )?));
-    }
-    let cursor_words = [
-        u32::from_le_bytes(take::<4>(bytes, cursor, "cursor x")?),
-        u32::from_le_bytes(take::<4>(bytes, cursor, "cursor y")?),
-    ];
-
-    Ok(NativeReplayPresentation {
-        scenario_hash,
-        selection_checksum,
-        selected_objects,
-        cursor: cursor_words,
-    })
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn decode_command_batch(
-    bytes: &[u8],
-    cursor: &mut usize,
-) -> std::result::Result<Vec<CommandRecord>, NativeReplayError> {
-    let command_count = i32::from_le_bytes(take::<4>(bytes, cursor, "command count")?);
-    // The native command loop has the same strictly-positive gate.
-    let command_count = usize::try_from(command_count).unwrap_or(0);
-    let mut commands = Vec::with_capacity(command_count);
-    for _ in 0..command_count {
-        let record = take::<COMMAND_RECORD_LEN>(bytes, cursor, "command record")?;
-        commands.push(CommandRecord::admit_exact(&record)?);
-    }
-    Ok(commands)
-}
-
-/// The `N` bytes of `field` at `cursor`, which moves past them.
-fn take<const N: usize>(
-    bytes: &[u8],
-    cursor: &mut usize,
-    field: &'static str,
-) -> std::result::Result<[u8; N], NativeReplayError> {
-    let value = *bytes
-        .get(*cursor..)
-        .and_then(<[u8]>::first_chunk::<N>)
-        .ok_or(NativeReplayError::Truncated {
-            offset: *cursor,
-            field,
-        })?;
-    *cursor += N;
-    Ok(value)
-}
-
-fn read_stream_u32(bytes: &[u8], cursor: &mut usize, destination: &mut u32) -> bool {
-    let mut value = destination.to_le_bytes();
-    let complete = read_stream_into(bytes, cursor, &mut value);
-    *destination = u32::from_le_bytes(value);
-    complete
-}
-
-/// Reproduce one `fread(destination, 1, destination.len())`-style transfer.
-/// The returned prefix is copied even when the requested width is unavailable.
-fn read_stream_into(bytes: &[u8], cursor: &mut usize, destination: &mut [u8]) -> bool {
-    let available = bytes.len().saturating_sub(*cursor).min(destination.len());
-    let end = *cursor + available;
-    destination[..available].copy_from_slice(&bytes[*cursor..end]);
-    *cursor = end;
-    available == destination.len()
-}
-
-/// Header for the Rust-only deterministic diagnostic log.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReplayHeader {
-    /// Match input; an old JSON log uses the documented default profile.
-    #[serde(default)]
-    pub pixel_conversion_bounds: crate::util::pixel_conversion::PixelConversionBounds,
-    pub version: u32,
-    pub tick_hz: u32,
-    pub seed: u64,
-    pub map_name: String,
-    pub rules_hash: u64,
-}
-
-/// How often normal play's diagnostic log records the state hash: after every
-/// 15th frame, by tick number, and after the frame that ends the match. A
-/// fixed frame count, never wall time, so any run of the same commands hashes
-/// the same frames. Tests, sim-bench and
-/// replay verification can hash every frame instead
-/// ([`Simulation::hash_state_every`](crate::sim::world::Simulation::hash_state_every)).
-pub const PLAY_HASH_INTERVAL: std::num::NonZeroU64 = std::num::NonZeroU64::new(15).unwrap();
-
-/// App service inputs which change scenario state between ordinary frames.
-/// These replay the existing native owners; wall time and media stay outside sim.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScenarioServiceInput {
-    /// Radar657CA0 acquires an untimed ScenarioPause684060 credit.
-    Pause,
-    /// Radar657CC8 releases its ScenarioPause684180 credit.
-    Resume,
-    /// Main_Tick55D815 observes that the system-clock timer has elapsed.
-    ExpireTimedPause,
-    /// Main_Tick55D83A visits53B560 without an ordinary world frame.
-    StepChronoScreen,
-}
-
-impl ScenarioServiceInput {
-    pub fn apply(self, sim: &mut Simulation) -> Vec<crate::sim::trigger_runtime::TriggerEffect> {
-        match self {
-            Self::Pause => ScenarioPauseInput::Pause.apply(sim).into(),
-            Self::Resume => ScenarioPauseInput::Resume.apply(sim).into(),
-            Self::ExpireTimedPause => ScenarioPauseInput::ExpireTimedPause.apply(sim).into(),
-            Self::StepChronoScreen => {
-                // These write the world outside a frame step.
-                sim.note_revision();
-                step_chrono_screen(
-                    &mut sim.session,
-                    &mut sim.lighting_sources,
-                    &sim.lightning_storm,
-                    &sim.psychic_dominator,
-                )
-            }
-        }
-    }
-}
-
-/// The three [`ScenarioServiceInput`]s that change only the ScenarioPause
-/// 684060/684180 owner; [`Self::apply`] returns its typed change. Each
-/// records as the [`ScenarioServiceInput`] of the same name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScenarioPauseInput {
-    Pause,
-    Resume,
-    ExpireTimedPause,
-}
-
-impl ScenarioPauseInput {
-    pub fn apply(self, sim: &mut Simulation) -> ScenarioPauseChange {
-        // These write the world outside a frame step.
-        sim.note_revision();
-        match self {
-            Self::Pause => sim.session.pause_scenario(0),
-            Self::Resume => sim.session.resume_scenario(),
-            Self::ExpireTimedPause => sim.session.expire_scenario_pause(),
-        }
-    }
-}
-
-impl From<ScenarioPauseInput> for ScenarioServiceInput {
-    fn from(input: ScenarioPauseInput) -> Self {
-        match input {
-            ScenarioPauseInput::Pause => Self::Pause,
-            ScenarioPauseInput::Resume => Self::Resume,
-            ScenarioPauseInput::ExpireTimedPause => Self::ExpireTimedPause,
-        }
-    }
-}
+pub use crate::sim::scenario_services::{ScenarioPauseInput, ScenarioServiceInput};
+pub use vera20k_sim_world::sim::replay::*;
 
 /// Inputs admitted between frames in the diagnostic replay. Existing scenario
 /// services keep their original JSON string representation.
@@ -834,21 +106,9 @@ struct ReplayEnding {
 
 /// 7: the command stream may hold VERA's per-building superweapon launch
 /// (`SuperBuildingPlaceRecord`, 0x35), which a version-6 build cannot run.
-pub const REPLAY_VERSION: u32 = 7;
 const REPLAY_STARTUP_VERSION: u32 = 6;
 
 mod blueprint;
-use crate::sim::anim_class::effect_anims_presented;
-use crate::sim::anim_class::present_effect_anims;
-use crate::sim::campaign_carry_over::restore_campaign_carry_over;
-use crate::sim::movement::path_batch::batch_path_searches;
-use crate::sim::movement::path_batch::path_batch_stats;
-use crate::sim::native_identity::native_identity_prefix_checkpoint;
-use crate::sim::superweapon::chrono_screen::step_chrono_screen;
-use crate::sim::world::batch_target_scans;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::install_fixture_path_grid;
-use crate::sim::world::restore_replay_startup;
 pub use blueprint::{MatchStartBlueprint, ReplayLaunch, ReplayLaunchInput};
 
 /// Accepted inputs needed in addition to the authored setup and frame-zero world.
@@ -975,10 +235,7 @@ impl ReplayStartup {
             "standalone replay requires a started frame-zero world"
         );
         anyhow::ensure!(
-            path_batch_stats(sim.path_batch.as_ref()).is_some()
-                && sim.target_scans_batched()
-                && effect_anims_presented(&sim.effect_anims)
-                && sim.turn_streams_separate(),
+            sim.replay_presentation_enabled(),
             "standalone replay requires the normal App's batched paths, target scans, \
              presentation effect anims and turn streams"
         );
@@ -1034,7 +291,7 @@ impl ReplayStartup {
                     .collect(),
             },
             native_id_prefix: Some(
-                native_identity_prefix_checkpoint(sim.native_unique_ids.as_ref())
+                sim.native_identity_prefix_checkpoint()
                     .context("replay native-ID prefix")?,
             ),
             tick_ms,
@@ -1386,15 +643,7 @@ impl ReplayPlayback {
         // Restore the incoming single record after Start_Scenario (0x004C6210),
         // as stock Cooperative does. Its globals also reset Tag timers.
         if let Some(record) = startup.blueprint().campaign_carry_over() {
-            restore_campaign_carry_over(
-                &sim.interner,
-                &mut sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.houses,
-                &mut sim.trigger_runtime,
-                record,
-                &runtime.resources.rules,
-            );
+            sim.restore_campaign_carry_over(record, &runtime.resources.rules);
         }
         let admitted = startup.session().clone();
         let admitted = if startup.authored_campaign().is_some() {
@@ -1402,12 +651,7 @@ impl ReplayPlayback {
         } else {
             admitted
         };
-        restore_replay_startup(
-            &mut sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.main_rng,
-            &mut sim.mapgen_rng,
-            &sim.houses,
+        sim.restore_replay_startup_state(
             admitted,
             startup.scenario_rng.clone(),
             startup.main_rng.clone(),
@@ -1639,11 +883,7 @@ impl ReplayPlayback {
 }
 
 pub fn prepare_authored_replay_world(sim: &mut Simulation) {
-    batch_path_searches(&mut sim.path_batch);
-    batch_target_scans(&mut sim.scan_batch);
-    present_effect_anims(&mut sim.effect_anims);
-    sim.separate_turn_streams(true);
-    sim.sleep_idle_objects_in_match();
+    sim.prepare_authored_replay_world();
 }
 
 impl ReplayRunner {
@@ -1721,7 +961,7 @@ impl ReplayRunner {
         sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Replay);
         // The diagnostic playback must be constructed from the recorded seed.
         assert_eq!(
-            sim.session.pixel_conversion_bounds(),
+            sim.session().pixel_conversion_bounds(),
             replay.header.pixel_conversion_bounds,
             "replay pixel conversion bounds differ from the initialized match"
         );
@@ -1729,7 +969,7 @@ impl ReplayRunner {
         // differently than the header it replays is a guaranteed silent
         // divergence.
         debug_assert_eq!(
-            sim.session.seed(),
+            sim.session().seed(),
             replay.header.seed,
             "replay playback sim must be constructed from header.seed"
         );
@@ -1748,7 +988,7 @@ impl ReplayRunner {
                 );
             }
         }
-        install_fixture_path_grid(&mut sim.map.path_grid, path_grid);
+        sim.install_fixture_path_grid_for_test(path_grid);
         // Playback returns every frame's hash, so a test world hashes each one;
         // a recording compared with it must ask for the same.
         sim.hash_state_every(std::num::NonZeroU64::MIN);
@@ -1762,7 +1002,7 @@ impl ReplayRunner {
         for (index, entry) in replay.ticks.iter().enumerate() {
             let due_commands = sim.take_due_replay_commands(entry.commands.iter().cloned());
             let mut result = sim
-                .advance_master_frame(
+                .advance_master_frame_tick_for_test(
                     &due_commands,
                     rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
                     overlay_registry,
@@ -1772,8 +1012,7 @@ impl ReplayRunner {
                     &mut crate::sim::world::FrameEffects::default()
                         .with_network_commands(&mut network),
                 )
-                .expect("fixture frame must complete")
-                .into_tick();
+                .expect("fixture frame must complete");
             if sim.pending_network_failure().is_some() {
                 assert_eq!(
                     index + 1,
@@ -1803,9 +1042,10 @@ impl ReplayRunner {
     }
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_snapshot))]
 mod tests {
     use super::*;
+    use crate::sim::command::{COMMAND_RECORD_LEN, CommandRecord};
 
     #[test]
     fn obsolete_diagnostic_replay_versions_are_rejected_before_startup_decode() {
@@ -1906,8 +1146,8 @@ mod tests {
     ) -> String {
         use crate::sim::runtime::SimRuntime;
         let mut sim = Simulation::with_seed(73);
-        let human = sim.interner.intern("Human");
-        sim.houses
+        let human = sim.intern("Human");
+        sim.houses_mut_for_test()
             .register(crate::sim::house_state::HouseState::new(
                 human, 0, None, true, 0, 10,
             ));
@@ -2029,12 +1269,12 @@ mod tests {
     #[test]
     fn gsi_01_04_exit_diagnostic_replay_roundtrips_without_native_version_bump() {
         let mut sim = Simulation::with_seed(7);
-        let owner = sim.interner.intern("Local");
-        sim.houses
+        let owner = sim.intern("Local");
+        sim.houses_mut_for_test()
             .register(crate::sim::house_state::HouseState::new(
                 owner, 0, None, true, 0, 10,
             ));
-        sim.session.set_tick_for_test(3);
+        sim.session_mut_for_test().set_tick_for_test(3);
         let mut log = ReplayLog::new(ReplayHeader {
             pixel_conversion_bounds: Default::default(),
             version: 1,
@@ -2068,8 +1308,8 @@ mod tests {
         let make_sim = || {
             let mut sim = Simulation::with_seed(7);
             sim.hash_state_every(std::num::NonZeroU64::MIN);
-            let owner = sim.interner.intern("Local");
-            sim.houses
+            let owner = sim.intern("Local");
+            sim.houses_mut_for_test()
                 .register(crate::sim::house_state::HouseState::new(
                     owner, 0, None, true, 0, 10,
                 ));
@@ -2078,7 +1318,7 @@ mod tests {
         let (mut recorded, owner) = make_sim();
         let command = CommandEnvelope::new(owner, 1, Command::SetGameSpeed { speed: 4 });
         let tick = recorded.advance_tick(std::slice::from_ref(&command), None, None, None, 67);
-        assert_eq!(recorded.session.game_options().game_speed, 4);
+        assert_eq!(recorded.session().game_options().game_speed, 4);
 
         let mut log = ReplayLog::new(ReplayHeader {
             pixel_conversion_bounds: Default::default(),
@@ -2095,7 +1335,7 @@ mod tests {
         let (mut replayed, _) = make_sim();
         let hashes = ReplayRunner::run_fixture(&mut replayed, &decoded, None, None, 67);
         assert_eq!(hashes, vec![tick.state_hash]);
-        assert_eq!(replayed.session.game_options().game_speed, 4);
+        assert_eq!(replayed.session().game_options().game_speed, 4);
         assert_eq!(replayed.state_hash(), recorded.state_hash());
         assert_eq!(NATIVE_REPLAY_VERSION, 10);
     }
@@ -2103,7 +1343,7 @@ mod tests {
     #[test]
     fn diagnostic_replay_retains_a_future_admission_until_its_frame() {
         let mut sim = Simulation::with_seed(7);
-        let owner = sim.interner.intern("Local");
+        let owner = sim.intern("Local");
         let mut log = ReplayLog::new(ReplayHeader {
             pixel_conversion_bounds: Default::default(),
             version: 1,
@@ -2135,7 +1375,7 @@ mod tests {
     #[test]
     fn diagnostic_replay_reconciles_each_recorded_admission_once() {
         let mut sim = Simulation::with_seed(7);
-        let owner = sim.interner.intern("Local");
+        let owner = sim.intern("Local");
         let place = CommandEnvelope::new(
             owner,
             1,

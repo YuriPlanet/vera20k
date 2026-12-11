@@ -37,7 +37,7 @@ def base_features(crate: group_tests.Crate) -> tuple[str, ...]:
     return tuple(name for name in SPLIT_BASE_FEATURES if name in crate.features)
 
 # Engine crate and test group that own `release_save_tests` (compiled without `app` or `net`).
-SAVE_GUARD_PACKAGE = 'vera20k-sim'
+SAVE_GUARD_PACKAGE = 'vera20k-sim-snapshot'
 SAVE_GUARD_GROUP = 'release-save-tests'
 
 SAVE_FIXTURES_PREFIX = 'tools/save_compatibility/fixtures/'

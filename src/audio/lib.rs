@@ -40,7 +40,10 @@ use vera20k_map::rules;
 use vera20k_rules::assets;
 #[cfg(not(test))]
 use vera20k_rules::rules;
-use vera20k_sim::sim;
+mod sim {
+    pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
+}
 use vera20k_util::util;
 
 // Fixture files that library tests read from the checkout.

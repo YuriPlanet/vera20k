@@ -66,9 +66,9 @@ pub struct SimDrivers {
 }
 
 impl SimDrivers {
-    /// No drivers, for `vera20k-sim`'s own tests.
-    #[cfg(test)]
-    pub(crate) const NONE: Self = Self {
+    /// No drivers, for engine tests that do not link the driver crates above.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const NONE: Self = Self {
         commander: None,
         ext: None,
         teams: None,

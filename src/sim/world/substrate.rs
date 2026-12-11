@@ -640,8 +640,8 @@ impl ObjectSubstrate {
         &self,
         highest_id: u64,
         identities: &std::collections::BTreeMap<u64, &'static str>,
-    ) -> Result<std::collections::BTreeSet<u64>, crate::sim::snapshot::SnapshotRestoreError> {
-        use crate::sim::snapshot::SnapshotRestoreError;
+    ) -> Result<std::collections::BTreeSet<u64>, crate::sim::snapshot_restore::SnapshotRestoreError> {
+        use crate::sim::snapshot_restore::SnapshotRestoreError;
         if self.next_stable_object_id.peek() <= highest_id {
             return Err(SnapshotRestoreError::ObjectIdCounterBehind {
                 next_id: self.next_stable_object_id.peek(),

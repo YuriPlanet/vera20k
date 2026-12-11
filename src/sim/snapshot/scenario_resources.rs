@@ -309,7 +309,7 @@ mod source_identity {
     }
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_snapshot))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

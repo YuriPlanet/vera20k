@@ -42,7 +42,10 @@ pub mod sim_worker;
 use vera20k_i18n::i18n;
 use vera20k_map::{map, rules};
 use vera20k_rules::assets;
-use vera20k_sim::sim;
+mod sim {
+    pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
+}
 use vera20k_ui::ui;
 use vera20k_util::util;
 

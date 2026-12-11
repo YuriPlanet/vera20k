@@ -199,6 +199,12 @@ pub mod sim {
         pub use coord::ProjectileCoord;
     }
 
+    pub mod replay {
+        pub mod native_format;
+
+        pub use native_format::*;
+    }
+
     pub mod snapshot {
         pub mod retired_driver;
         pub mod saved_ids;

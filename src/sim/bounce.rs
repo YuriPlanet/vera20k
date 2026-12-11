@@ -1048,7 +1048,7 @@ fn negative_ordered_product_sum(
     X87Chop53::store_f32(X87Chop53::neg(X87Chop53::add(partial, third)))
 }
 
-fn matrix_vector(
+pub fn matrix_vector(
     matrix: [NativeF32Bits; 12],
     vector: [NativeF32Bits; 3],
 ) -> Result<[NativeF32Bits; 3], NativeX87Error> {

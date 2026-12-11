@@ -465,7 +465,7 @@ impl AnimObject {
     /// Minimal unattached object for tests of storage, lifecycle and checksum
     /// consumers. Runtime producers use the animation constructor below.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn new_unattached_for_test(
+    pub fn new_unattached_for_test(
         stable_id: AnimId,
         native_unique_id: i32,
         type_id: InternedId,

@@ -45,15 +45,16 @@ wasm = [
     "vera20k-sim-base/wasm",
     "vera20k-skirmish-launch/wasm",
     "vera20k-sim/wasm",
+    "vera20k-sim-snapshot/wasm",
     "vera20k-sim-commander/wasm",
     "vera20k-sim-ext/wasm",
     "vera20k-sim-teams/wasm",
 ]
-wasm-threads = ["wasm", "vera20k-sim-base/wasm-threads", "vera20k-sim/wasm-threads", "vera20k-sim-commander/wasm-threads", "vera20k-sim-ext/wasm-threads", "vera20k-sim-teams/wasm-threads"]
-dev-overlays = ["vera20k-sim/dev-overlays"]
-telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry", "vera20k-sim/telemetry", "vera20k-sim-commander/telemetry", "vera20k-sim-ext/telemetry", "vera20k-sim-teams/telemetry"]
-unit-ai-split = ["telemetry", "vera20k-sim/unit-ai-split"]
-debug-tools = ["telemetry", "vera20k-sim/debug-tools"]
+wasm-threads = ["wasm", "vera20k-sim-base/wasm-threads", "vera20k-sim/wasm-threads", "vera20k-sim-snapshot/wasm-threads", "vera20k-sim-commander/wasm-threads", "vera20k-sim-ext/wasm-threads", "vera20k-sim-teams/wasm-threads"]
+dev-overlays = ["vera20k-sim/dev-overlays", "vera20k-sim-snapshot/dev-overlays"]
+telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry", "vera20k-sim/telemetry", "vera20k-sim-snapshot/telemetry", "vera20k-sim-commander/telemetry", "vera20k-sim-ext/telemetry", "vera20k-sim-teams/telemetry"]
+unit-ai-split = ["telemetry", "vera20k-sim/unit-ai-split", "vera20k-sim-snapshot/unit-ai-split"]
+debug-tools = ["telemetry", "vera20k-sim/debug-tools", "vera20k-sim-snapshot/debug-tools"]
 test-support = [
     "vera20k-util/test-support",
     "vera20k-assets/test-support",
@@ -62,6 +63,7 @@ test-support = [
     "vera20k-sim-base/test-support",
     "vera20k-skirmish-launch/test-support",
     "vera20k-sim/test-support",
+    "vera20k-sim-snapshot/test-support",
     "vera20k-sim-commander/test-support",
     "vera20k-sim-ext/test-support",
     "vera20k-sim-teams/test-support",
@@ -81,6 +83,7 @@ vera20k-map = { path = "../map" }
 vera20k-sim-base = { path = "../sim/base" }
 vera20k-skirmish-launch = { path = "../skirmish_launch" }
 vera20k-sim = { path = "../sim" }
+vera20k-sim-snapshot = { path = "../sim/snapshot_crate" }
 vera20k-sim-commander = { path = "../sim/vera_commander" }
 vera20k-sim-ext = { path = "../sim/ext_modules" }
 vera20k-sim-teams = { path = "../sim/team_script_vm" }
@@ -98,6 +101,7 @@ vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-sim-base = { path = "../sim/base", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
 vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+vera20k-sim-snapshot = { path = "../sim/snapshot_crate", features = ["dev-overlays", "test-support"] }
 vera20k-sim-commander = { path = "../sim/vera_commander", features = ["test-support"] }
 vera20k-sim-ext = { path = "../sim/ext_modules", features = ["test-support"] }
 vera20k-sim-teams = { path = "../sim/team_script_vm", features = ["test-support"] }

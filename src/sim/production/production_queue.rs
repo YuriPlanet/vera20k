@@ -1795,15 +1795,14 @@ pub fn queue_view_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> V
                     .object(type_str)
                     .and_then(|obj| obj.name.clone())
                     .unwrap_or_else(|| type_str.to_string());
-                QueueItemView {
+                QueueItemView::new(
                     type_id,
                     display_name,
                     queue_category,
                     state,
                     source,
-                    #[cfg(any(test, feature = "test-support"))]
-                    progress: _progress,
-                }
+                    _progress,
+                )
             },
         )
         .collect()

@@ -30,6 +30,7 @@ wasm = [
     "vera20k-sim-bridge/wasm",
     "vera20k-skirmish-launch/wasm",
     "vera20k-sim/wasm",
+    "vera20k-sim-snapshot/wasm",
 ]
 wasm-threads = [
     "wasm",
@@ -38,6 +39,7 @@ wasm-threads = [
     "vera20k-sim-pathfinding/wasm-threads",
     "vera20k-sim-bridge/wasm-threads",
     "vera20k-sim/wasm-threads",
+    "vera20k-sim-snapshot/wasm-threads",
 ]
 telemetry = [
     "vera20k-util/telemetry",
@@ -45,6 +47,7 @@ telemetry = [
     "vera20k-sim-pathfinding/telemetry",
     "vera20k-sim-bridge/telemetry",
     "vera20k-sim/telemetry",
+    "vera20k-sim-snapshot/telemetry",
 ]
 test-support = [
     "vera20k-util/test-support",
@@ -56,6 +59,7 @@ test-support = [
     "vera20k-sim-bridge/test-support",
     "vera20k-skirmish-launch/test-support",
     "vera20k-sim/test-support",
+    "vera20k-sim-snapshot/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
@@ -71,6 +75,7 @@ vera20k-sim-pathfinding = { path = "../pathfinding" }
 vera20k-sim-bridge = { path = "../bridge_state" }
 vera20k-skirmish-launch = { path = "../../skirmish_launch" }
 vera20k-sim = { path = ".." }
+vera20k-sim-snapshot = { path = "../snapshot_crate" }
 vera20k-wasm-ext = { path = "../../../crates/wasm-ext" }
 vera20k-wasm-ext-abi = { path = "../../../crates/wasm-ext/abi" }
 log = { workspace = true }
@@ -86,6 +91,7 @@ vera20k-sim-pathfinding = { path = "../pathfinding", features = ["test-support"]
 vera20k-sim-bridge = { path = "../bridge_state", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../../skirmish_launch", features = ["test-support"] }
 vera20k-sim = { path = "..", features = ["test-support"] }
+vera20k-sim-snapshot = { path = "../snapshot_crate", features = ["test-support"] }
 wat = "1"
 
 [lints]

@@ -1249,7 +1249,7 @@ pub(crate) fn take_legacy_bombs() -> std::collections::BTreeMap<u64, crate::sim:
 }
 
 /// Clear any old-layout bomb records before a new snapshot decode.
-pub(crate) fn clear_legacy_bomb_decode() {
+pub fn clear_legacy_bomb_decode() {
     legacy_bomb_wire::clear_decoded();
     legacy_bomb_wire::clear_seeded();
 }
@@ -1261,7 +1261,7 @@ pub(crate) fn take_legacy_slave_managers()
 }
 
 /// Clear any old-layout slave-manager records before a new snapshot decode.
-pub(crate) fn clear_legacy_slave_manager_decode() {
+pub fn clear_legacy_slave_manager_decode() {
     legacy_slave_wire::clear_decoded();
     legacy_slave_wire::clear_seeded();
 }
@@ -1272,7 +1272,7 @@ pub(crate) fn take_legacy_miners() -> std::collections::BTreeMap<u64, crate::sim
 }
 
 /// Clear any old-layout miner records before a new snapshot decode.
-pub(crate) fn clear_legacy_miner_decode() {
+pub fn clear_legacy_miner_decode() {
     legacy_miner_wire::clear_decoded();
     legacy_miner_wire::clear_seeded();
 }
@@ -1299,7 +1299,7 @@ impl GameEntity {
         &mut self.seldom.auto_death_timer
     }
 
-    pub(crate) fn passenger_deletion_timer(&self) -> crate::sim::timer::CdTimer {
+    pub fn passenger_deletion_timer(&self) -> crate::sim::timer::CdTimer {
         self.seldom.passenger_deletion_timer
     }
 

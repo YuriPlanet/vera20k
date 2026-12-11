@@ -21,7 +21,7 @@ use crate::sim::building_power::ares_refresh_temporal_factories;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::combat::ScreenShakeUpdate;
 use crate::sim::light_sources::LightingSources;
-use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
+use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimFireEvent;
@@ -240,7 +240,7 @@ struct LogicRequest<'a> {
 }
 
 impl Simulation {
-    pub(crate) fn has_suspended_frame(&self) -> bool {
+    pub fn has_suspended_frame(&self) -> bool {
         self.frame_continuation.is_some()
     }
 }
@@ -273,6 +273,29 @@ pub(crate) fn take_frame_step_trace(frame_step_trace: &mut FrameStepTrace) -> Ve
 }
 
 impl Simulation {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance_master_frame_tick_for_test(
+        &mut self,
+        commands: &[CommandEnvelope],
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        tick_ms: u32,
+        lane: TickLane,
+        poll_triggers: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<TickResult, FrameAdvanceError> {
+        self.advance_master_frame(
+            commands,
+            rules,
+            overlay_registry,
+            tick_ms,
+            lane,
+            poll_triggers,
+            effects,
+        )
+        .map(MasterFrameOutput::into_tick)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn advance_master_frame_for_test(
         &mut self,
@@ -1798,7 +1821,7 @@ impl Simulation {
 
     /// Resume a diagnostic replay with the same optional table its frame started with.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn resume_after_network_failure_for_test(
+    pub fn resume_after_network_failure_for_test(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,

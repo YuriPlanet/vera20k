@@ -629,7 +629,7 @@ mod tests {
             F32_ZERO,
             F32_ZERO,
         ];
-        let result = matrix_vector(matrix, [NativeF32Bits::ONE; 3]).unwrap();
+        let result = crate::sim::bounce::matrix_vector(matrix, [NativeF32Bits::ONE; 3]).unwrap();
         assert_eq!(result[0], NativeF32Bits::ONE);
     }
 }

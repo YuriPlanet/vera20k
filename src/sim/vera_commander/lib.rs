@@ -38,6 +38,8 @@ use vera20k_rules::test_fixture;
 pub mod sim {
     pub use vera20k_sim::sim::ext_state as ext_modules;
     pub use vera20k_sim::sim::*;
+    #[cfg(test)]
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
 
     #[path = "mod.rs"]
     pub mod vera_commander;

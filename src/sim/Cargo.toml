@@ -19,8 +19,6 @@ path = "lib.rs"
 # Test groups: the module path prefixes each one owns; the longest prefix
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
-release-save-tests = ["sim::snapshot::release_save_tests"]
-scenario = ["sim::headless_scenario"]
 sim-a-b = ["sim::a", "sim::b"]
 sim-c-g = ["sim::c", "sim::d", "sim::e", "sim::f", "sim::g"]
 sim-combat-a-c = ["sim::combat::a", "sim::combat::b", "sim::combat::c"]
@@ -93,8 +91,6 @@ test-support = [
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
-tests-release-save-tests = []
-tests-scenario = []
 tests-sim-a-b = []
 tests-sim-c-g = []
 tests-sim-combat-a-c = []
@@ -129,15 +125,12 @@ libm = "0.2.16"
 smallvec = { version = "1", features = ["const_new"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 rayon = "1.11"
-same-file = "1.0.6"
-tempfile = "=3.27.0"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = { version = "1", optional = true }

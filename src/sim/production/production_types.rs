@@ -60,10 +60,30 @@ pub struct QueueItemView {
     pub queue_category: ProductionCategory,
     pub state: BuildQueueState,
     pub source: QueueItemSource,
-    /// Factory progress in steps (`0..=PRODUCTION_STEPS`, Factory `+0x24`, read by
-    /// the sidebar through `0x004CA120`); `0` for a queued item.
+    /// Factory progress in steps (`0..=PRODUCTION_STEPS`), `0` for a queued item.
     #[cfg(any(test, feature = "test-support"))]
     pub progress: u16,
+}
+
+impl QueueItemView {
+    pub fn new(
+        type_id: InternedId,
+        display_name: String,
+        queue_category: ProductionCategory,
+        state: BuildQueueState,
+        source: QueueItemSource,
+        _progress: u16,
+    ) -> Self {
+        Self {
+            type_id,
+            display_name,
+            queue_category,
+            state,
+            source,
+            #[cfg(any(test, feature = "test-support"))]
+            progress: _progress,
+        }
+    }
 }
 
 /// One completed building waiting for placement.

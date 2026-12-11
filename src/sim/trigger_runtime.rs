@@ -694,7 +694,7 @@ impl TriggerRuntime {
     /// Steam gamemd; tools/spatial_oracle/tag_lifecycle --line-events.
     pub(crate) fn initialize_cell_trigger_lines(
         &self,
-        bounds: crate::sim::scenario_bootstrap::NativeStartBounds,
+        bounds: crate::sim::cell_rect::NativeStartBounds,
         terrain: &mut ResolvedTerrainGrid,
         cells: impl Iterator<Item = (i32, i32)>,
     ) {
