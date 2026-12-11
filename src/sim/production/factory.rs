@@ -1172,7 +1172,6 @@ impl FactoryRegistry {
         self.factories.len()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.factories.is_empty()
     }
