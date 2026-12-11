@@ -812,7 +812,9 @@ pub(crate) use sim_state_access::bomb_attach_for_test;
 pub(crate) use sim_state_access::bomb_defuse_for_test;
 pub use sim_state_access::control_scope_for_source;
 pub(crate) use sim_state_access::crate_slot_updates;
+pub use sim_state_access::effective_fog_of_war;
 pub use sim_state_access::effective_shared_cell_dummy;
+pub use sim_state_access::viewer_is_defeated;
 #[cfg(test)]
 pub(crate) use sim_state_access::initialize_random_number_system;
 pub(crate) use sim_state_access::install_bridge_runtime;

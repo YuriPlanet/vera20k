@@ -56,6 +56,12 @@ pub(crate) trait PickSource: Copy {
     fn fog_of_war_cell_building(&self, _cell: (u16, u16)) -> Option<u64> {
         None
     }
+    /// Whether `FogState::is_object_fogged` hides live buildings from `player`:
+    /// false for defeated houses and seated observers whose entire map is
+    /// revealed without FogOfWar concealment.
+    fn object_fog_active(&self, _player: InternedId) -> bool {
+        true
+    }
     /// Has the presentation left this object out of the draw plan? No pick
     /// may find what is not drawn. Only VERA's translucent fog does this;
     /// native draws every object and lets the A buffer darken it.
@@ -135,6 +141,9 @@ impl PickSource for &crate::sim::world::Simulation {
             crate::sim::movement::locomotor::MovementLayer::Ground,
         )
     }
+    fn object_fog_active(&self, player: InternedId) -> bool {
+        !self.viewer_is_defeated(Some(player))
+    }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.control_projection())
     }
@@ -190,6 +199,9 @@ impl PickSource for PresentedWorld<'_> {
     }
     fn fog_of_war_cell_building(&self, cell: (u16, u16)) -> Option<u64> {
         PickSource::fog_of_war_cell_building(&self.sim, cell)
+    }
+    fn object_fog_active(&self, player: InternedId) -> bool {
+        PickSource::object_fog_active(&self.sim, player)
     }
     fn conceals(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
         self.translucent_viewer.is_some_and(|viewer| {
@@ -591,8 +603,9 @@ pub(crate) fn compute_click_selection_snapshot_with_playfield(
     // and modifier gates differ. Don't apply the no-selection leaf to that
     // path or forced/type selection.
     let player = local_owner.and_then(|owner| interner.and_then(|i| i.get(owner)));
+    let object_fog_active = player.is_none_or(|p| source.object_fog_active(p));
     let admitted = (!current_selection.is_empty()
-        || !no_selection_refuses_select(picked, fog, player))
+        || !no_selection_refuses_select(picked, fog, player, object_fog_active))
         && static_selection_gate(picked, type_str, rules, require_playfield_membership);
     // A shift-click adds when the selection it is joining is the local player's,
     // whatever was clicked. The native toggle-select arm (action 8,
@@ -1679,9 +1692,10 @@ pub(crate) fn pick_object_at_point<'a>(
             false,
             terrain,
         ) == crate::app::presentation::instances::CellVisibilityState::Shrouded
-            || source
-                .fog_of_war_cell_building(click_cell)
-                .is_some_and(|building| fog.is_object_fogged(player, building))
+            || (source.object_fog_active(player)
+                && source
+                    .fog_of_war_cell_building(click_cell)
+                    .is_some_and(|building| fog.is_object_fogged(player, building)))
         {
             return None;
         }
@@ -1765,8 +1779,10 @@ pub(crate) fn no_selection_refuses_select(
     entity: &crate::sim::game_entity::GameEntity,
     fog: Option<&FogState>,
     player: Option<InternedId>,
+    object_fog_active: bool,
 ) -> bool {
-    (entity.category() == EntityCategory::Structure
+    (object_fog_active
+        && entity.category() == EntityCategory::Structure
         && fog
             .zip(player)
             .is_some_and(|(fog, player)| fog.is_object_fogged(player, entity.stable_id())))

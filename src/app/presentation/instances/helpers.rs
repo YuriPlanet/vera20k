@@ -433,7 +433,7 @@ fn compose_tactical_screen_entity_encounter_order(
                         entity,
                         local_owner_id,
                         sim.fog(),
-                        ignore_visibility,
+                        ignore_visibility || sim.viewer_is_defeated(local_owner_id),
                         sim.session().binary_frame(),
                         0,
                         entity.seen.observer,
@@ -684,12 +684,7 @@ pub(crate) fn effective_fog_of_war(
     sim: &crate::sim::world::Simulation,
     viewer: Option<InternedId>,
 ) -> bool {
-    sim.session().game_options().fog_of_war
-        && !viewer.is_some_and(|viewer| {
-            sim.houses()
-                .get(&viewer)
-                .is_some_and(|house| house.is_defeated())
-        })
+    sim.effective_fog_of_war(viewer)
 }
 
 /// [`object_shown_to_local_owner`] as VERA's translucent fog applies it to
@@ -1638,6 +1633,146 @@ mod tests {
         assert!(!reaches(500., -2000. - margin, 49. - margin));
         assert!(reaches(500., 650. + margin, 2000. + margin));
         assert!(!reaches(500., 651. + margin, 2000. + margin));
+    }
+
+    #[test]
+    fn defeated_viewer_keeps_fogged_live_buildings_visible_for_draw_radar_and_pick() {
+        use crate::app::input::entity_pick::{PickSource, no_selection_refuses_select};
+        use crate::render::radar::tracker::RadarProjectionFacts;
+        use crate::render::radar::visibility::build_radar_object_update;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::sim::world::Simulation;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Clear]\nBuildable=yes\n\
+             [Countries]\n0=Americans\n1=Russians\n\
+             [Sides]\nAllied=Americans\nSoviet=Russians\n\
+             [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+             [BuildingTypes]\n0=GAPOWR\n\
+             [GAPOWR]\nOwner=Americans,Russians\nCost=800\nTechLevel=1\nStrength=750\nSight=4\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::with_seed(77);
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let viewer = sim.intern("Americans");
+        let enemy = sim.intern("Russians");
+        sim.register_house(HouseState::new(viewer, 0, Some(viewer), true, 0, 10));
+        sim.register_house(HouseState::new(enemy, 1, Some(enemy), false, 0, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(viewer));
+        *sim.fog_mut_for_test() = FogState::new(32, 32);
+        let bldg_id = sim
+            .spawn_object("GAPOWR", "Russians", 12, 12, 0, &rules)
+            .unwrap();
+        sim.initialize_fog_of_war(crate::sim::world::UninitContext::new(&rules));
+        sim.fog_mut_for_test()
+            .set_ground_bits_for_test(viewer, 12, 12, 0x08);
+        assert!(
+            sim.fog().is_object_fogged(viewer, bldg_id),
+            "startup fog_of_war must freeze the building in FogState"
+        );
+
+        let entity = sim.entities().get(bldg_id).unwrap();
+        let record = ObjectRecord::of_test_in(entity, sim.resolved_terrain(), &rules);
+        let projection = RadarProjectionFacts {
+            native_surface: None,
+            world_origin_x: 0.0,
+            world_origin_y: 0.0,
+            world_width: 1024.0,
+            world_height: 1024.0,
+            map_offset_x: 0.0,
+            map_offset_y: 0.0,
+            map_pixel_w: 128.0,
+            map_pixel_h: 128.0,
+        };
+
+        // Living viewer under FogOfWar=true: live fogged building is hidden
+        // from tactical draw, radar, and no-selection pick (frozen snapshot draws).
+        assert!(effective_fog_of_war(&sim, Some(viewer)));
+        assert!(
+            tactical_entity_admission(
+                TacticalEntityPurpose::Drawing,
+                &record,
+                Some(viewer),
+                sim.fog(),
+                sim.viewer_is_defeated(Some(viewer)),
+                0,
+                0,
+                crate::render::draw_state::ObserverDrawContext::default(),
+            )
+            .is_none()
+        );
+        let living_radar = build_radar_object_update(
+            &record,
+            Some(viewer),
+            sim.fog(),
+            sim.house_alliances(),
+            false,
+            &sim.control_projection(),
+            Some(&rules),
+            Some(sim.interner()),
+            projection,
+            None,
+            None,
+            false,
+        );
+        assert!(!living_radar.visibility.evaluate(true).visible);
+        assert!(no_selection_refuses_select(
+            entity,
+            Some(sim.fog()),
+            Some(viewer),
+            (&sim).object_fog_active(viewer),
+        ));
+
+        // Defeated viewer (or seated observer after frame 1): FogOfWar drops,
+        // so the live building draws, appears on radar, and stays pickable.
+        sim.houses_mut_for_test()
+            .get_mut(&viewer)
+            .unwrap()
+            .set_is_defeated_for_test(true);
+        assert!(!effective_fog_of_war(&sim, Some(viewer)));
+        assert!(
+            tactical_entity_admission(
+                TacticalEntityPurpose::Drawing,
+                &record,
+                Some(viewer),
+                sim.fog(),
+                sim.viewer_is_defeated(Some(viewer)),
+                0,
+                0,
+                crate::render::draw_state::ObserverDrawContext::default(),
+            )
+            .is_some()
+        );
+        let defeated_radar = build_radar_object_update(
+            &record,
+            Some(viewer),
+            sim.fog(),
+            sim.house_alliances(),
+            false,
+            &sim.control_projection(),
+            Some(&rules),
+            Some(sim.interner()),
+            projection,
+            None,
+            None,
+            false,
+        );
+        assert!(defeated_radar.visibility.evaluate(true).visible);
+        assert!(!no_selection_refuses_select(
+            sim.entities().get(bldg_id).unwrap(),
+            Some(sim.fog()),
+            Some(viewer),
+            (&sim).object_fog_active(viewer),
+        ));
     }
 }
 

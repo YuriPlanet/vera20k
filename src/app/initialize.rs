@@ -1661,12 +1661,32 @@ impl App {
 /// it too (`map_picture::session`).
 ///
 /// `RA2_QUICKPLAY_AI_COUNT=N` turns the shortcut into an AI-only match: N
-/// computer houses build and fight, while the single local slot is a
+/// computer houses build and fight (at least 2, since a seated observer enters
+/// `MPlayer_Defeated` on frame 1), while the single local slot is a
 /// non-playing observer (no base, no starting forces). The fixture path
 /// (count 0) keeps its no-bases, no-forces semantics unchanged.
 pub(crate) fn quickplay_launch_session(
     selected_map: String,
     modes: &[crate::skirmish_modes::SkirmishGameMode],
+) -> Option<crate::skirmish_launch::SkirmishLaunchSession> {
+    let ai_count = std::env::var("RA2_QUICKPLAY_AI_COUNT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
+    let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
+        Ok("easy") => crate::skirmish_launch::AiDifficulty::Easy,
+        Ok("normal") => crate::skirmish_launch::AiDifficulty::Normal,
+        _ => crate::skirmish_launch::AiDifficulty::Hard,
+    };
+    quickplay_launch_session_with_ai(selected_map, modes, ai_count, difficulty)
+}
+
+fn quickplay_launch_session_with_ai(
+    selected_map: String,
+    modes: &[crate::skirmish_modes::SkirmishGameMode],
+    ai_count: usize,
+    difficulty: crate::skirmish_launch::AiDifficulty,
 ) -> Option<crate::skirmish_launch::SkirmishLaunchSession> {
     use crate::skirmish_launch::{
         AiDifficulty, BATTLE_MODE_ID, LaunchCountry, LaunchStartPosition, LaunchTeam,
@@ -1676,18 +1696,15 @@ pub(crate) fn quickplay_launch_session(
         log::warn!("RA2_QUICKPLAY needs the MPModesMD.ini Battle row; not launching");
         return None;
     };
-    let ai_count = std::env::var("RA2_QUICKPLAY_AI_COUNT")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
+    let ai_count = ai_count.min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
     if ai_count > 0 {
-        // Retail's hardest row is `[Difficult]`; the dashboard calls it
-        // "brutal"/"冷酷". `AiDifficulty::Hard` is its VERA representation.
-        let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
-            Ok("easy") => AiDifficulty::Easy,
-            Ok("normal") => AiDifficulty::Normal,
-            _ => AiDifficulty::Hard,
+        let ai_count = if ai_count == 1 {
+            log::warn!(
+                "RA2_QUICKPLAY_AI_COUNT=1 leaves only one AI contender for an observer match; using 2"
+            );
+            2
+        } else {
+            ai_count
         };
         let countries = [
             LaunchCountry::Russia,
@@ -1840,6 +1857,26 @@ mod tests {
                 .ai_slots()
                 .iter()
                 .all(|slot| !slot.valid)
+        );
+    }
+
+    #[test]
+    fn quickplay_observer_clamps_single_ai_to_two_contenders() {
+        let session = quickplay_launch_session_with_ai(
+            "observer.mmx".into(),
+            &crate::skirmish_modes::stock_skirmish_modes(),
+            1,
+            crate::skirmish_launch::AiDifficulty::Hard,
+        )
+        .unwrap();
+        assert_eq!(
+            session.humans[0].role,
+            crate::skirmish_launch::LaunchHumanRole::Observer
+        );
+        assert_eq!(
+            session.opponents.len(),
+            2,
+            "AI-only observer quickplay needs at least two AI contenders"
         );
     }
 

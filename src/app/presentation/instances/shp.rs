@@ -608,7 +608,7 @@ pub(crate) fn shp_visitor<'a>(
                 entity,
                 local_owner_id,
                 sim.fog(),
-                ignore_visibility,
+                ignore_visibility || sim.viewer_is_defeated(local_owner_id),
                 sim.session().binary_frame(),
                 remap_row,
                 observer,

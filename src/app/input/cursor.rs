@@ -559,7 +559,12 @@ fn find_cursor_feedback_kind(
         let player = sim.interner().get(&owner);
         let hover = hover_object.and_then(HoverObject::techno).filter(|hover| {
             sim.entities().get(hover.stable_id).is_some_and(|entity| {
-                !crate::app::input::entity_pick::no_selection_refuses_select(entity, fog, player)
+                !crate::app::input::entity_pick::no_selection_refuses_select(
+                    entity,
+                    fog,
+                    player,
+                    !sim.viewer_is_defeated(player),
+                )
             }) && rules.is_none_or(|rules| sim.object_is_selectable(hover.stable_id, rules))
         });
         return no_selection_cursor(hover.as_ref());

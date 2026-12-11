@@ -972,7 +972,7 @@ pub(crate) fn unit_visitor<'a>(
                         entity,
                         local_owner_id,
                         sim.fog(),
-                        ignore_visibility,
+                        ignore_visibility || sim.viewer_is_defeated(local_owner_id),
                         sim.session().binary_frame(),
                         house_color_to_remap_row(hc),
                         observer,

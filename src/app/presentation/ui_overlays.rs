@@ -512,7 +512,7 @@ fn health_strip_widened(
         viewer,
         entity.position.rx(),
         entity.position.ry(),
-        sim.session().game_options().fog_of_war,
+        sim.effective_fog_of_war(Some(viewer)),
         sim.resolved_terrain(),
     )
 }
@@ -692,7 +692,7 @@ fn admitted_techno_observer(
         entity,
         local_owner_id,
         sim.fog(),
-        false,
+        sim.viewer_is_defeated(local_owner_id),
         sim.session().binary_frame(),
         0,
         observer,
@@ -740,7 +740,7 @@ pub(crate) fn module_status_anchor(
             viewer,
             entity.position.rx(),
             entity.position.ry(),
-            sim.session().game_options().fog_of_war,
+            sim.effective_fog_of_war(Some(viewer)),
             sim.resolved_terrain(),
         ) {
             return None;
@@ -1272,7 +1272,7 @@ pub(crate) fn build_building_status_render_instances(
             current_house_id,
             entity.position.rx(),
             entity.position.ry(),
-            sim.session().game_options().fog_of_war,
+            sim.effective_fog_of_war(Some(current_house_id)),
             sim.resolved_terrain(),
         );
         let lines: &[crate::sim::superweapon::SuperChargeLine] =
