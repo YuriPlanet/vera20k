@@ -39,6 +39,8 @@ pub struct CheatFlags {
     pub tech_boost: bool,
     /// Skip ground/proximity admission, retaining occupancy and map bounds.
     pub build_anywhere: bool,
+    /// Keep all granted superweapons of the local player charged to 100% Ready.
+    pub instant_superweapons: bool,
 }
 
 impl CheatFlags {
@@ -58,6 +60,7 @@ impl CheatFlags {
             || self.tech_all
             || self.tech_boost
             || self.build_anywhere
+            || self.instant_superweapons
     }
 }
 
@@ -101,6 +104,7 @@ pub struct DebugToolsState {
     event_logging: bool,
     modified: bool,
     replay_locked: bool,
+    granted_supers: Vec<InternedId>,
     #[cfg(feature = "debug-tools")]
     logged_entities: Vec<u64>,
 }
@@ -126,10 +130,10 @@ impl Simulation {
 
     pub fn clear_debug_tools(&mut self) {
         self.note_revision();
-        let old_tech_owner = self
-            .debug_tools
-            .owner
+        let old_owner = self.debug_tools.owner;
+        let old_tech_owner = old_owner
             .filter(|_| self.debug_tools.flags.tech_all || self.debug_tools.flags.tech_boost);
+        let old_granted_supers = std::mem::take(&mut self.debug_tools.granted_supers);
         let modified = self.debug_tools.modified;
         let replay_locked = self.debug_tools.replay_locked;
         #[cfg(feature = "debug-tools")]
@@ -146,6 +150,16 @@ impl Simulation {
         };
         for (_, power) in self.power_states.iter_mut() {
             power.set_debug_full_power(false);
+        }
+        if let Some(owner) = old_owner
+            && !old_granted_supers.is_empty()
+        {
+            for sw_type in old_granted_supers {
+                if let Some(instance) = self.super_weapons.instance_mut(&owner, &sw_type) {
+                    instance.clear_trainer_grant_flags();
+                }
+            }
+            self.houses.request_house_tech_tree_recheck(owner);
         }
         if let Some(owner) = old_tech_owner {
             self.houses.request_house_tech_tree_recheck(owner);
@@ -392,6 +406,181 @@ impl Simulation {
         self.spawn_skirmish_units(recipient, type_id, count, at, rules)
     }
 
+    /// Superweapon type IDs currently granted or upgraded by the offline trainer.
+    pub fn trainer_granted_superweapons(&self) -> &[InternedId] {
+        &self.debug_tools.granted_supers
+    }
+
+    /// Whether `sw_id` is currently an active trainer-granted superweapon for
+    /// the living local house.
+    pub fn trainer_has_granted_superweapon(&self, sw_id: &str) -> bool {
+        let Ok(owner) = trainer_write_owner(&self.session, &self.debug_tools, &self.houses) else {
+            return false;
+        };
+        if self.debug_tools.owner != Some(owner) {
+            return false;
+        }
+        let Some(type_id) = self.interner.get(sw_id) else {
+            return false;
+        };
+        self.debug_tools.granted_supers.contains(&type_id)
+            && self
+                .super_weapons
+                .get(&owner)
+                .and_then(|weapons| weapons.get(&type_id))
+                .is_some_and(|instance| instance.is_active())
+    }
+
+    /// Whether any trainer-granted superweapon is currently tracked for the
+    /// living local house (read-only pre-check before taking a write lock).
+    pub fn has_any_trainer_granted_superweapon(&self) -> bool {
+        let Ok(owner) = trainer_write_owner(&self.session, &self.debug_tools, &self.houses) else {
+            return false;
+        };
+        self.debug_tools.owner == Some(owner) && !self.debug_tools.granted_supers.is_empty()
+    }
+
+    /// Grant (or upgrade) a launchable superweapon to the living local house and
+    /// charge it to 100% Ready immediately. When `one_time` is true and the
+    /// house did not already own the superweapon, it consumes after one launch;
+    /// when false, it stays permanently on the sidebar until revoked or reset.
+    pub fn trainer_grant_superweapon(
+        &mut self,
+        sw_id: &str,
+        one_time: bool,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<InternedId, DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        let sw = trainer_superweapon_launchable(rules, sw_id)
+            .ok_or(DebugToolsError::Unavailable)?;
+        let type_id = self.interner.intern(&sw.id);
+        let granted = crate::sim::superweapon::grant_super_for_trainer(
+            &self.interner,
+            &self.session,
+            &mut self.substrate,
+            &mut self.houses,
+            &mut self.super_weapons,
+            rules,
+            owner,
+            type_id,
+            one_time,
+        );
+        if !granted {
+            return Err(DebugToolsError::Unavailable);
+        }
+        if !self.debug_tools.granted_supers.contains(&type_id) {
+            self.debug_tools.granted_supers.push(type_id);
+        }
+        self.debug_tools.owner = Some(owner);
+        self.debug_tools.modified = true;
+        self.note_revision();
+        Ok(type_id)
+    }
+
+    /// Grant every launchable superweapon in the active ruleset permanently to
+    /// the local house, charged 100% Ready immediately.
+    pub fn trainer_grant_all_superweapons(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<usize, DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        let ids: Vec<String> = rules
+            .super_weapon_order
+            .iter()
+            .filter_map(|id| trainer_superweapon_launchable(rules, id).map(|sw| sw.id.clone()))
+            .collect();
+        let mut count = 0usize;
+        for sw_id in ids {
+            let type_id = self.interner.intern(&sw_id);
+            if crate::sim::superweapon::grant_super_for_trainer(
+                &self.interner,
+                &self.session,
+                &mut self.substrate,
+                &mut self.houses,
+                &mut self.super_weapons,
+                rules,
+                owner,
+                type_id,
+                false,
+            ) {
+                if !self.debug_tools.granted_supers.contains(&type_id) {
+                    self.debug_tools.granted_supers.push(type_id);
+                }
+                count += 1;
+            }
+        }
+        if count > 0 {
+            self.debug_tools.owner = Some(owner);
+            self.debug_tools.modified = true;
+            self.note_revision();
+        }
+        Ok(count)
+    }
+
+    /// Revoke a single trainer-granted superweapon for the local house.
+    /// Superweapons backed by a live owned building stay active under normal
+    /// rules; building-less trainer grants deactivate immediately.
+    pub fn trainer_revoke_superweapon(
+        &mut self,
+        sw_id: &str,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<bool, DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        let Some(type_id) = self.interner.get(sw_id) else {
+            return Ok(false);
+        };
+        let Some(pos) = self
+            .debug_tools
+            .granted_supers
+            .iter()
+            .position(|&id| id == type_id)
+        else {
+            return Ok(false);
+        };
+        self.debug_tools.granted_supers.remove(pos);
+        crate::sim::superweapon::revoke_super_for_trainer(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &mut self.houses,
+            &mut self.super_weapons,
+            rules,
+            owner,
+            type_id,
+        );
+        self.note_revision();
+        Ok(true)
+    }
+
+    /// Revoke every trainer-granted superweapon for the local house, keeping
+    /// any superweapon still provided by a real owned building.
+    pub fn trainer_clear_granted_superweapons(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<usize, DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        let granted = std::mem::take(&mut self.debug_tools.granted_supers);
+        let count = granted.len();
+        for type_id in granted {
+            crate::sim::superweapon::revoke_super_for_trainer(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &mut self.sound_events,
+                &mut self.houses,
+                &mut self.super_weapons,
+                rules,
+                owner,
+                type_id,
+            );
+        }
+        if count > 0 {
+            self.note_revision();
+        }
+        Ok(count)
+    }
+
     /// At the existing master-frame boundary; queued actions are consumed once.
     pub fn apply_debug_tools(&mut self, rules: &crate::rules::ruleset::RuleSet) {
         #[cfg(feature = "debug-tools")]
@@ -405,6 +594,15 @@ impl Simulation {
         if self.debug_tools.owner.is_some_and(|old| old != owner) {
             self.clear_debug_tools();
             return;
+        }
+        if !self.debug_tools.granted_supers.is_empty() {
+            let super_weapons = &self.super_weapons;
+            self.debug_tools.granted_supers.retain(|type_id| {
+                super_weapons
+                    .get(&owner)
+                    .and_then(|weapons| weapons.get(type_id))
+                    .is_some_and(|instance| instance.is_active())
+            });
         }
         let flags = self.debug_tools.flags;
         let pending = std::mem::take(&mut self.debug_tools.pending);
@@ -420,6 +618,16 @@ impl Simulation {
             // reaches the bounded target even from a native negative balance.
             let shortfall = flags.money_target.wrapping_sub(house.economy().credits());
             house.economy_mut().add_credits(shortfall);
+        }
+        if flags.instant_superweapons {
+            let frame = self.session.binary_frame();
+            for (type_id, instance) in self.super_weapons.house_instances_mut(&owner) {
+                if let Some(sw) = rules.super_weapon(self.interner.resolve(*type_id))
+                    && instance.needs_debug_instant_charge(sw)
+                {
+                    instance.debug_charge_full(sw, frame);
+                }
+            }
         }
         if pending & 1 != 0 {
             let mut healed_structure = false;
@@ -496,6 +704,39 @@ pub(crate) fn debug_flags_for(
     } else {
         CheatFlags::default()
     }
+}
+
+/// Whether `sw_id` names a user-launchable superweapon in `rules` (excludes
+/// internal second-stage `PostClick` entries like Chrono Warp, `NoEffect`
+/// placeholders, and Ares-only kinds when Ares extensions are inactive).
+pub fn trainer_superweapon_launchable<'a>(
+    rules: &'a crate::rules::ruleset::RuleSet,
+    sw_id: &str,
+) -> Option<&'a crate::rules::superweapon_type::SuperWeaponType> {
+    use crate::rules::superweapon_type::SuperWeaponKind;
+    let sw = rules.super_weapon(sw_id)?;
+    if sw.post_click || sw.kind == SuperWeaponKind::NoEffect {
+        return None;
+    }
+    if !rules.ares_form() && sw.kind.is_extension() && sw.kind != SuperWeaponKind::IonCannon {
+        return None;
+    }
+    Some(sw)
+}
+
+/// Whether the offline trainer actively granted `sw_type_id` to `owner` (used to
+/// allow building-less Nuclear Missile drops and cross-faction Ares launches
+/// without altering normal gameplay or triggers).
+pub(crate) fn trainer_allows_superweapon(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    owner: InternedId,
+    sw_type_id: InternedId,
+) -> bool {
+    trainer_available(session, debug_tools, houses)
+        && debug_tools.owner == Some(owner)
+        && debug_tools.granted_supers.contains(&sw_type_id)
 }
 
 /// Filter at the shared entity receiver boundary. Bypass applies only to
@@ -1173,5 +1414,316 @@ mod tests {
             .count();
         assert_eq!(enemy_units, 1_100);
         assert_eq!(local_units, 0);
+    }
+
+    fn superweapon_test_rules() -> crate::rules::ruleset::RuleSet {
+        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "\
+[SuperWeaponTypes]
+0=NukeSpecial
+1=IronCurtainSpecial
+2=ChronoSphereSpecial
+3=ChronoWarpSpecial
+4=DummySpecial
+[BuildingTypes]
+0=GAIRON
+[Warheads]
+0=NUKE
+[Projectiles]
+0=NukeDown
+[Weapons]
+0=NukePayload
+[NukeSpecial]
+Name=Nuclear Missile
+Type=MultiMissile
+Action=Nuke
+RechargeTime=5
+IsPowered=yes
+DisableableFromShell=yes
+[IronCurtainSpecial]
+Name=Iron Curtain
+Type=IronCurtain
+Action=IronCurtain
+RechargeTime=5
+IsPowered=yes
+DisableableFromShell=yes
+[ChronoSphereSpecial]
+Name=Chronosphere
+Type=ChronoSphere
+Action=ChronoSphere
+PreClick=yes
+RechargeTime=5
+IsPowered=yes
+DisableableFromShell=yes
+[ChronoWarpSpecial]
+Name=Chrono Warp
+Type=ChronoWarp
+Action=ChronoWarp
+PostClick=yes
+PreDependent=ChronoSphere
+RechargeTime=1
+IsPowered=no
+[DummySpecial]
+Name=Dummy
+Type=NoEffect
+Action=None
+RechargeTime=1
+[GAIRON]
+Name=Iron Curtain Device
+Strength=1000
+SuperWeapon=IronCurtainSpecial
+Primary=NukePayload
+[NukePayload]
+Damage=600
+Projectile=NukeDown
+Warhead=NUKE
+Speed=100
+[NukeDown]
+Vertical=yes
+[NUKE]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+",
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn trainer_grant_revoke_and_clear_superweapons_work_offline_and_reject_online() {
+        let rules = superweapon_test_rules();
+        let (mut sim, owner) = offline();
+
+        // PostClick and NoEffect entries are not launchable via the trainer.
+        assert!(trainer_superweapon_launchable(&rules, "NukeSpecial").is_some());
+        assert!(trainer_superweapon_launchable(&rules, "ChronoSphereSpecial").is_some());
+        assert!(trainer_superweapon_launchable(&rules, "ChronoWarpSpecial").is_none());
+        assert!(trainer_superweapon_launchable(&rules, "DummySpecial").is_none());
+        assert!(trainer_superweapon_launchable(&rules, "NoSuchSuper").is_none());
+        assert_eq!(
+            sim.trainer_grant_superweapon("ChronoWarpSpecial", false, &rules),
+            Err(DebugToolsError::Unavailable)
+        );
+        assert_eq!(
+            sim.trainer_grant_superweapon("DummySpecial", false, &rules),
+            Err(DebugToolsError::Unavailable)
+        );
+
+        // Grant Nuke permanently: active, ready, tracked, and silent (does not
+        // emit SuperWeaponStatusChanged which would drop an armed cursor).
+        let _ = sim.take_sound_events_for_test();
+        let nuke_id = sim
+            .trainer_grant_superweapon("NukeSpecial", false, &rules)
+            .expect("grant NukeSpecial");
+        assert!(sim.trainer_modified());
+        assert!(sim.trainer_has_granted_superweapon("NukeSpecial"));
+        let nuke = sim.super_weapons.get(&owner).unwrap().get(&nuke_id).unwrap();
+        assert!(nuke.is_active());
+        assert!(nuke.is_ready());
+        assert!(!nuke.is_one_time());
+        assert!(!nuke.is_suspended());
+        assert!(
+            sim.take_sound_events_for_test().is_empty(),
+            "grant must not emit SuperWeaponStatusChanged"
+        );
+
+        // Revoking a building-less grant deactivates it immediately and emits
+        // SuperWeaponStatusChanged so any armed cursor clears.
+        assert_eq!(
+            sim.trainer_revoke_superweapon("NukeSpecial", &rules),
+            Ok(true)
+        );
+        assert!(!sim.trainer_has_granted_superweapon("NukeSpecial"));
+        let nuke = sim.super_weapons.get(&owner).unwrap().get(&nuke_id).unwrap();
+        assert!(!nuke.is_active());
+        assert!(sim.take_sound_events_for_test().iter().any(|ev| matches!(
+            ev,
+            crate::sim::world::SimSoundEvent::SuperWeaponStatusChanged {
+                owner: ev_owner,
+                sw_type,
+            } if *ev_owner == owner && *sw_type == nuke_id
+        )));
+
+        // Grant All grants all three launchable entries (Nuke, IronCurtain, ChronoSphere).
+        assert_eq!(sim.trainer_grant_all_superweapons(&rules), Ok(3));
+        assert_eq!(sim.trainer_granted_superweapons().len(), 3);
+
+        // A superweapon backed by a real owned building stays active when cleared.
+        let gairon_type = sim.interner.intern("GAIRON");
+        let mut bld = GameEntity::new_at_frame_zero_for_test(
+            1,
+            10,
+            10,
+            0,
+            0,
+            owner,
+            crate::sim::combat::Health::new(1000),
+            gairon_type,
+            crate::map::entities::EntityCategory::Structure,
+            0,
+            1,
+            false,
+        );
+        bld.lifecycle.set_in_limbo_for_test(false);
+        sim.substrate.entities.insert(bld);
+        crate::sim::world::append_house_base_building_for_test(&sim.substrate, &mut sim.houses, 1);
+        assert_eq!(sim.trainer_clear_granted_superweapons(&rules), Ok(3));
+        assert!(!sim.has_any_trainer_granted_superweapon());
+        let iron_id = sim.interner.intern("IronCurtainSpecial");
+        assert!(
+            sim.super_weapons
+                .get(&owner)
+                .unwrap()
+                .get(&iron_id)
+                .unwrap()
+                .is_active(),
+            "building-backed Iron Curtain must remain active after clearing trainer grants"
+        );
+        assert!(
+            !sim.super_weapons
+                .get(&owner)
+                .unwrap()
+                .get(&nuke_id)
+                .unwrap()
+                .is_active(),
+            "building-less Nuke must deactivate after clearing trainer grants"
+        );
+
+        // Online/Network and Replay sessions reject superweapon grants.
+        sim.set_debug_session_context(DebugSessionContext::Network);
+        assert_eq!(
+            sim.trainer_grant_superweapon("NukeSpecial", true, &rules),
+            Err(DebugToolsError::Unavailable)
+        );
+        assert_eq!(
+            sim.trainer_grant_all_superweapons(&rules),
+            Err(DebugToolsError::Unavailable)
+        );
+        sim.set_debug_session_context(DebugSessionContext::Replay);
+        assert_eq!(
+            sim.trainer_grant_superweapon("NukeSpecial", false, &rules),
+            Err(DebugToolsError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn instant_superweapons_recharges_active_superweapons_on_next_apply() {
+        let rules = superweapon_test_rules();
+        let (mut sim, owner) = offline();
+
+        let iron_id = sim
+            .trainer_grant_superweapon("IronCurtainSpecial", false, &rules)
+            .unwrap();
+        let iron_sw = rules.super_weapon("IronCurtainSpecial").unwrap();
+        sim.set_cheat_flags(CheatFlags {
+            instant_superweapons: true,
+            ..Default::default()
+        })
+        .unwrap();
+
+        // Fire Iron Curtain through the real launch path so finish_click_fire
+        // discharges it, then apply_debug_tools recharges it immediately.
+        let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+        sim.install_resolved_terrain_for_new_map(terrain);
+        let mut effects = crate::sim::world::FrameEffects::empty();
+        assert!(sim.fire_super_weapon_selected(
+            &rules,
+            owner,
+            iron_id,
+            None,
+            (16, 16),
+            None,
+            &mut effects,
+            crate::sim::superweapon::SuperWeaponTargetSource::Manual,
+            None,
+        ));
+        let inst = sim.super_weapons.get(&owner).unwrap().get(&iron_id).unwrap();
+        assert!(!inst.is_ready());
+        assert!(inst.needs_debug_instant_charge(iron_sw));
+
+        sim.apply_debug_tools(&rules);
+        let inst = sim.super_weapons.get(&owner).unwrap().get(&iron_id).unwrap();
+        assert!(inst.is_ready());
+        assert!(!inst.needs_debug_instant_charge(iron_sw));
+
+        // One-time granted superweapon that has deactivated is pruned from granted_supers.
+        let nuke_id = sim
+            .trainer_grant_superweapon("NukeSpecial", true, &rules)
+            .unwrap();
+        sim.super_weapons
+            .instance_mut(&owner, &nuke_id)
+            .unwrap()
+            .deactivate();
+        sim.apply_debug_tools(&rules);
+        assert!(!sim.trainer_granted_superweapons().contains(&nuke_id));
+    }
+
+    #[test]
+    fn trainer_granted_nuke_launches_without_silo() {
+        let rules = superweapon_test_rules();
+        let (mut sim, owner) = offline();
+        let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+        sim.install_resolved_terrain_for_new_map(terrain);
+
+        // 1. Non-trainer permanent Nuke without a Nuke Silo cannot launch.
+        let nuke_id = sim.interner.intern("NukeSpecial");
+        let nuke_sw = rules.super_weapon("NukeSpecial").unwrap();
+        let inst = sim.super_weapons.ensure_house_instance(owner, nuke_id, 0);
+        inst.set_trainer_permanent();
+        // Activate through normal grant flags without registering in debug_tools.granted_supers.
+        sim.super_weapons
+            .instance_mut(&owner, &nuke_id)
+            .unwrap()
+            .clear_trainer_grant_flags();
+        crate::sim::superweapon::grant_super_for_trainer(
+            &sim.interner,
+            &sim.session,
+            &mut sim.substrate,
+            &mut sim.houses,
+            &mut sim.super_weapons,
+            &rules,
+            owner,
+            nuke_id,
+            false,
+        );
+        assert!(!sim.trainer_has_granted_superweapon("NukeSpecial"));
+        let mut effects = crate::sim::world::FrameEffects::empty();
+        let _ = sim.fire_super_weapon_selected(
+            &rules,
+            owner,
+            nuke_id,
+            None,
+            (16, 16),
+            None,
+            &mut effects,
+            crate::sim::superweapon::SuperWeaponTargetSource::Manual,
+            None,
+        );
+        assert!(
+            sim.projectiles.is_empty(),
+            "non-trainer permanent Nuke without a silo must not drop a payload"
+        );
+
+        // 2. Trainer-granted permanent Nuke without a silo falls back to direct payload drop.
+        sim.trainer_grant_superweapon("NukeSpecial", false, &rules)
+            .unwrap();
+        assert!(sim.trainer_has_granted_superweapon("NukeSpecial"));
+        assert!(
+            sim.fire_super_weapon_selected(
+                &rules,
+                owner,
+                nuke_id,
+                None,
+                (16, 16),
+                None,
+                &mut effects,
+                crate::sim::superweapon::SuperWeaponTargetSource::Manual,
+                None,
+            ),
+            "trainer-granted permanent Nuke should drop payload directly without a silo"
+        );
+        assert!(
+            !sim.projectiles.is_empty(),
+            "direct Nuke payload projectile should be in flight"
+        );
+        let _ = nuke_sw;
     }
 }

@@ -443,6 +443,19 @@ impl SuperWeapons {
         self.by_house.get_mut(house)?.get_mut(ty)
     }
 
+    pub(crate) fn ensure_house_instance(
+        &mut self,
+        house: InternedId,
+        ty: InternedId,
+        frame: i32,
+    ) -> &mut SuperWeaponInstance {
+        self.by_house
+            .entry(house)
+            .or_default()
+            .entry(ty)
+            .or_insert_with(|| SuperWeaponInstance::new(ty, house, frame))
+    }
+
     /// A House's instances in type order; the set itself stays fixed.
     pub(crate) fn house_instances_mut(
         &mut self,
@@ -678,6 +691,11 @@ impl SuperWeaponInstance {
     /// Held for low power or by the user ([`Self::suspend`]).
     pub fn is_suspended(&self) -> bool {
         self.is_suspended
+    }
+
+    /// Consumes and deactivates after one launch.
+    pub fn is_one_time(&self) -> bool {
+        self.one_time
     }
 
     pub fn charge_start_tick(&self) -> i32 {
@@ -1267,7 +1285,51 @@ impl SuperWeaponInstance {
     pub(crate) fn debug_charge_full(&mut self, sw: &SuperWeaponType, frame: u32) {
         if self.is_active && !self.is_suspended && self.set_charge_percentage(100, sw, frame) {
             self.mark_ready(frame);
+            if sw.use_charge_drain && self.charge_drain_state <= 0 {
+                self.charge_drain_state = 1;
+            }
         }
+    }
+
+    /// Whether the trainer's instant-recharge switch needs to top off this
+    /// active instance on the current tick (avoids rewriting steady ready timers
+    /// or interfering with an active two-stage pre-click selection).
+    pub(crate) fn needs_debug_instant_charge(&self, sw: &SuperWeaponType) -> bool {
+        if !self.is_active || self.is_suspended || sw.post_click {
+            return false;
+        }
+        if sw.pre_click && (self.placement_anim.is_some() || self.paid_selection.is_some()) {
+            return false;
+        }
+        if sw.use_charge_drain {
+            self.charge_drain_state == 0
+        } else {
+            !self.is_ready || self.charge_start_tick == -1
+        }
+    }
+
+    /// Force an active superweapon ready immediately for the offline trainer,
+    /// lifting any power/manual hold without firing EVA announcements.
+    pub(crate) fn debug_ready_now(&mut self, sw: &SuperWeaponType, frame: u32) {
+        if !self.is_active {
+            return;
+        }
+        self.is_suspended = false;
+        self.set_charged(sw, frame);
+    }
+
+    /// Upgrade an already-active instance to a permanent trainer grant that
+    /// survives building loss and power outages until explicitly cleared.
+    pub(crate) fn set_trainer_permanent(&mut self) {
+        self.one_time = false;
+        self.can_lose = false;
+    }
+
+    /// Restore ordinary building/power ownership rules after revoking a trainer
+    /// grant so a subsequent reconciliation drops building-less entries.
+    pub(crate) fn clear_trainer_grant_flags(&mut self) {
+        self.one_time = false;
+        self.can_lose = true;
     }
 
     /// SetPercentage6CC1E0, called by Execute1296E430D. The actual f32 0.01
@@ -3835,6 +3897,98 @@ pub fn trigger_grant_super(
             .can_lose = false;
     }
     true
+}
+
+/// Offline trainer helper: grant (or upgrade) `type_id` for `owner` and charge
+/// it to 100% Ready immediately without emitting `SuperWeaponStatusChanged`
+/// (which would cancel a newly armed targeting cursor).
+pub(crate) fn grant_super_for_trainer(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    houses: &mut Houses,
+    super_weapons: &mut SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    type_id: InternedId,
+    one_time: bool,
+) -> bool {
+    let Some(sw) = rules.super_weapon(interner.resolve(type_id)) else {
+        return false;
+    };
+    let frame = session.binary_frame();
+    let already_active = super_weapons
+        .ensure_house_instance(owner, type_id, frame as i32)
+        .is_active();
+    if !already_active {
+        grant_super(
+            interner,
+            session,
+            substrate,
+            houses,
+            super_weapons,
+            rules,
+            owner,
+            type_id,
+            one_time,
+            false,
+        );
+    }
+    if let Some(instance) = super_weapons.instance_mut(&owner, &type_id) {
+        if !one_time || instance.is_suspended() {
+            instance.set_trainer_permanent();
+        }
+        instance.debug_ready_now(sw, frame);
+    }
+    houses.request_house_tech_tree_recheck(owner);
+    true
+}
+
+/// Offline trainer helper: undo a trainer grant on `type_id` for `owner`.
+/// Keeps the superweapon active if a live building currently provides it (and
+/// scenario rules allow it), otherwise deactivates it immediately and notifies
+/// the local selection handler to drop any armed cursor for that type.
+pub(crate) fn revoke_super_for_trainer(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    super_weapons: &mut SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    type_id: InternedId,
+) -> bool {
+    let Some(sw) = rules.super_weapon(interner.resolve(type_id)) else {
+        return false;
+    };
+    let allowed = session.game_options().super_weapons || !sw.disableable_from_shell;
+    let providers = provider_supers(
+        entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
+        rules,
+        owner,
+    );
+    let has_provider = allowed && providers.provided.contains(&type_id);
+    let Some(instance) = super_weapons.instance_mut(&owner, &type_id) else {
+        return false;
+    };
+    instance.clear_trainer_grant_flags();
+    let deactivated = if instance.is_active() && !has_provider {
+        instance.deactivate();
+        sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
+            owner,
+            sw_type: type_id,
+        });
+        true
+    } else {
+        false
+    };
+    houses.request_house_tech_tree_recheck(owner);
+    deactivated
 }
 
 #[cfg(any(test, feature = "test-support"))]

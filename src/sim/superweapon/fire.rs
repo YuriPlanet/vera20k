@@ -205,6 +205,13 @@ impl Simulation {
         // defense alerts and charge consumption. Stock-only commands retain
         // their native behavior, including native refused-click side effects.
         if (ares || cfg!(feature = "phobos"))
+            && !crate::sim::cheats::trainer_allows_superweapon(
+                &self.session,
+                &self.debug_tools,
+                &self.houses,
+                owner,
+                sw_type_id,
+            )
             && !super::super_weapon_available(
                 &self.substrate.entities,
                 &self.interner,
@@ -1231,6 +1238,13 @@ fn launch(
         }
         SuperWeaponKind::MultiMissile => {
             // 6CDD44 reaches local cleanup without launching a missile.
+            let trainer_bypass_silo = crate::sim::cheats::trainer_allows_superweapon(
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                owner,
+                sw_type_id,
+            );
             let launched = super::nuke::launch(
                 &mut sim.substrate,
                 &mut sim.interner,
@@ -1255,6 +1269,7 @@ fn launch(
                 sw_type_id,
                 sw,
                 (rx, ry),
+                trainer_bypass_silo,
             );
             // The one-time payload's Fire (`0x006CDA72..0x006CDC85`).
             sim.apply_call_follow_ups(rules, &mut FrameEffects::empty());

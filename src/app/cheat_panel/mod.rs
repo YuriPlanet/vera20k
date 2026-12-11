@@ -15,11 +15,14 @@ use crate::assets::csf_file::CsfFile;
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::cheats::{CheatFlags, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET, TrainerAction};
+use crate::sim::cheats::{
+    CheatFlags, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET, TrainerAction, trainer_superweapon_launchable,
+};
 use crate::sim::skirmish_cheats::MAX_SPAWN_COUNT;
 use crate::util::time::{Duration, Instant};
 
 pub(crate) const SPAWN_VISIBLE_ROWS: usize = 7;
+pub(crate) const SUPER_VISIBLE_ROWS: usize = 6;
 
 const PANEL_LOGICAL_W: f32 = 444.0;
 const PANEL_LOGICAL_H: f32 = 426.0;
@@ -86,14 +89,23 @@ pub(crate) enum CheatTab {
     #[default]
     General,
     Combat,
+    Superweapons,
     Spawn,
 }
 
 impl CheatTab {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::General,
+        Self::Combat,
+        Self::Superweapons,
+        Self::Spawn,
+    ];
+
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Combat => "Combat",
+            Self::Superweapons => "Superweapons",
             Self::Spawn => "Unit Spawner",
         }
     }
@@ -143,6 +155,7 @@ impl SpawnFilter {
 pub(crate) enum TextFieldId {
     MoneyAmount,
     DamageScale,
+    SuperSearch,
     SpawnSearch,
     SpawnCount,
 }
@@ -157,6 +170,7 @@ pub(crate) enum CheatToggle {
     TechBoost,
     RevealMap,
     Invincible,
+    InstantSuperweapons,
 }
 
 impl CheatToggle {
@@ -181,6 +195,7 @@ impl CheatToggle {
             Self::TechBoost => "Max Tech Level",
             Self::RevealMap => "Reveal Map",
             Self::Invincible => "Godmode",
+            Self::InstantSuperweapons => "Instant SW Recharge",
         }
     }
 
@@ -194,6 +209,7 @@ impl CheatToggle {
             Self::TechBoost => flags.tech_boost,
             Self::RevealMap => flags.reveal_map,
             Self::Invincible => flags.invincible,
+            Self::InstantSuperweapons => flags.instant_superweapons,
         }
     }
 
@@ -212,6 +228,9 @@ impl CheatToggle {
             Self::TechBoost => flags.tech_boost = !flags.tech_boost,
             Self::RevealMap => flags.reveal_map = !flags.reveal_map,
             Self::Invincible => flags.invincible = !flags.invincible,
+            Self::InstantSuperweapons => {
+                flags.instant_superweapons = !flags.instant_superweapons;
+            }
         }
     }
 }
@@ -230,6 +249,16 @@ pub(crate) enum PanelButton {
     PromoteSelected,
     SuperweaponsReady,
     RevealOnce,
+    SuperGrantAll,
+    SuperClearGranted,
+    SuperSearchClear,
+    SuperRow(usize),
+    SuperScrollUp,
+    SuperScrollDown,
+    SuperScrollTrack,
+    SuperFireSelected,
+    SuperGrantSelected,
+    SuperRevokeSelected,
     SpawnSearchClear,
     SpawnFilter(SpawnFilter),
     SpawnRow(usize),
@@ -276,6 +305,23 @@ pub(crate) struct SpawnHouseEntry {
     pub is_local: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SuperweaponCatalogEntry {
+    pub id: String,
+    pub display_name: String,
+    search_haystack: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SuperweaponStatusEntry {
+    pub id: String,
+    pub active: bool,
+    pub ready: bool,
+    pub suspended: bool,
+    pub progress_pct: u8,
+    pub trainer_granted: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CheatPanelSnapshot {
     pub theme: CheatPanelTheme,
@@ -284,6 +330,7 @@ pub(crate) struct CheatPanelSnapshot {
     pub selected_units: usize,
     pub active_spawn_prompt: Option<String>,
     pub houses: Vec<SpawnHouseEntry>,
+    pub superweapons: Vec<SuperweaponStatusEntry>,
     /// Tactical battlefield area in window pixels (used to anchor the collapsed
     /// `[CHEATS]` chip next to the sidebar and default panel placement).
     pub viewport: PanelRect,
@@ -305,6 +352,7 @@ impl Default for CheatPanelSnapshot {
             selected_units: 0,
             active_spawn_prompt: None,
             houses: Vec::new(),
+            superweapons: Vec::new(),
             viewport: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             frame_bounds: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             window_size: [800.0, 600.0],
@@ -324,6 +372,17 @@ pub(crate) enum CheatPanelAction {
     Action(TrainerAction),
     AddCredits(i32),
     SetCredits(i32),
+    FireSuperweapon {
+        sw_id: String,
+    },
+    GrantSuperweapon {
+        sw_id: String,
+    },
+    RevokeSuperweapon {
+        sw_id: String,
+    },
+    GrantAllSuperweapons,
+    ClearGrantedSuperweapons,
     ArmMapSpawn {
         type_id: String,
         count: u16,
@@ -351,7 +410,7 @@ pub(crate) struct PanelLayout {
     pub title_bar: PanelRect,
     pub credits_meter: PanelRect,
     pub close_btn: PanelRect,
-    pub tabs: [(CheatTab, PanelRect); 3],
+    pub tabs: [(CheatTab, PanelRect); 4],
     // General tab
     pub money_group: PanelRect,
     pub money_group_header: PanelRect,
@@ -379,6 +438,23 @@ pub(crate) struct PanelLayout {
     pub promote_selected_btn: PanelRect,
     pub reveal_once_btn: PanelRect,
     pub combat_godmode_card: PanelRect,
+    // Superweapons tab
+    pub super_controls_group: PanelRect,
+    pub super_controls_header: PanelRect,
+    pub super_instant_toggle: PanelRect,
+    pub super_charge_all_btn: PanelRect,
+    pub super_grant_all_btn: PanelRect,
+    pub super_clear_btn: PanelRect,
+    pub super_search_field: PanelRect,
+    pub super_search_clear_btn: PanelRect,
+    pub super_list_box: PanelRect,
+    pub super_rows: [PanelRect; SUPER_VISIBLE_ROWS],
+    pub super_scroll_up_btn: PanelRect,
+    pub super_scroll_track: PanelRect,
+    pub super_scroll_down_btn: PanelRect,
+    pub super_fire_btn: PanelRect,
+    pub super_grant_btn: PanelRect,
+    pub super_revoke_btn: PanelRect,
     // Spawn tab
     pub spawn_search_field: PanelRect,
     pub spawn_search_clear_btn: PanelRect,
@@ -420,12 +496,19 @@ pub(super) struct CheatPanelData {
     chip_drag_pending: Option<([f32; 2], [f32; 2])>,
     chip_dragging: Option<[f32; 2]>,
     dragging_scrollbar: bool,
+    dragging_super_scrollbar: bool,
     pub(super) focused_field: Option<TextFieldId>,
     pub(super) hovered: Option<HitTarget>,
     pub(super) pressed: Option<HitTarget>,
     consumed_buttons: u8,
     pub(super) money_input: String,
     pub(super) damage_input: String,
+    pub(super) super_search: String,
+    pub(super) super_scroll: usize,
+    pub(super) selected_super_id: Option<String>,
+    last_super_row_click: Option<(usize, Instant)>,
+    pub(super) super_catalog: Vec<SuperweaponCatalogEntry>,
+    pub(super) filtered_super_indices: Vec<usize>,
     pub(super) spawn_search: String,
     pub(super) spawn_count_input: String,
     pub(super) spawn_filter: SpawnFilter,
@@ -474,6 +557,10 @@ impl CheatPanelState {
 
     pub(crate) fn is_open(&self) -> bool {
         self.data.is_open()
+    }
+
+    pub(crate) fn active_tab(&self) -> CheatTab {
+        self.data.tab
     }
 
     pub(crate) fn is_typing(&self) -> bool {
@@ -563,8 +650,13 @@ impl CheatPanelState {
         self.data.needs_catalog(rules_hash)
     }
 
-    pub(crate) fn install_catalog(&mut self, catalog: Vec<SpawnCatalogEntry>, rules_hash: u64) {
-        self.data.install_catalog(catalog, rules_hash);
+    pub(crate) fn install_catalog(
+        &mut self,
+        catalog: Vec<SpawnCatalogEntry>,
+        super_catalog: Vec<SuperweaponCatalogEntry>,
+        rules_hash: u64,
+    ) {
+        self.data.install_catalog(catalog, super_catalog, rules_hash);
     }
 
     #[cfg(test)]
@@ -643,12 +735,19 @@ impl CheatPanelData {
             chip_drag_pending: None,
             chip_dragging: None,
             dragging_scrollbar: false,
+            dragging_super_scrollbar: false,
             focused_field: None,
             hovered: None,
             pressed: None,
             consumed_buttons: 0,
             money_input: "50000".to_owned(),
             damage_input: "1".to_owned(),
+            super_search: String::new(),
+            super_scroll: 0,
+            selected_super_id: None,
+            last_super_row_click: None,
+            super_catalog: Vec::new(),
+            filtered_super_indices: Vec::new(),
             spawn_search: String::new(),
             spawn_count_input: "10".to_owned(),
             spawn_filter: SpawnFilter::All,
@@ -677,7 +776,10 @@ impl CheatPanelData {
 
     pub(super) fn is_dragging(&self) -> bool {
         self.admitted
-            && (self.dragging.is_some() || self.chip_dragging.is_some() || self.dragging_scrollbar)
+            && (self.dragging.is_some()
+                || self.chip_dragging.is_some()
+                || self.dragging_scrollbar
+                || self.dragging_super_scrollbar)
     }
 
     fn revision(&self) -> u64 {
@@ -703,6 +805,7 @@ impl CheatPanelData {
             | self.chip_drag_pending.take().is_some()
             | self.chip_dragging.take().is_some()
             | std::mem::take(&mut self.dragging_scrollbar)
+            | std::mem::take(&mut self.dragging_super_scrollbar)
             | self.pressed.take().is_some()
             | (self.consumed_buttons != 0)
             | self.blur_focused_field();
@@ -721,12 +824,19 @@ impl CheatPanelData {
         self.chip_drag_pending = None;
         self.chip_dragging = None;
         self.dragging_scrollbar = false;
+        self.dragging_super_scrollbar = false;
         self.focused_field = None;
         self.hovered = None;
         self.pressed = None;
         self.consumed_buttons = 0;
         self.money_input = "50000".to_owned();
         self.damage_input = "1".to_owned();
+        self.super_search.clear();
+        self.super_scroll = 0;
+        self.selected_super_id = None;
+        self.last_super_row_click = None;
+        self.super_catalog.clear();
+        self.filtered_super_indices.clear();
         self.spawn_search.clear();
         self.spawn_count_input = "10".to_owned();
         self.spawn_filter = SpawnFilter::All;
@@ -756,6 +866,7 @@ impl CheatPanelData {
             self.chip_drag_pending = None;
             self.chip_dragging = None;
             self.dragging_scrollbar = false;
+            self.dragging_super_scrollbar = false;
             self.blur_focused_field();
             self.hovered = None;
             self.pressed = None;
@@ -778,6 +889,7 @@ impl CheatPanelData {
                 self.chip_drag_pending = None;
                 self.chip_dragging = None;
                 self.dragging_scrollbar = false;
+                self.dragging_super_scrollbar = false;
                 self.pressed = None;
                 self.hovered = None;
                 self.consumed_buttons = 0;
@@ -858,13 +970,20 @@ impl CheatPanelData {
     }
 
     fn needs_catalog(&self, rules_hash: u64) -> bool {
-        self.catalog_rules_hash != Some(rules_hash) || self.catalog.is_empty()
+        self.catalog_rules_hash != Some(rules_hash)
     }
 
-    fn install_catalog(&mut self, catalog: Vec<SpawnCatalogEntry>, rules_hash: u64) {
+    fn install_catalog(
+        &mut self,
+        catalog: Vec<SpawnCatalogEntry>,
+        super_catalog: Vec<SuperweaponCatalogEntry>,
+        rules_hash: u64,
+    ) {
         self.catalog = catalog;
+        self.super_catalog = super_catalog;
         self.catalog_rules_hash = Some(rules_hash);
         self.rebuild_filtered_spawn();
+        self.rebuild_filtered_super();
         self.touch();
     }
 
@@ -874,7 +993,11 @@ impl CheatPanelData {
         if !self.needs_catalog(hash) {
             return;
         }
-        self.install_catalog(build_spawn_catalog(rules, csf), hash);
+        self.install_catalog(
+            build_spawn_catalog(rules, csf),
+            build_superweapon_catalog(rules, csf),
+            hash,
+        );
     }
 
     pub(super) fn active_toggle_count(&self) -> usize {
@@ -888,6 +1011,7 @@ impl CheatPanelData {
             + usize::from(f.tech_all)
             + usize::from(f.tech_boost)
             + usize::from(f.build_anywhere)
+            + usize::from(f.instant_superweapons)
     }
 
     pub(super) fn active_spawn_owner(&self) -> Option<&SpawnHouseEntry> {
@@ -1066,6 +1190,100 @@ impl CheatPanelData {
         }
     }
 
+    pub(super) fn resolved_super_entry(&self) -> Option<&SuperweaponCatalogEntry> {
+        if let Some(selected) = self.selected_super_id.as_deref()
+            && let Some(&idx) = self
+                .filtered_super_indices
+                .iter()
+                .find(|&&i| self.super_catalog[i].id.eq_ignore_ascii_case(selected))
+        {
+            return Some(&self.super_catalog[idx]);
+        }
+        if let Some(&first) = self.filtered_super_indices.first() {
+            return Some(&self.super_catalog[first]);
+        }
+        let typed = self.super_search.trim();
+        if !typed.is_empty() {
+            return self
+                .super_catalog
+                .iter()
+                .find(|entry| entry.id.eq_ignore_ascii_case(typed));
+        }
+        None
+    }
+
+    pub(super) fn super_status(&self, id: &str) -> Option<&SuperweaponStatusEntry> {
+        self.snapshot
+            .superweapons
+            .iter()
+            .find(|entry| entry.id.eq_ignore_ascii_case(id))
+    }
+
+    fn rebuild_filtered_super(&mut self) {
+        let query = self.super_search.trim().to_ascii_lowercase();
+        self.filtered_super_indices.clear();
+        for (idx, entry) in self.super_catalog.iter().enumerate() {
+            if !query.is_empty() && !entry.search_haystack.contains(&query) {
+                continue;
+            }
+            self.filtered_super_indices.push(idx);
+        }
+        let max_scroll = self
+            .filtered_super_indices
+            .len()
+            .saturating_sub(SUPER_VISIBLE_ROWS);
+        self.super_scroll = self.super_scroll.min(max_scroll);
+        let exact_filtered = (!query.is_empty())
+            .then(|| {
+                self.filtered_super_indices
+                    .iter()
+                    .copied()
+                    .find(|&i| self.super_catalog[i].id.eq_ignore_ascii_case(&query))
+            })
+            .flatten();
+        if let Some(exact_idx) = exact_filtered {
+            self.selected_super_id = Some(self.super_catalog[exact_idx].id.clone());
+        } else if self.selected_super_id.as_deref().is_none_or(|sel| {
+            !self
+                .filtered_super_indices
+                .iter()
+                .any(|&i| self.super_catalog[i].id.eq_ignore_ascii_case(sel))
+        }) {
+            self.selected_super_id = self
+                .filtered_super_indices
+                .first()
+                .map(|&i| self.super_catalog[i].id.clone());
+        }
+    }
+
+    fn scroll_super_to_track_y(&mut self, py: f32) {
+        let max_scroll = self
+            .filtered_super_indices
+            .len()
+            .saturating_sub(SUPER_VISIBLE_ROWS);
+        if max_scroll == 0 {
+            return;
+        }
+        let track = self.layout().super_scroll_track;
+        if track.h <= 1.0 {
+            return;
+        }
+        let frac = ((py - track.y) / track.h).clamp(0.0, 1.0);
+        let next = (frac * max_scroll as f32).round() as usize;
+        let next = next.min(max_scroll);
+        if next != self.super_scroll {
+            self.super_scroll = next;
+            self.touch();
+        }
+    }
+
+    fn fire_selected_superweapon(&self) -> Option<CheatPanelAction> {
+        let entry = self.resolved_super_entry()?;
+        Some(CheatPanelAction::FireSuperweapon {
+            sw_id: entry.id.clone(),
+        })
+    }
+
     fn layout_metrics(&self) -> (PanelRect, f32, f32) {
         let vp = self.snapshot.viewport;
         let win_w = self.snapshot.window_size[0].max(vp.right()).max(320.0);
@@ -1184,19 +1402,19 @@ impl CheatPanelData {
         // Tabs row.
         let tabs_y = title_bar.bottom() + 4.0 * s;
         let tab_h = 26.0 * s;
-        let tab_gap = 6.0 * s;
-        let tab_w = (inner_w - 2.0 * tab_gap) / 3.0;
-        let tabs = [
-            (CheatTab::General, PanelRect::new(inner_x, tabs_y, tab_w, tab_h)),
+        let tab_gap = 5.0 * s;
+        let tab_w = (inner_w - 3.0 * tab_gap) / 4.0;
+        let tabs = std::array::from_fn(|i| {
             (
-                CheatTab::Combat,
-                PanelRect::new(inner_x + tab_w + tab_gap, tabs_y, tab_w, tab_h),
-            ),
-            (
-                CheatTab::Spawn,
-                PanelRect::new(inner_x + 2.0 * (tab_w + tab_gap), tabs_y, tab_w, tab_h),
-            ),
-        ];
+                CheatTab::ALL[i],
+                PanelRect::new(
+                    inner_x + i as f32 * (tab_w + tab_gap),
+                    tabs_y,
+                    tab_w,
+                    tab_h,
+                ),
+            )
+        });
 
         let body_y = tabs_y + tab_h + 8.0 * s; // panel.y + 72 * s
         let footer_h = 30.0 * s;
@@ -1312,9 +1530,77 @@ impl CheatPanelData {
         let reveal_once_btn = act_cell(0, 2);
         let combat_godmode_card = act_cell(1, 2);
 
-        // --- Spawn Tab ---
+        // --- Superweapons Tab ---
+        let super_controls_group = PanelRect::new(inner_x, body_y, inner_w, 74.0 * s);
+        let super_controls_header =
+            PanelRect::new(g_inner_x, super_controls_group.y + 5.0 * s, g_inner_w, 16.0 * s);
+        let sc_row_y = super_controls_group.y + 27.0 * s;
+        let sc_row_h = 36.0 * s;
+        let sc_gap = 5.0 * s;
+        let super_instant_toggle = PanelRect::new(g_inner_x, sc_row_y, 198.0 * s, sc_row_h);
+        let super_charge_all_btn =
+            PanelRect::new(super_instant_toggle.right() + gap, sc_row_y, 64.0 * s, sc_row_h);
+        let super_grant_all_btn =
+            PanelRect::new(super_charge_all_btn.right() + sc_gap, sc_row_y, 72.0 * s, sc_row_h);
+        let super_clear_btn = PanelRect::new(
+            super_grant_all_btn.right() + sc_gap,
+            sc_row_y,
+            (g_inner_x + g_inner_w - (super_grant_all_btn.right() + sc_gap)).max(44.0 * s),
+            sc_row_h,
+        );
+
+        let super_search_y = super_controls_group.bottom() + 8.0 * s;
         let search_h = 26.0 * s;
         let clear_w = 54.0 * s;
+        let super_search_field =
+            PanelRect::new(inner_x, super_search_y, inner_w - clear_w - gap, search_h);
+        let super_search_clear_btn =
+            PanelRect::new(super_search_field.right() + gap, super_search_y, clear_w, search_h);
+
+        let super_list_y = super_search_field.bottom() + 6.0 * s;
+        let super_row_h = 25.0 * s;
+        let super_list_h = super_row_h * SUPER_VISIBLE_ROWS as f32 + 6.0 * s;
+        let super_list_box = PanelRect::new(inner_x, super_list_y, inner_w, super_list_h);
+        let sb_w = 20.0 * s;
+        let sb_btn_h = 20.0 * s;
+        let super_sb_x = super_list_box.right() - sb_w - 2.0 * s;
+        let super_scroll_up_btn =
+            PanelRect::new(super_sb_x, super_list_box.y + 2.0 * s, sb_w, sb_btn_h);
+        let super_scroll_down_btn = PanelRect::new(
+            super_sb_x,
+            super_list_box.bottom() - sb_btn_h - 2.0 * s,
+            sb_w,
+            sb_btn_h,
+        );
+        let super_scroll_track = PanelRect::new(
+            super_sb_x,
+            super_scroll_up_btn.bottom() + 2.0 * s,
+            sb_w,
+            (super_scroll_down_btn.y - super_scroll_up_btn.bottom() - 4.0 * s).max(16.0 * s),
+        );
+        let super_row_w = (inner_w - sb_w - 7.0 * s).max(60.0);
+        let super_rows = std::array::from_fn(|i| {
+            PanelRect::new(
+                super_list_box.x + 3.0 * s,
+                super_list_box.y + 3.0 * s + i as f32 * super_row_h,
+                super_row_w,
+                super_row_h,
+            )
+        });
+
+        let super_bar_y = super_list_box.bottom() + 8.0 * s;
+        let super_bar_h = 34.0 * s;
+        let super_fire_btn = PanelRect::new(inner_x, super_bar_y, 216.0 * s, super_bar_h);
+        let super_grant_btn =
+            PanelRect::new(super_fire_btn.right() + gap, super_bar_y, 114.0 * s, super_bar_h);
+        let super_revoke_btn = PanelRect::new(
+            super_grant_btn.right() + gap,
+            super_bar_y,
+            (inner_x + inner_w - (super_grant_btn.right() + gap)).max(60.0 * s),
+            super_bar_h,
+        );
+
+        // --- Spawn Tab ---
         let spawn_search_field = PanelRect::new(inner_x, body_y, inner_w - clear_w - gap, search_h);
         let spawn_search_clear_btn =
             PanelRect::new(spawn_search_field.right() + gap, body_y, clear_w, search_h);
@@ -1339,9 +1625,7 @@ impl CheatPanelData {
         let row_h = 21.0 * s;
         let list_h = row_h * SPAWN_VISIBLE_ROWS as f32 + 5.0 * s;
         let spawn_list_box = PanelRect::new(inner_x, list_y, inner_w, list_h);
-        let sb_w = 20.0 * s;
         let sb_x = spawn_list_box.right() - sb_w - 2.0 * s;
-        let sb_btn_h = 20.0 * s;
         let spawn_scroll_up_btn = PanelRect::new(sb_x, spawn_list_box.y + 2.0 * s, sb_w, sb_btn_h);
         let spawn_scroll_down_btn = PanelRect::new(
             sb_x,
@@ -1435,6 +1719,22 @@ impl CheatPanelData {
             promote_selected_btn,
             reveal_once_btn,
             combat_godmode_card,
+            super_controls_group,
+            super_controls_header,
+            super_instant_toggle,
+            super_charge_all_btn,
+            super_grant_all_btn,
+            super_clear_btn,
+            super_search_field,
+            super_search_clear_btn,
+            super_list_box,
+            super_rows,
+            super_scroll_up_btn,
+            super_scroll_track,
+            super_scroll_down_btn,
+            super_fire_btn,
+            super_grant_btn,
+            super_revoke_btn,
             spawn_search_field,
             spawn_search_clear_btn,
             spawn_filters,
@@ -1485,6 +1785,9 @@ impl CheatPanelData {
             TextFieldId::DamageScale => {
                 (self.tab == CheatTab::Combat).then_some(layout.damage_field)
             }
+            TextFieldId::SuperSearch => {
+                (self.tab == CheatTab::Superweapons).then_some(layout.super_search_field)
+            }
             TextFieldId::SpawnSearch => {
                 (self.tab == CheatTab::Spawn).then_some(layout.spawn_search_field)
             }
@@ -1502,6 +1805,7 @@ impl CheatPanelData {
         let text = match field {
             TextFieldId::MoneyAmount => self.money_input.as_str(),
             TextFieldId::DamageScale => self.damage_input.as_str(),
+            TextFieldId::SuperSearch => self.super_search.as_str(),
             TextFieldId::SpawnSearch => self.spawn_search.as_str(),
             TextFieldId::SpawnCount => self.spawn_count_input.as_str(),
         };
@@ -1519,6 +1823,8 @@ impl CheatPanelData {
         if self.field_mut(field).pop().is_some() {
             if field == TextFieldId::SpawnSearch {
                 self.rebuild_filtered_spawn();
+            } else if field == TextFieldId::SuperSearch {
+                self.rebuild_filtered_super();
             }
             self.touch();
         }
@@ -1605,6 +1911,37 @@ impl CheatPanelData {
                 ] {
                     if rect.contains(px, py) {
                         return Some(HitTarget::Button(btn));
+                    }
+                }
+            }
+            CheatTab::Superweapons => {
+                if layout.super_instant_toggle.contains(px, py) {
+                    return Some(HitTarget::Toggle(CheatToggle::InstantSuperweapons));
+                }
+                for (rect, btn) in [
+                    (layout.super_charge_all_btn, PanelButton::SuperweaponsReady),
+                    (layout.super_grant_all_btn, PanelButton::SuperGrantAll),
+                    (layout.super_clear_btn, PanelButton::SuperClearGranted),
+                    (layout.super_search_clear_btn, PanelButton::SuperSearchClear),
+                    (layout.super_scroll_up_btn, PanelButton::SuperScrollUp),
+                    (layout.super_scroll_down_btn, PanelButton::SuperScrollDown),
+                    (layout.super_scroll_track, PanelButton::SuperScrollTrack),
+                    (layout.super_fire_btn, PanelButton::SuperFireSelected),
+                    (layout.super_grant_btn, PanelButton::SuperGrantSelected),
+                    (layout.super_revoke_btn, PanelButton::SuperRevokeSelected),
+                ] {
+                    if rect.contains(px, py) {
+                        return Some(HitTarget::Button(btn));
+                    }
+                }
+                if layout.super_search_field.contains(px, py) {
+                    return Some(HitTarget::TextField(TextFieldId::SuperSearch));
+                }
+                for (slot, &rect) in layout.super_rows.iter().enumerate() {
+                    if rect.contains(px, py)
+                        && self.super_scroll + slot < self.filtered_super_indices.len()
+                    {
+                        return Some(HitTarget::Button(PanelButton::SuperRow(slot)));
                     }
                 }
             }
@@ -1709,6 +2046,10 @@ impl CheatPanelData {
             self.scroll_to_track_y(py);
             return true;
         }
+        if self.dragging_super_scrollbar {
+            self.scroll_super_to_track_y(py);
+            return true;
+        }
         let next_hover = self.hit_test(px, py);
         if self.hovered != next_hover {
             self.hovered = next_hover;
@@ -1796,6 +2137,11 @@ impl CheatPanelData {
                     self.blur_focused_field();
                     self.scroll_to_track_y(py);
                 }
+                Some(HitTarget::Button(PanelButton::SuperScrollTrack)) => {
+                    self.dragging_super_scrollbar = true;
+                    self.blur_focused_field();
+                    self.scroll_super_to_track_y(py);
+                }
                 Some(HitTarget::TextField(field)) => {
                     if self.focused_field != Some(field) {
                         self.blur_focused_field();
@@ -1819,7 +2165,8 @@ impl CheatPanelData {
         self.chip_drag_pending = None;
         let was_dragging = self.dragging.take().is_some()
             | self.chip_dragging.take().is_some()
-            | std::mem::take(&mut self.dragging_scrollbar);
+            | std::mem::take(&mut self.dragging_scrollbar)
+            | std::mem::take(&mut self.dragging_super_scrollbar);
         let started = self.pressed.take();
         let hit = self.hit_test(px, py);
         if self.hovered != hit {
@@ -1866,6 +2213,21 @@ impl CheatPanelData {
             };
             if next != self.spawn_scroll {
                 self.spawn_scroll = next;
+                self.touch();
+            }
+        } else if self.tab == CheatTab::Superweapons && !self.filtered_super_indices.is_empty() {
+            let max_scroll = self
+                .filtered_super_indices
+                .len()
+                .saturating_sub(SUPER_VISIBLE_ROWS);
+            let step = (lines.abs().round() as usize).max(1);
+            let next = if lines > 0.0 {
+                self.super_scroll.saturating_sub(step)
+            } else {
+                (self.super_scroll + step).min(max_scroll)
+            };
+            if next != self.super_scroll {
+                self.super_scroll = next;
                 self.touch();
             }
         }
@@ -1929,6 +2291,8 @@ impl CheatPanelData {
                 }
                 if field == TextFieldId::SpawnSearch {
                     self.rebuild_filtered_spawn();
+                } else if field == TextFieldId::SuperSearch {
+                    self.rebuild_filtered_super();
                 }
                 self.touch();
                 (true, None)
@@ -1937,6 +2301,8 @@ impl CheatPanelData {
                 self.field_mut(field).clear();
                 if field == TextFieldId::SpawnSearch {
                     self.rebuild_filtered_spawn();
+                } else if field == TextFieldId::SuperSearch {
+                    self.rebuild_filtered_super();
                 }
                 self.touch();
                 (true, None)
@@ -1963,7 +2329,7 @@ impl CheatPanelData {
             TextFieldId::MoneyAmount => 9,
             TextFieldId::DamageScale => 3,
             TextFieldId::SpawnCount => 4,
-            TextFieldId::SpawnSearch => 32,
+            TextFieldId::SuperSearch | TextFieldId::SpawnSearch => 32,
         };
         let numeric = matches!(
             field,
@@ -1985,6 +2351,8 @@ impl CheatPanelData {
         if changed {
             if field == TextFieldId::SpawnSearch {
                 self.rebuild_filtered_spawn();
+            } else if field == TextFieldId::SuperSearch {
+                self.rebuild_filtered_super();
             }
             self.touch();
         }
@@ -1995,6 +2363,7 @@ impl CheatPanelData {
         match field {
             TextFieldId::MoneyAmount => &mut self.money_input,
             TextFieldId::DamageScale => &mut self.damage_input,
+            TextFieldId::SuperSearch => &mut self.super_search,
             TextFieldId::SpawnSearch => &mut self.spawn_search,
             TextFieldId::SpawnCount => &mut self.spawn_count_input,
         }
@@ -2031,6 +2400,10 @@ impl CheatPanelData {
                 self.snapshot.flags.damage_scale = scale;
                 self.damage_input = scale.to_string();
                 Some(CheatPanelAction::SetDamageScale(scale))
+            }
+            TextFieldId::SuperSearch => {
+                self.focused_field = None;
+                self.fire_selected_superweapon()
             }
             TextFieldId::SpawnSearch | TextFieldId::SpawnCount => {
                 self.focused_field = None;
@@ -2108,6 +2481,58 @@ impl CheatPanelData {
                 }
                 PanelButton::RevealOnce => {
                     Some(CheatPanelAction::Action(TrainerAction::RevealMapOnce))
+                }
+                PanelButton::SuperGrantAll => Some(CheatPanelAction::GrantAllSuperweapons),
+                PanelButton::SuperClearGranted => Some(CheatPanelAction::ClearGrantedSuperweapons),
+                PanelButton::SuperSearchClear => {
+                    if !self.super_search.is_empty() {
+                        self.super_search.clear();
+                        self.rebuild_filtered_super();
+                    }
+                    None
+                }
+                PanelButton::SuperScrollUp => {
+                    self.super_scroll = self.super_scroll.saturating_sub(2);
+                    None
+                }
+                PanelButton::SuperScrollDown => {
+                    let max_scroll = self
+                        .filtered_super_indices
+                        .len()
+                        .saturating_sub(SUPER_VISIBLE_ROWS);
+                    self.super_scroll = (self.super_scroll + 2).min(max_scroll);
+                    None
+                }
+                PanelButton::SuperScrollTrack => None,
+                PanelButton::SuperRow(slot) => {
+                    let list_idx = self.super_scroll + slot;
+                    let &catalog_idx = self.filtered_super_indices.get(list_idx)?;
+                    let id = self.super_catalog[catalog_idx].id.clone();
+                    let now = Instant::now();
+                    let is_double_click = self.last_super_row_click.is_some_and(|(prev, at)| {
+                        prev == catalog_idx && now.saturating_duration_since(at) <= DOUBLE_CLICK_WINDOW
+                    });
+                    self.selected_super_id = Some(id);
+                    if is_double_click {
+                        self.last_super_row_click = None;
+                        self.fire_selected_superweapon()
+                    } else {
+                        self.last_super_row_click = Some((catalog_idx, now));
+                        None
+                    }
+                }
+                PanelButton::SuperFireSelected => self.fire_selected_superweapon(),
+                PanelButton::SuperGrantSelected => {
+                    let entry = self.resolved_super_entry()?;
+                    Some(CheatPanelAction::GrantSuperweapon {
+                        sw_id: entry.id.clone(),
+                    })
+                }
+                PanelButton::SuperRevokeSelected => {
+                    let entry = self.resolved_super_entry()?;
+                    Some(CheatPanelAction::RevokeSuperweapon {
+                        sw_id: entry.id.clone(),
+                    })
                 }
                 PanelButton::SpawnSearchClear => {
                     if !self.spawn_search.is_empty() {
@@ -2195,11 +2620,49 @@ fn next_field(tab: CheatTab, current: TextFieldId) -> TextFieldId {
     match tab {
         CheatTab::General => TextFieldId::MoneyAmount,
         CheatTab::Combat => TextFieldId::DamageScale,
+        CheatTab::Superweapons => TextFieldId::SuperSearch,
         CheatTab::Spawn => match current {
             TextFieldId::SpawnSearch => TextFieldId::SpawnCount,
             _ => TextFieldId::SpawnSearch,
         },
     }
+}
+
+/// Build the searchable superweapon catalog from the active scenario's rules
+/// and CSF strings in `[SuperWeaponTypes]` list order, excluding internal
+/// second-stage `PostClick` entries (e.g. Chrono Warp) and `NoEffect` entries.
+pub(crate) fn build_superweapon_catalog(
+    rules: &RuleSet,
+    csf: Option<&CsfFile>,
+) -> Vec<SuperweaponCatalogEntry> {
+    let mut entries = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for id in &rules.super_weapon_order {
+        let Some(sw) = trainer_superweapon_launchable(rules, id) else {
+            continue;
+        };
+        let key = sw.id.to_ascii_uppercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        let display_name = sw
+            .ui_name
+            .as_deref()
+            .and_then(|label| csf.and_then(|table| table.get(label)))
+            .unwrap_or(sw.id.as_str())
+            .to_owned();
+        let search_haystack = format!(
+            "{} {}",
+            sw.id.to_ascii_lowercase(),
+            display_name.to_ascii_lowercase()
+        );
+        entries.push(SuperweaponCatalogEntry {
+            id: sw.id.clone(),
+            display_name,
+            search_haystack,
+        });
+    }
+    entries
 }
 
 /// Build the searchable unit catalog from the active scenario's rules and CSF
@@ -2278,6 +2741,16 @@ mod tests {
 1=SUB
 [AircraftTypes]
 0=ORCA
+[SuperWeaponTypes]
+0=NukeSpecial
+1=IronCurtainSpecial
+2=LightningStormSpecial
+3=ChronoSphereSpecial
+4=ChronoWarpSpecial
+5=ForceShieldSpecial
+6=GeneticMutatorSpecial
+7=PsychicDominatorSpecial
+8=DummySpecial
 [E1]
 Name=GI
 Strength=125
@@ -2292,6 +2765,54 @@ SpeedType=Float
 [ORCA]
 Name=Harrier
 Strength=150
+[NukeSpecial]
+Name=Nuclear Missile
+Type=MultiMissile
+Action=Nuke
+RechargeTime=5
+[IronCurtainSpecial]
+Name=Iron Curtain
+Type=IronCurtain
+Action=IronCurtain
+RechargeTime=5
+[LightningStormSpecial]
+Name=Lightning Storm
+Type=LightningStorm
+Action=LightningStorm
+RechargeTime=5
+[ChronoSphereSpecial]
+Name=Chronosphere
+Type=ChronoSphere
+Action=ChronoSphere
+PreClick=yes
+RechargeTime=5
+[ChronoWarpSpecial]
+Name=Chrono Warp
+Type=ChronoWarp
+Action=ChronoWarp
+PostClick=yes
+PreDependent=ChronoSphere
+RechargeTime=1
+[ForceShieldSpecial]
+Name=Force Shield
+Type=ForceShield
+Action=ForceShield
+RechargeTime=3
+[GeneticMutatorSpecial]
+Name=Genetic Mutator
+Type=GeneticConverter
+Action=GeneticConverter
+RechargeTime=5
+[PsychicDominatorSpecial]
+Name=Psychic Dominator
+Type=PsychicDominator
+Action=PsychicDominator
+RechargeTime=5
+[DummySpecial]
+Name=Dummy
+Type=NoEffect
+Action=None
+RechargeTime=1
 ",
         ))
         .unwrap()
@@ -2404,7 +2925,7 @@ Strength=150
         let mut state = open_state();
         assert_eq!(state.data.catalog.len(), 4);
         // Switch to Spawn tab.
-        let spawn_tab = state.layout().tabs[2].1;
+        let spawn_tab = state.layout().tabs[3].1;
         state.pointer_button(spawn_tab.x + 5.0, spawn_tab.y + 5.0, MouseButton::Left, true);
         state.pointer_button(spawn_tab.x + 5.0, spawn_tab.y + 5.0, MouseButton::Left, false);
         assert_eq!(state.data.tab, CheatTab::Spawn);
@@ -2627,6 +3148,15 @@ Strength=150
                         "combat action buttons overflow group"
                     );
                     assert!(
+                        l.super_fire_btn.bottom() <= bottom_limit + 0.01,
+                        "superweapons launch bar {:?} overlaps bottom limit {}",
+                        l.super_fire_btn,
+                        bottom_limit
+                    );
+                    assert!(l.super_clear_btn.right() <= l.super_controls_group.right() + 0.01);
+                    assert!(l.super_revoke_btn.right() <= l.panel.right() + 0.01);
+                    assert!(l.tabs[3].1.right() <= l.panel.right() + 0.01);
+                    assert!(
                         l.spawn_click_map_btn.bottom() <= bottom_limit + 0.01,
                         "spawn buttons {:?} overlap bottom limit {}",
                         l.spawn_click_map_btn,
@@ -2838,7 +3368,7 @@ Strength=150
         state.backspace_focused();
         assert_eq!(state.focused_field_ime_state(), Some(("5000", 4, true)));
 
-        let spawn_tab = state.layout().tabs[2].1;
+        let spawn_tab = state.layout().tabs[3].1;
         state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, true);
         state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, false);
         assert!(state.focused_field_rect().is_none());
@@ -2863,7 +3393,7 @@ Strength=150
         state.ensure_catalog(&rules, None);
 
         // Open Spawn tab, search "dog" -> both ADOG and DOG match, exact ID "DOG" is initial default.
-        let spawn_tab = state.layout().tabs[2].1;
+        let spawn_tab = state.layout().tabs[3].1;
         state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, true);
         state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, false);
         let sf = state.layout().spawn_search_field;
@@ -2978,7 +3508,7 @@ Strength=150
         let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&ini)).unwrap();
         state.ensure_catalog(&rules, None);
         state.data.pos_override = None;
-        let spawn_tab = state.layout().tabs[2].1;
+        let spawn_tab = state.layout().tabs[3].1;
         state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, true);
         state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, false);
         let track = state.layout().spawn_scroll_track;
@@ -3029,5 +3559,111 @@ Strength=150
             s.scale,
         );
         assert_eq!(state.revision(), rev_before);
+    }
+
+    #[test]
+    fn superweapons_tab_search_scroll_double_click_fire_and_grant_revoke() {
+        let mut state = open_state();
+        // 7 launchable superweapons (ChronoWarpSpecial PostClick and DummySpecial NoEffect excluded).
+        assert_eq!(state.data.super_catalog.len(), 7);
+        assert!(
+            state
+                .data
+                .super_catalog
+                .iter()
+                .all(|e| e.id != "ChronoWarpSpecial" && e.id != "DummySpecial")
+        );
+
+        // Switch to Superweapons tab (tabs[2]).
+        let sw_tab = state.layout().tabs[2].1;
+        state.pointer_button(sw_tab.x + 4.0, sw_tab.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(sw_tab.x + 4.0, sw_tab.y + 4.0, MouseButton::Left, false);
+        assert_eq!(state.active_tab(), CheatTab::Superweapons);
+
+        // Toggle Instant SW Recharge card.
+        let toggle = state.layout().super_instant_toggle;
+        state.pointer_button(toggle.x + 8.0, toggle.y + 8.0, MouseButton::Left, true);
+        let (_, action) =
+            state.pointer_button(toggle.x + 8.0, toggle.y + 8.0, MouseButton::Left, false);
+        assert_eq!(
+            action,
+            Some(CheatPanelAction::ToggleFlag {
+                toggle: CheatToggle::InstantSuperweapons,
+                money_target: 50_000,
+            })
+        );
+
+        // Grant All & Clear buttons emit the expected actions.
+        let grant_all = state.layout().super_grant_all_btn;
+        state.pointer_button(grant_all.x + 4.0, grant_all.y + 4.0, MouseButton::Left, true);
+        let (_, action) =
+            state.pointer_button(grant_all.x + 4.0, grant_all.y + 4.0, MouseButton::Left, false);
+        assert_eq!(action, Some(CheatPanelAction::GrantAllSuperweapons));
+
+        let clear = state.layout().super_clear_btn;
+        state.pointer_button(clear.x + 4.0, clear.y + 4.0, MouseButton::Left, true);
+        let (_, action) =
+            state.pointer_button(clear.x + 4.0, clear.y + 4.0, MouseButton::Left, false);
+        assert_eq!(action, Some(CheatPanelAction::ClearGrantedSuperweapons));
+
+        // Wheel scroll works on Superweapons list (7 items > 6 visible rows -> max_scroll = 1).
+        let list = state.layout().super_list_box;
+        assert!(state.mouse_wheel(list.x + 10.0, list.y + 10.0, -1.0));
+        assert_eq!(state.data.super_scroll, 1);
+        assert!(state.mouse_wheel(list.x + 10.0, list.y + 10.0, 1.0));
+        assert_eq!(state.data.super_scroll, 0);
+
+        // Double-clicking row 2 (LightningStormSpecial) fires immediately.
+        let row2 = state.layout().super_rows[2];
+        state.pointer_button(row2.x + 8.0, row2.y + 8.0, MouseButton::Left, true);
+        let (_, first) =
+            state.pointer_button(row2.x + 8.0, row2.y + 8.0, MouseButton::Left, false);
+        assert_eq!(first, None);
+        state.pointer_button(row2.x + 8.0, row2.y + 8.0, MouseButton::Left, true);
+        let (_, second) =
+            state.pointer_button(row2.x + 8.0, row2.y + 8.0, MouseButton::Left, false);
+        assert_eq!(
+            second,
+            Some(CheatPanelAction::FireSuperweapon {
+                sw_id: "LightningStormSpecial".to_owned(),
+            })
+        );
+
+        // Search "chrono" -> filters to Chronosphere; Grant & Revoke & Enter emit actions.
+        let sf = state.layout().super_search_field;
+        state.pointer_button(sf.x + 4.0, sf.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(sf.x + 4.0, sf.y + 4.0, MouseButton::Left, false);
+        state.insert_text("chrono");
+        assert_eq!(state.data.filtered_super_indices.len(), 1);
+        let (consumed, enter_action) = state.key_press(&Key::Named(NamedKey::Enter), None, false);
+        assert!(consumed);
+        assert_eq!(
+            enter_action,
+            Some(CheatPanelAction::FireSuperweapon {
+                sw_id: "ChronoSphereSpecial".to_owned(),
+            })
+        );
+
+        let grant = state.layout().super_grant_btn;
+        state.pointer_button(grant.x + 4.0, grant.y + 4.0, MouseButton::Left, true);
+        let (_, action) =
+            state.pointer_button(grant.x + 4.0, grant.y + 4.0, MouseButton::Left, false);
+        assert_eq!(
+            action,
+            Some(CheatPanelAction::GrantSuperweapon {
+                sw_id: "ChronoSphereSpecial".to_owned(),
+            })
+        );
+
+        let revoke = state.layout().super_revoke_btn;
+        state.pointer_button(revoke.x + 4.0, revoke.y + 4.0, MouseButton::Left, true);
+        let (_, action) =
+            state.pointer_button(revoke.x + 4.0, revoke.y + 4.0, MouseButton::Left, false);
+        assert_eq!(
+            action,
+            Some(CheatPanelAction::RevokeSuperweapon {
+                sw_id: "ChronoSphereSpecial".to_owned(),
+            })
+        );
     }
 }

@@ -353,14 +353,18 @@ impl MatchState {
         &mut crate::app::match_diagnostics::MatchDiagnosticsState,
         &mut crate::app::input::state::MatchInputState,
         &crate::map::houses::HouseColorMap,
+        &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
         &mut bool,
         &mut crate::app::cheat_panel::CheatPanelState,
     ) {
+        let (house_colors, sidebar_gadgets) =
+            self.match_presentation.house_colors_and_gadgets_mut();
         (
             &mut self.sim_runtime,
             &mut self.match_diagnostics,
             &mut self.input,
-            self.match_presentation.house_color_map(),
+            house_colors,
+            sidebar_gadgets,
             self.control.sandbox_full_visibility_mut(),
             &mut self.cheat_panel,
         )

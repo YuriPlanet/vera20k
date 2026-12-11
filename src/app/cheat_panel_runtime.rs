@@ -15,8 +15,8 @@ use winit::event::MouseButton;
 use winit::keyboard::Key;
 
 use crate::app::cheat_panel::{
-    CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme, PanelRect,
-    SpawnHouseEntry,
+    CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme, CheatTab, PanelRect,
+    SpawnHouseEntry, SuperweaponStatusEntry,
 };
 use crate::app::input::chat::SpawnOrder;
 use crate::app::input::state::MatchInputState;
@@ -28,17 +28,22 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::app::types::TargetingMode;
 use crate::i18n::{tr, tr_fill};
 use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::rules::house_colors::{NO_REMAP, house_text_rgb};
+use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::cheats::{
     CheatFlags, DebugSessionContext, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET, TrainerAction,
+    trainer_superweapon_launchable,
 };
 use crate::sim::house_state::HouseUiName;
 use crate::sim::skirmish_cheats::{CheatEffect, skirmish_spawn_type};
+use crate::sim::superweapon::superweapon_views_for_owner;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::geom::RectPx;
+use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
 /// Facts checked to decide whether offline cheats are admitted in this match.
 #[derive(Clone, Copy)]
@@ -57,10 +62,12 @@ struct CheatApplyContext<'a> {
     sim_runtime: &'a mut SimHost,
     match_diagnostics: &'a mut MatchDiagnosticsState,
     input: &'a mut MatchInputState,
+    sidebar_gadgets: &'a mut SidebarGadgetState,
     sandbox_full_visibility: &'a mut bool,
     watching_whole_map: bool,
     spectator_map_view: bool,
     frame_stopped: bool,
+    strings: &'a Strings,
     panel: &'a mut CheatPanelState,
 }
 
@@ -128,9 +135,11 @@ fn sync_sim_and_drain(
     sim_runtime: &mut SimHost,
     match_diagnostics: &mut MatchDiagnosticsState,
     input: &mut MatchInputState,
+    sidebar_gadgets: &mut SidebarGadgetState,
     sandbox_full_visibility: &mut bool,
     watching_whole_map: bool,
     panel: &mut CheatPanelState,
+    strings: &Strings,
     settings: &RetailOptionsProfile,
     extra_debug_active: bool,
     spectator_map_view: bool,
@@ -140,6 +149,17 @@ fn sync_sim_and_drain(
     }
     let panel_admitted = admitted(screen, facts, settings);
     let desired_context = session_context(screen, facts, panel_admitted, extra_debug_active);
+
+    // Record whether the armed superweapon cursor belonged to a trainer grant
+    // before context revocation unwinds `granted_supers`.
+    let armed_trainer_super = input
+        .targeting_mode()
+        .and_then(TargetingMode::as_super_weapon)
+        .is_some_and(|section| {
+            sim_runtime
+                .runtime()
+                .is_some_and(|rt| rt.simulation.trainer_has_granted_superweapon(section))
+        });
 
     // Check read-only before mutating so steady frames never bump
     // `SimHost::world_generation()` or invalidate `PresentationFrameCache`.
@@ -156,8 +176,14 @@ fn sync_sim_and_drain(
         .is_some_and(|rt| rt.simulation.trainer_available());
     let show_panel = panel_admitted && trainer_ready;
     panel.set_admitted(show_panel);
-    if !show_panel && input.skirmish_spawn_slot_mut().take().is_some() {
-        input.tactical_mouse_mut().release();
+    if !show_panel {
+        if input.skirmish_spawn_slot_mut().take().is_some() {
+            input.tactical_mouse_mut().release();
+        }
+        if armed_trainer_super {
+            input.clear_targeting_mode();
+            input.armed_super_weapon_building_mut().clear();
+        }
     }
 
     if show_panel && panel.has_pending_actions() {
@@ -166,10 +192,12 @@ fn sync_sim_and_drain(
             sim_runtime,
             match_diagnostics,
             input,
+            sidebar_gadgets,
             sandbox_full_visibility,
             watching_whole_map,
             spectator_map_view,
             frame_stopped: facts.frame_stopped,
+            strings,
             panel,
         };
         for action in queued {
@@ -206,6 +234,7 @@ pub(crate) fn service(
     match_diagnostics: &mut MatchDiagnosticsState,
     input: &mut MatchInputState,
     house_colors: &HouseColorMap,
+    sidebar_gadgets: &mut SidebarGadgetState,
     sandbox_full_visibility: &mut bool,
     watching_whole_map: bool,
     panel: &mut CheatPanelState,
@@ -220,9 +249,11 @@ pub(crate) fn service(
         sim_runtime,
         match_diagnostics,
         input,
+        sidebar_gadgets,
         sandbox_full_visibility,
         watching_whole_map,
         panel,
+        strings,
         settings,
         extra_debug_active,
         spectator_map_view,
@@ -262,22 +293,34 @@ pub(crate) fn service(
         .max(platform.window.scale_factor() as f32)
         .clamp(1.0, 2.0);
 
-    let active_spawn_prompt = input.skirmish_spawn().map(|order| {
-        if let Some(target) = order.target_label() {
-            format!(
-                "CLICK MAP: {}x {} -> {} (Right-click/Esc cancels)",
-                order.count(),
-                order.type_id(),
-                target
-            )
-        } else {
-            format!(
-                "CLICK MAP: {}x {} (Right-click/Esc cancels)",
-                order.count(),
-                order.type_id()
-            )
-        }
-    });
+    let active_spawn_prompt = input
+        .skirmish_spawn()
+        .map(|order| {
+            if let Some(target) = order.target_label() {
+                format!(
+                    "CLICK MAP: {}x {} -> {} (Right-click/Esc cancels)",
+                    order.count(),
+                    order.type_id(),
+                    target
+                )
+            } else {
+                format!(
+                    "CLICK MAP: {}x {} (Right-click/Esc cancels)",
+                    order.count(),
+                    order.type_id()
+                )
+            }
+        })
+        .or_else(|| {
+            input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon)
+                .map(|section| {
+                    let label =
+                        resolve_superweapon_label_by_id(&rt.resources.rules, strings, section);
+                    format!("CLICK MAP: Fire {label} (Right-click cancels)")
+                })
+        });
 
     let flags = rt.simulation.cheat_flags();
     if !panel.is_open() {
@@ -321,8 +364,19 @@ pub(crate) fn service(
     if panel.needs_catalog(rules_hash) {
         let catalog =
             crate::app::cheat_panel::build_spawn_catalog(&rt.resources.rules, strings.table());
-        panel.install_catalog(catalog, rules_hash);
+        let super_catalog = crate::app::cheat_panel::build_superweapon_catalog(
+            &rt.resources.rules,
+            strings.table(),
+        );
+        panel.install_catalog(catalog, super_catalog, rules_hash);
     }
+    let superweapons = if panel.active_tab() == CheatTab::Superweapons {
+        current_owner
+            .map(|owner| build_superweapon_statuses(&rt.simulation, &rt.resources.rules, owner))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     panel.sync_snapshot(CheatPanelSnapshot {
         theme,
         flags,
@@ -330,11 +384,58 @@ pub(crate) fn service(
         selected_units,
         active_spawn_prompt,
         houses,
+        superweapons,
         viewport,
         frame_bounds,
         window_size,
         scale,
     });
+}
+
+fn resolve_superweapon_label(sw: &SuperWeaponType, strings: &Strings) -> String {
+    sw.ui_name
+        .as_deref()
+        .and_then(|key| strings.table().and_then(|csf| csf.get(key)))
+        .unwrap_or(sw.id.as_str())
+        .to_owned()
+}
+
+fn resolve_superweapon_label_by_id(
+    rules: &crate::rules::ruleset::RuleSet,
+    strings: &Strings,
+    sw_id: &str,
+) -> String {
+    rules
+        .super_weapon(sw_id)
+        .map(|sw| resolve_superweapon_label(sw, strings))
+        .unwrap_or_else(|| sw_id.to_owned())
+}
+
+fn build_superweapon_statuses(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    owner: crate::sim::intern::InternedId,
+) -> Vec<SuperweaponStatusEntry> {
+    let granted = sim.trainer_granted_superweapons();
+    superweapon_views_for_owner(sim, rules, &owner)
+        .into_iter()
+        .map(|view| {
+            let ready = view.is_ready || view.can_fire;
+            let progress_pct = if ready {
+                100
+            } else {
+                (view.progress.clamp(0.0, 1.0) * 100.0).round() as u8
+            };
+            SuperweaponStatusEntry {
+                id: view.display_name,
+                active: true,
+                ready,
+                suspended: !view.is_online,
+                progress_pct,
+                trainer_granted: granted.contains(&view.type_id),
+            }
+        })
+        .collect()
 }
 
 fn resolve_country_label(
@@ -589,6 +690,14 @@ fn handle_input_action(
                 return;
             };
             input.cancel_tactical_drag();
+            if input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon)
+                .is_some()
+            {
+                input.clear_targeting_mode();
+                input.armed_super_weapon_building_mut().clear();
+            }
             let status = match target_label.as_deref() {
                 Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
                 None => format!("Click map to place {count}x {resolved}"),
@@ -605,6 +714,14 @@ fn handle_input_action(
             if input.skirmish_spawn_slot_mut().take().is_some() {
                 input.tactical_mouse_mut().release();
                 panel.set_status(tr("VERA:CheatSpawnCancelled"));
+            } else if input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon)
+                .is_some()
+            {
+                input.clear_targeting_mode();
+                input.armed_super_weapon_building_mut().clear();
+                panel.set_status("Superweapon targeting cancelled");
             }
         }
         sim_mutating => {
@@ -725,6 +842,230 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 }
             }
         }
+        CheatPanelAction::FireSuperweapon { sw_id } => {
+            let Some((section, display_name, one_time, needs_target)) =
+                ctx.sim_runtime.runtime().and_then(|rt| {
+                    if !rt.simulation.trainer_available() {
+                        return None;
+                    }
+                    let sw = trainer_superweapon_launchable(&rt.resources.rules, &sw_id)?;
+                    let display_name = resolve_superweapon_label(sw, ctx.strings);
+                    let one_time = !sw.pre_click && !sw.use_charge_drain;
+                    let needs_target = sw
+                        .action
+                        .as_deref()
+                        .is_some_and(|action| !action.eq_ignore_ascii_case("none"))
+                        && !rt.resources.rules.super_weapon_uses_ai_targeting(&sw.id);
+                    Some((sw.id.clone(), display_name, one_time, needs_target))
+                })
+            else {
+                ctx.panel.set_status("Superweapon unavailable");
+                return;
+            };
+            close_unmodified_recording(ctx);
+            let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+                return;
+            };
+            let sw_type_id = match rt.simulation.trainer_grant_superweapon(
+                &section,
+                one_time,
+                &rt.resources.rules,
+            ) {
+                Ok(id) => id,
+                Err(err) => {
+                    ctx.panel.set_status(format!("Denied: {err}"));
+                    return;
+                }
+            };
+            let owner_name = rt
+                .simulation
+                .session()
+                .current_house()
+                .map(|id| rt.simulation.interner().resolve(id).to_owned());
+            let _ = rt;
+
+            ctx.input.skirmish_spawn_slot_mut().take();
+            ctx.input.cancel_tactical_drag();
+            ctx.input.armed_super_weapon_building_mut().clear();
+            ctx.sidebar_gadgets.disable_cursor_modes();
+            if needs_target {
+                // Deselect units just like clicking a real sidebar superweapon
+                // cameo so `tactical_pointer_mode` enters `SuperWeapon` mode.
+                ctx.input.replace_selection_order(Vec::new(), true);
+                ctx.input.guard_zone_mut().disarm();
+                if let Some(owner_name) = owner_name.as_deref() {
+                    crate::app::input::commands::try_schedule_command(
+                        ctx.sim_runtime,
+                        ctx.match_diagnostics,
+                        None,
+                        owner_name,
+                        crate::sim::command::Command::Select {
+                            entity_ids: Vec::new(),
+                            additive: false,
+                        },
+                    );
+                }
+                ctx.input.arm_super_weapon(section);
+                ctx.panel.set_status(format!("Click map to fire {display_name}"));
+            } else {
+                ctx.input.clear_targeting_mode();
+                if let Some(owner_name) = owner_name.as_deref() {
+                    crate::app::input::commands::queue_super_weapon_click_from_building(
+                        ctx.sim_runtime,
+                        ctx.match_diagnostics,
+                        None,
+                        owner_name,
+                        sw_type_id,
+                        None,
+                        (0, 0),
+                    );
+                }
+                ctx.panel.set_status(format!("Launched {display_name}"));
+            }
+        }
+        CheatPanelAction::GrantSuperweapon { sw_id } => {
+            let Some((section, display_name)) = ctx.sim_runtime.runtime().and_then(|rt| {
+                if !rt.simulation.trainer_available() {
+                    return None;
+                }
+                let sw = trainer_superweapon_launchable(&rt.resources.rules, &sw_id)?;
+                Some((sw.id.clone(), resolve_superweapon_label(sw, ctx.strings)))
+            }) else {
+                ctx.panel.set_status("Superweapon unavailable");
+                return;
+            };
+            close_unmodified_recording(ctx);
+            let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+                return;
+            };
+            match rt
+                .simulation
+                .trainer_grant_superweapon(&section, false, &rt.resources.rules)
+            {
+                Ok(_) => {
+                    ctx.panel
+                        .set_status(format!("Granted {display_name} to sidebar (Ready)"));
+                }
+                Err(err) => {
+                    ctx.panel.set_status(format!("Denied: {err}"));
+                }
+            }
+        }
+        CheatPanelAction::RevokeSuperweapon { sw_id } => {
+            let Some((has_grant, display_name)) = ctx.sim_runtime.runtime().map(|rt| {
+                (
+                    rt.simulation.trainer_has_granted_superweapon(&sw_id),
+                    resolve_superweapon_label_by_id(&rt.resources.rules, ctx.strings, &sw_id),
+                )
+            }) else {
+                return;
+            };
+            if !has_grant {
+                ctx.panel
+                    .set_status(format!("{display_name} is not trainer-granted"));
+                return;
+            }
+            close_unmodified_recording(ctx);
+            let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+                return;
+            };
+            match rt
+                .simulation
+                .trainer_revoke_superweapon(&sw_id, &rt.resources.rules)
+            {
+                Ok(true) => {
+                    let still_active = is_local_superweapon_active(&rt.simulation, &sw_id);
+                    if !still_active
+                        && ctx
+                            .input
+                            .targeting_mode()
+                            .and_then(TargetingMode::as_super_weapon)
+                            .is_some_and(|armed| armed.eq_ignore_ascii_case(&sw_id))
+                    {
+                        ctx.input.clear_targeting_mode();
+                        ctx.input.armed_super_weapon_building_mut().clear();
+                    }
+                    if still_active {
+                        ctx.panel
+                            .set_status(format!("Kept {display_name} (provided by building)"));
+                    } else {
+                        ctx.panel.set_status(format!("Removed {display_name}"));
+                    }
+                }
+                Ok(false) => {
+                    ctx.panel
+                        .set_status(format!("{display_name} is not trainer-granted"));
+                }
+                Err(err) => {
+                    ctx.panel.set_status(format!("Denied: {err}"));
+                }
+            }
+        }
+        CheatPanelAction::GrantAllSuperweapons => {
+            let has_any = ctx.sim_runtime.runtime().is_some_and(|rt| {
+                rt.simulation.trainer_available()
+                    && rt
+                        .resources
+                        .rules
+                        .super_weapon_order
+                        .iter()
+                        .any(|id| trainer_superweapon_launchable(&rt.resources.rules, id).is_some())
+            });
+            if !has_any {
+                ctx.panel.set_status("No superweapons in active rules");
+                return;
+            }
+            close_unmodified_recording(ctx);
+            let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+                return;
+            };
+            match rt.simulation.trainer_grant_all_superweapons(&rt.resources.rules) {
+                Ok(count) => {
+                    ctx.panel
+                        .set_status(format!("Granted {count} superweapons to sidebar (Ready)"));
+                }
+                Err(err) => {
+                    ctx.panel.set_status(format!("Denied: {err}"));
+                }
+            }
+        }
+        CheatPanelAction::ClearGrantedSuperweapons => {
+            let has_granted = ctx
+                .sim_runtime
+                .runtime()
+                .is_some_and(|rt| rt.simulation.has_any_trainer_granted_superweapon());
+            if !has_granted {
+                ctx.panel
+                    .set_status("No trainer-granted superweapons to clear");
+                return;
+            }
+            close_unmodified_recording(ctx);
+            let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+                return;
+            };
+            match rt
+                .simulation
+                .trainer_clear_granted_superweapons(&rt.resources.rules)
+            {
+                Ok(count) => {
+                    if let Some(armed) = ctx
+                        .input
+                        .targeting_mode()
+                        .and_then(TargetingMode::as_super_weapon)
+                        .map(str::to_owned)
+                        && !is_local_superweapon_active(&rt.simulation, &armed)
+                    {
+                        ctx.input.clear_targeting_mode();
+                        ctx.input.armed_super_weapon_building_mut().clear();
+                    }
+                    ctx.panel
+                        .set_status(format!("Cleared {count} trainer-granted superweapon(s)"));
+                }
+                Err(err) => {
+                    ctx.panel.set_status(format!("Denied: {err}"));
+                }
+            }
+        }
         CheatPanelAction::ArmMapSpawn {
             type_id,
             count,
@@ -741,6 +1082,15 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 return;
             };
             ctx.input.cancel_tactical_drag();
+            if ctx
+                .input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon)
+                .is_some()
+            {
+                ctx.input.clear_targeting_mode();
+                ctx.input.armed_super_weapon_building_mut().clear();
+            }
             let status = match target_label.as_deref() {
                 Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
                 None => format!("Click map to place {count}x {resolved}"),
@@ -801,6 +1151,15 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             if ctx.input.skirmish_spawn_slot_mut().take().is_some() {
                 ctx.input.tactical_mouse_mut().release();
                 ctx.panel.set_status(tr("VERA:CheatSpawnCancelled"));
+            } else if ctx
+                .input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon)
+                .is_some()
+            {
+                ctx.input.clear_targeting_mode();
+                ctx.input.armed_super_weapon_building_mut().clear();
+                ctx.panel.set_status("Superweapon targeting cancelled");
             }
         }
         CheatPanelAction::ResetAll => {
@@ -808,14 +1167,41 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 return;
             };
             let _ = rt.simulation.set_cheat_flags(CheatFlags::default());
+            let _ = rt
+                .simulation
+                .trainer_clear_granted_superweapons(&rt.resources.rules);
             rt.simulation.apply_debug_tools(&rt.resources.rules);
             if !ctx.spectator_map_view {
                 *ctx.sandbox_full_visibility = ctx.watching_whole_map;
             }
             *ctx.input.skirmish_spawn_slot_mut() = None;
-            ctx.panel.set_status("All cheat toggles reset to Off");
+            if let Some(armed) = ctx
+                .input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon)
+                .map(str::to_owned)
+                && !is_local_superweapon_active(&rt.simulation, &armed)
+            {
+                ctx.input.clear_targeting_mode();
+                ctx.input.armed_super_weapon_building_mut().clear();
+            }
+            ctx.panel
+                .set_status("All cheats and granted superweapons reset");
         }
     }
+}
+
+fn is_local_superweapon_active(sim: &crate::sim::world::Simulation, sw_id: &str) -> bool {
+    let Some(owner) = sim.session().current_house() else {
+        return false;
+    };
+    let Some(type_id) = sim.interner().get(sw_id) else {
+        return false;
+    };
+    sim.super_weapons()
+        .get(&owner)
+        .and_then(|weapons| weapons.get(&type_id))
+        .is_some_and(|instance| instance.is_active())
 }
 
 fn summarize_flags(flags: CheatFlags) -> String {
@@ -843,6 +1229,9 @@ fn summarize_flags(flags: CheatFlags) -> String {
     }
     if flags.invincible {
         active.push("Godmode");
+    }
+    if flags.instant_superweapons {
+        active.push("InstantSW");
     }
     if flags.damage_scale > 1 {
         let mut msg = format!("Damage {}x", flags.damage_scale);
@@ -1050,6 +1439,8 @@ mod tests {
         let (mut host, owner) = test_host_with_human_house();
         let mut diag = MatchDiagnosticsState::default();
         let mut input = MatchInputState::new(Default::default());
+        let mut gadgets = SidebarGadgetState::default();
+        let strings = Strings::new(None);
         let mut vis = false;
         let mut panel = CheatPanelState::new();
         let mut profile = RetailOptionsProfile::default();
@@ -1064,9 +1455,11 @@ mod tests {
                 &mut host,
                 &mut diag,
                 &mut input,
+                &mut gadgets,
                 &mut vis,
                 false,
                 &mut panel,
+                &strings,
                 &profile,
                 false,
                 false,
@@ -1085,9 +1478,11 @@ mod tests {
             &mut host,
             &mut diag,
             &mut input,
+            &mut gadgets,
             &mut vis,
             false,
             &mut panel,
+            &strings,
             &profile,
             false,
             false,
@@ -1100,9 +1495,11 @@ mod tests {
                 &mut host,
                 &mut diag,
                 &mut input,
+                &mut gadgets,
                 &mut vis,
                 false,
                 &mut panel,
+                &strings,
                 &profile,
                 false,
                 false,
@@ -1121,9 +1518,11 @@ mod tests {
             &mut host,
             &mut diag,
             &mut input,
+            &mut gadgets,
             &mut vis,
             false,
             &mut panel,
+            &strings,
             &profile,
             false,
             false,
@@ -1136,9 +1535,11 @@ mod tests {
                 &mut host,
                 &mut diag,
                 &mut input,
+                &mut gadgets,
                 &mut vis,
                 false,
                 &mut panel,
+                &strings,
                 &profile,
                 false,
                 false,
@@ -1165,9 +1566,11 @@ mod tests {
             &mut host,
             &mut diag,
             &mut input,
+            &mut gadgets,
             &mut vis,
             false,
             &mut panel,
+            &strings,
             &profile,
             false,
             false,
@@ -1235,6 +1638,8 @@ mod tests {
         let (mut host, _owner) = test_host_with_human_house();
         let mut diag = MatchDiagnosticsState::default();
         let mut input = MatchInputState::new(Default::default());
+        let mut gadgets = SidebarGadgetState::default();
+        let strings = Strings::new(None);
         let mut vis = false;
         let mut panel = CheatPanelState::new();
         let mut profile = RetailOptionsProfile::default();
@@ -1251,9 +1656,11 @@ mod tests {
             &mut host,
             &mut diag,
             &mut input,
+            &mut gadgets,
             &mut vis,
             false,
             &mut panel,
+            &strings,
             &profile,
             false,
             false,
@@ -1276,9 +1683,11 @@ mod tests {
             &mut host,
             &mut diag,
             &mut input,
+            &mut gadgets,
             &mut vis,
             false,
             &mut panel,
+            &strings,
             &profile,
             false,
             false,
@@ -1302,13 +1711,282 @@ mod tests {
             &mut host,
             &mut diag,
             &mut input,
+            &mut gadgets,
             &mut vis,
             false,
             &mut panel,
+            &strings,
             &profile,
             false,
             false,
         ));
         assert!(input.skirmish_spawn().is_none());
+    }
+
+    #[test]
+    fn superweapon_fire_grant_revoke_clear_and_reset_runtime_flow() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::world::Simulation;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "\
+[SuperWeaponTypes]
+0=NukeSpecial
+1=ChronoSphereSpecial
+2=ChronoWarpSpecial
+[NukeSpecial]
+Name=Nuclear Missile
+Type=MultiMissile
+Action=Nuke
+RechargeTime=5
+[ChronoSphereSpecial]
+Name=Chronosphere
+Type=ChronoSphere
+Action=ChronoSphere
+PreClick=yes
+RechargeTime=5
+[ChronoWarpSpecial]
+Name=Chrono Warp
+Type=ChronoWarp
+Action=ChronoWarp
+PostClick=yes
+PreDependent=ChronoSphere
+RechargeTime=1
+",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Allies");
+        sim.register_house(HouseState::new(owner, 0, None, true, 5_000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(crate::sim::runtime::SimResources {
+                rules,
+                ..crate::sim::runtime::SimResources::empty()
+            }),
+        };
+        let mut host = SimHost::default();
+        host.install(Some(runtime));
+
+        let mut diag = MatchDiagnosticsState::default();
+        let mut input = MatchInputState::new(Default::default());
+        let mut gadgets = SidebarGadgetState::default();
+        let strings = Strings::new(None);
+        let mut vis = false;
+        let mut panel = CheatPanelState::new();
+        let mut profile = RetailOptionsProfile::default();
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            true,
+        );
+        let base = base_facts();
+
+        // Admit panel.
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+
+        // 1. No-op Revoke and Clear do not take a write lock or mark trainer_modified.
+        let gen0 = host.world_generation();
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::RevokeSuperweapon {
+                sw_id: "NukeSpecial".to_owned(),
+            },
+        );
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::ClearGrantedSuperweapons,
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert_eq!(host.world_generation(), gen0);
+        assert!(!host.runtime().unwrap().simulation.trainer_modified());
+
+        // 2. FireSuperweapon grants one-time Nuke, clears repair/sell & selection,
+        // and arms TargetingMode::SuperWeapon("NukeSpecial").
+        gadgets.repair_mode_on = true;
+        input.replace_selection_order(vec![42], false);
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::FireSuperweapon {
+                sw_id: "NukeSpecial".to_owned(),
+            },
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert!(!gadgets.repair_mode_on);
+        assert!(input.selection_order().is_empty());
+        assert_eq!(
+            input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon),
+            Some("NukeSpecial")
+        );
+        let sim_ref = &host.runtime().unwrap().simulation;
+        let nuke_id = sim_ref.interner().get("NukeSpecial").unwrap();
+        let nuke_inst = sim_ref.super_weapons().get(&owner).unwrap().get(&nuke_id).unwrap();
+        assert!(nuke_inst.is_active() && nuke_inst.is_ready() && nuke_inst.is_one_time());
+
+        // 3. FireSuperweapon on PreClick ChronoSphere grants permanently (!one_time)
+        // so stage 1 does not deactivate before ChronoWarp stage 2.
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::FireSuperweapon {
+                sw_id: "ChronoSphereSpecial".to_owned(),
+            },
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert_eq!(
+            input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon),
+            Some("ChronoSphereSpecial")
+        );
+        let sim_ref = &host.runtime().unwrap().simulation;
+        let chrono_id = sim_ref.interner().get("ChronoSphereSpecial").unwrap();
+        let chrono_inst = sim_ref
+            .super_weapons()
+            .get(&owner)
+            .unwrap()
+            .get(&chrono_id)
+            .unwrap();
+        assert!(chrono_inst.is_active() && chrono_inst.is_ready() && !chrono_inst.is_one_time());
+
+        // 4. ResetAll clears granted superweapons and drops the armed cursor.
+        handle_input_action(&host, &mut input, &mut panel, CheatPanelAction::ResetAll);
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert!(input.targeting_mode().is_none());
+        assert!(!host.runtime().unwrap().simulation.has_any_trainer_granted_superweapon());
+
+        // 5. Revoking AllowCheats mid-match clears an armed trainer superweapon cursor.
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::FireSuperweapon {
+                sw_id: "NukeSpecial".to_owned(),
+            },
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert_eq!(
+            input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon),
+            Some("NukeSpecial")
+        );
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            false,
+        );
+        assert!(!sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert!(input.targeting_mode().is_none());
     }
 }
