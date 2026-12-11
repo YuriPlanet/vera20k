@@ -592,12 +592,6 @@ impl HealBaseWalk {
         }
     }
 
-    /// Whether a receiver at or above Strength takes the stock 0-damage
-    /// packet, whose `ReceiveDamage` SCATTER tail runs.
-    pub(super) fn scatters_at_zero(&self) -> bool {
-        !self.no_scatter
-    }
-
     /// The next same-house Techno's healing receiver, read from the live
     /// Logic vector and the world as the last receiver left them. `None` at
     /// the vector's end or once `collector` is gone (the native loop breaks).

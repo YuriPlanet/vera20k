@@ -82,10 +82,9 @@ owner, `[CombatDamage] PlayerScatter=yes`, or the rank's Scatter ability),
 it moves to a nearby passable cell. Buildings have no locomotor, so they never
 scatter either way.
 
-VERA's stock packet returned `Unaffected` for zero damage and never reached the
-scatter tail. The HealBase pickup now runs that tail explicitly when the packet
-is zero (the key off, or Phobos off); with the key on the negative packet goes
-through the ordinary damage path.
+VERA's direct receiver already runs that SCATTER tail for a zero packet, so the
+pickup only changes the packet: `no` (or Phobos off) keeps 0 and the tail's
+gates decide, while `yes` sends -1 and the tail does not run.
 
 ## `CrateGoodie.RerollChance`
 

@@ -1889,13 +1889,13 @@
     },
     "de/phobos-crate-improvements.md": {
       "source": "en/phobos-crate-improvements.md",
-      "sourceHash": "c0e87322d3fe5282a0ef2f87d84b6a810c14d14a99722eb4143b51a729f5af90",
-      "translationHash": "0ae4a262a04f9ec709d11e0cb7f7621cf2292fe9614acfba674253e359365548"
+      "sourceHash": "d03d4fe4c9d8cb0a6e3adf72a402fcfda9abd80d9ae88b8be04993e067c664e8",
+      "translationHash": "e297beb655b727d7704614c6eca23772fa325834a92ac6142dfe8704c596574e"
     },
     "zh-CN/phobos-crate-improvements.md": {
       "source": "en/phobos-crate-improvements.md",
-      "sourceHash": "c0e87322d3fe5282a0ef2f87d84b6a810c14d14a99722eb4143b51a729f5af90",
-      "translationHash": "ac45087d478dde61b9e5207d89f61738c7c6a2424de367ff6c6babf495b0e0e1"
+      "sourceHash": "d03d4fe4c9d8cb0a6e3adf72a402fcfda9abd80d9ae88b8be04993e067c664e8",
+      "translationHash": "5c611ac4f50e551a19839631fe06d3e9d37a2edb780b947efc70d2da103ad381"
     }
   }
 }

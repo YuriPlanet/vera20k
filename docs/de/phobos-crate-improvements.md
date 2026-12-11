@@ -46,7 +46,7 @@ Mit der Lobby-Option Bases wird ein Haus ohne verfolgtes Gebäude, ohne verfolgt
 
 Der HealBase-Zweig sendet jedem Empfänger desselben Hauses `Health - Type.Strength` über `ReceiveDamage(.., C4Warhead=, ..)` (`0x00482C61`). Stock sendet null an einen Empfänger mit voller Gesundheit, und die Streuprüfung des Schadensschwanzes läuft anschließend. Mit diesem Schlüssel sendet Phobos stattdessen `-1`, sodass ein voller oder überheilter Empfänger als Treffer verbucht wird und seine Position behält. Der Standard ist yes; `no` stellt das Stock-Paket mit null Schaden wieder her. Das Streuen selbst ist Stock: Eine Einheit mit null Schaden durchläuft den SCATTER-Schwanz von `TechnoClass::ReceiveDamage` (`0x00702B47..0x00702D0B`); wenn dessen Gates es zulassen (ein Computer-Besitzer, `[CombatDamage] PlayerScatter=yes` oder die Scatter-Fähigkeit des Rangs), bewegt sie sich auf eine nahe passierbare Zelle. Gebäude haben keinen Locomotor und streuen daher in beiden Fällen nicht.
 
-VERAs Stock-Paket lieferte bei null Schaden `Unaffected` und erreichte den Streuschwanz nie. Das HealBase-Aufnehmen führt diesen Schwanz nun ausdrücklich aus, wenn das Paket null ist (Schlüssel aus oder Phobos aus); mit dem Schlüssel an läuft das negative Paket über den gewöhnlichen Schadenspfad.
+VERAs direkter Empfänger führt diesen SCATTER-Schwanz bei einem Null-Paket bereits aus; das Aufnehmen ändert nur das Paket: `no` (oder Phobos aus) behält 0, und die Gates des Schwanzes entscheiden, während `yes` `-1` sendet und der Schwanz nicht läuft.
 
 ## `CrateGoodie.RerollChance`
 

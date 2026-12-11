@@ -878,26 +878,7 @@ pub(crate) fn pickup_crate(
                     rules,
                     actor_id,
                 ) {
-                    let target = event.target_id;
-                    let zero_scatters = event.damage == 0 && walk.scatters_at_zero();
                     sim.commit_direct_damage_receiver(rules, Some(registry), event, frame_effects);
-                    if zero_scatters {
-                        // Stock `HealBase` sends 0 to a full-health receiver;
-                        // TechnoClass::ReceiveDamage's Scatter tail still runs
-                        // (`0x00702B47..0x00702D0B`), with the null source's
-                        // refused retaliation arm.
-                        let _ = crate::sim::movement::receive_damage_scatter(
-                            &sim.substrate.entities,
-                            &mut sim.substrate.call_follow_ups,
-                            &sim.interner,
-                            &sim.session,
-                            &sim.houses,
-                            target,
-                            crate::sim::movement::DamageRetaliation::Refused,
-                            rules,
-                        );
-                        sim.apply_call_follow_ups(rules, frame_effects);
-                    }
                 }
             }
             POWERUP_DARKNESS => {
