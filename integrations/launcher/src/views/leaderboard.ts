@@ -24,6 +24,16 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
     const players = rawPlayers
       .filter((p) => !q || p.name.toLowerCase().includes(q))
       .sort((a, b) => a.rank - b.rank);
+    const headingTitle =
+      lb?.season != null
+        ? L(
+            `SEASON ${lb.season} LEADERBOARD`,
+            `第 ${lb.season} 赛季天梯排行榜`,
+            `SAISON-${lb.season}-RANGLISTE`,
+            `ตารางอันดับซีซัน ${lb.season}`,
+            `BẢNG XẾP HẠNG MÙA ${lb.season}`
+          )
+        : t.title;
     const seasonLabel =
       lb?.season != null
         ? L(
@@ -38,7 +48,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
     stage.innerHTML = `
       <div class="shrink-0 mb-3 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+          <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(headingTitle)}</h1>
           <p class="text-xs text-[#9ec4ea] mt-1">${esc(seasonLabel)} · ${esc(lobbyHostLabel())}</p>
         </div>
         <div class="flex items-center gap-2">

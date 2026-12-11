@@ -1254,7 +1254,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     const prevUserBadge = app.state.user.badge;
     app.state.user.badge = '';
     app.setTopSection('multiplayer', 'leaderboard');
-    expect(document.getElementById('main-stage')!.textContent).toContain('ตารางอันดับซีซัน');
+    expect(document.getElementById('main-stage')!.textContent).toContain('ตารางอันดับ');
     expect(document.getElementById('main-stage')!.textContent).toContain('ไม่จัดอันดับ');
     app.state.user.badge = prevUserBadge;
     app.setTopSection('library', 'library');
@@ -1325,7 +1325,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
       { top: 'multiplayer', sub: 'room', expectText: 'MATCH STARTEN' },
       { top: 'multiplayer', sub: 'quickmatch', expectText: 'RANGLISTEN-SCHNELLSPIEL' },
       { top: 'multiplayer', sub: 'watch', expectText: 'LIVE-MATCHES ANSEHEN' },
-      { top: 'multiplayer', sub: 'leaderboard', expectText: 'SAISON-4-RANGLISTE' },
+      { top: 'multiplayer', sub: 'leaderboard', expectText: 'RANGLISTE' },
       { top: 'multiplayer', sub: 'profile', expectText: 'Porträt:' },
       { top: 'library', sub: 'maps', expectText: 'ONLINE-KARTENBIBLIOTHEK' },
       { top: 'library', sub: 'mods', expectText: 'MODS & REGELPRÜFUNG' },

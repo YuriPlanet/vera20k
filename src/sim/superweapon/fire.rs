@@ -63,12 +63,15 @@ impl Simulation {
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if let Some(bid) = preferred_building
-            && !super_instance(&mut self.super_weapons, owner, sw_type_id)
+        // The building chosen on the left support powers bar may be lost or
+        // have fired by the time its launch runs (another launch inside the
+        // command delay): the order runs as a stock SPECIAL_PLACE, which
+        // launches the next charged shot. With none charged that is the stock
+        // click on an uncharged Super, refusal and defense alerts included.
+        let preferred_building = preferred_building.filter(|&bid| {
+            super_instance(&mut self.super_weapons, owner, sw_type_id)
                 .is_some_and(|instance| instance.is_building_ready(bid))
-        {
-            return false;
-        }
+        });
         if rules.ares_form()
             && rules.super_weapon_uses_ai_targeting(self.interner.resolve(sw_type_id))
         {

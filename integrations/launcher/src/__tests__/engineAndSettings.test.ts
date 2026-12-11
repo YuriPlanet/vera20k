@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { EngineExitEvent, ProbeResult } from '../backend/tauriBridge';
 import { buildDiscordRoomInviteText, buildDiscordSeedInviteText, buildDiscordWatchInviteText, computeDiscordPresence, parseDeepLinkUrl } from '../features/invites';
 import {
-  assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState,
+  assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
   type LauncherTestApp,
 } from './helpers/launcherHarness';
 
@@ -695,5 +695,212 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(app.state.pendingDeepLink).toBeNull();
     expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(false);
     expect(document.querySelector('#modal-root #wm-close')).not.toBeNull();
+  });
+
+  it('hides prototype demo maps, hardcoded Season 4 labels, 7 searching, YR 1.001 PIN, fake probe JSON, and 20ms ping fallbacks in live Tauri mode', async () => {
+    const prevMapLibView = app.state.mapLibView;
+    const prevConnected = app.state.online.connected;
+    const prevLeaderboard = app.state.online.leaderboard;
+    const prevSelectedSeason = app.state.online.selectedSeason;
+    const prevStats = app.state.online.stats;
+    const prevLiveChannels = app.state.online.liveChannels;
+    const prevLiveMatches = app.state.online.liveMatches;
+    const prevLiveRunning = app.state.online.liveRunning;
+    const prevCatalog = app.state.online.catalog;
+    const prevCatalogLoading = app.state.online.catalogLoading;
+    const prevAchRecord = app.state.achievements.record;
+    mocks.isTauriRuntime.mockReturnValue(true);
+    try {
+      // 1. Map Library hides Featured tab & fake Download button in Tauri; Room Map Picker shows empty local state instead of demo maps
+      app.state.localMaps = [];
+      app.state.mapLibView = 'featured';
+      app.setTopSection('library', 'maps');
+      expect(document.getElementById('ml-tab-feat')).toBeNull();
+      expect(document.querySelector('[data-dl-map]')).toBeNull();
+      expect(document.getElementById('main-stage')!.textContent).not.toContain('v0.4.6');
+
+      app.openMapPickerModal();
+      expect(document.getElementById('mp-empty-local')).not.toBeNull();
+      expect(document.querySelector('#modal-root [data-pick-map]')).toBeNull();
+      app.closeModal();
+
+      // Clicking a non-local mastered map from Profile opens Online Map Library and fetches catalog when unloaded
+      app.state.online.catalog = null;
+      app.state.online.catalogLoading = false;
+      app.state.achievements.record = {
+        ...prevAchRecord,
+        mapMastery: {
+          ...prevAchRecord.mapMastery,
+          heck: {
+            key: 'heck',
+            displayName: 'Heck Freezes Over',
+            aliases: ['heck'],
+            wins: 1,
+            brutalWins: 0,
+            fastWins: 0,
+            bestWinSec: 300,
+            lastWonAt: Date.now(),
+          },
+        },
+      };
+      mocks.fetchOnlineMapCatalog.mockClear();
+      app.setTopSection('library', 'badges');
+      const playMasteredBtn = document.querySelector<HTMLButtonElement>('[data-ach-play-map="heck"]');
+      expect(playMasteredBtn).not.toBeNull();
+      playMasteredBtn!.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('maps');
+      expect(app.state.mapLibView).toBe('online');
+      expect(mocks.fetchOnlineMapCatalog).toHaveBeenCalledTimes(1);
+      await flushAsync();
+
+      // 2 & 3. Quick Match shows '—' queue count (not '7 searching') and amber unconfigured install status (not green 'YR 1.001 PIN ✓')
+      app.state.engine.veraBin = null;
+      app.state.engine.ra2Dir = null;
+      app.state.engine.ra2Valid = false;
+      app.state.qm.pool = null;
+      app.setTopSection('multiplayer', 'quickmatch');
+      expect(document.getElementById('qm-in-queue-count')!.textContent).toBe('—');
+      const installEl = document.getElementById('qm-install-check')!;
+      expect(installEl.textContent).toContain('Engine not configured');
+      expect(installEl.textContent).not.toContain('YR 1.001 PIN');
+      expect(installEl.className).toContain('text-[#fbbf24]');
+
+      // Configured binary with missing RA2 dir still warns; both configured shows green version
+      app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
+      app.renderAll();
+      expect(document.getElementById('qm-install-check')!.textContent).toContain('RA2 folder needed');
+      app.state.engine.ra2Dir = '/Games/RA2';
+      app.state.engine.ra2Valid = true;
+      app.renderAll();
+      expect(document.getElementById('qm-install-check')!.className).toContain('text-[#5ef0a2]');
+
+      // 4. No hardcoded 'Season 4' on Leaderboard, Quick Match searching banner, or Create Room modal; uses live season when present
+      app.state.online.connected = true;
+      app.state.online.selectedSeason = null;
+      app.state.online.leaderboard = null;
+      app.setTopSection('multiplayer', 'leaderboard');
+      expect(document.getElementById('main-stage')!.textContent).not.toMatch(/Season 4/i);
+      expect(document.querySelector('#main-stage h1')!.textContent).toBe('RANKED LEADERBOARD');
+
+      app.state.online.leaderboard = {
+        season: 7,
+        started_at: null,
+        ends_at: null,
+        updated_at: null,
+        total: 12,
+        players: [],
+        seasons: [],
+        running: 0,
+      };
+      app.renderAll();
+      expect(document.querySelector('#main-stage h1')!.textContent).toBe('SEASON 7 LEADERBOARD');
+
+      app.state.qm.searching = true;
+      app.setTopSection('multiplayer', 'quickmatch');
+      expect(document.getElementById('qm-searching-heading')!.textContent).toBe('Searching Season 7 Pool…');
+      app.state.qm.pool = 3;
+      app.patchQuickMatchLiveDom();
+      expect(document.getElementById('qm-searching-heading')!.textContent).toBe('Searching Season 7 Pool (3 waiting)…');
+      expect(document.getElementById('qm-in-queue-count')!.textContent).toBe('3 searching');
+      app.stopQuickMatchSearchTimer();
+      expect(app.state.qm.pool).toBeNull();
+
+      app.openCreateRoomModal();
+      expect(document.getElementById('modal-root')!.textContent).not.toMatch(/Season 4/i);
+      app.closeModal();
+
+      // 5. Mods page never displays fake '0.4.6' / 'aaae22037c9e41ec' sample probe JSON in Tauri when unprobed
+      app.state.engine.liveProbeJson = null;
+      app.state.engine.probing = false;
+      app.state.engine.veraBin = null;
+      app.setTopSection('library', 'mods');
+      const modsText = document.getElementById('main-stage')!.textContent || '';
+      expect(modsText).not.toContain('0.4.6');
+      expect(modsText).not.toContain('aaae22037c9e41ec');
+      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('NOT CONFIGURED');
+      expect(document.getElementById('mods-probe-empty')).not.toBeNull();
+      expect(document.getElementById('toggle-raw-probe')).toBeNull();
+
+      app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
+      app.state.engine.probing = true;
+      app.renderAll();
+      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('PROBING…');
+
+      app.state.engine.probing = false;
+      app.renderAll();
+      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('NOT PROBED');
+
+      app.state.engine.liveProbeJson = sampleProbe();
+      app.renderAll();
+      expect(document.getElementById('toggle-raw-probe')).not.toBeNull();
+
+      // 6. Open Lobbies renders '—' instead of fake '20ms' when live room ping and server RTT are unknown
+      app.state.online.stats = {
+        ok: true,
+        lobbyUrl: 'https://lobby.vera20k.org',
+        protocol: 4,
+        workerVersion: '1',
+        rttMs: 0,
+        online: 2,
+        inGame: 0,
+        openGames: 1,
+        games24h: 0,
+        gamesTotal: 0,
+      };
+      app.state.online.liveChannels = [
+        {
+          id: 'ch-live-no-ping',
+          kind: 1,
+          name: 'Test Room',
+          users: 1,
+          max_users: 4,
+          flags: 0,
+          game_flags: 0,
+          tournament: 0,
+          ping: 0,
+          ex_info: '',
+          room_summary: { map: 'Heck', teams: [2, 2] },
+        },
+      ];
+      app.state.online.liveMatches = [];
+      app.state.online.liveRunning = [];
+      app.setTopSection('multiplayer', 'lobbies');
+      const pingEl = document.querySelector<HTMLElement>('[data-lobby-ping="ch-live-no-ping"]')!;
+      expect(pingEl).not.toBeNull();
+      expect(pingEl.textContent).toBe('—');
+      expect(pingEl.classList.contains('text-[#6c8bb0]')).toBe(true);
+      expect(pingEl.textContent).not.toContain('20ms');
+
+      app.state.online.stats = {
+        ...app.state.online.stats,
+        rttMs: 34,
+      };
+      app.patchOpenLobbiesTelemetryDom(document.getElementById('main-stage')!);
+      expect(pingEl.textContent).toBe('34ms');
+      expect(pingEl.classList.contains('text-[#f6c453]')).toBe(true);
+      expect(pingEl.classList.contains('text-[#6c8bb0]')).toBe(false);
+
+      app.state.online.stats = {
+        ...app.state.online.stats,
+        rttMs: 0,
+      };
+      app.patchOpenLobbiesTelemetryDom(document.getElementById('main-stage')!);
+      expect(pingEl.textContent).toBe('—');
+      expect(pingEl.classList.contains('text-[#6c8bb0]')).toBe(true);
+    } finally {
+      app.state.mapLibView = prevMapLibView;
+      app.state.online.connected = prevConnected;
+      app.state.online.leaderboard = prevLeaderboard;
+      app.state.online.selectedSeason = prevSelectedSeason;
+      app.state.online.stats = prevStats;
+      app.state.online.liveChannels = prevLiveChannels;
+      app.state.online.liveMatches = prevLiveMatches;
+      app.state.online.liveRunning = prevLiveRunning;
+      app.state.online.catalog = prevCatalog;
+      app.state.online.catalogLoading = prevCatalogLoading;
+      app.state.achievements.record = prevAchRecord;
+      mocks.isTauriRuntime.mockReturnValue(false);
+    }
   });
 });
