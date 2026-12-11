@@ -623,12 +623,13 @@ impl Simulation {
             return Ok(false);
         };
         let grant = self.debug_tools.granted_supers.remove(pos);
-        crate::sim::superweapon::revoke_super_for_trainer(
+        let deactivated = crate::sim::superweapon::revoke_super_for_trainer(
             &mut self.substrate,
             &self.interner,
             &self.session,
             &mut self.sound_events,
             &mut self.houses,
+            &mut self.power_states,
             &mut self.super_weapons,
             rules,
             owner,
@@ -637,6 +638,9 @@ impl Simulation {
             grant.prev_can_lose,
             grant.prev_one_time,
         );
+        if deactivated {
+            self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
+        }
         self.note_revision();
         Ok(true)
     }
@@ -651,13 +655,15 @@ impl Simulation {
         let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
         let granted = std::mem::take(&mut self.debug_tools.granted_supers);
         let count = granted.len();
+        let mut any_deactivated = false;
         for grant in granted {
-            crate::sim::superweapon::revoke_super_for_trainer(
+            any_deactivated |= crate::sim::superweapon::revoke_super_for_trainer(
                 &mut self.substrate,
                 &self.interner,
                 &self.session,
                 &mut self.sound_events,
                 &mut self.houses,
+                &mut self.power_states,
                 &mut self.super_weapons,
                 rules,
                 owner,
@@ -666,6 +672,9 @@ impl Simulation {
                 grant.prev_can_lose,
                 grant.prev_one_time,
             );
+        }
+        if any_deactivated {
+            self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
         }
         if count > 0 {
             self.note_revision();
@@ -1873,16 +1882,38 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             1
         );
 
-        // Simulate early-cancel recharge (state 1, not ready) -> needs_debug_instant_charge is true.
+        // Simulate early-cancel recharge (state 1, not ready) -> needs_debug_instant_charge is true,
+        // and debug_charge_full immediately settles it to remaining = 0 so it does not re-trigger.
         let inst = sim.super_weapons.instance_mut(&owner, &drain_id).unwrap();
         inst.set_charge_percentage(30, drain_sw, 0);
         assert!(inst.needs_debug_instant_charge(drain_sw, 0));
+        inst.debug_charge_full(drain_sw, 0);
+        assert!(!inst.needs_debug_instant_charge(drain_sw, 0));
 
-        // Simulate active drain (state 2) -> debug_ready_now and instant recharge must not corrupt it.
+        // Simulate active drain (state 2) -> Charge action, debug_ready_now, and instant recharge
+        // must all preserve the active drain state and remaining duration.
+        let inst = sim.super_weapons.instance_mut(&owner, &drain_id).unwrap();
+        inst.set_charge_percentage(40, drain_sw, 0);
         inst.set_charge_drain_state_for_test(2);
+        let duration_before = inst.charge_duration();
         assert!(!inst.needs_debug_instant_charge(drain_sw, 0));
         inst.debug_ready_now(drain_sw, 0);
         assert_eq!(inst.charge_drain_state(), 2);
+        sim.request_trainer_action(TrainerAction::SuperweaponsReady)
+            .unwrap();
+        sim.apply_debug_tools(&rules);
+        let inst = sim.super_weapons.get(&owner).unwrap().get(&drain_id).unwrap();
+        assert_eq!(inst.charge_drain_state(), 2);
+        assert_eq!(inst.charge_duration(), duration_before);
+
+        // Revoking an actively draining trainer grant deactivates it and resets drain state to -1.
+        assert_eq!(
+            sim.trainer_revoke_superweapon("DrainSpecial", &rules),
+            Ok(true)
+        );
+        let inst = sim.super_weapons.get(&owner).unwrap().get(&drain_id).unwrap();
+        assert!(!inst.is_active());
+        assert_eq!(inst.charge_drain_state(), -1);
     }
 
     #[test]

@@ -3775,5 +3775,40 @@ RechargeTime=1
         assert_eq!(state.data.super_scroll, 0);
         assert!(state.data.selected_super_id.is_none());
         assert!(state.data.super_catalog.is_empty());
+
+        // Duplicate display names (e.g. ParaDropSpecial and AmerParaDropSpecial both
+        // resolving to "Paradrop") are disambiguated cleanly by their short rules ID.
+        let dup_rules = RuleSet::from_ini(&IniFile::from_str(
+            "[SuperWeaponTypes]\n0=ParaDropSpecial\n1=AmerParaDropSpecial\n\
+             [ParaDropSpecial]\nUIName=Name:Para\nType=ParaDrop\nAction=ParaDrop\n\
+             [AmerParaDropSpecial]\nUIName=Name:Para\nType=AmerParaDrop\nAction=AmerParaDrop\n",
+        ))
+        .unwrap();
+        let label = "Name:Para";
+        let value = "Paradrop";
+        let encoded_value: Vec<u8> = value
+            .encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .map(|byte| !byte)
+            .collect();
+        let mut csf_bytes = Vec::new();
+        csf_bytes.extend_from_slice(b" FSC");
+        csf_bytes.extend_from_slice(&3u32.to_le_bytes());
+        csf_bytes.extend_from_slice(&1u32.to_le_bytes());
+        csf_bytes.extend_from_slice(&1u32.to_le_bytes());
+        csf_bytes.extend_from_slice(&0u32.to_le_bytes());
+        csf_bytes.extend_from_slice(&0u32.to_le_bytes());
+        csf_bytes.extend_from_slice(b" LBL");
+        csf_bytes.extend_from_slice(&1u32.to_le_bytes());
+        csf_bytes.extend_from_slice(&(label.len() as u32).to_le_bytes());
+        csf_bytes.extend_from_slice(label.as_bytes());
+        csf_bytes.extend_from_slice(b" RTS");
+        csf_bytes.extend_from_slice(&(value.encode_utf16().count() as u32).to_le_bytes());
+        csf_bytes.extend_from_slice(&encoded_value);
+        let csf = CsfFile::from_bytes(&csf_bytes).expect("valid test CSF");
+        let catalog = build_superweapon_catalog(&dup_rules, Some(&csf));
+        assert_eq!(catalog.len(), 2);
+        assert_eq!(catalog[0].display_name, "Paradrop");
+        assert_eq!(catalog[1].display_name, "Paradrop (AmerParaDrop)");
     }
 }

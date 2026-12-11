@@ -1285,15 +1285,16 @@ impl SuperWeaponInstance {
     }
 
     /// The trainer's Superweapons Ready action on a granted, unheld
-    /// instance: [`Self::set_charge_percentage`] to 100, then the readiness
-    /// edge, without waiting for SuperClass::AI.
+    /// instance: charges directly to 100% Ready without disturbing an
+    /// actively draining `UseChargeDrain` instance.
     pub(crate) fn debug_charge_full(&mut self, sw: &SuperWeaponType, frame: u32) {
-        if self.is_active && !self.is_suspended && self.set_charge_percentage(100, sw, frame) {
-            self.mark_ready(frame);
-            if sw.use_charge_drain && self.charge_drain_state <= 0 {
-                self.charge_drain_state = 1;
-            }
+        if !self.is_active
+            || self.is_suspended
+            || (sw.use_charge_drain && self.charge_drain_state == 2)
+        {
+            return;
         }
+        self.set_charged(sw, frame);
     }
 
     /// Whether the trainer's instant-recharge switch needs to top off this
@@ -4082,6 +4083,7 @@ pub(crate) fn revoke_super_for_trainer(
     session: &ScenarioSession,
     sounds: &mut FrameChannel<SimSoundEvent>,
     houses: &mut Houses,
+    power_states: &mut PowerStates,
     super_weapons: &mut SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
@@ -4109,6 +4111,7 @@ pub(crate) fn revoke_super_for_trainer(
     let Some(instance) = super_weapons.instance_mut(&owner, &type_id) else {
         return false;
     };
+    let draining = rules.ares_form() && sw.use_charge_drain && instance.charge_drain_state() == 2;
     let restored_can_lose = if prev_active { prev_can_lose } else { true };
     let restored_one_time = if prev_active { prev_one_time } else { false };
     instance.restore_trainer_grant_flags(restored_can_lose, restored_one_time);
@@ -4116,6 +4119,20 @@ pub(crate) fn revoke_super_for_trainer(
         Simulation::release_super_anim(substrate, super_weapons, owner, type_id);
         if let Some(instance) = super_weapons.instance_mut(&owner, &type_id) {
             instance.deactivate();
+            if sw.use_charge_drain {
+                instance.charge_drain_state = -1;
+            }
+        }
+        if draining {
+            deactivate_ares_handler(
+                &mut substrate.call_follow_ups,
+                power_states,
+                rules,
+                owner,
+                type_id,
+                sw,
+                false,
+            );
         }
         sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
             owner,

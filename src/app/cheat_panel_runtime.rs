@@ -1011,8 +1011,9 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                         ctx.input.armed_super_weapon_building_mut().clear();
                     }
                     if still_active {
-                        ctx.panel
-                            .set_status(format!("Kept {display_name} (provided by building)"));
+                        ctx.panel.set_status(format!(
+                            "Kept {display_name} (active from building or mission)"
+                        ));
                     } else {
                         ctx.panel.set_status(format!("Removed {display_name}"));
                     }
