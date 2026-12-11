@@ -2005,7 +2005,7 @@ impl RuleSet {
             )
         }))
         .hash(&mut hasher);
-        {
+        if self.phobos {
             let warhead_anims =
                 Self::by_upper_id(self.warhead_entries().filter_map(|(name, warhead)| {
                     (warhead.phobos_anim

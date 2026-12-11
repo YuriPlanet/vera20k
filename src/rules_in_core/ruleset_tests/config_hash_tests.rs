@@ -636,7 +636,6 @@ fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
     }
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
     let make = |keys: &str, general: &str| {
@@ -646,9 +645,9 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
         )))
         .unwrap()
     };
-    let base = make("", "");
-    let mut per_warhead = make("AnimList.CreateAll=yes\n", "");
-    let mut global = make("", "Conventional.IgnoreUnits=yes\n");
+    let base = make("", "Phobos=yes");
+    let mut per_warhead = make("AnimList.CreateAll=yes\n", "Phobos=yes");
+    let mut global = make("", "Phobos=yes\nConventional.IgnoreUnits=yes\n");
     per_warhead.source_ini_hash = base.source_ini_hash;
     global.source_ini_hash = base.source_ini_hash;
     assert_ne!(
@@ -660,6 +659,18 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
         base.simulation_config_hash(),
         global.simulation_config_hash(),
         "a [General] animation default changes the simulation config"
+    );
+
+    let off_base = make("", "Phobos=no");
+    let mut off_changed = make(
+        "AnimList.CreateAll=yes\n",
+        "Phobos=no\nConventional.IgnoreUnits=yes\n",
+    );
+    off_changed.source_ini_hash = off_base.source_ini_hash;
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_changed.simulation_config_hash(),
+        "with Phobos=no warhead animation keys stay out of the stock digest"
     );
 }
 

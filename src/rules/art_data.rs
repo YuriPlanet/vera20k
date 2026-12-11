@@ -764,10 +764,10 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             tiberium_spread_radius,
             tiberium_spawn_type,
             make_infantry,
-            phobos_make_infantry_owner: _,
+            phobos_make_infantry_owner,
             ares_make_infantry_owner,
             ares_custom_palette,
-            phobos_create_unit: _,
+            phobos_create_unit,
             bouncer,
             spawns,
             spawn_count,
@@ -851,10 +851,18 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
         tiberium_spread_radius.hash(state);
         tiberium_spawn_type.hash(state);
         make_infantry.hash(state);
-        #[cfg(feature = "phobos")]
-        phobos_make_infantry_owner.hash(state);
-        #[cfg(feature = "phobos")]
-        phobos_create_unit.hash(state);
+        // Phobos `MakeInfantryOwner` (default `Victim`) and `CreateUnit`
+        // (default absent): hash only when non-default so stock games keep
+        // their configuration identity while both default and `phobos` builds
+        // agree.
+        if *phobos_make_infantry_owner != crate::rules::ares_warhead::HouseSelector::Victim {
+            b"phobos-make-infantry-owner-v1".hash(state);
+            phobos_make_infantry_owner.hash(state);
+        }
+        if phobos_create_unit.is_some() {
+            b"phobos-create-unit-v1".hash(state);
+            phobos_create_unit.hash(state);
+        }
         bouncer.hash(state);
         spawns.hash(state);
         spawn_count.hash(state);

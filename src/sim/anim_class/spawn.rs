@@ -627,8 +627,7 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
                 // `SetAnimOwnerHouseKind` updates LightConvert only for a
                 // `MakeInfantry=` type or a `CreateUnit=` type with
                 // `CreateUnit.RemapAnim=`, and not for a defeated House.
-                #[cfg(feature = "phobos")]
-                {
+                if rules.phobos() {
                     let (make_infantry, create_unit) = {
                         let name = interner.resolve(type_name);
                         rules
