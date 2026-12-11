@@ -294,13 +294,33 @@ const PROCESSED_TYPE_ORE_GATHERING: (&str, &[&str]) = ("ProcessedType", &["ore_g
 // The veinhole writer stores the monster runtime on its Terrain instance and
 // the cell/centre indexes on the Terrain store. Every earlier world has no
 // veinhole monster, so all three fields convert absent: `None` and two empty
-// maps.
-const PHOBOS_VEINHOLE: u32 = 0x82D3_AE14;
+// maps. The mouth-state writer adds the `VeinholeRuntime` pose, control clock,
+// logic timer and gas latch; the earlier veinhole writer stored the runtime
+// without them, so those fields convert with the constructor's values.
+const PHOBOS_VEINHOLE_MOUTH: u32 = 0x82D3_AE14;
+const PHOBOS_VEINHOLE: u32 = 0xEAE4_C3A4;
 const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
 const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
     "TerrainObjectStore",
     &["veinhole_cells", "veinhole_centers"],
 );
+const VEINHOLE_MOUTH_FIELDS: (&str, &[&str]) = (
+    "VeinholeRuntime",
+    &[
+        "mouth_state",
+        "desired_state",
+        "control_stage",
+        "control_timer",
+        "control_rate",
+        "control_step",
+        "logic_timer",
+        "shape_frame",
+        "is_to_puff_gas",
+    ],
+);
+const ANIM_IS_VEINS: (&str, &[&str]) = ("AnimRuntime", &["is_veins"]);
+const TERRAIN_VEIN_ATTACHED: (&str, &[&str]) = ("TerrainObjectStore", &["vein_anim_attached"]);
+const FOUR_I32: &[u8] = &[4, 0, 0, 0];
 const EMPTY_MAP: &[u8] = &[0; 8];
 const NONE_OPTION: &[u8] = &[0];
 
@@ -2349,6 +2369,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
+        PHOBOS_VEINHOLE_MOUTH => &[VEINHOLE_MOUTH_FIELDS, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED],
         PHOBOS_SHIELDS
         | PHOBOS_ORE_SPAWNERS
         | PHOBOS_PIP_SCALE
@@ -2369,6 +2390,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
         ]
     } else if source == PER_FACTORY_QUEUES {
         &[
@@ -2376,6 +2399,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
         ]
     } else if source == PHOBOS_JUMPJET_CLIMB {
         &[
@@ -2384,6 +2409,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
         ]
     } else if source == PHOBOS_INSIGNIA {
         &[
@@ -2393,6 +2420,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
         ]
     } else if source == PHOBOS_PIP_SCALE {
         &[
@@ -2403,6 +2432,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
         ]
     } else if source == PHOBOS_ORE_SPAWNERS {
         &[
@@ -2414,12 +2445,25 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
         ]
     } else if source == PHOBOS_ORE_GATHERING {
         // The ore-gathering writer already holds the spawner, weed-storage,
         // insignia, crash-rotation, per-factory, parachute and gathering
-        // fields. Only the veinhole writer is newer.
-        &[TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE]
+        // fields. Only the veinhole writer, the animation `IsVeins` bit and
+        // the cell `IsAnimAttached` bit are newer.
+        &[
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
+        ]
+    } else if source == PHOBOS_VEINHOLE_MOUTH {
+        // This writer already has the veinhole runtime; only its mouth fields,
+        // the animation `IsVeins` bit and the cell `IsAnimAttached` bit were
+        // added after it.
+        &[VEINHOLE_MOUTH_FIELDS, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED]
     } else {
         &[
             TERRAIN_READ_SPAWNER,
@@ -2431,6 +2475,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
         ]
     };
     Some(save_codec::PreviousLayout {
@@ -2451,6 +2497,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ("TerrainObjectState", "veinhole", NONE_OPTION),
             ("TerrainObjectStore", "veinhole_cells", EMPTY_MAP),
             ("TerrainObjectStore", "veinhole_centers", EMPTY_MAP),
+            ("VeinholeRuntime", "control_stage", NEG_ONE_I32),
+            ("VeinholeRuntime", "control_timer", FOUR_I32),
+            ("VeinholeRuntime", "control_rate", FOUR_I32),
+            ("AnimRuntime", "is_veins", &[0]),
+            ("TerrainObjectStore", "vein_anim_attached", EMPTY_MAP),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2472,7 +2523,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_INSIGNIA
             | PHOBOS_JUMPJET_CLIMB
             | PER_FACTORY_QUEUES
-            | PHOBOS_FALLING_DAMAGE => &[],
+            | PHOBOS_FALLING_DAMAGE
+            | PHOBOS_VEINHOLE_MOUTH => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2817,7 +2869,12 @@ mod tests {
         let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
         assert_eq!(
             previous.common_absent_fields,
-            &[TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE]
+            &[
+                TERRAIN_VEINHOLE,
+                TERRAIN_VEINHOLE_STORE,
+                ANIM_IS_VEINS,
+                TERRAIN_VEIN_ATTACHED,
+            ]
         );
         assert!(previous.common_absent_fields.contains(&TERRAIN_VEINHOLE));
         assert!(
@@ -2832,7 +2889,11 @@ mod tests {
             save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
         assert!(rest.is_empty());
         assert!(decoded.veinhole_at((0, 0)).is_none());
-        assert_eq!(missing.len(), 2, "both empty store maps are absent");
+        assert_eq!(
+            missing.len(),
+            3,
+            "both empty store maps and the cell bit are absent"
+        );
     }
 
     #[test]
@@ -2899,6 +2960,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 TERRAIN_VEINHOLE,
                 TERRAIN_VEINHOLE_STORE,
+                ANIM_IS_VEINS,
+                TERRAIN_VEIN_ATTACHED,
             ]
         );
 
@@ -2937,6 +3000,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 TERRAIN_VEINHOLE,
                 TERRAIN_VEINHOLE_STORE,
+                ANIM_IS_VEINS,
+                TERRAIN_VEIN_ATTACHED,
             ]
         );
 
@@ -2965,6 +3030,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 TERRAIN_VEINHOLE,
                 TERRAIN_VEINHOLE_STORE,
+                ANIM_IS_VEINS,
+                TERRAIN_VEIN_ATTACHED,
             ]
         );
     }
@@ -2984,6 +3051,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 TERRAIN_VEINHOLE,
                 TERRAIN_VEINHOLE_STORE,
+                ANIM_IS_VEINS,
+                TERRAIN_VEIN_ATTACHED,
             ]
         );
     }
@@ -3004,6 +3073,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 TERRAIN_VEINHOLE,
                 TERRAIN_VEINHOLE_STORE,
+                ANIM_IS_VEINS,
+                TERRAIN_VEIN_ATTACHED,
             ]
         );
 
@@ -3032,6 +3103,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 TERRAIN_VEINHOLE,
                 TERRAIN_VEINHOLE_STORE,
+                ANIM_IS_VEINS,
+                TERRAIN_VEIN_ATTACHED,
             ]
         );
 
@@ -3360,6 +3433,7 @@ mod tests {
                     constructor_reverse: false,
                     inactive: false,
                     paused: false,
+                    is_veins: false,
                     temporal_paused: false,
                 },
             );

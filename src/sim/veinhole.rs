@@ -59,6 +59,45 @@ pub const VEINHOLE_DRAW_LIFT_PX: f32 = 49.0;
 /// deterministically.
 type GrowthNode = (u32, u64, u16, u16);
 
+/// `VeinholeMonsterClass`'s four mouth states, in the native enum's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum MouthState {
+    #[default]
+    Idle,
+    Alert,
+    Attacking,
+    Dying,
+}
+
+impl MouthState {
+    const COUNT: usize = 4;
+
+    #[inline]
+    fn index(self) -> usize {
+        match self {
+            Self::Idle => 0,
+            Self::Alert => 1,
+            Self::Attacking => 2,
+            Self::Dying => 3,
+        }
+    }
+}
+
+/// `_state_to_mouth_frame`, indexed by `MouthState` then `Control.Stage`.
+///
+/// Native stores each entry biased by one so that zero means "no frame";
+/// [`VeinholeRuntime::shape_frame`] removes that bias exactly as `AI` does.
+const MOUTH_FRAME: [[i32; 13]; MouthState::COUNT] = [
+    [1, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0],
+    [4, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 8, 9, 10, 11, 11, 11, 11, 11, 10, 9, 8, 1],
+    [12, 11, 10, 9, 8, 1, 0, 0, 0, 0, 0, 0, 0],
+];
+const STATE_TRANSITION_STAGE: [i32; MouthState::COUNT] = [-1, 4, -1, -1];
+const STATE_LOOP_STAGE: [i32; MouthState::COUNT] = [8, 4, 13, 6];
+const STATE_ENTRY_STEP: [i32; MouthState::COUNT] = [0, -1, -1, -1];
+const STATE_ENTRY_STAGE: [i32; MouthState::COUNT] = [-1, 3, 12, 5];
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct VeinholeRuntime {
     center: (u16, u16),
@@ -77,6 +116,51 @@ pub struct VeinholeRuntime {
     #[serde(default)]
     seen_cells: BTreeSet<(u16, u16)>,
     next_sequence: u64,
+    /// Native `CurrentState`: the mouth pose currently playing.
+    #[serde(default)]
+    mouth_state: MouthState,
+    /// Native `DesiredState`: the pose the AI wants next. The switch waits
+    /// until `Control.Stage` reaches `_state_transition_stage`.
+    #[serde(default)]
+    desired_state: MouthState,
+    /// `StageClass::Stage`; signed in the native interface even though the
+    /// field is unsigned, because `-1` is the "not started" sentinel.
+    #[serde(default = "default_control_stage")]
+    control_stage: i32,
+    /// `StageClass::Timer`, the countdown to the next stage step.
+    #[serde(default = "default_control_timer")]
+    control_timer: i32,
+    /// `StageClass::Rate`; the constructor sets 4.
+    #[serde(default = "default_control_rate")]
+    control_rate: i32,
+    /// `StageClass::Step`; negative runs the mouth backwards.
+    #[serde(default)]
+    control_step: i32,
+    /// `LogicTimer`: `8 * TICKS_PER_SECOND` after a non-lethal hit keeps an
+    /// otherwise idle mouth attacking.
+    #[serde(default)]
+    logic_timer: i32,
+    /// `ShapeFrame`: the draw frame selected from the current state table.
+    #[serde(default)]
+    shape_frame: i32,
+    /// Native `IsToPuffGas`: one gas cloud per open-mouth hold.
+    #[serde(default)]
+    is_to_puff_gas: bool,
+}
+
+#[inline]
+const fn default_control_stage() -> i32 {
+    -1
+}
+
+#[inline]
+const fn default_control_timer() -> i32 {
+    4
+}
+
+#[inline]
+const fn default_control_rate() -> i32 {
+    4
 }
 
 impl VeinholeRuntime {
@@ -89,6 +173,17 @@ impl VeinholeRuntime {
             growth_queue: BTreeSet::new(),
             seen_cells: BTreeSet::new(),
             next_sequence: 0,
+            mouth_state: MouthState::Idle,
+            desired_state: MouthState::Idle,
+            // `VeinholeMonsterClass` constructor: Control.Set_Rate(4) starts
+            // its timer at 4, Set_Step(0), Set_Stage(-1).
+            control_stage: -1,
+            control_timer: 4,
+            control_rate: 4,
+            control_step: 0,
+            logic_timer: 0,
+            shape_frame: 0,
+            is_to_puff_gas: false,
         }
     }
 
@@ -112,12 +207,32 @@ impl VeinholeRuntime {
         self.seen_cells.len()
     }
 
-    /// Enter the dying state. `Destroy_Monster` discards the growth frontier
-    /// before it builds the shrinking queue, so no pending growth node is
-    /// mistaken for a cell to wither.
+    #[inline]
+    pub fn mouth_state(&self) -> MouthState {
+        self.mouth_state
+    }
+
+    #[inline]
+    pub fn shape_frame(&self) -> i32 {
+        self.shape_frame
+    }
+
+    /// `VeinholeMonsterClass::Take_Damage`'s surviving arm: wake the mouth and
+    /// hold it open for eight seconds. Native returns immediately for an
+    /// already-dead monster; the shrinking body keeps its dying pose.
+    pub(crate) fn wake_from_damage(&mut self, ticks_per_second: i32) {
+        if self.dead {
+            return;
+        }
+        self.desired_state = MouthState::Attacking;
+        self.logic_timer = 8 * ticks_per_second;
+    }
+
+    /// `VeinholeMonsterClass::Take_Damage`'s `RESULT_DESTROYED` arm only asks
+    /// for the dying pose. Native keeps playing (and growing) until
+    /// `Destroy_Monster` runs at the end of that pose and raises `IsDead`.
     pub(crate) fn begin_death(&mut self) {
-        self.dead = true;
-        self.growth_queue.clear();
+        self.desired_state = MouthState::Dying;
     }
 
     fn push_node(&mut self, cell: (u16, u16), score: u32) {
@@ -942,6 +1057,7 @@ fn destroy_monster(
         let score = shrink_score(cell, center);
         runtime.push_node(cell, score);
     }
+    runtime.dead = true;
 }
 
 /// `VeinholeMonsterClass::Shrink`: take one to four cells from the shrinking
@@ -998,6 +1114,157 @@ fn shrink(
     }
 }
 
+/// `Probability_Of(0.004)`: one synchronized draw, quantized to ten
+/// thousandths exactly as the native helper is.
+fn probability_of(rng: &mut crate::sim::rng::SimRng, probability: f64) -> bool {
+    let draw = rng.next_u32() as i32;
+    (draw.wrapping_abs() as u32 % 10_000) as f64 / 10_000.0 < probability
+}
+
+/// `Random_Double(0.0, 1.0)`: inclusive `RandomNumber(0, INT_MAX-1)` over
+/// `INT_MAX-1`. This is the pre-Phobos `Random_Double` spelling the veinhole
+/// AI uses, not `SimRng::random_double`'s `[1/2^31, 1)` Phobos helper.
+fn vein_random_double(rng: &mut crate::sim::rng::SimRng) -> f64 {
+    let draw = rng.next_range_i32_inclusive(0, i32::MAX - 1);
+    f64::from(draw) / f64::from(i32::MAX - 1)
+}
+
+/// `MapClass::Is_Something_Nearby`: any occupier in the 5x5 block around the
+/// centre, including the centre itself. Native walks `Cell_Occupier()` and
+/// does not filter by house, layer or category.
+fn something_nearby(sim: &Simulation, center: (u16, u16)) -> bool {
+    let cx = i32::from(center.0);
+    let cy = i32::from(center.1);
+    for y in cy - 2..=cy + 2 {
+        for x in cx - 2..=cx + 2 {
+            let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                continue;
+            };
+            if sim.substrate.occupancy.get(x, y).is_some_and(|occupancy| {
+                occupancy
+                    .iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
+                    .next()
+                    .is_some()
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// One `VeinholeMonsterClass::AI` visit, in native order: `Graphic_Logic`,
+/// the current state's transition/nearby logic, then `GrowthTimer`, then the
+/// state transition and `ShapeFrame` update. Growth/shrink stays in `tick`
+/// because it needs the overlay and terrain owners.
+fn mouth_ai(
+    sim: &mut Simulation,
+    runtime: &mut VeinholeRuntime,
+    rules: &RuleSet,
+    center: (u16, u16),
+) {
+    // `StageClass::Graphic_Logic`: the timer counts down once per logic frame;
+    // at zero the stage advances and the timer restarts at the stage rate.
+    if runtime.control_timer > 0 {
+        runtime.control_timer -= 1;
+    }
+    if runtime.control_timer == 0 && runtime.control_rate != 0 {
+        runtime.control_stage = runtime.control_stage.wrapping_add(runtime.control_step);
+        runtime.control_timer = runtime.control_rate;
+    }
+    // `CDTimerClass` counts down against the global frame clock. One logic
+    // frame per tick is the same cadence.
+    if runtime.logic_timer > 0 {
+        runtime.logic_timer -= 1;
+    }
+
+    let nearby = something_nearby(sim, center);
+    match runtime.mouth_state {
+        MouthState::Idle => {
+            if runtime.logic_timer != 0 {
+                if runtime.desired_state != MouthState::Dying {
+                    runtime.desired_state = MouthState::Attacking;
+                }
+            } else if runtime.desired_state != MouthState::Dying {
+                if nearby {
+                    runtime.desired_state = MouthState::Alert;
+                } else if runtime.control_stage == STATE_TRANSITION_STAGE[MouthState::Idle.index()]
+                    && probability_of(&mut sim.scenario_rng, 0.004)
+                {
+                    runtime.control_stage = STATE_LOOP_STAGE[MouthState::Idle.index()] - 1;
+                    runtime.control_step = -1;
+                }
+            }
+        }
+        MouthState::Alert => {
+            if runtime.logic_timer == 0 && runtime.desired_state != MouthState::Dying {
+                if !nearby && runtime.desired_state == MouthState::Alert {
+                    runtime.desired_state = MouthState::Idle;
+                    runtime.control_step = 1;
+                    if runtime.control_stage < 0 {
+                        runtime.control_stage = 0;
+                    }
+                }
+            } else if runtime.desired_state != MouthState::Dying {
+                runtime.desired_state = MouthState::Attacking;
+                runtime.control_step = 1;
+                if runtime.control_stage < 0 {
+                    runtime.control_stage = 0;
+                }
+            } else {
+                runtime.control_step = 1;
+                if runtime.control_stage < 0 {
+                    runtime.control_stage = 0;
+                }
+            }
+        }
+        MouthState::Attacking => {
+            if runtime.control_stage >= 0
+                && mouth_is_open(MouthState::Attacking, runtime.control_stage)
+            {
+                if !runtime.is_to_puff_gas {
+                    sim.spawn_vein_gas(center, rules);
+                    runtime.is_to_puff_gas = true;
+                }
+            } else {
+                runtime.is_to_puff_gas = false;
+            }
+            if runtime.logic_timer != 0 || runtime.is_to_puff_gas {
+                if runtime.control_stage == STATE_TRANSITION_STAGE[MouthState::Attacking.index()]
+                    && vein_random_double(&mut sim.scenario_rng) < 0.1
+                {
+                    runtime.control_stage = STATE_LOOP_STAGE[MouthState::Attacking.index()] - 1;
+                    runtime.control_step = -1;
+                }
+            } else {
+                if runtime.desired_state != MouthState::Dying {
+                    runtime.desired_state = MouthState::Idle;
+                }
+                runtime.control_step = -1;
+            }
+        }
+        MouthState::Dying => {}
+    }
+
+    if !runtime.dead {
+        if runtime.control_stage == STATE_TRANSITION_STAGE[runtime.mouth_state.index()] {
+            if runtime.desired_state != runtime.mouth_state {
+                runtime.mouth_state = runtime.desired_state;
+                runtime.control_step = STATE_ENTRY_STEP[runtime.mouth_state.index()];
+                runtime.control_stage = STATE_ENTRY_STAGE[runtime.mouth_state.index()];
+            } else {
+                runtime.control_step = 0;
+            }
+        } else if runtime.control_stage != -1 {
+            runtime.shape_frame = MOUTH_FRAME[runtime.mouth_state.index()]
+                [usize::try_from(runtime.control_stage).unwrap_or(0)]
+                - 1;
+        } else {
+            runtime.control_step = 0;
+        }
+    }
+}
+
 /// Advance every monster once per logic frame. The timer decrements before
 /// the native `GrowthTimer == 0` branch, matching the stock AI's frame order.
 /// Native `Update_All` walks `VeinholeMonsters` from its last entry to the
@@ -1023,8 +1290,17 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
                     .is_some_and(|flags| flags.is_veinhole_monster)
             })
         });
-        if runtime.dead && center_is_monster {
-            destroy_monster(sim, &mut runtime, registry, rules, &mut changed_cells);
+        mouth_ai(sim, &mut runtime, rules, center);
+        // `VeinholeMonsterClass::AI` calls `Destroy_Monster` from the DYING
+        // arm once the death pose reaches its transition stage. That call is
+        // what raises `IsDead`; until then the hurt monster keeps growing.
+        if !runtime.dead
+            && runtime.mouth_state == MouthState::Dying
+            && runtime.control_stage == STATE_TRANSITION_STAGE[MouthState::Dying.index()]
+        {
+            if center_is_monster {
+                destroy_monster(sim, &mut runtime, registry, rules, &mut changed_cells);
+            }
         }
         if runtime.growth_timer > 0 {
             runtime.growth_timer -= 1;
@@ -1151,6 +1427,7 @@ pub(crate) fn anim_attack(
         let overlay = grid.cell(cell.0, cell.1);
         (overlay.overlay_id, overlay.overlay_data)
     }) else {
+        sim.terrain_objects.detach_vein_anim(cell);
         return false;
     };
     let slope = sim
@@ -1248,6 +1525,11 @@ pub(crate) fn anim_attack(
             }
         }
     }
+    if invalid {
+        // `AnimClass::Limbo` clears the cell flag when the vein attack stops
+        // being valid; VERA retires it on the following visit.
+        sim.terrain_objects.detach_vein_anim(cell);
+    }
     !invalid
 }
 
@@ -1298,6 +1580,53 @@ impl Simulation {
             0,
         )
     }
+
+    /// `VeinholeMonsterClass::AI`'s open-mouth arm: `GasSystem->Spawn_Particle`
+    /// for `GasCloudM1`, then the native drift override. The particle's own
+    /// constructor draws happen first, exactly as `Spawn_Particle` does.
+    fn spawn_vein_gas(&mut self, cell: (u16, u16), rules: &RuleSet) -> bool {
+        let Some(kind) = rules.p_type_id_by_name("GasCloudM1") else {
+            return false;
+        };
+        let cells = self
+            .map
+            .resolved_terrain
+            .as_ref()
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let at = crate::sim::movement::navcom::target_cell_coord(cell.0, cell.1, cells.as_ref());
+        let coords = glam::IVec3::new(at.x, at.y, at.z.wrapping_add(400));
+        let Some(id) = crate::sim::particles::gas::spawn_gas_particle(
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            kind,
+            coords,
+            rules,
+        ) else {
+            return false;
+        };
+        let angle = vein_random_double(&mut self.scenario_rng) * std::f64::consts::TAU;
+        let drift = [(angle.cos() * 8.0) as i32, (angle.sin() * 8.0) as i32, 12];
+        crate::sim::particles::gas::set_gas_drift(&mut self.substrate, id, drift)
+    }
+}
+
+/// Open-mouth frame test from `VeinholeMonsterClass::AI`: table value 11 is
+/// the held-open mouth.
+#[inline]
+fn mouth_is_open(state: MouthState, stage: i32) -> bool {
+    usize::try_from(stage)
+        .ok()
+        .and_then(|stage| MOUTH_FRAME[state.index()].get(stage))
+        .is_some_and(|frame| *frame == 11)
 }
 
 /// `CellClass::Trigger_Veins`: attach the `VeinAttack` animation to one
@@ -1329,16 +1658,7 @@ pub(crate) fn trigger_veins_at(sim: &mut Simulation, rules: &RuleSet, cell: (u16
     {
         return;
     }
-    let active = sim.substrate.anims.iter().any(|(_, anim)| {
-        let config = rules
-            .art()
-            .anim_runtime_config(sim.interner.resolve(anim.type_id()));
-        let coord = anim.world_coord();
-        config.is_some_and(|config| config.is_veins)
-            && crate::util::lepton::lepton_to_cell_packed(coord.x) as u16 == cell.0
-            && crate::util::lepton::lepton_to_cell_packed(coord.y) as u16 == cell.1
-    });
-    if active {
+    if sim.terrain_objects.vein_anim_attached(cell) {
         return;
     }
     let cells = sim
@@ -1361,8 +1681,14 @@ pub(crate) fn trigger_veins_at(sim: &mut Simulation, rules: &RuleSet, cell: (u16
         .unwrap_or(0);
     // TS creates one `VeinAttack` animation per eligible occupier in the
     // same call; the cell flag only blocks later calls, not this loop.
+    let mut spawned = false;
     for _ in 0..eligible {
-        sim.spawn_vein_attack(cell, rules);
+        spawned |= sim.spawn_vein_attack(cell, rules);
+    }
+    if spawned {
+        // CellClass::Trigger_Veins sets IsAnimAttached only when a new
+        // VeinAttack was actually constructed.
+        sim.terrain_objects.attach_vein_anim(cell);
     }
 }
 
@@ -1428,6 +1754,10 @@ mod tests {
              [VEINTREE]\nIsVeinhole=true\nStrength=10\nArmor=None\nLegalTarget=true\n\
              [VeinholeWH]\nVeinhole=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [NormalWH]\nWood=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Particles]\n0=GasCloudM1\n\
+             [GasCloudM1]\nBehavesLike=Gas\nMaxEC=0\n\
+             [ParticleSystems]\n0=GasCloudSys\n\
+             [GasCloudSys]\nBehavesLike=Gas\nHoldsWhat=GasCloudM1\n\
              [OverlayTypes]\n",
         );
         for index in 0..=VEINHOLE_OVERLAY_ID {
@@ -1511,7 +1841,9 @@ mod tests {
     fn unlimbo_triggers_vein_attack_on_a_mature_cell() {
         let (mut sim, mut rules, _) = world();
         rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(
-            &IniFile::from_str("[VEINATAC]\nIsVeins=yes\nRate=100\nLoopCount=-1\n"),
+            &IniFile::from_str(
+                "[Animations]\n0=VEINATAC\n[VEINATAC]\nIsVeins=yes\nRate=100\nLoopCount=-1\n",
+            ),
         ));
         let owner = sim.interner.intern("Americans");
         let type_ref = sim.interner.intern("PLAIN");
@@ -1566,6 +1898,32 @@ mod tests {
             sim.substrate.anims.iter().count(),
             1,
             "ObjectClass::Unlimbo must trigger the mature cell once"
+        );
+        let anim_id = *sim
+            .substrate
+            .anims
+            .iter()
+            .next()
+            .expect("vein attack animation")
+            .0;
+        assert!(
+            sim.terrain_objects
+                .vein_anim_attached((VEINHOLE.0, VEINHOLE.1)),
+            "Trigger_Veins raises the cell's IsAnimAttached bit"
+        );
+        // The test ART receipt does not mark VEINATAC as an ART-read type, so
+        // carry the type bit the production spawn copies from `config.is_veins`.
+        sim.substrate
+            .anims
+            .get_mut(anim_id)
+            .expect("vein attack animation")
+            .runtime_mut_for_test()
+            .is_veins = true;
+        sim.conceal(anim_id);
+        assert!(
+            !sim.terrain_objects
+                .vein_anim_attached((VEINHOLE.0, VEINHOLE.1)),
+            "AnimClass::Limbo clears the cell bit for an IsVeins animation"
         );
     }
 
@@ -1629,6 +1987,8 @@ mod tests {
             .take_veinhole_runtime(dying)
             .expect("dying monster");
         runtime.begin_death();
+        runtime.dead = true;
+        runtime.growth_queue.clear();
         sim.terrain_objects.put_veinhole_runtime(dying, runtime);
 
         tick(&mut sim, &rules, &registry);
@@ -1954,6 +2314,8 @@ mod tests {
             .count();
         let mut runtime = grown.clone();
         runtime.begin_death();
+        runtime.dead = true;
+        runtime.growth_queue.clear();
         runtime.growth_timer = 1;
         sim.terrain_objects.put_veinhole_runtime(id, runtime);
         tick(&mut sim, &rules, &registry);
@@ -2042,29 +2404,21 @@ mod tests {
             ),
             "damage result {result:?}, raw {damage}"
         );
+        let runtime = sim.terrain_objects.get(id).unwrap().veinhole().unwrap();
+        assert_eq!(
+            runtime.desired_state,
+            MouthState::Dying,
+            "Take_Damage only asks for the dying pose"
+        );
         assert!(
-            sim.terrain_objects
-                .get(id)
-                .unwrap()
-                .veinhole()
-                .unwrap()
-                .dead
+            !runtime.dead,
+            "IsDead stays clear until Destroy_Monster finishes the pose"
         );
 
-        let mut runtime = sim
-            .terrain_objects
-            .get(id)
-            .unwrap()
-            .veinhole()
-            .unwrap()
-            .clone();
+        let mut runtime = runtime.clone();
         runtime.growth_timer = 2;
         sim.terrain_objects.put_veinhole_runtime(id, runtime);
         tick(&mut sim, &rules, &registry);
-        assert!(
-            !sim.terrain_objects.veinhole_ids().is_empty(),
-            "death waits for the shrink timer before removing the monster"
-        );
         assert_eq!(
             sim.map
                 .overlay_grid
@@ -2072,19 +2426,52 @@ mod tests {
                 .unwrap()
                 .cell(VEINHOLE.0, VEINHOLE.1)
                 .overlay_id,
-            Some(VEINS_OVERLAY_ID),
-            "Destroy_Monster turns the centre into plain veins before shrinking"
+            Some(VEINHOLE_OVERLAY_ID),
+            "the hole keeps its centre through the death animation"
         );
-        let mut runtime = sim
-            .terrain_objects
-            .get(id)
-            .unwrap()
-            .veinhole()
-            .unwrap()
-            .clone();
-        runtime.growth_timer = 1;
-        sim.terrain_objects.put_veinhole_runtime(id, runtime);
-        tick(&mut sim, &rules, &registry);
+        assert_eq!(
+            sim.terrain_objects
+                .get(id)
+                .unwrap()
+                .veinhole()
+                .unwrap()
+                .mouth_state(),
+            MouthState::Dying
+        );
+
+        // The entry stage is 5 and a stage step takes four logic frames, so
+        // `Destroy_Monster` replaces the centre after 24 visits.
+        for _ in 0..64 {
+            tick(&mut sim, &rules, &registry);
+            if sim
+                .map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(VEINHOLE.0, VEINHOLE.1)
+                .overlay_id
+                != Some(VEINHOLE_OVERLAY_ID)
+            {
+                break;
+            }
+        }
+        assert_ne!(
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(VEINHOLE.0, VEINHOLE.1)
+                .overlay_id,
+            Some(VEINHOLE_OVERLAY_ID),
+            "Destroy_Monster turns the centre into plain veins"
+        );
+
+        if let Some(mut runtime) = sim.terrain_objects.take_veinhole_runtime(id) {
+            runtime.growth_queue.clear();
+            runtime.growth_timer = 1;
+            sim.terrain_objects.put_veinhole_runtime(id, runtime);
+            tick(&mut sim, &rules, &registry);
+        }
         assert!(sim.terrain_objects.veinhole_ids().is_empty());
         assert_eq!(
             sim.terrain_objects.veinhole_monster_at(VEINHOLE),
@@ -2099,6 +2486,173 @@ mod tests {
                 .cell(VEINHOLE.0, VEINHOLE.1)
                 .overlay_id,
             Some(VEINHOLE_OVERLAY_ID)
+        );
+    }
+
+    #[test]
+    fn idle_mouth_loops_on_the_native_probability_and_frame_table() {
+        let (mut sim, rules, _) = world();
+        sim.scenario_rng = crate::sim::rng::SimRng::with_next_draws_for_test(&[0]);
+        let mut runtime = VeinholeRuntime::new(VEINHOLE, 0);
+
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+
+        assert_eq!(runtime.mouth_state(), MouthState::Idle);
+        assert_eq!(runtime.control_stage, 7, "loop starts at stage - 1");
+        assert_eq!(runtime.control_step, -1, "the idle mouth closes backwards");
+
+        // Stage 7 lasts four logic frames, then stage 6 exposes frame 1.
+        for _ in 0..4 {
+            mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+        }
+        assert_eq!(runtime.control_stage, 6);
+        assert_eq!(
+            runtime.shape_frame(),
+            MOUTH_FRAME[MouthState::Idle.index()][6] - 1
+        );
+    }
+
+    #[test]
+    fn nearby_occupiers_alert_the_mouth_and_clearing_them_restores_idle() {
+        let (mut sim, rules, _) = world();
+        sim.substrate.occupancy.add(
+            VEINHOLE.0,
+            VEINHOLE.1 + 2,
+            1,
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+            None,
+            crate::sim::occupancy::CellListInsertion::PrependNonBuilding,
+        );
+        let mut runtime = VeinholeRuntime::new(VEINHOLE, 0);
+
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+
+        assert_eq!(runtime.mouth_state(), MouthState::Alert);
+        assert_eq!(runtime.control_stage, STATE_ENTRY_STAGE[1]);
+        assert_eq!(runtime.control_step, -1);
+
+        sim.substrate
+            .occupancy
+            .remove(VEINHOLE.0, VEINHOLE.1 + 2, 1);
+        runtime.control_stage = STATE_TRANSITION_STAGE[1];
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+
+        assert_eq!(runtime.mouth_state(), MouthState::Idle);
+        assert_eq!(runtime.control_stage, STATE_ENTRY_STAGE[0]);
+        assert_eq!(runtime.control_step, 0);
+    }
+
+    #[test]
+    fn an_alert_mouth_holds_its_pose_while_the_occupier_stays() {
+        let (mut sim, rules, _) = world();
+        sim.substrate.occupancy.add(
+            VEINHOLE.0,
+            VEINHOLE.1 + 2,
+            1,
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+            None,
+            crate::sim::occupancy::CellListInsertion::PrependNonBuilding,
+        );
+        let mut runtime = VeinholeRuntime::new(VEINHOLE, 0);
+        runtime.mouth_state = MouthState::Alert;
+        runtime.desired_state = MouthState::Alert;
+        runtime.control_stage = STATE_ENTRY_STAGE[MouthState::Alert.index()];
+        runtime.control_step = STATE_ENTRY_STEP[MouthState::Alert.index()];
+        runtime.control_timer = 1;
+        runtime.logic_timer = 0;
+
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+
+        // `AI`'s ALERT branch only returns to IDLE when the occupier leaves;
+        // a nearby occupier leaves the desired state alone.
+        assert_eq!(runtime.mouth_state(), MouthState::Alert);
+        assert_eq!(runtime.desired_state, MouthState::Alert);
+        assert_eq!(
+            runtime.control_stage,
+            STATE_ENTRY_STAGE[MouthState::Alert.index()] - 1
+        );
+        assert_eq!(
+            runtime.control_step,
+            STATE_ENTRY_STEP[MouthState::Alert.index()]
+        );
+    }
+
+    #[test]
+    fn damage_wakes_an_alert_mouth_into_attacking() {
+        let (mut sim, rules, _) = world();
+        let mut runtime = VeinholeRuntime::new(VEINHOLE, 0);
+        runtime.mouth_state = MouthState::Alert;
+        runtime.desired_state = MouthState::Alert;
+        runtime.control_stage = -1;
+        runtime.control_step = -1;
+
+        runtime.wake_from_damage(crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND as i32);
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+
+        assert_eq!(runtime.desired_state, MouthState::Attacking);
+        assert_eq!(runtime.control_step, 1);
+        assert_eq!(runtime.control_stage, 0);
+    }
+
+    #[test]
+    fn an_open_attack_mouth_puffs_one_gas_cloud_per_hold() {
+        let (mut sim, rules, _) = world();
+        let mut runtime = VeinholeRuntime::new(VEINHOLE, 0);
+        runtime.mouth_state = MouthState::Attacking;
+        runtime.desired_state = MouthState::Attacking;
+        runtime.control_stage = 4;
+        runtime.control_timer = 1;
+        runtime.control_step = 0;
+        runtime.logic_timer = 100;
+
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+
+        assert!(runtime.is_to_puff_gas);
+        let system = sim
+            .particle_systems()
+            .gas_cloud_system()
+            .expect("GasCloudSys");
+        let particles = sim
+            .particle_systems()
+            .get(system)
+            .expect("gas system")
+            .particles();
+        assert_eq!(particles.len(), 1);
+        assert_eq!(particles[0].drift_z(), 12);
+        assert!(particles[0].drift_x().abs() <= 8);
+        assert!(particles[0].drift_y().abs() <= 8);
+
+        // The same open hold does not puff again, and neither does the next
+        // open frame while the latch stays raised.
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+        runtime.control_stage = 5;
+        runtime.control_timer = 1;
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+        assert_eq!(
+            sim.particle_systems()
+                .get(system)
+                .unwrap()
+                .particles()
+                .len(),
+            1
+        );
+
+        // A closed frame drops the latch, so the next hold puffs again.
+        runtime.control_stage = 2;
+        runtime.control_timer = 1;
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+        assert!(!runtime.is_to_puff_gas);
+        runtime.control_stage = 4;
+        runtime.control_timer = 1;
+        mouth_ai(&mut sim, &mut runtime, &rules, VEINHOLE);
+        assert!(runtime.is_to_puff_gas);
+        assert_eq!(
+            sim.particle_systems()
+                .get(system)
+                .unwrap()
+                .particles()
+                .len(),
+            2
         );
     }
 

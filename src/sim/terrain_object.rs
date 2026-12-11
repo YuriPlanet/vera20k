@@ -556,6 +556,14 @@ pub struct TerrainObjectStore {
     /// cells the Phobos damage hook does not route.
     #[serde(default)]
     veinhole_centers: BTreeMap<(u16, u16), u64>,
+    /// Native `CellClass::IsAnimAttached`: one stored bit per cell, not a
+    /// per-monster or per-animation answer. `CellClass::Trigger_Veins` tests
+    /// it before it walks the occupier chain and sets it only after a
+    /// `VeinAttack` was constructed; `AnimClass::Limbo` clears the flag of its
+    /// own cell when the leaving animation is `IsVeins`. Serialized as the set
+    /// of raised bits, matching `CellClass`'s saved byte.
+    #[serde(default)]
+    vein_anim_attached: BTreeSet<(u16, u16)>,
     #[serde(skip)]
     touched: crate::sim::touch_log::TouchLogs<1>,
     /// Derived movement-cache invalidation; membership changes count even
@@ -576,6 +584,7 @@ impl Default for TerrainObjectStore {
             tiberium_spawning_cells: BTreeSet::new(),
             veinhole_cells: BTreeMap::new(),
             veinhole_centers: BTreeMap::new(),
+            vein_anim_attached: BTreeSet::new(),
             touched: crate::sim::touch_log::TouchLogs::default(),
             membership_epoch: 0,
         }
@@ -603,6 +612,25 @@ impl TerrainObjectStore {
     #[inline]
     pub fn veinhole_at(&self, cell: (u16, u16)) -> Option<u64> {
         self.veinhole_cells.get(&cell).copied()
+    }
+
+    /// `CellClass::IsAnimAttached` for one cell.
+    #[inline]
+    pub(crate) fn vein_anim_attached(&self, cell: (u16, u16)) -> bool {
+        self.vein_anim_attached.contains(&cell)
+    }
+
+    /// Set native `IsAnimAttached` after `Trigger_Veins` constructed at least
+    /// one `VeinAttack` on the cell.
+    #[inline]
+    pub(crate) fn attach_vein_anim(&mut self, cell: (u16, u16)) {
+        self.vein_anim_attached.insert(cell);
+    }
+
+    /// `AnimClass::Limbo`'s `Map[PositionCoord].IsAnimAttached = false`.
+    #[inline]
+    pub(crate) fn detach_vein_anim(&mut self, cell: (u16, u16)) {
+        self.vein_anim_attached.remove(&cell);
     }
 
     /// The monster whose hole overlay sits on `cell`. Phobos' damage hook
@@ -1318,6 +1346,12 @@ impl TerrainObjectStore {
         let remaining = terrain.health.wrapping_sub(*raw_damage);
         if remaining > 0 {
             terrain.health = remaining;
+            if is_veinhole_monster && let Some(runtime) = terrain.veinhole_mut() {
+                // `VeinholeMonsterClass::Take_Damage`'s surviving arm:
+                // `DesiredState = ATTACKING; LogicTimer = 8 * TICKS_PER_SECOND`.
+                runtime
+                    .wake_from_damage(crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND as i32);
+            }
             return TerrainAreaReceiveResult::Damaged { remaining };
         }
         if is_veinhole_monster {
@@ -1618,6 +1652,7 @@ impl TerrainObjectStore {
             tiberium_spawning_cells,
             veinhole_cells,
             veinhole_centers,
+            vein_anim_attached,
             touched,
             membership_epoch,
         } = self;
@@ -1632,6 +1667,7 @@ impl TerrainObjectStore {
             .clone_from(tiberium_spawning_cells);
         mirror.veinhole_cells.clone_from(veinhole_cells);
         mirror.veinhole_centers.clone_from(veinhole_centers);
+        mirror.vein_anim_attached.clone_from(vein_anim_attached);
         mirror.touched = touched.clone();
         mirror.membership_epoch = *membership_epoch;
     }

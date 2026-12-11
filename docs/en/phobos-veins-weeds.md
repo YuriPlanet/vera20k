@@ -95,17 +95,34 @@ retail maps stay inert unless a mod restores the three fixed overlay indices
 
 Drawing and selection: the monster loads the fixed `VEINHOLE.<theater>` SHP
 (`DisplayClass_ReadIni_LoadVeinholeArt @ 0x4AD097`) and draws it centred 49 px
-above the cell. It is not in any cell occupancy list, but registers its own
-point-pick anchor at `drawpoint.Y + 49` (the cell anchor before the shape's
-lift) (`VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`). A save that
-carries the `VEINHOLE` overlay but no runtime instance gets one rebuilt through
-the same path a fresh map uses.
+above the cell, using the shape frame its `StageClass` mouth selects. Frame 0
+is forced while the cell is fogged (`VeinholeMonsterClass::Draw_It`). It is not
+in any cell occupancy list, but registers its own point-pick anchor at `drawpoint.Y + 49` (the cell
+anchor before the shape's lift)
+(`VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`). A save that carries
+the `VEINHOLE` overlay but no runtime instance gets one rebuilt through the
+same path a fresh map uses.
+
+The mouth runs the native `Control.Graphic_Logic` stage clock at rate 4:
+`IDLE` breathes through its frame table and, once per loop, has a 0.4% chance
+to open and close again. A grounded occupier within the native 5×5
+`Is_Something_Nearby` box raises `ALERT`; the alert pose returns to `IDLE`
+when the box empties. A non-lethal hit sets `ATTACKING` and starts the
+eight-second `LogicTimer` (`8 * TICKS_PER_SECOND`). While `ATTACKING`, the
+held-open frame 11 emits one `GasCloudM1` particle per hold at cell height
+`+400`, with a random horizontal drift of magnitude 8 and `GasDrift.Z = 12`;
+the mouth returns to `IDLE` when the timer expires and the last puff ends.
+Death requests the `DYING` pose, and the monster raises `IsDead` and runs
+`Destroy_Monster` only when that pose reaches its last stage.
+
+`IsAnimAttached` is one persisted bit per cell, as native's `CellClass` field
+is. `Trigger_Veins` sets it after spawning the vein attacks for a cell and
+refuses to spawn again until it clears. Only a `Limbo` of an `IsVeins`
+animation clears the cell's bit; any other animation leaving the cell leaves
+it set. As in native, the first `IsVeins` animation to leave clears the bit
+even if another remains attached.
 
 Residual: the shrink queue orders by squared distance, which preserves native
-farthest-first order for map-sized deltas; `IsAnimAttached` is inferred from a
-live `IsVeins` animation on the cell, which is more conservative than native's
-single byte when several animations are attached. The monster's mouth still
-draws frame 0: the native `Control.Graphic_Logic` IDLE/ALERT/ATTACKING/DYING
-stage machine and its `GasCloudM1` puff are not ported, so only that animation
-differs, not growth, damage or selection.
+farthest-first order for map-sized deltas. A shape frame the atlas does not
+carry falls back to frame 0.
 

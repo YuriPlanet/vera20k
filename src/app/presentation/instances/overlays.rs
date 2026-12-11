@@ -1539,12 +1539,30 @@ pub(crate) fn build_overlay_instances(
                 .get(&obj.stable_id())
                 .map_or(0, |animation| animation.current_frame())
         });
-        let frame = terrain_draw_frame(stage, obj.health());
+        let frame = if let Some(runtime) = obj.veinhole() {
+            // `VeinholeMonsterClass::Draw_It`: the AI-selected ShapeFrame.
+            // Native forces frame 0 while its cell is fogged.
+            let mut frame = runtime.shape_frame().max(0);
+            if let (Some(viewer), Some(fog)) = (viewer, fog)
+                && fog.is_object_fogged(viewer, obj.stable_id())
+            {
+                frame = 0;
+            }
+            frame
+        } else {
+            terrain_draw_frame(stage, obj.health())
+        };
         let (body, shadow) = if obj.veinhole().is_some() {
             // `VeinholeMonsterClass` loads `VEINHOLE.<theater>` at 0x4AD097 and
             // draws it with its own shape frame; it never uses the TerrainType
-            // image. Frame 0 is the settled mouth the runtime currently has.
-            (atlas.terrain_pieces("VEINHOLE", 0).0, None)
+            // image.
+            (
+                atlas
+                    .terrain_pieces("VEINHOLE", frame)
+                    .0
+                    .or_else(|| atlas.terrain_pieces("VEINHOLE", 0).0),
+                None,
+            )
         } else {
             *type_pieces
                 .entry((type_ref, frame))
