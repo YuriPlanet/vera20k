@@ -205,6 +205,11 @@ impl Host<'_, '_> {
         {
             return Ok((0, Status::Refused));
         }
+        // Not an object serial (RFC 0001 appendix "References"): making a
+        // trigger leaves every later object's serial as it was.
+        let Some(handle) = self.sim.allocate_module_handle() else {
+            return Ok((0, Status::Refused));
+        };
         // A module action's parameter text becomes a string ID here, once,
         // kept in its `value` (unused by `Module`), so a firing interns
         // nothing (RFC 0001 section 6h).
@@ -213,7 +218,6 @@ impl Host<'_, '_> {
             action.params.value =
                 i64::from(self.sim.ext_modules_mut().ini_mut().intern(&action.text));
         }
-        let handle = self.sim.allocate_stable_id();
         let frame = self.sim.session().binary_frame();
         let trigger = ModuleTrigger::new(self.source, def, house, scope, actions, frame);
         self.sim.module_triggers_mut().create(handle, trigger);

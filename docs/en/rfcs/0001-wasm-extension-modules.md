@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.5.0 |
+| RFC version | 0.5.1 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -1193,6 +1193,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.5.1** (2026-12-11): Trigger and modifier handles leave the objects' creation counter: each is bit 45 over (frame << 16) \| n ([appendix, References](0001-wasm-extension-modules-api.md#references)). A handle drawn from the counter renumbered every object made after it, and serials steer play (an object's random draws in its turn come from a stream its serial keys), so a module that only watched played a different match: a bot whose `Killed` trigger did nothing on its records ended its matches otherwise than without the trigger. A module's triggers and modifiers now leave the match as it plays without them. Saves keep the handles they hold.
 - **0.5.0** (2026-12-09): Bot seats (section 6j). Players can seat a bot module on any computer seat. It is a simulation module of its own, with its own slot, random stream, 500,000-operation budget and 32 MiB of memory. It holds all four `ControlDomains` bits of its seat and may only read, order its own house and claim its own house's domains. A bot that stops keeps its claims, so its house stands idle. New global property `SeatHouse` (240). Launches, saves and replays carry each bot seat's file name and SHA-256, and a missing or different file refuses the match. Skirmish offers bots in the `Bots` folder, and `spawn.ini` seats them with `[HouseBots]`.
 - **0.4.3** (2026-12-06): New object property `OnMap` (239): the object stands on the map, alive and not in limbo. `find` over objects also lists objects in their factory, in a transport or in a garrison; an `OnMap=1` clause leaves them out.
 - **0.4.2** (2026-12-06): Waypoints as places. A `find` area may centre on a waypoint reference, as functions taking cells already did (a waypoint the map does not set answers `NotFound`). New cell property `Cell` (the shared ID of the object property): a cell's own reference, so reading it on a waypoint reference gives the waypoint's cell, such as a multiplayer start. The cell property `Waypoint` reads an index of the waypoint table instead of trying every waypoint slot, so a search over the map with a `Waypoint` clause costs what its candidates are charged.

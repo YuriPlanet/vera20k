@@ -84,12 +84,13 @@ pub use crate::sim::ext_state::{
     BOT_FRAME_BUDGET, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided, DynHasher,
     ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
     FRAME_BUDGET, HOUSE_REF_BIT, LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME,
-    MAX_UNITS_PER_FRAME, MIN_BUDGET, Modifier, ModifierOp, ModifierStore, ModuleEvent, ModuleOffer,
-    ModuleSource, ONCE_BUDGET, PageDigests, PendingOrder, REF_GLOBAL, REF_KIND_SHIFT, REF_WAYPOINT,
-    Ref, SEAT_BUDGET, SavedSlot, Stat, VarStore, VarValues, cell_ref, client_cell, client_cell_ref,
-    client_object, control, decode_ref, ext_module_door, ext_module_image, ext_module_images,
-    fnv1a, house_ref, ini_names, modifiers, module_claims, motion, page_digest, paths,
-    seat_bot_houses, seat_mod_ai_houses, super_ref, type_ref, unit_ai, vars,
+    MAX_UNITS_PER_FRAME, MIN_BUDGET, MODULE_HANDLE_BIT, Modifier, ModifierOp, ModifierStore,
+    ModuleEvent, ModuleOffer, ModuleSource, ONCE_BUDGET, PageDigests, PendingOrder, REF_GLOBAL,
+    REF_KIND_SHIFT, REF_WAYPOINT, Ref, SEAT_BUDGET, SavedSlot, Stat, VarStore, VarValues, cell_ref,
+    client_cell, client_cell_ref, client_object, control, decode_ref, ext_module_door,
+    ext_module_image, ext_module_images, fnv1a, house_ref, ini_names, modifiers, module_claims,
+    motion, page_digest, paths, seat_bot_houses, seat_mod_ai_houses, super_ref, type_ref, unit_ai,
+    vars,
 };
 
 pub mod actions;

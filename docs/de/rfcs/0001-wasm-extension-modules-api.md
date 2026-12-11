@@ -32,7 +32,7 @@ Ein `i64` unter 2^53. Null bedeutet „keine“. Die Bits 48 bis 52 kodieren die
 
 | Art | Name | Nutzlast | Läuft ab |
 | --- | --- | --- | --- |
-| 0 | Simulationsobjekt-Handle | Schöpfungsserie (1 bis 2^48 − 1). Einheiten, Gebäude, Projektile, Häuser, Teams, Auslöser, Tags, Modifikatoren und Superwaffen teilen sich einen Zähler. | Wenn das Objekt entfernt wird. Häuser verfallen nie. |
+| 0 | Simulationsobjekt-Handle | Schöpfungsserie (1 bis 2^48 − 1). Einheiten, Gebäude, Projektile, Häuser, Teams, Tags und Superwaffen teilen sich einen Zähler. Ein Auslöser oder Modifikator ist Bit 45 über (Frame << 16) \| n, wobei n die in diesem Frame erzeugten Handles zählt: Eine Seriennummer für ihn würde jedes danach erzeugte Objekt umnummerieren, und so würde ein Modul, das nur zusieht, die Partie ändern. | Wenn das Objekt entfernt wird. Häuser verfallen nie. |
 | 1 | Typreferenz | `name kind << 32 \| ID` (8.1). ID `0xFFFFFFFF` ist der Platzhalter für diese Namensart, gültig nur im `Types`-Bereich von `find`. | Niemals |
 | 2 | Zellreferenz | `x << 16 \| y`, in Zellen | Niemals |
 | 3 | Wegpunktreferenz | Wegpunktnummer. Funktionen, die Zellen akzeptieren, lösen sie in ihre Zelle auf oder geben `NotFound` zurück. | Niemals |

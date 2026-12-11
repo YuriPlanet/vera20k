@@ -449,6 +449,14 @@ impl ModuleTriggers {
         self.triggers.get(&handle)
     }
 
+    /// The highest live trigger handle in `range`.
+    pub(crate) fn last_handle_in(&self, range: std::ops::RangeInclusive<u64>) -> Option<u64> {
+        self.triggers
+            .range(range)
+            .next_back()
+            .map(|(handle, _)| *handle)
+    }
+
     fn source_usage(&self, source: ModuleSource) -> (usize, usize) {
         let mut definitions = 0;
         let mut polls = 0;
