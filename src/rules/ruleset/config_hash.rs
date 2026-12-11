@@ -684,6 +684,36 @@ impl RuleSet {
             self.general
                 .ready_to_next_mission_moving_check
                 .hash(&mut hasher);
+            // ApproachTarget.PursuitTarget and StopWhenInRange change where a
+            // mover ends up and when it stops; hash only authored values so a
+            // Phobos game without them keeps its earlier digest.
+            let approach_targets: BTreeMap<
+                (crate::rules::object_type::ObjectCategory, String),
+                _,
+            > = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.approach_target_pursuit_target()
+                        || object.approach_target_stop_when_in_range().is_some()
+                })
+                .map(|object| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (
+                            object.approach_target_pursuit_target(),
+                            object.approach_target_stop_when_in_range(),
+                        ),
+                    )
+                })
+                .collect();
+            if self.general.approach_target_stop_when_in_range || !approach_targets.is_empty() {
+                b"phobos-approach-target-v1".hash(&mut hasher);
+                self.general
+                    .approach_target_stop_when_in_range
+                    .hash(&mut hasher);
+                approach_targets.hash(&mut hasher);
+            }
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of

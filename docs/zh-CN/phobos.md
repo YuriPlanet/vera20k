@@ -120,6 +120,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [建筑的初始朝向](phobos-building-start-facing.md)（全局 `BuildingStartFacing`/`BuildingStartFacing.Random`，按建筑类型 `StartFacing`/`StartFacing.Random`）
 - [箱子改进](phobos-crate-improvements.md)（`CrateOnlyOnLand`、`UnitCrateVehicleCap`、`FreeMCV.CreditsThreshold`，以及载具类型的 `CrateGoodie.RerollChance`）
 - [目标选择过度优化开关](phobos-disable-targeting-overoptimization.md)（`DisableOveroptimizationInTargeting` 让环形扫描走完每一环，而不是在 `radius/4` 或 `radius/2` 停下）
+- [接近目标时直接追击](phobos-approach-target-pursuit.md)（`ApproachTarget.PursuitTarget` 把目标本身设为目的地，`ApproachTarget.StopWhenInRange` 在射程内立即停下，含旧别名）
 
 ## 原始项目和作者
 

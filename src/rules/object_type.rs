@@ -1458,6 +1458,14 @@ pub struct ObjectType {
     /// Original constructor/reader controls and retail layer inputs:
     /// `tools/spatial_oracle/fv_cell_attack/approach_rules.json`.
     pub can_approach_target: bool,
+    /// Phobos `TechnoTypeExt::ApproachTarget_PursuitTarget`:
+    /// `ApproachTarget.PursuitTarget=`, with `AttackMove.PursuitTarget=`
+    /// read first as the legacy alias. The target itself, not a ring cell,
+    /// is the Approach destination. Default false.
+    pub approach_target_pursuit_target: bool,
+    /// Phobos `TechnoTypeExt::ApproachTarget_StopWhenInRange`;
+    /// `None` inherits `[General] ApproachTarget.StopWhenInRange=`.
+    pub approach_target_stop_when_in_range: Option<bool>,
     /// TechnoType+D34 (constructor711530, ReadINI7144C9): permit Approach
     /// to discard a retained destination too far from the current target.
     pub can_recalc_approach_target: bool,

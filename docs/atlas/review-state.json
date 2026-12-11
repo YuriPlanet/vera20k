@@ -842,6 +842,30 @@
       "updated": "2026-12-11T16:04:22Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-approach-target-pursuit.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos alias/canonical reads, hooks 0x4D57EA and 0x4D5A34, the open-topped skip, the serial planner gate, config hash gating, and the pursuit/stop tests",
+      "hash": "caf1329d132f33cd3562619644fb5f6b459dcae4a05870174692f152efa7de78",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-approach-target-pursuit.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos alias/canonical reads, hooks 0x4D57EA and 0x4D5A34, the open-topped skip, the serial planner gate, config hash gating, and the pursuit/stop tests",
+      "hash": "72bd544653f5463794eb7921bccb25ef0f4cad923e82fbee0440f71bc137ea22",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-approach-target-pursuit.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos alias/canonical reads, hooks 0x4D57EA and 0x4D5A34, the open-topped skip, the serial planner gate, config hash gating, and the pursuit/stop tests",
+      "hash": "bffbdb4a83083075ffa05b6fb0fcd44693c35cc2f360fea85cf5d4fa90667326",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }
