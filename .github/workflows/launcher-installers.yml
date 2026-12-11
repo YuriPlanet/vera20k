@@ -111,6 +111,10 @@ jobs:
     name: build (${{ matrix.target }})
     needs: prepare
     runs-on: ${{ matrix.os }}
+    container:
+      image: ${{ matrix.container }}
+      env:
+        AGENT_TOOLSDIRECTORY: /opt/hostedtoolcache
     # The Mac build compiles the launcher twice, once per architecture.
     timeout-minutes: 60
     strategy:
@@ -129,17 +133,29 @@ jobs:
             tauri-target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             artifact: launcher-macos-unsigned
-          # The oldest supported Ubuntu runner, so the package installs on
-          # Ubuntu 22.04, Debian 12 and later, with their glibc and WebKitGTK.
-          - os: ubuntu-22.04
+          # Built in Ubuntu 22.04 in a digest-pinned container on ubuntu-24.04
+          # (matching release.yml ahead of GitHub's ubuntu-22.04 retirement),
+          # so the .deb installs on Ubuntu 22.04, Debian 12 and later with
+          # their glibc (<= 2.35) and system WebKitGTK.
+          - os: ubuntu-24.04
+            container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
             target: linux-x64
             bundles: deb
             artifact: launcher-linux
-    defaults:
-      run:
-        shell: bash
-        working-directory: integrations/launcher
     steps:
+      - name: Set up the Ubuntu 22.04 container
+        if: matrix.container
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            git ca-certificates curl wget xz-utils build-essential pkg-config file desktop-file-utils \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - name: Check out with LF line endings
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -147,6 +163,7 @@ jobs:
       # controls from the SDK the app was linked against.
       - name: Select Xcode 26.3 for the Mac build
         if: runner.os == 'macOS'
+        shell: bash
         run: sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -163,37 +180,38 @@ jobs:
         with:
           workspaces: 'integrations/launcher/src-tauri -> target'
           cache-targets: false
-      # What the launcher's tests install (launcher.yml), less the AppImage's
-      # tools.
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: launcher-third-party-licenses
           path: integrations/launcher/src-tauri/notices
       - name: Install the frontend's packages
+        shell: bash
+        working-directory: integrations/launcher
         run: npm ci
       - name: Test
+        shell: bash
+        working-directory: integrations/launcher
         run: |
           npm test
           cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build
+        shell: bash
+        working-directory: integrations/launcher
         env:
           BUNDLES: ${{ matrix.bundles }}
           TAURI_TARGET: ${{ matrix.tauri-target }}
+          STAMP: ${{ needs.prepare.outputs.stamp }}
         run: |
           set -euo pipefail
           args=(--ci --bundles "$BUNDLES")
           if [ -n "$TAURI_TARGET" ]; then
             args+=(--target "$TAURI_TARGET")
           fi
-          # The libraries' notices join the legal files tauri.conf.json bundles.
-          # Its beforeBuildCommand builds the frontend.
+          # Stamp CFBundleVersion on macOS just like the game (release.yml) so
+          # About VERA 20000 LAUNCHER and crash logs tell two dev builds apart.
+          bundle_ver="${STAMP/-/.}"
           npx --no-install tauri build "${args[@]}" \
-            --config '{"bundle":{"resources":{"notices/THIRD_PARTY_LICENSES.html":"THIRD_PARTY_LICENSES.html"}}}' \
+            --config "{\"bundle\":{\"resources\":{\"notices/THIRD_PARTY_LICENSES.html\":\"THIRD_PARTY_LICENSES.html\"},\"macOS\":{\"bundleVersion\":\"$bundle_ver\"}}}" \
             -- --locked
       # Tauri's .deb builder adds a GStreamer plugin for audio and video over
       # asset:// (libgsttauriasset.so, downloaded against a pinned hash). Its
@@ -202,6 +220,8 @@ jobs:
       # its share of Installed-Size, so the package holds no library at all.
       - name: Leave Tauri's unused GStreamer plugin out of the package
         if: matrix.target == 'linux-x64'
+        shell: bash
+        working-directory: integrations/launcher
         run: |
           set -euo pipefail
           built=(src-tauri/target/release/bundle/deb/*.deb)
@@ -220,8 +240,12 @@ jobs:
           mv "$work/control" "$work/root/DEBIAN/control"
           dpkg-deb --root-owner-group -Zgzip --build "$work/root" "${built[0]}"
       # Name the installer as the game's are (release.yml), after
-      # vera20k-launcher, and check what it holds before it goes anywhere.
-      - name: Name and check the installer
+      # vera20k-launcher, check what it holds, and smoke-test the packaged
+      # binary (--version) before it goes anywhere.
+      - name: Name, check and smoke-test the installer
+        id: check
+        shell: bash
+        working-directory: integrations/launcher
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           STAMP: ${{ needs.prepare.outputs.stamp }}
@@ -244,11 +268,13 @@ jobs:
           mkdir -p ../../dist
           image="$(cd ../../dist && pwd)/vera20k-launcher-$VERSION-$TARGET-$STAMP-$SHA7$ext"
           mv "${built[0]}" "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
           notices=(LICENSE-GPL LEGAL.md THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.html)
           case "$TARGET" in
             windows-x64)
-              # 7-Zip lists the files the setup program installs. A warning
-              # alone fails nothing; a missing file does.
+              # 7-Zip lists the files the setup program installs; the next step
+              # runs a full silent NSIS install, --version smoke check and
+              # uninstall on Windows.
               files="$(7z l -ba "$image" || true)"
               for file in vera20k-desktop-launcher.exe "${notices[@]}"; do
                 grep -qF "$file" <<< "$files" || { echo "::error::The setup program lacks $file."; exit 1; }
@@ -257,7 +283,6 @@ jobs:
             macos-universal)
               mount="$(mktemp -d)"
               hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image" > /dev/null
-              # A busy image that will not detach must not fail a checked build.
               trap 'hdiutil detach "$mount" > /dev/null || true' EXIT
               app="$mount/VERA 20000 LAUNCHER.app"
               plist="$app/Contents/Info.plist"
@@ -266,6 +291,9 @@ jobs:
               program="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
               shown="$(plutil -extract CFBundleShortVersionString raw "$plist")"
               test "$shown" = "$VERSION" || { echo "::error::The app's version is $shown."; exit 1; }
+              build_ver="$(plutil -extract CFBundleVersion raw "$plist")"
+              test "$build_ver" = "${STAMP/-/.}" \
+                || { echo "::error::CFBundleVersion is '$build_ver', not '${STAMP/-/.}'."; exit 1; }
               # Both architectures, and the same oldest macOS as the game.
               for arch in arm64 x86_64; do
                 lipo "$program" -verify_arch "$arch" \
@@ -280,14 +308,21 @@ jobs:
               for file in "${notices[@]}"; do
                 test -f "$app/Contents/Resources/$file" || { echo "::error::The app lacks $file."; exit 1; }
               done
+              banner="$("$program" --version)"
+              test "$banner" = "vera20k-desktop-launcher $VERSION" \
+                || { echo "::error::Unexpected macOS launcher --version output: '$banner'."; exit 1; }
               ;;
             linux-x64)
               # For x64 Debian and Ubuntu, on the system's own GTK and WebKit,
-              # which it names as dependencies, with no library of its own.
+              # which it names as dependencies, with no library of its own and
+              # needing no glibc newer than Ubuntu 22.04's 2.35.
               root="$(mktemp -d)"
               dpkg-deb --extract "$image" "$root"
               test -x "$root/usr/bin/vera20k-desktop-launcher" \
                 || { echo '::error::The package lacks usr/bin/vera20k-desktop-launcher.'; exit 1; }
+              glibc="$(objdump -T "$root/usr/bin/vera20k-desktop-launcher" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -uV | tail -n 1)"
+              test "$(printf '%s\n' "$glibc" GLIBC_2.35 | sort -V | tail -n 1)" = GLIBC_2.35 \
+                || { echo "::error::The launcher needs $glibc, newer than Ubuntu 22.04's 2.35."; exit 1; }
               # Tauri names the package after productName. Under another name it
               # would clash with the launcher already installed, not upgrade it.
               name="$(dpkg-deb --field "$image" Package)"
@@ -305,15 +340,59 @@ jobs:
                 || { echo "::error::The package doesn't depend on libgtk-3-0: $depends"; exit 1; }
               libraries="$(cd "$root" && find . -name '*.so' -o -name '*.so.*')"
               test -z "$libraries" || { echo "::error::The package holds libraries: $libraries"; exit 1; }
-              test -n "$(find "$root/usr/share/applications" -name '*.desktop' -print -quit)" \
-                || { echo '::error::The package lacks its menu entry.'; exit 1; }
+              desktop_entry="$(find "$root/usr/share/applications" -name '*.desktop' -print -quit)"
+              test -n "$desktop_entry" || { echo '::error::The package lacks its menu entry.'; exit 1; }
+              desktop-file-validate "$desktop_entry"
               for file in "${notices[@]}"; do
                 test -n "$(find "$root" -type f -name "$file" -print -quit)" \
                   || { echo "::error::The package lacks $file."; exit 1; }
               done
+              # Install the .deb for real and smoke-test the installed binary.
+              DEBIAN_FRONTEND=noninteractive apt-get install -y "$image"
+              banner="$(/usr/bin/vera20k-desktop-launcher --version)"
+              test "$banner" = "vera20k-desktop-launcher $VERSION" \
+                || { echo "::error::Unexpected Linux launcher --version output: '$banner'."; exit 1; }
               ;;
           esac
           ls -l "$image"
+      - name: Smoke-test silent Windows NSIS install, launch and uninstall
+        if: matrix.target == 'windows-x64'
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IMAGE: ${{ steps.check.outputs.image }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = [IO.Path]::GetFullPath($env:IMAGE)
+          $installDir = Join-Path $env:RUNNER_TEMP 'launcher-smoke-install'
+          Remove-Item -Recurse -Force $installDir -ErrorAction SilentlyContinue
+          # /D= must come last and unquoted per NSIS command-line rules; pass a
+          # single command-line string so PowerShell never re-quotes it.
+          $proc = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList "/S /NS /D=$installDir"
+          if ($proc.ExitCode -ne 0) {
+            throw "Silent NSIS install failed with exit code $($proc.ExitCode)"
+          }
+          foreach ($f in 'vera20k-desktop-launcher.exe', 'uninstall.exe', 'LICENSE-GPL', 'LEGAL.md', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.html') {
+            if (-not (Test-Path (Join-Path $installDir $f))) {
+              throw "Silent NSIS install did not write $f"
+            }
+          }
+          $exe = Join-Path $installDir 'vera20k-desktop-launcher.exe'
+          $banner = (& $exe --version | Out-String).Trim()
+          if ($banner -ne "vera20k-desktop-launcher $env:VERSION") {
+            throw "Unexpected Windows launcher --version output: '$banner'"
+          }
+          # _?=$installDir runs the uninstaller synchronously in place.
+          $uninst = Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -Wait -PassThru -ArgumentList "/S _?=$installDir"
+          if ($uninst.ExitCode -ne 0) {
+            throw "Silent NSIS uninstall failed with exit code $($uninst.ExitCode)"
+          }
+          if (Test-Path $exe) {
+            throw 'NSIS uninstall left vera20k-desktop-launcher.exe behind'
+          }
+          Remove-Item -Recurse -Force $installDir -ErrorAction SilentlyContinue
+          Write-Output "Windows NSIS setup silently installed, passed --version ($banner) and uninstalled cleanly."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}

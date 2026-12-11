@@ -70,6 +70,8 @@ jobs:
           python-version: '3.12'
       - name: Check skill mirrors
         run: python tools/skill_sync.py --check
+      - name: Check engine and launcher version sync
+        run: python -m tools.version_sync --check
       - name: Check test-group tags
         run: python -m tools.group_tests check
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master

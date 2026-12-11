@@ -149,16 +149,10 @@ jobs:
             echo "::error::v$released is released; raise the version in Cargo.toml above $released before the next dev build."
             exit 1
           fi
-          # The desktop launcher ships beside the game under its version
-          # (launcher-installers.yml), from its manifest and lock file, which
-          # its build reads with --locked. Checked here, before hours of builds.
-          launcher="$(sed -n 's/^version = "\(.*\)"$/\1/p' integrations/launcher/src-tauri/Cargo.toml | head -n 1)"
-          locked="$(awk '$0 == "name = \"vera20k-desktop-launcher\"" { getline; print; exit }' \
-            integrations/launcher/src-tauri/Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
-          if [ "$launcher" != "$version" ] || [ "$locked" != "$version" ]; then
-            echo "::error::The launcher's version is '$launcher' (Cargo.toml) and '$locked' (Cargo.lock) in integrations/launcher/src-tauri; set both to $version."
-            exit 1
-          fi
+          # The desktop launcher, core library and Android bridges ship under
+          # the game's version (tools/version_sync.py), checked across all 10
+          # manifest and lockfile entries before hours of builds.
+          python3 -m tools.version_sync --check
           # UTC keeps installer names identical for maintainers in any timezone.
           # YYYYMMDD-HHMMSS: a sortable build time, so two builds of one
           # Cargo.toml version never collide.

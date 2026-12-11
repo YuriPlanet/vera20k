@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,7 @@ const OP_PONG: u32 = 4;
 
 const MAX_IPC_FRAME_BYTES: usize = 64 * 1024;
 const RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
+#[cfg(unix)]
 const IO_TIMEOUT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
