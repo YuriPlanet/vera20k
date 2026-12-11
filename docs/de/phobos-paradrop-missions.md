@@ -61,9 +61,17 @@ Standardwerte fügen kein Tag hinzu.
 ## Restpunkte
 
 Der Hook setzt außerdem `TechnoExt::OnParachuted`; dieses transiente Merkmal
-gehört zum separaten Fallschaden-Merkmal und wird hier nicht verändert. Ein
-Name außerhalb der Tabelle wird bei den globalen Werten ignoriert und behält bei
-einem Typ die bisherige Abweichung; nur eigene Daten erreichen diesen Fall.
+gehört zum separaten Fallschaden-Merkmal und wird hier nicht verändert. Da
+dieser Port es nicht setzt, fehlt einem abgesetzten Infanteristen oder Fahrzeug
+die Ausnahme vom Fallschaden, sobald Phobos' Fallschaden-Merkmal portiert ist;
+derzeit hat das Merkmal hier noch keinen Verbraucher. Ein Name außerhalb der
+Tabelle wird bei den globalen Werten ignoriert und behält bei einem Typ die
+bisherige Abweichung; nur eigene Daten erreichen diesen Fall.
+
+VERA startet die Infanterie-Sequenz über den vorhandenen
+`infantry_do_action(DO_PARADROP, force)`-Einstieg statt über einen wörtlichen
+`PlayAnim(Sequence::Paradrop)`-Aufruf. Das bildet die Aktion im VERA-Aktionsmodell
+ab, ist aber kein instruktionsgenauer Port des Phobos-Aufrufs.
 
 Dieses Merkmal lädt keine Phobos-DLL und stellt keine vollständige
 Mod-Kompatibilität her.

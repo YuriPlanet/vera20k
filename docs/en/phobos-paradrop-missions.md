@@ -57,8 +57,16 @@ type override enter `RuleSet::simulation_config_hash` under
 ## Residuals
 
 The hook also raises `TechnoExt::OnParachuted`; that transient belongs to the
-separate falling-damage feature and is not changed here. A mission name outside
-the table is ignored by the globals and retains the type's previous override;
-only custom data reaches this case.
+separate falling-damage feature and is not changed here. Because this port does
+not set it, a paradropped Infantry or Unit will lack that feature's
+falling-damage exemption once Phobos's falling damage is ported; until then the
+flag has no consumer here. A mission name outside the table is ignored by the
+globals and retains the type's previous override; only custom data reaches this
+case.
+
+VERA starts the Infantry sequence through the existing
+`infantry_do_action(DO_PARADROP, force)` owner instead of a literal
+`PlayAnim(Sequence::Paradrop)` call. That reproduces the action through VERA's
+action model, but it is not a per-instruction port of Phobos's call.
 
 This feature does not load Phobos DLLs or establish complete mod compatibility.
