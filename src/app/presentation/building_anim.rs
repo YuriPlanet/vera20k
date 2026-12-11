@@ -123,7 +123,13 @@ impl<'a> SoundSpatialContext<'a> {
 
     fn shrouded(&self, rx: u16, ry: u16) -> bool {
         match (self.sim, self.local_owner_id) {
-            (Some(sim), Some(owner)) => shroud_cell_silences(sim.fog(), owner, rx, ry),
+            (Some(sim), Some(owner))
+                if !sim.session().watcher_observes()
+                    && !sim.session().replay_observer()
+                    && !sim.session().is_observer_house(owner) =>
+            {
+                shroud_cell_silences(sim.fog(), owner, rx, ry)
+            }
             _ => false,
         }
     }
@@ -833,5 +839,92 @@ mod tests {
         assert!(!shroud_cell_silences(&fog, owner, 5, 5));
         fog.set_ground_bits_for_test(owner, 0, 0, 0x18);
         assert!(shroud_cell_silences(&fog, owner, 0, 0));
+    }
+
+    #[test]
+    fn observer_views_do_not_silence_shrouded_building_sounds() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::sound_ini::SoundRegistry;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::sim::world::Simulation;
+
+        let registry = SoundRegistry::from_ini(&IniFile::empty());
+        let listener = crate::audio::sfx::SpatialListener {
+            tactical_width: 800,
+            tactical_height: 600,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            zoom: 1.0,
+        };
+        let mut sim = Simulation::with_seed(77);
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+        let player = sim.intern("Americans");
+        let observer = sim.intern("Observer");
+        sim.register_house(HouseState::new(player, 0, Some(player), true, 0, 10));
+        sim.register_house(HouseState::new(observer, 1, Some(observer), true, 0, 10));
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![observer]);
+
+        // Unexplored cell is shrouded for a living player.
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        let ctx = SoundSpatialContext::new(
+            &registry,
+            &listener,
+            Some(sim.client_world()),
+            Some("Americans"),
+        );
+        assert!(ctx.shrouded(5, 5));
+
+        // Seated observer house is never silenced by shroud.
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(observer));
+        let ctx = SoundSpatialContext::new(
+            &registry,
+            &listener,
+            Some(sim.client_world()),
+            Some("Observer"),
+        );
+        assert!(!ctx.shrouded(5, 5));
+
+        // Replay observer view keeps the recorded player's house, yet never
+        // silences `Type=shroud` building sounds.
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        sim.set_replay_observer(true);
+        let ctx = SoundSpatialContext::new(
+            &registry,
+            &listener,
+            Some(sim.client_world()),
+            Some("Americans"),
+        );
+        assert!(!ctx.shrouded(5, 5));
+        sim.set_replay_observer(false);
+
+        // Live watcher (LAN/online) in observer sidebar view (`observe`) is
+        // not silenced, while following a shrouded player (`follow_house`)
+        // restores shroud.
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Lan);
+        sim.install_watcher();
+        assert!(sim.observe());
+        let ctx = SoundSpatialContext::new(
+            &registry,
+            &listener,
+            Some(sim.client_world()),
+            Some("Americans"),
+        );
+        assert!(!ctx.shrouded(5, 5));
+        assert!(sim.follow_house(player));
+        let ctx = SoundSpatialContext::new(
+            &registry,
+            &listener,
+            Some(sim.client_world()),
+            Some("Americans"),
+        );
+        assert!(ctx.shrouded(5, 5));
     }
 }

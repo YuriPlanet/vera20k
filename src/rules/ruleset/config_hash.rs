@@ -85,13 +85,6 @@ impl RuleSet {
             &self.mind_control.overload_sound,
         )
             .hash(&mut hasher);
-        b"yuri-global-sound-references-v1".hash(&mut hasher);
-        (
-            &self.general.psychic_dominator_activate_sound,
-            &self.general.genetic_mutator_activate_sound,
-            &self.general.slaves_free_sound,
-        )
-            .hash(&mut hasher);
         self.object_list
             .iter()
             .map(|object| {

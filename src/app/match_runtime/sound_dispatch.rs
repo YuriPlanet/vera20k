@@ -353,13 +353,40 @@ pub fn dispatch_sim_sound_events(
                 world_z_leptons,
             } => {
                 // `HouseClass::IsHumanPlayer @ 0x0050B6F0` at every producer
-                // (capture `0x00469267` / `0x004692FC`, bomb `0x00438FE6`,
-                // airstrike abort `0x0041D5A5`, crate `0x004822A2`, repair
-                // click `0x004470CF`, sale `0x0044A7AF`): the sound plays only
-                // when a human player owns one of its houses.
+                // (bomb `0x00438FE6`, airstrike abort `0x0041D5A5`, crate
+                // `0x004822A2`, repair click `0x004470CF`, sale `0x0044A7AF`):
+                // the sound plays only when a human player owns one of its
+                // houses.
                 if let Some(houses) = audible_to
-                    && !voc_at_audible_to_listener(sim, local_owner_name, &houses)
+                    && !houses.iter().any(|&house| sim.house_is_human_player(house))
                 {
+                    continue;
+                }
+                let (sx, sy) = crate::util::lepton::lepton_to_screen_exact_z(
+                    rx,
+                    ry,
+                    sub_x,
+                    sub_y,
+                    world_z_leptons,
+                );
+                GameSoundEvent::VocAt {
+                    sound_id,
+                    source: Some(SoundSource::new((sx, sy), (rx, ry))),
+                }
+            }
+            SimSoundEvent::TacticalVocAt {
+                sound_id,
+                audible_to,
+                rx,
+                ry,
+                sub_x,
+                sub_y,
+                world_z_leptons,
+            } => {
+                // Capture `0x00469267` / NPatch release `0x004692FC`: plays
+                // for involved human players, delegated tactical partners, and
+                // observer/spectator views.
+                if !tactical_voc_at_audible_to_listener(sim, local_owner_name, &audible_to) {
                     continue;
                 }
                 let (sx, sy) = crate::util::lepton::lepton_to_screen_exact_z(
@@ -1405,9 +1432,8 @@ fn launch_drops_ready_line(
     }
 }
 
-/// Whether a house-scoped `SimSoundEvent::VocAt` cue (`YuriMindControlSound`,
-/// `MindClearedSound` under NPatch, `BombAttachSound`, `MIGMissionAborted`,
-/// crate pickups, building repair/sale clicks) is audible to the local
+/// Whether a tactical two-party `SimSoundEvent::TacticalVocAt` cue
+/// (`YuriMindControlSound`, NPatch `MindClearedSound`) is audible to the local
 /// listener:
 /// - the local viewer is observing via live watcher observer view
 ///   (`watcher_observes`), replay observer view (`replay_observer`), or a
@@ -1416,7 +1442,7 @@ fn launch_drops_ready_line(
 ///   All-view (`local_owner_name` and `current_house` both `None`); or
 /// - any involved house passes native `HouseClass::IsHumanPlayer @ 0x0050B6F0`
 ///   or delegated tactical control (`ControlProjection::can_order`).
-fn voc_at_audible_to_listener(
+fn tactical_voc_at_audible_to_listener(
     sim: ClientWorld<'_>,
     local_owner_name: Option<&str>,
     houses: &[crate::sim::intern::InternedId],
@@ -2350,15 +2376,17 @@ mod tests {
     }
 
     #[test]
-    fn yuri_mind_control_voc_at_plays_for_players_observers_spectators_and_delegates() {
+    fn yuri_mind_control_tactical_voc_at_plays_for_players_observers_spectators_and_delegates() {
         use crate::rules::ini_parser::IniFile;
         use crate::sim::control_authority::{ControlGrant, ControlGrantLevel};
         use crate::sim::house_state::HouseState;
         use crate::sim::scenario_session::ScenarioGameMode;
 
         let rules = RuleSet::from_ini_with_sounds_for_test(
-            &IniFile::from_str("[AudioVisual]\nYuriMindControlSound=YuriMindControl\n"),
-            &["YuriMindControl"],
+            &IniFile::from_str(
+                "[AudioVisual]\nYuriMindControlSound=YuriMindControl\nGenericClick=MenuClick\n",
+            ),
+            &["YuriMindControl", "MenuClick"],
         )
         .unwrap();
         let mut sim = Simulation::with_seed(42);
@@ -2374,68 +2402,105 @@ mod tests {
         sim.register_house(HouseState::new(observer, 3, Some(observer), true, 0, 10));
         sim.session_mut_for_test()
             .install_observer_houses_for_test(vec![observer]);
-        sim.publish_scenario_started();
 
-        let event = || SimSoundEvent::VocAt {
+        let tactical_event = |a, b| SimSoundEvent::TacticalVocAt {
             sound_id: rules.sound_name("YuriMindControl"),
-            audible_to: Some([yuri, victim]),
+            audible_to: [a, b],
             rx: 10,
             ry: 12,
             sub_x: SimFixed::from_num(128),
             sub_y: SimFixed::from_num(128),
             world_z_leptons: 0,
         };
-        let heard = |sim: &Simulation, local_name: Option<&str>| {
+        let ai_repair_click = |owner| SimSoundEvent::VocAt {
+            sound_id: rules.sound_name("MenuClick"),
+            audible_to: Some([owner, owner]),
+            rx: 10,
+            ry: 12,
+            sub_x: SimFixed::from_num(128),
+            sub_y: SimFixed::from_num(128),
+            world_z_leptons: 0,
+        };
+        let heard = |sim: &Simulation, event: SimSoundEvent, name: &str, local_name: Option<&str>| {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
-                [event()],
+                [event],
                 sim.client_world(),
                 &rules,
                 local_name,
-                &mut |_| panic!("VocAt has no radar gate"),
+                &mut |_| panic!("VocAt/TacticalVocAt have no radar gate"),
                 &mut output,
                 None,
             );
             output
                 .drain()
                 .iter()
-                .any(|e| matches!(e, GameSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == "YuriMindControl"))
+                .any(|e| matches!(e, GameSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == name))
         };
+
+        // Before scenario start, unseated All-view stays silent.
+        sim.session_mut_for_test().set_current_house_for_test(None);
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", None));
+
+        sim.publish_scenario_started();
 
         // Uninvolved living third-party player: stays silent (native parity).
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(bystander));
-        assert!(!heard(&sim, Some("Soviets")));
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
 
         // Involved playing player (either capturer or victim): plays.
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(yuri));
-        assert!(heard(&sim, Some("Yuri")));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Yuri")));
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(victim));
-        assert!(heard(&sim, Some("Allies")));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Allies")));
 
-        // Seated lobby observer watching AI-vs-AI: plays (case-insensitive)!
+        // Seated lobby observer watching AI-vs-AI: hears mind control
+        // (case-insensitive), but NOT AI ToggleRepair UI clicks.
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(observer));
-        assert!(heard(&sim, Some("Observer")));
-        assert!(heard(&sim, Some("observer")));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Observer")));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("observer")));
+        assert!(!heard(&sim, ai_repair_click(yuri), "MenuClick", Some("Observer")));
 
-        // Replay observer view plays even while focused on an uninvolved house.
+        // Replay observer view hears mind control even while focused on an
+        // uninvolved house, and never leaks AI repair clicks.
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(bystander));
         sim.set_replay_observer(true);
-        assert!(heard(&sim, Some("Soviets")));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
+        assert!(!heard(&sim, ai_repair_click(yuri), "MenuClick", Some("Soviets")));
         sim.set_replay_observer(false);
-        assert!(!heard(&sim, Some("Soviets")));
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
 
-        // Running unseated All-view spectator plays, while an unknown explicit
-        // listener name stays silent.
+        // Live watcher (LAN/online): hears mind control in observer sidebar
+        // view (`observe`), stays scoped to followed player when following an
+        // uninvolved house, and never leaks AI repair clicks.
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Lan);
+        sim.install_watcher();
+        assert!(sim.observe());
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
+        assert!(!heard(&sim, ai_repair_click(yuri), "MenuClick", Some("Soviets")));
+        assert!(sim.follow_house(bystander));
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+
+        // Running unseated All-view spectator hears mind control (not AI clicks),
+        // while an unknown explicit listener name or Campaign mode stays silent.
         sim.session_mut_for_test().set_current_house_for_test(None);
-        assert!(heard(&sim, None));
-        assert!(!heard(&sim, Some("UnknownHouse")));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", None));
+        assert!(!heard(&sim, ai_repair_click(yuri), "MenuClick", None));
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("UnknownHouse")));
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Campaign);
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", None));
 
-        // Delegated tactical control over Yuri by another seat: plays!
+        // Delegated UnitsOnly co-op partner over Yuri hears mind control, but
+        // NOT Yuri's building repair UI clicks.
         let mut sim_coop = Simulation::with_seed(43);
         sim_coop
             .session_mut_for_test()
@@ -2459,26 +2524,17 @@ mod tests {
                 level: ControlGrantLevel::UnitsOnly,
             }])
             .unwrap();
-        let mut coop_out = SoundEventQueue::new();
-        dispatch_sim_sound_events(
-            [SimSoundEvent::VocAt {
-                sound_id: rules.sound_name("YuriMindControl"),
-                audible_to: Some([yuri_c, victim_c]),
-                rx: 10,
-                ry: 12,
-                sub_x: SimFixed::from_num(128),
-                sub_y: SimFixed::from_num(128),
-                world_z_leptons: 0,
-            }],
-            sim_coop.client_world(),
-            &rules,
+        assert!(heard(
+            &sim_coop,
+            tactical_event(yuri_c, victim_c),
+            "YuriMindControl",
             Some("Soviets"),
-            &mut |_| panic!("VocAt has no radar gate"),
-            &mut coop_out,
-            None,
-        );
-        assert!(coop_out.drain().iter().any(
-            |e| matches!(e, GameSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == "YuriMindControl")
+        ));
+        assert!(!heard(
+            &sim_coop,
+            ai_repair_click(yuri_c),
+            "MenuClick",
+            Some("Soviets"),
         ));
     }
 }
