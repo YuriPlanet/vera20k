@@ -197,6 +197,7 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 ## 文档
 
 - [文档地形图](https://yuriplanet.github.io/vera20k/atlas/)：按玩法、扩展、构建、规则、界面与联机等主题，在线浏览全部文档。
+- [仓库统计](https://yuriplanet.github.io/vera20k/stats/)：近 150 天 Rust 代码行数、自动化测试数量、unsafe 使用情况与各子系统重构目标。
 - [WebAssembly 预览版](../zh-CN/wasm.md)：在浏览器中运行的可选单人版本。
 - [模组制作指南](../en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
 - [INI 配置方案](../en/ini-roots.md)：选择规则、美术和 AI 文件。
@@ -207,3 +208,5 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 - [原版对比](../../tools/native_oracle.md)：将行为与原版游戏进行对比。
 
 本文件译自 [README.md](../../README.md)，请与英文版保持同步。
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K 仓库统计：150 天 Rust 代码行数、自动化测试、工作区 crate、安全 Rust 比例与技术债务指标" width="100%"></a>

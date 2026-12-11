@@ -1,0 +1,3025 @@
+{
+  "version": 1,
+  "description": "Hash-pinned AI Rust engineering grades and historical checkpoints for VERA20k (built into docs/stats/ by tools/code_stats.py).",
+  "rubric_version": 1,
+  "updated": "2026-12-11",
+  "subsystems": {
+    "app/diagnostics": {
+      "tree_hash": "0f92f0987571bc1de62e319a567ce88e0074e2719d37938c8069c78c80d1fa7c",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 77,
+        "ownership_modularity": 71,
+        "safety_resilience": 83,
+        "engine_craft": 84,
+        "test_confidence": 72
+      },
+      "score": 77.3,
+      "grade": "C+",
+      "tech_debt_pct": 23.5,
+      "summary": "Non-invasive diagnostic overlays, replay-to-video encoding, and production shell/tactical certification harnesses that respect simulation boundaries and handle errors cleanly with anyhow, but carry heavy structural debt across five 3,100–4,898 line state-machine monoliths with whole-AppState coupling and low unit-test density (9.5% test-to-prod SLOC).",
+      "strengths": [
+        "Non-invasive certification architecture: shell_capture, tactical_capture, and battle.rs drive real production UI/input/network adapters and observe GPU swapchain readbacks or command receipts (RepairObservation, SaleObservation) without mutating simulation authority or building a shadow renderer.",
+        "Consistent anyhow::Result, ensure!, and .context() error propagation across capture harnesses and ReplayVideoEncoder (including two-pass video-copy audio muxing and clean temporary .silent.mp4 cleanup on abort/failure).",
+        "Clean leaf separation for lightweight runtime overlays (vera20k_app_leaf::app::diagnostics::{performance_overlay, state, perf_recorder}) and concise viewport-culled SpriteInstance builders in debug_overlays.rs."
+      ],
+      "debt_items": [
+        {
+          "file": "src/app/diagnostics/shell_capture/movies/lan.rs",
+          "issue": "4,898-line (4,599 prod SLOC) monolithic capture state machine driving ~70+ LanTarget variants across giant LanPhase arms while mutating &mut AppState directly in after_present.",
+          "impact": "high"
+        },
+        {
+          "file": "src/app/diagnostics/shell_capture/movies/lan/live/battle.rs",
+          "issue": "4,754-line (4,387 prod SLOC) linear 30+-variant Step automation machine coupled to 18-parameter helpers (e.g. cameo) and ad-hoc serde_json::Value observation bags.",
+          "impact": "high"
+        },
+        {
+          "file": "src/app/diagnostics/shell_capture.rs",
+          "issue": "3,744-line coordinator combining CLI flag parsing, dozens of CHECKPOINT_* string constants, a ~90-line scale-eligibility matches! table, hardcoded 800x600 hover coordinates, and a 17-argument steady_ready signature.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/diagnostics/shell_capture/movies.rs",
+          "issue": "3,269-line main-menu/campaign capture router (plus 2,872-line movies/wol/driver.rs) with 0 lines of in-file unit tests verifying phase transitions or checkpoint routing.",
+          "impact": "medium"
+        }
+      ]
+    },
+    "app/frontend-and-menus": {
+      "tree_hash": "2ee50df2c7f095f1730ccfd91374a0582100c563ec42e7f6a486a275c8c9d106",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 79,
+        "ownership_modularity": 76,
+        "safety_resilience": 82,
+        "engine_craft": 86,
+        "test_confidence": 80
+      },
+      "score": 80.4,
+      "grade": "B-",
+      "tech_debt_pct": 20.0,
+      "summary": "Zero-unsafe frontend shell, Skirmish session, and WOL/VERA Online subsystem featuring a clean request/event reducer boundary and thorough gamemd.exe parity documentation, held back by a 4,516-line lobby monolith, whole-AppState / 16-parameter borrow fan-out, and the highest production unwrap (1.95/1k) and clone (5.14/1k) rates among the audited app subsystems.",
+      "strengths": [
+        "Zero unsafe blocks across 104 files (55,289 prod SLOC) with strict untrusted-input checks such as validate_online_handle in skirmish_session.rs and chunk digest/length/offset verification in Transfer::append_chunk.",
+        "Clean semantic service boundary (WolServiceRequest / WolServiceEvent in shell_wol/service.rs) decoupling retail WOL and VERA Online reducers from live HTTP/transport IO without fabricating outcomes.",
+        "Centralized vera20k-gui owner-draw widget painting in gui_paint.rs (ButtonArt, CellRow) and well-isolated durable [Skirmish]/[MultiPlayer] preference and Scenario SimRng ownership in skirmish_session.rs."
+      ],
+      "debt_items": [
+        {
+          "file": "src/app/shell_wol/lobby.rs",
+          "issue": "4,516-line (3,868 prod SLOC, 2 test SLOC) multi-concern module multiplexing custom lobby 0x113, Runner::Buddy, Runner::QuickMatch channel state, and watchable match lists with 12-argument helpers like admit_row.",
+          "impact": "high"
+        },
+        {
+          "file": "src/app/shell_wol/service.rs",
+          "issue": "Whole-&mut AppState reducer entry points (service_event, begin_connect, auto_login_failed, connect_returned) fanning out into 16–17 argument lobby callbacks alongside 14 production unwraps/expects (e.g. auto_login_failed .expect(\"WOL visit\")) and repeated WolAccountGlobals/String cloning (5.14 clones/1k subsystem-wide).",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/shell_wol/live_service/maps.rs",
+          "issue": "15 production unwraps/expects on cross-field state assumptions (e.g. Key::asset .expect(\"selected rules manifest\") / .expect(\"random preview\") and Transfers::finish_resource .expect(\"room files\")) plus 12-parameter finish_resource / heard_available signatures.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/shell_wol/quick_match.rs",
+          "issue": "QuickMatchGlobals encodes state machine progression via primitive stage: u8 constants (mod stage 0..11) and failure: u32 integers rather than exhaustive domain enums.",
+          "impact": "low"
+        }
+      ]
+    },
+    "app/input": {
+      "tree_hash": "7eb0012101630f2a6d44c2ea4e73b0fcdf00cfd4bd32e8a11fc5e3c1ac6c7f5c",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 88,
+        "ownership_modularity": 81,
+        "safety_resilience": 91,
+        "engine_craft": 89,
+        "test_confidence": 89
+      },
+      "score": 87.2,
+      "grade": "B+",
+      "tech_debt_pct": 13.0,
+      "summary": "Highly resilient, strongly typed tactical input and order-resolution subsystem with minimal unwrap/clone density (0.31/1k and 0.81/1k), rigorous save-view validation, clean sim-command boundaries, and 32k+ lines of unit/oracle tests; primary debt is localized in four 3,100–3,898 line hotspot files and wide 10–14 parameter app-layer dispatch signatures.",
+      "strengths": [
+        "Remarkably low production panic and allocation churn across 48,138 prod SLOC: only 15 prod unwraps (0.31/1k) and 0.81 clones/1k, backed by two-phase save validation in PreparedSavedLocalView::new and validate_saved_tactical_view before mutating MatchInputState.",
+        "Clean simulation authority and lent-tick discipline: tactical input emits deterministic commands through SimWrite/CommandEnvelope while CursorTargets::read and current_cursor_feedback_kind pre-sample via sim_host::home_answer so draws never contend with lent simulation ticks.",
+        "Deep test and native-oracle confidence (32,267 test SLOC, 67% of prod SLOC) verifying WWMouse CursorVisibility histories, BandBox_LeftUp / What_Action decision enums (LeftRelease, HeadRelease), X87Chop53 message-delay parity, and touch pinch invariants."
+      ],
+      "debt_items": [
+        {
+          "file": "src/app/input/camera.rs",
+          "issue": "3,898-line (2,616 prod SLOC) multi-responsibility file combining keyboard scroll, radar-timer mouse edge/coast scroll, right-drag pan, save/restore tactical view, and multi-DPI Android touch pinch math.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/input/dispatch.rs",
+          "issue": "3,112-line mouse/selection dispatcher taking whole &mut AppState in handle_mouse_input, paired with 2,139-line dispatch/hotkey_dispatch.rs (0 in-file test SLOC) threading 10–14 subsystem borrows per call.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/input/state.rs",
+          "issue": "MatchInputState aggregates ~55 heterogeneous fields (camera, zoom, touch, selection, placement retries, modes, and home_answer seen-caches) into a single flat struct, and cursor.rs / messages.rs each exceed 3,100 raw lines.",
+          "impact": "low"
+        }
+      ]
+    },
+    "app/presentation": {
+      "tree_hash": "cce34dca696da0f55703e58c3bfdd77db1a1a2347be86f06235803ab5b11909c",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 85,
+        "ownership_modularity": 79,
+        "safety_resilience": 87,
+        "engine_craft": 92,
+        "test_confidence": 93
+      },
+      "score": 86.5,
+      "grade": "B",
+      "tech_debt_pct": 14.0,
+      "summary": "Data-oriented, zero-unsafe tactical presentation pipeline distinguished by its frozen PresentationFrame/HudFacts snapshot architecture and >51k lines of visual/GPU parity tests, moderated by three 3,500–4,685 line instance/overlay hotspots, RefCell render-cache coupling across Display-order visitors, and 63 production unwraps (1.46/1k).",
+      "strengths": [
+        "Exemplary data-oriented presentation snapshot: PresentationFrame, ObjectRecord, and HudFacts (using Sparse<BuildingArt> and Option<Box<HudMore>> to keep common records compact) freeze world-derived draw facts once per state change so instance builders and GPU passes never read live Simulation entities during lent ticks.",
+        "Scannable phase-oriented render pipeline (WorldInstances -> DebugInstances -> UiInstances -> SidebarInstances -> DrawPassData in build_instances.rs and draw_passes.rs) with zero unsafe blocks across 184 files and strict isolation of presentation-only toggles (relation_colors, team_colors, convenience_help) from replay/network determinism.",
+        "Outstanding test investment (51,133 test SLOC vs. 43,202 prod SLOC, 118% ratio) covering voxel/naval/aircraft poses, native Z-gradient and BUILDNGZ skip parity, lighting shaders, pip layouts, and Ares/Phobos shield and disguise-insignia visibility rules."
+      ],
+      "debt_items": [
+        {
+          "file": "src/app/presentation/state.rs",
+          "issue": "MatchPresentationState relies on five RefCell interior-mutability caches (sinking_waterlines, voxel_images, zshape_skips, flying_credits, detail — plus RefCell VxlPoseFrameCache/ModelFrame in ShpInputs) shared across concurrent Display-order visitors, even forcing isolated wgpu render-pass splits such as draw_placement_ghost_pass in draw_passes.rs.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/presentation/instances/units.rs",
+          "issue": "4,436-line (3,234 prod SLOC) voxel emitter — alongside 3,570-line instances/shp.rs (whose header comment still cites a 600-line limit) — concentrating body/turret/barrel poses, Carryall cargo, HD art, and depth gradients in dense multi-thousand-line files.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/presentation/ui_overlays.rs",
+          "issue": "4,685-line (3,074 prod SLOC) overlay builder combining HudFacts capture, health/pip strips, Phobos shields/insignia, status labels, and software cursor rendering in one file.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/presentation/per_factory_bar.rs",
+          "issue": "2,599-line (2,354 prod SLOC) module coupling retained mouse capture/wheel/double-click input state (PerFactoryBarState::press/wheel), tab-following selection logic, and HUD instance generation with only 50 lines of in-file unit tests.",
+          "impact": "low"
+        }
+      ]
+    },
+    "app/runtime-and-match": {
+      "tree_hash": "c0f77ded8e30b03472f09128cc6f297fea0cefa0e889fc4f2271dc96c5da28e7",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 84,
+        "ownership_modularity": 78,
+        "safety_resilience": 87,
+        "engine_craft": 88,
+        "test_confidence": 87
+      },
+      "score": 84.4,
+      "grade": "B",
+      "tech_debt_pct": 15.7,
+      "summary": "Well-stratified match runtime that cleanly separates deterministic simulation, wall-clock pacing, and audio/network session rules into `vera20k_app_leaf` and `vera20k_app_match`, held back primarily by the 3,813-line `&mut AppState` integration hub in `sim_tick_driver.rs`.",
+      "strengths": [
+        "Clean subcrate stratification across `vera20k_app_leaf` (`frame_pacer`, `redraw_gate`) and `vera20k_app_match` (`session`, `sound_dispatch`, `network_match`, `sim_tick`, `sim_host`) with `AppState` coupling isolated to `*_driver` modules.",
+        "Strict determinism boundary: `LocalFramePacer` (`frame_pacer.rs`) and `dispatch_sim_sound_events` (`sound_dispatch.rs`) keep wall-clock reads, Win32 `WallClockPeriod` RAII timer precision, and sound/EVA projection out of `Simulation` without touching simulation RNG streams.",
+        "Single-holder ownership of `GameMode` via `ModeHolder::{Shell(SessionMode), World}` in `MatchSession` (`session.rs`) and `anyhow::ensure!` participant endpoint validation (`bind_network_endpoint`).",
+        "Strong 42.6% test-to-prod SLOC ratio (7,973 test SLOC) with low `unwrap_per_1k` (1.71), low `clone_per_1k` (2.72), and all 5 `unsafe` OS clock blocks tightly isolated and documented in `frame_pacer.rs`."
+      ],
+      "debt_items": [
+        {
+          "file": "src/app/match_runtime/sim_tick_driver.rs",
+          "issue": "3,813-line (3,200 prod SLOC) entry-layer driver mixing replay journal flushing (`flush_replay_log`), threaded worker lending/completion (`finish_threaded_frame`, 14-parameter `service_beside_tick`), `FrameClientBoundary` closure wiring, outcome routing (`drive_local_player_outcome_exit`), and `apply_trigger_effects` UI/chat/sidebar updates directly against `&mut AppState`.",
+          "impact": "high"
+        },
+        {
+          "file": "src/app/match_runtime/state.rs",
+          "issue": "`MatchState` exposes ~30 `pub(crate)` fields including overlapping boolean pause latches (`debug_pause`, `spectate_hold`, `spectate_pause`, `frame_stopped`), while `MatchPresentationState::flying_credits` still requires `RefCell` interior mutability (`flying_credits.borrow_mut().admit(...)` inside `sim_tick_driver.rs`).",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/match_runtime/sound_dispatch.rs",
+          "issue": "2,306-line module whose `dispatch_sim_sound_events` concentrates every `SimSoundEvent` arm, radar-event gate, and optional HUD EVA text emission into one monolithic match body.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/match_runtime/session.rs",
+          "issue": "1,474-line `MatchSession` retains occasional post-mutation `.unwrap()`/`.expect()` calls (e.g., `self.network.as_mut().unwrap()` in `select_official_ruleset`, mirrored by `self.online.as_mut().unwrap()` in `frame_pacer.rs::online_frame_decision`), and `session/setup_rows.rs` (728 prod SLOC) lacks local unit tests.",
+          "impact": "low"
+        }
+      ]
+    },
+    "app/state-and-platform": {
+      "tree_hash": "22fd1598db6f0f54d7f543247742c4c3c6cd6b67aa6f8f50526cbe1ce0ab9da6",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 78,
+        "ownership_modularity": 71,
+        "safety_resilience": 81,
+        "engine_craft": 83,
+        "test_confidence": 79
+      },
+      "score": 78.0,
+      "grade": "C+",
+      "tech_debt_pct": 22.0,
+      "summary": "Feature-complete client orchestrator with solid domain-owner grouping and strong network/GPU edge resilience, but burdened by heavy structural debt across 8 files over 3,000 lines (up to 4,682 lines in `handler.rs`), 13–17-argument `AppState` borrow-splitting signatures, and 219 production unwraps.",
+      "strengths": [
+        "`AppState` (`src/app/state.rs`) replaces flat global state with explicit domain owners (`PlatformState`, `RendererState`, `FrontendState`, `MatchState`, `ProcessAssets`, `ShellRules`, `PersistenceState`, `DeviceLoss`).",
+        "Hardened external network and graphics boundaries: `LanService` enforces `MAX_LAN_GAMES`/`MAX_LAN_PARTICIPANTS`/per-IPv4 quotas, challenge nonces (`PeerAdmission`), and kick keep-outs, while `frame.rs` and `handler.rs` handle DX12/WebGL device loss, throttled error logging (`log_render_error`), and occluded-window `RedrawGate::Probe` wakes.",
+        "High-fidelity `gamemd.exe` loading and shell behavior (`LoadingProgressState::fill_width_gamemd_ftol_positive_domain`, `NativeLoadingProgressCadence::RandomMapHalved`, and Win32 `WM_KEYDOWN` vs `WM_SYSKEYDOWN` dialog key dispatch) with deterministic asset-lease retirement on load failure."
+      ],
+      "debt_items": [
+        {
+          "file": "src/app/handler.rs",
+          "issue": "4,682-line (4,085 prod SLOC) `impl App` god-file routing winit lifecycle, modal precedence, keyboard edges (`handle_main_menu_dialog_key`), and hidden/probe event-loop wakes alongside 13-to-17-parameter borrow-split helpers like `route_in_game_menu_escape`.",
+          "impact": "high"
+        },
+        {
+          "file": "src/app/loading/pump.rs",
+          "issue": "4,034-line (3,497 prod SLOC) loading orchestrator entangling milestone math (`LoadingProgressState`), synchronous GPU presentation (`RenderingProgressSink`, `publish_load_complete`), Wasm/LAN peer waits, asset-lease handoff, and shell failure recovery (`fail_loading_with`), carrying 19 production unwraps and `unreachable!()` stage branches.",
+          "impact": "high"
+        },
+        {
+          "file": "src/app/frame.rs",
+          "issue": "3,699-line (3,266 prod SLOC) top-level frame and GPU orchestrator (`render_frame`, `shake_central_rect`, `unit_draw_clock`) joining 7 other >3,000-line `impl App` files (`shell_main_menu.rs`, `shell_skirmish.rs`, etc.) that pass 14-to-17 destructured `AppState` borrows (`drive_shell_entry`, `should_capture_current_frame`).",
+          "impact": "high"
+        },
+        {
+          "file": "src/app/lan_service.rs",
+          "issue": "3,541-line (3,193 prod SLOC) module combining UDP socket lifecycle, discovery tables, nonce admission, extended-setup fragment reassembly, map transfers, and `advance_go`/`advance_departure` state machines directly on `&mut AppState`, with 16 production unwraps and only 2 inline test SLOC.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/app/state.rs",
+          "issue": "Incomplete Slice 2 UI substrate migration on `AppState::dialogs`: `DialogController` hit-test/press/hover state is still mirrored back into per-shell structs on `FrontendState` for rendering, contributing to 4.47 clones/1k and 219 production unwraps across the subsystem.",
+          "impact": "medium"
+        }
+      ]
+    },
+    "architecture_guards": {
+      "tree_hash": "0c4f0f0ce99166e2e36fb2294eeafe3c242e2de8b57cdb5b1f0b348861c2d303",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 89,
+        "ownership_modularity": 83,
+        "safety_resilience": 94,
+        "engine_craft": 93,
+        "test_confidence": 94
+      },
+      "score": 90.0,
+      "grade": "A-",
+      "tech_debt_pct": 10.0,
+      "summary": "High-leverage compile-free architectural test suite that mechanically enforces layer boundaries, SoA ECS encapsulation, rayon `SharedCellDummy` safety, and panic-free external parsers, with moderate internal maintainability debt from its 4,653-line `mod.rs` and custom lexical Rust parsers.",
+      "strengths": [
+        "Enforces zero reverse production dependencies (`LAYER_RULES` with an empty `FROZEN_EXCEPTIONS` ledger in `mod.rs`) and guarantees `sim/` never references presentation, audio, UI, or networking.",
+        "Ratchets architectural debt monotonically downward across both simulation and client: pins whole-world `&mut Simulation` knots (`object_pass_functions_take_the_owners_they_use` with `OwnerSet`), `AppState` takers/closures/cells/statics (`client_owners.rs`), and 14-tier downward client layer calls (`client_layers.rs`).",
+        "Directly protects parallel ECS and thread-pool determinism via closed SoA `HotComponents` checks (`ecs_ownership.rs`), `SharedCellDummy` rayon pool-entry audits (`shared_state.rs`), and untrusted wire/file panic pins (`outside_data.rs`).",
+        "Includes thorough unit tests verifying its own custom Rust scanners on tricky syntax (`attributed_struct_fields_reads_every_attribute_layout`, `static_scan_reads_kinds_through_aliases_and_skips_thread_locals`, `closure_scan_counts_callbacks_and_closures_over_app_state`)."
+      ],
+      "debt_items": [
+        {
+          "file": "src/architecture_guards/mod.rs",
+          "issue": "4,653-line catch-all module packing shared lexical Rust scanners (`fn_at`, `attributed_struct_fields`) together with dozens of disparate guards (layer edges, `ScenarioSession` mode-read ratchets, determinism/env pins, struct visibility, and whole-world `Simulation` call-graph analysis) and large inline pin arrays.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/architecture_guards/client_layers.rs",
+          "issue": "2,202-line guard (`CLIENT_LAYERS`, `LAYER_PINS`) and 2,538-line `client_owners.rs` rely on hand-rolled byte/brace lexical scanning rather than AST/type resolution, leaving receiver-typed method calls unfollowed and requiring manual special cases for generics, `->`, aliases, and `cfg` attributes.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/architecture_guards/outside_data.rs",
+          "issue": "Lexical panic scanner (`PANIC_PINS`) explicitly misses literal slice indexing (`bytes[0]` on short buffers), panicking slice methods (`copy_from_slice`, `split_at`), `assert!`, arithmetic overflow, and panics inside transitive callees outside `OUTSIDE_DATA_FILES`.",
+          "impact": "low"
+        }
+      ]
+    },
+    "assets": {
+      "tree_hash": "ce2dbe165f327082ed4c1d2366a590d0fa4703b63c8f3d1ca0220a09ac672d70",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 88,
+        "ownership_modularity": 84,
+        "safety_resilience": 91,
+        "engine_craft": 91,
+        "test_confidence": 86
+      },
+      "score": 87.9,
+      "grade": "B+",
+      "tech_debt_pct": 12.1,
+      "summary": "Standalone, well-hardened binary format and tooling library with strong OOM/panic defenses, clean retail MIX/Bink parity, and low unwrap density (1.48/1k), whose primary structural hotspot is the 3,426-line multi-responsibility `asset_manager.rs`.",
+      "strengths": [
+        "Zero upward dependencies on engine/game modules (`sim`, `rules`, `map`, `render`, `ui`, `app`), with 90 of 93 files under 1,500 lines and headless CPU-only `Rgba` tooling in `src/asset_tools/canvas.rs`.",
+        "Strict untrusted-input hardening: `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]` on decoders like `bink_decode.rs` and `mix_archive.rs`, low 1.48 unwraps/1k, and explicit OOM caps (`PICTURE_BYTES_MAX`, `MODEL_BYTES_MAX`/`MODEL_VERTICES_MAX`, `MAX_IMAGE_BYTES`, `check_asset_read_limit`).",
+        "Cleanly structured retail parity: `AssetStore` explicitly separates current-resolution lookups from process-sticky `LoadFileFromMIX @ 0x005B40B0` caching (including `SIDEBAR_RETIRED_PALETTES` CRC eviction and `-ra2` fallback mounting), while `bink_decode.rs` matches `BINKW32` 8-bit wrapping IDCT reconstruction.",
+        "Memory-conscious streaming and FFI boundaries: `FrameStream` (`picture_file.rs`) composites arbitrary-length APNG/WebP animations in ~2 canvas buffers, and `libwebp_rgba` pre-validates dimensions and `i32`/`usize` stride multiplication before calling `libwebp_sys`."
+      ],
+      "debt_items": [
+        {
+          "file": "src/assets/asset_manager.rs",
+          "issue": "3,426-line (2,294 prod SLOC) multi-concern `AssetStore<Room>` combining MIX precedence, `LooseAsset` caching, `mix_file_cache: Mutex<HashMap<i32, MixFileLoad>>` `&self` interior mutability, `-ra2` deferred MD archive mounting, Ares/Kratos/NPatch/Phobos launch flags, audio `.idx`/`.bag` pairing, and clone-heavy `SavedLoadLookupAuthority` rollback snapshots (contributing to 5.17 clones/1k).",
+          "impact": "high"
+        },
+        {
+          "file": "src/assets/picture_file.rs",
+          "issue": "Contains 9 `.try_into().unwrap()` calls on sub-slices (`anmf_frames`, `PngFrames::draw_next`, `rgba_sample`) and literal slice indexing (`u24` reading `b[0..3]`) instead of `#![deny(clippy::unwrap_used)]` array helpers, alongside `libwebp_sys` FFI `unsafe` calls in `libwebp_rgba`.",
+          "impact": "low"
+        },
+        {
+          "file": "src/assets/asset_manager.rs",
+          "issue": "`LooseAsset::shared` memory-maps loose files >=1 MiB (or >=16 KiB PNG/WebP on Android) via `SharedBytes::map_file`, relying on operational convention that external editors/tools never truncate large loose art files while mapped.",
+          "impact": "low"
+        }
+      ]
+    },
+    "audio": {
+      "tree_hash": "2f024610655f0d27a8624b83bcc5083d53ab0ca29548bb25f2c827a4cb5c83e8",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 88,
+        "ownership_modularity": 80,
+        "safety_resilience": 88,
+        "engine_craft": 94,
+        "test_confidence": 95
+      },
+      "score": 88.2,
+      "grade": "B+",
+      "tech_debt_pct": 12.5,
+      "summary": "High-craft, device-decoupled audio engine with exemplary gamemd.exe parity documentation and >1:1 oracle/unit test coverage, held back primarily by the 3,278-line multi-responsibility SfxPlayer hub in src/audio/sfx.rs and localized mixer-path unwraps in src/audio/sfx/playback.rs.",
+      "strengths": [
+        "Clean device-free decision architecture: SoundArbiter (src/audio/arbiter.rs) and Theme state/PreparedTrack (src/audio/theme.rs) emit pure ArbiterAction and ThemeAction values with zero render/ui/sim or hardware device dependencies.",
+        "Rigorous gamemd.exe parity with documented safety clamps: exact 0x21 ms AudioServiceClock cadence, bucket-10 priority spill (BUCKET_DIVISOR = 1638), RingState quarter-buffer lookahead refill, X87Chop53::ftol_f64_low_masked volume scaling, and explicit bounds guards on malformed SOUNDMD.INI Attack=/Decay= counts.",
+        "Exceptional test and oracle depth (8,367 test SLOC vs. 7,801 prod SLOC), combining native JSON trace verification with lock-free atomic PcmObserver forwarding in src/audio/sfx/observation.rs.",
+        "Minimal, well-encapsulated unsafe code: all 3 unsafe blocks live in src/audio/movie_stream.rs (SpscRing) behind non-Clone RingProducer/RingConsumer &mut self endpoints with Acquire/Release head and tail atomics."
+      ],
+      "debt_items": [
+        {
+          "file": "src/audio/sfx.rs",
+          "issue": "3,278-line multi-concern god-struct: SfxPlayer (2,221 prod SLOC) bundles ordinary VocClass SFX, SpatialListener math, the 200-node CoordinateSoundRequest pool, VoxQueue EVA streaming, the separate taunt StreamPlayer, VoiceQueue latches, and pause/movie-hold flags in a single file.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/audio/sfx/playback.rs",
+          "issue": "Unchecked .unwrap() and .expect() calls on the mixer path: RingState::fill and RingSource::next call self.provenance.as_ref().unwrap() and trace.clips.iter().position(...).unwrap() relying on implicit coupling with self.observation, alongside repeated Mutex::lock().expect(\"SFX boundary gate poisoned\").",
+          "impact": "medium"
+        },
+        {
+          "file": "src/audio/sfx.rs",
+          "issue": "Duplicated 4-way #[cfg] output sink matrices: SfxOutput in src/audio/sfx.rs and MusicOutput in src/audio/music.rs duplicate conditional type/enum wrappers across SharedOutput, WebAudioSink, offline video capture, and test MixerDeviceSink.",
+          "impact": "low"
+        }
+      ]
+    },
+    "client/entry": {
+      "tree_hash": "44cb61a7ede871bf2534c92550406969b40b6d583e68a584d5fdf169797f43b8",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 82,
+        "ownership_modularity": 80,
+        "safety_resilience": 81,
+        "engine_craft": 86,
+        "test_confidence": 77
+      },
+      "score": 81.4,
+      "grade": "B-",
+      "tech_debt_pct": 18.5,
+      "summary": "Clean desktop/Android entry funnel and strong deterministic headless benchmarking tools, but carries the highest production unwrap/expect density (7.10/1k) in this group, 9 scattered thread-local RefCells in untested src/web.rs, and a 1,935-line multi-scenario sim-bench binary with duplicated hand-rolled CLI parsing across src/bin/.",
+      "strengths": [
+        "Unified cross-platform startup funnel: src/main.rs (93 lines) strips launch_ticket from the environment before spawning worker threads, handles headless launcher probes, and shares logging, panic hooks, and event-loop bootstrap with Android via src/entry.rs.",
+        "Exhaustive table-driven mode capability model in src/skirmish_modes.rs: MpModeClass::policy maps retail multiplayer vtable rules into a const ModePolicy struct instead of scattered mode-name branches.",
+        "Deterministic scale and parity harnesses (sim-bench, parity-digest, lan-fault-proxy) reuse the production GPU-free headless_scenario funnel, cross-platform libm trigonometry, and --sleep-check equivalence verification without adding fault hooks to release game binaries.",
+        "Defensive JS boundary checks in src/web.rs: chunked file imports (import_begin/import_part) validate finite integer lengths, shared memory budgets, and /saves/ path prefixes while releasing RefCell borrows before invoking re-entrant JS callbacks."
+      ],
+      "debt_items": [
+        {
+          "file": "src/bin/sim-bench.rs",
+          "issue": "1,935-line multi-concern benchmark binary (plus 1,288-line sim_bench_match.rs) combining a large hand-rolled CLI flag parser and cross-flag validator with four distinct scenario harnesses, state-isolation reporting, telemetry/unit-ai-split formatting, and global vera_ai::set_seat_overrides mutation.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/web.rs",
+          "issue": "Mutable thread-local sprawl and zero unit tests: browser host state is scattered across 9 separate thread_local! RefCell statics (WRITE, REMOVE, LIFECYCLE, ON_LIFECYCLE, SPAWN_ACTIONS, MUSIC, MOD, PENDING, SFX), panics via serde_json::from_str(report).expect(...) in spawn_finished, and has 0 test SLOC across 610 prod SLOC.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/bin/telemetry-serve.rs",
+          "issue": "Repeated ad-hoc std::env::args() parsers and elevated 7.10/1k production unwrap/expect density across CLI binaries (e.g., bare .unwrap() in telemetry-serve.rs:59 and sim_bench_match.rs:411 army_types, and panicking fs/asset .expect() calls in extract-ini.rs).",
+          "impact": "low"
+        },
+        {
+          "file": "src/entry.rs",
+          "issue": "Process-global working directory mutation in run_headless_android (std::env::set_current_dir serialized behind static ONE_AT_A_TIME: Mutex<()>) couples concurrent or repeated headless calls to process-wide state.",
+          "impact": "low"
+        }
+      ]
+    },
+    "crates/gui-and-shared": {
+      "tree_hash": "b62716a801c3982881ea0e278aa4e84121fc2c146f958e508d68108490efa9e8",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 93,
+        "ownership_modularity": 91,
+        "safety_resilience": 96,
+        "engine_craft": 93,
+        "test_confidence": 93
+      },
+      "score": 93.1,
+      "grade": "A",
+      "tech_debt_pct": 6.5,
+      "summary": "Exemplary standalone retained-mode GUI crate featuring zero unsafe code, generational NodeId safety, Origin-based quota isolation, deterministic UiMs timing, and a 78% test-to-prod SLOC ratio, with minor structural concentration in the 2,076-line crates/gui/src/gui.rs router.",
+      "strengths": [
+        "Zero-unsafe, completely game-agnostic retained-mode crate boundary with 0 unsafe blocks, 0.82 unwraps/1k, 1.02 clones/1k, and zero coupling to Simulation, AppState, windowing, or GPU backends.",
+        "Generational arena Tree in crates/gui/src/node.rs: NodeId { idx, generation } retires slots on u32 generation overflow so stale IDs never revive, uses non-recursive remove_subtree teardown, and preserves tree invariants on typed Refused errors.",
+        "Multi-origin resource and draw-budget isolation (Origin and crates/gui/src/status.rs): reserves 25% of node, template, and MAX_COMMANDS_PER_OBJECT quotas exclusively for Origin::Host so untrusted map/client UI extensions cannot starve host HUD or status rendering.",
+        "Deterministic host-driven UiMs clock and thorough contract test suite (3,822 test SLOC vs. 4,891 prod SLOC) verifying gamemd.exe owner-draw button capture (0x00612B70), combo popups, and non-bursting 500ms/25ms ListScrollInteraction timers."
+      ],
+      "debt_items": [
+        {
+          "file": "crates/gui/src/gui.rs",
+          "issue": "2,076-line central coordinator (1,121 prod SLOC): Gui concentrates dialog stack management, modal/page pointer routing (route), chrome gadget hit-testing/capture (route_chrome), drag-and-drop state, focus/tab traversal, and widget view queries in one file.",
+          "impact": "medium"
+        },
+        {
+          "file": "crates/gui/src/gui.rs",
+          "issue": "Implicit non-empty dialog stack invariant in internal helpers: Gui::top_mut and Gui::with_ctx call self.dialogs.last_mut().expect(\"callers check for a top dialog\") rather than passing a validated dialog index or handle through routing methods.",
+          "impact": "low"
+        },
+        {
+          "file": "crates/gui/src/node.rs",
+          "issue": "Untyped per-node BTreeMap<Prop, Value> property bag across ~50 Prop variants requires runtime prop.value_type() and prop.allowed_on(node.kind) validation and per-property tree allocations even for widget-specific flags.",
+          "impact": "low"
+        }
+      ]
+    },
+    "crates/wasm-ext": {
+      "tree_hash": "83a284e6cde890e0399b4281621de3d617ade2e2f50c278d66b6c0256ab0695d",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 92,
+        "ownership_modularity": 94,
+        "safety_resilience": 86,
+        "engine_craft": 96,
+        "test_confidence": 89
+      },
+      "score": 91.7,
+      "grade": "A-",
+      "tech_debt_pct": 8.0,
+      "summary": "Exceptionally modular Wasm sandbox and ABI subsystem (max file 948 lines, 0.62 unwraps/1k) with standout cross-engine deterministic bytecode instrumentation, needing only an RAII unwind guard around lifetime-erased NonNull host pointers in module.rs/client_module.rs and runtime thread-affinity enforcement on Browser's Send/Sync impls.",
+      "strengths": [
+        "Bit-exact cross-runtime Wasm instrumentation in crates/wasm-ext/src/instrument.rs: pure load-time bytecode rewrite injects basic-block/bulk-op gas metering (__vera_meter), weighted call-depth traps (__vera_depth), canonical NaN selection, integer bit-storage for mutable float globals, and memory caps so Wasmtime/Pulley64 and browser WebAssembly match bit-for-bit.",
+        "Crisp modularity and crate split: zero files exceed 948 lines across 25 files, crates/wasm-ext/abi isolates pure RFC 0001 wire types and SimHost/ClientHost traits with zero runtime dependencies, and for_each_import!/for_each_client_import! macros keep desktop and browser linkers in lockstep.",
+        "Rigorous guest-boundary validation with 0.62 unwraps/1k (0 unwraps in host.rs, module.rs, instrument.rs, and abi/): all guest pointers, UTF-8 slices, FilterClause reserved bytes, ini_register phase checks, and on_decide read-only gates return structured Fault or Status errors."
+      ],
+      "debt_items": [
+        {
+          "file": "crates/wasm-ext/src/module.rs",
+          "issue": "Unwind-safety gap on transmuted trait-object pointers: SimModule::run (module.rs:503) and ClientModuleOn::run (client_module.rs:258) unsafe-transmute &mut dyn SimHost / &mut dyn ClientHost lifetimes into NonNull stored in Ctx and clear ctx.host/ctx.client only after invoke() returns normally, without an RAII drop guard to clear the pointer on panic unwind.",
+          "impact": "high"
+        },
+        {
+          "file": "crates/wasm-ext/src/browser.rs",
+          "issue": "Unverified unsafe impl Send and Sync for Browser (lines 43-46) wrapping !Send Rc<RefCell<Inner>> and js_sys::Object: thread safety relies entirely on external caller discipline in app::match_runtime::sim_host rather than a runtime ThreadId guard or SendWrapper.",
+          "impact": "medium"
+        },
+        {
+          "file": "crates/wasm-ext/src/module.rs",
+          "issue": "Per-call Vec<u8> heap allocations when marshaling delivery areas in SimModule::decide and client_module::lay_out, plus 0 inline unit tests inside crates/wasm-ext/abi (relying solely on parent-crate WAT integration suites).",
+          "impact": "low"
+        }
+      ]
+    },
+    "headless-and-cli": {
+      "tree_hash": "a38497130e982dd022895c04ced1fcfd70aab44b3e470f95af5aa65abf3e4841",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 90,
+        "ownership_modularity": 86,
+        "safety_resilience": 93,
+        "engine_craft": 92,
+        "test_confidence": 94
+      },
+      "score": 90.6,
+      "grade": "A-",
+      "tech_debt_pct": 9.4,
+      "summary": "Well-architected, heavily tested headless runner and JSON CLI subsystem (9,469 test SLOC vs. 2,615 prod SLOC, zero unsafe, 1.15 unwraps/1k). play_cli and headless_scenario are compact and modular, with localized structural concentration in the 2,384-line skirmish_launch/mod.rs module and global BOTS_DIR state.",
+      "strengths": [
+        "Data-only skirmish launch boundary (PreFillHouseRoster, SkirmishLaunchSession) keeps sim/ decoupled from UI, rendering, audio, and networking while enforcing 128-slot house invariants via const assertions.",
+        "Clean ScenarioPlugins dependency-injection seam (HeadlessPlugins in src/headless_scenario/mod.rs) wires vera20k_sim_commander, vera20k_sim_ext, and vera20k_sim_teams above vera20k-sim without circular dependencies.",
+        "Well-factored JSON play_cli protocol (Request/Order in command.rs, versioned SCHEMA = vera20k.play.v1 Event/Observation in observe.rs, fog-of-war-enforced actor/target validation and MAX_STEP = 4096 in Session::queue).",
+        "Verified gamemd.exe parity on pre-Fill CreateHouses signed-color sorting, Gather required_start_count, and collision-free lobby color RNG draw order backed by 9,469 test SLOC (3.6x prod SLOC) including lan_lobby.json oracle corpus checks and SHA-256/8-MiB bounded bot verification."
+      ],
+      "debt_items": [
+        {
+          "file": "src/skirmish_launch/mod.rs",
+          "issue": "2,384-line (1,485 prod SLOC) multi-concern file combining PreFillHouseRoster construction, RoomOptions/SessionOptions views, HostRules filtering, ShellRandomAssignmentState RNG resolution, and LaunchValidationError validation.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/skirmish_launch/mod.rs",
+          "issue": "SkirmishLocalSlot and SkirmishAiSlot represent random selections via paired placeholder fields (country + country_random: bool, color_index + color_random: bool) instead of an explicit sum type, allowing out-of-sync sentinel states.",
+          "impact": "low"
+        },
+        {
+          "file": "src/skirmish_launch/bot_files.rs",
+          "issue": "Process-global mutable static BOTS_DIR: RwLock<Option<PathBuf>> (set_bots_dir / bots_dir) couples Session::start and bot_files::digest_of to global directory state rather than passing an explicit bot root through SessionOptions.",
+          "impact": "low"
+        },
+        {
+          "file": "src/headless_scenario/mod.rs",
+          "issue": "load_with_launch_and_ini and load_campaign_stage take 7-8 positional parameters instead of a builder or launch config struct, and play_cli uses stringly-typed Result<_, String> errors internally.",
+          "impact": "low"
+        }
+      ]
+    },
+    "i18n": {
+      "tree_hash": "3f4fd5f7ff6df1ea4d9b4eb649dca012163a8ab3cba9265bfda43127854b2096",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 88,
+        "ownership_modularity": 84,
+        "safety_resilience": 96,
+        "engine_craft": 92,
+        "test_confidence": 88
+      },
+      "score": 89.4,
+      "grade": "B+",
+      "tech_debt_pct": 10.6,
+      "summary": "Compact, zero-unsafe, panic-free internationalization crate (vera20k-i18n) with standout defensive parsing and clever CRC-gated XOR cameo localization. Its primary debt is concentrating 7 sub-concerns into the 1,811-line src/i18n/mod.rs and relying on a process-global RwLock<Catalog> that causes high String clone/allocation churn (17.01 clones/1k SLOC).",
+      "strengths": [
+        "Exemplary untrusted-input safety: #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::panic, clippy::unreachable))] (plus deny(expect_used) in cameo_labels.rs), zero unsafe blocks, checked slice arithmetic (split_at_checked, checked_sub), and PoisonError recovery.",
+        "Clever copyright-clean VCL1 binary cameo localization in CameoLabel::apply (cameo_labels.rs), applying XOR pixel bands only when crc32(band) matches the exact retail cameo and leaving modded art untouched.",
+        "Clean layering over retail CsfFile (apply_catalog with English fallbacks, language overrides, ModStrings precedence, qps-ploc pseudo-locale preserving {placeholders} and %d%% specifiers, and 1 Hz LanguageFileWatch hot-reload).",
+        "Deadlock-aware locking discipline (e.g., select() drops CATALOG.write() before calling log::info! so panic/log formatters reading the active language cannot re-enter the lock)."
+      ],
+      "debt_items": [
+        {
+          "file": "src/i18n/mod.rs",
+          "issue": "1,811-line (1,191 prod SLOC) file packs INI parsing (parse), CLDR plural/template formatting (tr_count, fill), BCP-47 locale matching (Subtags, best_match), pseudo-localization, ModStrings overlays, LanguageFileWatch polling, and CheckReport CLI auditing into one module.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/i18n/mod.rs",
+          "issue": "Process-global mutable statics (CATALOG: LazyLock<RwLock<Catalog>>, SHOW_STRING_KEYS, STRING_KEYS_VALUES, CATALOG_REVISION) force parallel tests to share state and drive elevated allocation/clone churn (17.01 clones/1k SLOC) as tr(), label(), selected_language(), and interface_language() clone owned Strings out of the RwLock guard.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/i18n/mod.rs",
+          "issue": "Language::strings stores singular and plural entries together in a flat HashMap<String, String> using bracketed key suffixes (\"LABEL[form]\"), requiring repeated string-suffix filtering (!key.ends_with(']')) in apply_catalog and O(N) uppercase scans in check().",
+          "impact": "low"
+        }
+      ]
+    },
+    "integrations/launcher": {
+      "tree_hash": "3f41a6f9f644d049d2828306a28b2f1cae0a76b9befa0dd2c0f166412a57b578",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 77,
+        "ownership_modularity": 73,
+        "safety_resilience": 88,
+        "engine_craft": 82,
+        "test_confidence": 82
+      },
+      "score": 80.0,
+      "grade": "B-",
+      "tech_debt_pct": 20.0,
+      "summary": "Security-conscious and resilient Tauri desktop launcher (0.42 unwraps/1k, strong path/installer verification, 3,681 test SLOC), but held back structurally by a 5,432-line lobby_v4.rs god-file, three additional 1,650-2,450 line multi-concern modules, untyped serde_json::Value protocol plumbing, and duplicated INI/spawn.ini formatting logic.",
+      "strengths": [
+        "Very low production unwrap density (5 across 11,912 prod SLOC, 0.42/1k) and a single sound, MainThreadMarker-guarded macOS dock-icon unsafe block in lib.rs:set_macos_dock_icon.",
+        "Strong desktop shell security hardening: path-traversal guards (resolve_via_existing_ancestor, is_within_managed_dir), strict catalog filename validation (is_safe_catalog_filename), 0o600 Unix permissions on account.json, bounded download/parse sizes, and Ed25519 + SHA-256 engine installer verification.",
+        "Careful process and protocol lifecycle handling, including RAII concurrency guards (WatchInFlightGuard, DownloadGuard, atomic single-claim MainWindowReveal), HTTP 410 GONE relay cursor recovery (parse_match_resume_response), and backwards-compatible --probe --lang fallback.",
+        "3,681 SLOC of focused unit tests pinning subtle retail WOL/map interop contracts such as 40-byte ROOM_EX_INFO version 25 tokens, GAME_QUICK_MATCH_FLAG (0x800) room admission, and Latin-1/NUL/31-char [Digest] parsing."
+      ],
+      "debt_items": [
+        {
+          "file": "integrations/launcher/src-tauri/src/lobby_v4.rs",
+          "issue": "5,432-line (3,883 prod SLOC) monolithic god-file combining account auth/persistence, WebSocket and HTTP event polling, room/quick-match protocol, chunked map upload/download, engine --probe calls, match resume, and spawn.ini generation.",
+          "impact": "high"
+        },
+        {
+          "file": "integrations/launcher/src-tauri/src/lobby_v4.rs",
+          "issue": "Pervasive untyped serde_json::Value payloads (LobbySnapshotEvent, ActiveSession::watch_started, watch_match nested .get(\"options\").and_then(...) chains) and Result<_, String> error strings instead of typed protocol DTOs and domain error enums.",
+          "impact": "medium"
+        },
+        {
+          "file": "integrations/launcher/src-tauri/src/lib.rs",
+          "issue": "1,436-line command registry exposing ~55 Tauri IPC handlers with wide primitive/Value parameter lists (e.g., 14-argument lobby_resume_online_match requiring #[allow(clippy::too_many_arguments)]) alongside three other 1,650-2,450 line files (vera_cli.rs, catalog.rs, updater.rs).",
+          "impact": "medium"
+        },
+        {
+          "file": "integrations/launcher/src-tauri/src/catalog.rs",
+          "issue": "Duplicated ad-hoc INI and map metadata parsers across launcher modules (ParsedMapIniMeta in catalog.rs, map_digest_entry and manual spawn.ini string assembly in lobby_v4.rs, build_random_map_sed in vera_cli.rs) rather than sharing a common protocol/INI library crate.",
+          "impact": "medium"
+        },
+        {
+          "file": "integrations/launcher/src-tauri/src/vera_cli.rs",
+          "issue": "start_handoff_watcher polls logs/ra2.log every 100ms using full-file fs::read_to_string(&log_path) rather than reading incremental tail bytes.",
+          "impact": "low"
+        }
+      ]
+    },
+    "map": {
+      "tree_hash": "87cc8a0d8200a3aea7e91c20050a7eb56ef201e7a056bb85d545648f1508edd5",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 87,
+        "ownership_modularity": 83,
+        "safety_resilience": 89,
+        "engine_craft": 94,
+        "test_confidence": 91
+      },
+      "score": 88.4,
+      "grade": "B+",
+      "tech_debt_pct": 11.6,
+      "summary": "Large, zero-unsafe, deeply documented terrain and map loader subsystem (36,651 prod SLOC, 18,677 test SLOC) exhibiting top-tier gamemd.exe parity, type-enforced staged loading (AuthoredTerrainFill), and hardened untrusted-file parsers. Remaining debt centers on the atomic/TLS interior mutability of SharedCellDummy, the 14-argument dual-mode ResolvedTerrainGrid::build_inner pipeline, 8 files in the 1,700-2,031 line range, and 73 internal unwraps.",
+      "strengths": [
+        "Type-level phase enforcement via AuthoredTerrainFill (resolved_terrain/build.rs), preventing pathfinding or presentation access until pending authored terrain crosses the native Tube/OverlayClass::Mark/Recalc transaction.",
+        "Zero unsafe blocks across 36,651 prod SLOC, with crate/module-level deny(clippy::unwrap_used, clippy::panic) on untrusted input parsers (map_file.rs, source.rs, lighting.rs), LZO/MIX zip-bomb parse budgets, and stranger-save path sandboxing in LoadedMapSource::restored_loose_lookup.",
+        "High-craft gamemd.exe parity and platform optimization: non-retaining Wasm TMP decoding (asset_manager.get_shared in theater.rs), low-overhead DetachedRun::scope_touches batching for parallel queries, exact Psychic Dominator/Ion Storm relight units, and multiplayer retail tile-tamper digests (theater::changed_tiles).",
+        "Deep verification suite (18,677 test SLOC and 9,753 comment lines) featuring native oracle vector checks (ramp_height_oracle, superweapon_oracle relight, theater_general_reader), reusable bridge/repair test catalogs, and thread-local STAMP_TRACE dummy-stamp auditing."
+      ],
+      "debt_items": [
+        {
+          "file": "src/map/resolved_terrain/native_cell.rs",
+          "issue": "SharedCellDummy relies on 8 atomics plus thread-local DETACHED_CELL (Cell<Option<DetachedWord>>) and DetachedRun RAII guards to allow out-of-bounds Get_CellClass misses to stamp saved simulation state through shared &ResolvedTerrainGrid references, requiring strict worker-pool discipline to prevent desyncs.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/map/resolved_terrain/build.rs",
+          "issue": "ResolvedTerrainGrid::build_inner is an ~825-line, 14-parameter builder maintaining dual EagerCompatibility and PendingAuthored code paths alongside transient HashMap<(u16, u16), &MapCell> coordinate lookups on cloned cell vectors.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/map/theater.rs",
+          "issue": "Eight files in src/map/ sit in the 1,500-2,031 line band (led by theater.rs at 2,031 lines and resolved_terrain.rs at 1,994 lines), and 73 production .unwrap()/.expect() calls (1.99/1k) remain in internal terrain/theater/RMG modules that lack the deny(clippy::unwrap_used) lint applied to map_file.rs, source.rs, and lighting.rs.",
+          "impact": "low"
+        }
+      ]
+    },
+    "net": {
+      "tree_hash": "c5733401760dc415e12c581cd86f4e4cf77257814adc37e64e91e71982451c93",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 91,
+        "ownership_modularity": 82,
+        "safety_resilience": 92,
+        "engine_craft": 92,
+        "test_confidence": 92
+      },
+      "score": 89.3,
+      "grade": "B+",
+      "tech_debt_pct": 10.7,
+      "summary": "Exemplary safety, zero-unsafe wire codecs, low clone churn, and deep protocol test coverage unite retail ProcessNetwork lockstep parity with authenticated relay timeline ordering; main debt is concentrated in two large multi-responsibility files (sequenced.rs and udp.rs).",
+      "strengths": [
+        "Zero unsafe blocks across 9,738 prod SLOC with #![deny(clippy::unwrap_used, clippy::panic, clippy::unreachable)] enforced on external wire boundaries (udp.rs, event_packet.rs) and checked sequence arithmetic.",
+        "Clean authority boundary: Simulation retains sole ownership of OutList/DoList while LiveCommandSession, EventPacketCodec, SequencedTiming, and DeliveryCounters keep transport and wall-clock diagnostics strictly out of deterministic state.",
+        "Resilient online adaptation in SequencedSession::assemble deterministically converts unreadable peer batches and silent losses into ExitRecord / REMOVE_PLAYER_OPCODE (DestroyConnection 0x005DA750 parity) rather than aborting or desyncing matches.",
+        "Very low allocation/clone churn (0.92 clones/1k SLOC) paired with a 7,654-SLOC test suite (0.79 test:prod ratio) covering relay federation stalls, pause/resume epochs across process restore, and codec framing."
+      ],
+      "debt_items": [
+        {
+          "file": "src/net/live_commands/sequenced.rs",
+          "issue": "3,411-line file (1,881 prod SLOC) concentrates SequencedSession timeline assembly, synchronized pause/resume epochs, match speed control, narrative holds, restore catch-up, and watcher pull pacing in one monolithic state machine.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/net/udp.rs",
+          "issue": "2,568-line module (1,981 prod SLOC) bundles dual-socket LAN framing, SessionScope admission, background IoPump thread management, and online RelayRoute lifecycle behind an Arc<Mutex<UdpIo>> facade, and check_worker() intentionally panics on worker failure instead of surfacing a recoverable connection loss.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/net/udp.rs",
+          "issue": "pub mod test_support::settle_loopback (compiled when feature = \"test-support\" is enabled) uses raw .unwrap() calls on loopback UdpSocket operations inside a module that otherwise denies clippy::unwrap_used.",
+          "impact": "low"
+        }
+      ]
+    },
+    "platform/android": {
+      "tree_hash": "a8e98a679fdd5b902c052fc6da65013de84775b79aa2536a59d756258c6e1490",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 86,
+        "ownership_modularity": 86,
+        "safety_resilience": 90,
+        "engine_craft": 86,
+        "test_confidence": 68
+      },
+      "score": 84.1,
+      "grade": "B",
+      "tech_debt_pct": 15.9,
+      "summary": "Compact, zero-unwrap JNI bridge that cleanly decouples platform glue from the core engine via hook tables and careful NDK exception/lock handling, held back primarily by zero crate-local host test coverage, duplicated pthread wrapper FFI, and single-file JNI feature concentration.",
+      "strengths": [
+        "Zero production .unwrap() calls (0.0/1k SLOC) with disciplined JNI hygiene: every boundary scopes local refs via env.with_local_frame(16, ...), checks nulls, and clears pending Java exceptions (env.exception_clear()).",
+        "Strict adherence to the engine-vs-shell contract: android_main installs narrow function-pointer Hooks into vera20k::util/* and delegates runtime execution to vera20k::entry::run_with_loop_and_entry.",
+        "Pragmatic Android NDK lifecycle engineering: with_activity uses ndk_context raw pointers to avoid AndroidApp lock deadlocks inside winit callbacks, and MapPictureService runs offscreen in a separate :mappic process with catch_unwind and an 8 MiB stack."
+      ],
+      "debt_items": [
+        {
+          "file": "android/lib_main/src/lib.rs",
+          "issue": "Zero local automated tests (0 test SLOC across platform/android): #![cfg(target_os = \"android\")] gates out the entire crate on host builds, leaving pure-Rust helpers like folder_for_mod_id and nativeImportFinished status string parsing unverified in host CI.",
+          "impact": "high"
+        },
+        {
+          "file": "android/lib_mappic/src/lib.rs",
+          "issue": "Unsafe __wrap_pthread_create (~40 lines of raw libc::pthread_attr_t / MaybeUninit FFI) is duplicated verbatim across lib_main and lib_mappic, and omits pthread_attr_destroy when initializing a null caller attr via pthread_attr_init.",
+          "impact": "medium"
+        },
+        {
+          "file": "android/lib_main/src/lib.rs",
+          "issue": "1,349-line single-file bridge aggregates ~12 distinct JNI domains (SAF import, mod pickers, IME, WOL credentials, virtual Autofill, stylus/mouse, LAN binding, SPAWN launch) using process-global OnceLock statics and hard libc::_exit(0) process termination instead of full activity recreation/resume.",
+          "impact": "medium"
+        }
+      ]
+    },
+    "render": {
+      "tree_hash": "1bcdfc50d30a8abb1c20646b4e16c94a9fa6fba034b4dabe648167e92e5bf7c7",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 78,
+        "ownership_modularity": 71,
+        "safety_resilience": 84,
+        "engine_craft": 91,
+        "test_confidence": 83
+      },
+      "score": 80.8,
+      "grade": "B-",
+      "tech_debt_pct": 19.2,
+      "summary": "Sophisticated, nearly unsafe-free wgpu renderer achieving exact retail Z-buffer, palette, and shadow parity across WebGPU and WebGL2, but carrying substantial structural modularity debt across 17 files over 1,500 lines (up to 4,453 lines), String-keyed atlas churn, and phase-coupled Option expects.",
+      "strengths": [
+        "Only 3 unsafe blocks across 65,800 prod SLOC by leveraging #[repr(C)] bytemuck::Pod/Zeroable instance records (SpriteInstance, EditRecord, CameraUniform) and std::mem::offset_of! vertex layouts, plus panic-free StagingBelt mapping on lost GPU devices.",
+        "Faithful GPU realization of gamemd.exe isometric Z-buffer blitters (0x00494B60 / 0x004990E0), BUILDNGZ z-shapes, palette-indexed R8Uint atlases, and destination-halving shadows via dependency waves, live depth intervals, and WebGL2 reductions.",
+        "Memory- and bandwidth-conscious GPU streaming: ShpUploadBands decodes and uploads shelf bands within a fixed byte budget, atlas_growth appends mid-match sprites without repacking, and PooledBuffer elides redundant uploads on static or camera-following streams."
+      ],
+      "debt_items": [
+        {
+          "file": "src/render/sprite_atlas.rs",
+          "issue": "4,453-line god-module (3,369 prod SLOC) couples Simulation/GameEntity/AnimObject/fogged-footprint queries (atlas_covers_changes), ArtRegistry/RuleSet filename resolution, palette rules, shelf packing, and wgpu uploads, with repeated to_ascii_uppercase() String allocations in HashMap/HashSet lookups.",
+          "impact": "high"
+        },
+        {
+          "file": "src/render/batch.rs",
+          "issue": "3,461-line BatchRenderer (2,720 prod SLOC) centralizes 15+ specialized wgpu::RenderPipelines (zsprite, zdepth, voxel, overlay, smooth chrome, encoded UI, surface strokes), bind group layouts, camera uniforms, and PooledBuffer upload state in one struct.",
+          "impact": "high"
+        },
+        {
+          "file": "src/render/terrain_draw.rs",
+          "issue": "Part of 17 files over 1,500 lines across render/; terrain_draw.rs (2,201 lines, 16 unwraps/expects) relies on runtime .expect() checks across phase-dependent Option GPU state (self.depth, self.targets, shadow_counts) instead of a prepared-pass typestate, alongside elevated subsystem clone churn (5.23/1k).",
+          "impact": "medium"
+        }
+      ]
+    },
+    "rules": {
+      "tree_hash": "4e39b7e0a748b3301d5d0494dc8a3a2f68619cf801ef3cd76557d8e80fbd63b8",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 78,
+        "ownership_modularity": 71,
+        "safety_resilience": 89,
+        "engine_craft": 91,
+        "test_confidence": 90
+      },
+      "score": 82.9,
+      "grade": "B-",
+      "tech_debt_pct": 17.2,
+      "summary": "Zero-unsafe, deeply tested INI and rules engine with disciplined outward crate boundaries, faithful CCINIClass/RulesClass parity, and clean runtime extension switches, offset by internal god-structs/files (art_data.rs at 4,334 lines, general.rs at 4,097 lines, manual config_hash.rs) and String cloning churn.",
+      "strengths": [
+        "Zero unsafe blocks across 62,400 prod SLOC with a single panic-free INI reader gateway (ini_value.rs, #![deny(clippy::unwrap_used, clippy::panic, clippy::unreachable)]) reproducing gamemd.exe CCINIClass, CRT strtok/atoi, and x87 rounding contracts without leaking floats into sim/.",
+        "Clean runtime extension gating in RuleSet::from_processed_rules records reader hits to decide NPatch, Ares, Kratos, and Phobos switches per match and deterministically rolls back extension-only mutations when disabled.",
+        "Extensive 33,696-SLOC verification suite (0.54 test:prod ratio) paired with a portable StateHasher simulation_config_hash that pins cross-platform replay and save compatibility."
+      ],
+      "debt_items": [
+        {
+          "file": "src/rules/art_data.rs",
+          "issue": "4,334-line module (2,730 prod SLOC, 10 unwraps) mixes art.ini metadata registries with MIX/folder asset probing (bind_one_anim_asset, bind_one_anim_picture, SHP header word reads) and uses unchecked self.anim_runtime_configs.get_mut(name).unwrap() mutations.",
+          "impact": "high"
+        },
+        {
+          "file": "src/rules/ruleset/general.rs",
+          "issue": "4,097-line flat GeneralRules god-struct aggregates hundreds of [General], [AudioVisual], [IQ], [CombatDamage], AI, superweapon, and extension fields in one struct, forcing config_hash.rs (2,456 lines) to manually enumerate fields and allocate temporary BTreeMaps/Vecs per hash.",
+          "impact": "high"
+        },
+        {
+          "file": "src/rules/ruleset/loading.rs",
+          "issue": "2,723-line RuleSet::project pipeline performs repeated linear eq_ignore_ascii_case scans over super_weapons and voxel_anim_types and drives elevated heap String cloning (5.88 clones/1k SLOC subsystem-wide; 13 files > 1,500 lines and 3 > 3,000 lines).",
+          "impact": "medium"
+        }
+      ]
+    },
+    "services/relay": {
+      "tree_hash": "f1d96ed9c817f8ad414d2b1be6540e8b0c04ff68d6b402e2bf6360875801013e",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 85,
+        "ownership_modularity": 79,
+        "safety_resilience": 88,
+        "engine_craft": 91,
+        "test_confidence": 92
+      },
+      "score": 86.3,
+      "grade": "B",
+      "tech_debt_pct": 13.5,
+      "summary": "High-assurance, deterministic multiplayer relay and protocol crate with exemplary cryptographic/rate-limit resilience and virtual-clock simulation testing, held back primarily by oversized multi-concern core files (sequenced.rs, lib.rs) and unisolated test-support unwraps in netsim/judgments.rs.",
+      "strengths": [
+        "Zero unsafe blocks and strong security hygiene on the deployed wire path: SecretKey zeroizes on Drop, redacts Debug, uses domain-separated constant-time Hmac<Sha256>, and enforces per-player, per-room, and global byte/packet rate budgets.",
+        "Pure caller-driven monotonic clock architecture across link.rs, sequenced.rs, and RelayServer::process_at/advance_clock, paired with a crisp 304-line UDP I/O shell in services/relay/src/main.rs that cleanly classifies Winsock WSAEMSGSIZE/WSAECONNRESET datagram errors.",
+        "Actual deployed protocol modules (lib.rs, sequenced.rs, federation.rs, link.rs, main.rs) contain ~11 unwraps total across ~8,000+ prod SLOC, backed by a deterministic virtual-microsecond netsim harness verifying RFC 6298 RTT, statistical loss-fold bounds, outage recovery, and regional relay federation."
+      ],
+      "debt_items": [
+        {
+          "file": "services/relay-protocol/src/sequenced.rs",
+          "issue": "4,025-line (3,182 prod SLOC) multi-concern module packs VO1C/VO2C certificate rules, discrete/continuous Pace state machines, a 25+-field OrderingRoom struct, uplink admission, and multi-tier rate charging (ordering_reply) into one file.",
+          "impact": "high"
+        },
+        {
+          "file": "services/relay-protocol/src/lib.rs",
+          "issue": "3,176-line crate root combines cryptographic Ticket/SecretKey primitives, session allocation, replay windows, rate limiters, and deeply nested room/peer handshake & renewal mutation (RelayServer::confirm).",
+          "impact": "medium"
+        },
+        {
+          "file": "services/relay-protocol/src/netsim/judgments.rs",
+          "issue": "Module is gated on #[cfg(any(test, feature = \"test-support\"))] with top-level #[test] functions and 139 .unwrap()/.expect() calls instead of isolating test panics inside #[cfg(test)], leaking panicking helpers into test-support builds and accounting for over half of the subsystem's reported prod_unwraps.",
+          "impact": "medium"
+        },
+        {
+          "file": "services/relay-protocol/src/sequenced.rs",
+          "issue": "Positional tuple fields such as Pace::scheduled (VecDeque<(u32, u16, u8)>), OrderingRoom::forward_checksums (Vec<(u8, u32, u32)>), and Source::principal (([u8; 16], u64)) reduce self-documentation compared to small named structs.",
+          "impact": "low"
+        }
+      ]
+    },
+    "sim/ai-and-scripts": {
+      "tree_hash": "53adf09810da5bc43343a570bea3f1a78119962225c380892b6668fd9da7da8f",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 82,
+        "ownership_modularity": 76,
+        "safety_resilience": 91,
+        "engine_craft": 90,
+        "test_confidence": 91
+      },
+      "score": 85.3,
+      "grade": "B",
+      "tech_debt_pct": 16.0,
+      "summary": "Deterministic, heavily tested AI and script VM subsystem combining faithful x87/oracle-verified TeamClass script execution with a clean command-driven VERA AI commander, constrained structurally by a 4,718-line army.rs god-module and &mut Simulation extension-trait coupling in team_script_vm.",
+      "strengths": [
+        "Zero unsafe blocks and very low production unwrap/clone rates (1.72 unwraps/1k, 1.88 clones/1k across 30.8k prod SLOC, with 0 unwraps in vera_commander/army.rs and mod.rs), gracefully refusing out-of-bounds modded TeamTypes via TeamScriptRefusal.",
+        "Exact cross-platform determinism craft: AiTriggerTrackRecord::record uses MaskedX87Chop53/NativeF64Bits to reproduce x87 FCOM/FST NaN and infinity clamping, while Script22 explicitly refuses process-local shroud reads on multiplayer clients to protect shared Scenario RNG.",
+        "Clean architectural boundary for VERA Commander: emits normal CommandSender::HouseOrder commands, rolls per-think variety from one synchronized RNG draw (Dice), caches ProfilesCache by RuleSet/StringInterner serials outside world hashes, and is backed by 35.3k SLOC of tests and native recruit/transport oracle replays."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/vera_commander/army.rs",
+          "issue": "4,718-line (4,126 prod SLOC) multi-responsibility orchestrator manages raid defense, alarm intercepts, drone holds, vehicle repair, scouting, expansion, superweapons, and rally/advance/retreat loops with 12-to-14-argument helpers (scout, expand::manage_mcv, tactics::manage_flank_wing) and repeated wave/relief Vec::retain boilerplate.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/team_script_vm/actions.rs",
+          "issue": "2,788-line script dispatcher implements SimTeamActions directly on &mut Simulation, coupling action execution and inline apply_call_follow_ups to whole-world mutable state rather than narrower component views.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/team_script_vm/actions.rs",
+          "issue": "Script dispatch (action_is_ported, team_step_script_in, team_run_action_in) matches raw i32 action IDs (0..=64, 67 | 68, 10000..=10017, 12000..=12002, 14004) across multiple tables instead of decoding into a typed ScriptOp enum.",
+          "impact": "low"
+        },
+        {
+          "file": "src/sim/vera_commander/army.rs",
+          "issue": "Order tracking uses raw u8 constants (MOVE = 1 .. SIEGE_IDLE = 11) paired with LastOrder::kind: u8 instead of a shared #[repr(u8)] enum.",
+          "impact": "low"
+        }
+      ]
+    },
+    "sim/base-and-substrate": {
+      "tree_hash": "9627117915260e58e5b6fd5a8bfd544e068511486870dd191c08e54365681685",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 93,
+        "ownership_modularity": 96,
+        "safety_resilience": 96,
+        "engine_craft": 95,
+        "test_confidence": 95
+      },
+      "score": 95.1,
+      "grade": "A",
+      "tech_debt_pct": 5.5,
+      "summary": "Exemplary foundational simulation substrate: compact, allocation-disciplined modules with clean host-trait decoupling, zero Simulation borrow knots, near-zero unwrap/clone density, and >1:1 native-oracle test verification.",
+      "strengths": [
+        "Exemplary modularity and crate-boundary hygiene: 30 small, single-purpose files (max 816 lines, 0 files over 1,500), 0.00 clones/1k, 0 unsafe blocks, and just 1 production unwrap across 3,190 prod SLOC.",
+        "Zero &mut Simulation coupling: bridge state machines (publication.rs, ordinary_damage.rs, ramp_repair.rs) operate purely over narrow generic traits (BridgePublicationHost, OrdinaryDamageHost, RepairHost) with associated Cell/Error types, while commander_state.rs and sim_geo.rs isolate pure data and geometry primitives in vera20k-sim-base.",
+        "Defensive parity engineering and >1:1 test coverage (3,220 test SLOC): MaskedX87Chop53 health-ratio comparisons, bounded MAX_SPAN_SCAN_STEPS = 1024 protection against looping SharedCellDummy lookups, re-validation after synchronous trigger callbacks, and executable native bridge oracle corpus tests (publication_tests.rs)."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/base/commander_state.rs",
+          "issue": "Plan::choices_for_slot/spread_for_slot index 0..=3 positional usize slots and LastOrder::kind stores a raw u8 command code rather than typed FactorySlot and OrderKind enums.",
+          "impact": "low"
+        },
+        {
+          "file": "src/sim/bridge_state/ordinary_damage.rs",
+          "issue": "Bridge overlay arithmetic and helpers (root, recalc_and_occupants, set_bridge_direction in publication.rs) pass raw overlay base literals (74, 205) and untyped u8 direction/mode integers guarded by debug_assert!.",
+          "impact": "low"
+        },
+        {
+          "file": "src/sim/base/sim_geo.rs",
+          "issue": "wall_connection_step branches on magic overlay integers (-1, 0 | 2, 26) directly instead of named overlay-ID constants.",
+          "impact": "low"
+        }
+      ]
+    },
+    "sim/combat": {
+      "tree_hash": "632aac85072e228ff9412b172113e3479fdfd5c1bb69d6a368a00aeb6d009e56",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 81,
+        "ownership_modularity": 73,
+        "safety_resilience": 86,
+        "engine_craft": 92,
+        "test_confidence": 92
+      },
+      "score": 83.9,
+      "grade": "B",
+      "tech_debt_pct": 18.5,
+      "summary": "High-craft deterministic combat engine featuring zero-copy weapon/threat pipelines, 1:1 oracle/unit test SLOC, and stamp-validated parallel Phase 3 firing, offset by heavy structural modularity debt in three ~4,900-line files (world_receiver.rs, world_fire.rs, greatest_threat.rs) and 20+-argument &mut Simulation borrow knots.",
+      "strengths": [
+        "Outstanding parallel ECS craft in parallel_fire.rs: evaluates Phase 3 post-movement Unit/Infantry firing legality, turret facing, Gattling tails, and sleep across worker threads via a Simulation-free PostTurnView, reusing stamp-validated FireAnswers in the serial walk with debug-build equivalence assertions.",
+        "Disciplined zero-copy data flow (0.54 clones/1k and 0 unsafe blocks across 42,859 prod SLOC) with expressive borrowed domain records (SelectedWeapon<'a>, WeaponRecord<'a>, FireAtEffect, RetargetAfterStop, AreaDamageContinuation).",
+        "Massive 1:1 verification suite (42,775 test SLOC) combining 1,731 SLOC of parallel/serial determinism tests in parallel_fire.rs, ReceiverFixture callback-order assertions, and native spatial/garrison oracle goldens."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/combat/world_receiver.rs",
+          "issue": "4,942-line (4,242 prod SLOC) monolithic damage/death receiver coupled to &mut Simulation, forcing 19-to-27-argument split-borrow helpers (respond_to_base_attack, clear_bunker, commit_smudges) across nested synchronous lifecycle callbacks.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/combat/world_fire.rs",
+          "issue": "4,929-line (4,054 prod SLOC) synchronous FireAt module mutates &mut Simulation across weapon admission, spawners, drain links, area-fire retargeting, beams, and projectile emission, requiring 20+-parameter split-borrow calls such as reveal_on_fire.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/combat/greatest_threat.rs",
+          "issue": "4,849-line (3,372 prod SLOC) target-acquisition scanner bundles airborne pre-passes, expanding-ring cell walks, global flat scans, ThreatCoefficients x87 scoring, and Phobos target-type scans into a single file.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/combat/parasite.rs",
+          "issue": "Re-indexes and chains .unwrap() on live entity state after intermediate calls (e.g. entities.get_mut(owner).unwrap().parasite.class_mut().unwrap() in parasite_ai_for_victim) alongside 26-argument assign_null_destination split-borrow calls.",
+          "impact": "medium"
+        }
+      ]
+    },
+    "sim/entities": {
+      "tree_hash": "e112e97665de18756f3623be6930750d63494cf3f3b0b04e2bf9da2fafe957ca",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 83,
+        "ownership_modularity": 74,
+        "safety_resilience": 80,
+        "engine_craft": 89,
+        "test_confidence": 90
+      },
+      "score": 82.4,
+      "grade": "B-",
+      "tech_debt_pct": 19.5,
+      "summary": "Strong core storage engineering in EntityStore (SoA hot rows, generational EntitySlot handles, authority tokens, and idle-sleep folding) backed by a massive 106k-SLOC test/oracle suite, but weighed down by 11 files over 3,000 lines (54 over 1,500 lines), elevated unwrap density (4.94/1k SLOC), 9 unsafe blocks, and wide &mut Simulation coupling in entity managers.",
+      "strengths": [
+        "EntityStore separates boxed cold GameEntity records from dense slot-indexed SoA HotComponents/HotRow and 16-byte SleepCell (QUIET/STEADY owed-visit folding), maintaining ascending stable_id lockstep iteration.",
+        "Zero-sized capability tokens (OwnerChangeAuthority, AirMembershipAuthority, AnimHolderAuthority, UnreadNamesAuthority) and generational NonZeroU32 EntitySlot handles enforce index invariants and prevent stale-slot aliasing.",
+        "Multi-reader TouchLogs track entity and visual mutations incrementally without polluting saved state or simulation hashes.",
+        "Extensive test and native-oracle coverage (106,395 test SLOC across 134,810 prod SLOC), pinning binary64 x87 BulletClass::AI trajectories and CaptureManagerClass frame-by-frame parity."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/house_state.rs",
+          "issue": "4,571-line multi-concern hotspot aggregating economy, AI production/unit choices, team creation, grudge scores, strategy emergency, EVA timers, and UI/scenario name state on HouseState despite partial decomposition.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/capture_manager.rs",
+          "issue": "3,329-line module importing ~60 sim symbols, hanging ra2_capture_unit and capture_unit directly on &mut Simulation, and threading 22 positional borrows into spawn_anim_at_world.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/projectile.rs",
+          "issue": "4,132-line file with 46 unwraps where production x87 flight math (vertical_velocity_ramp) calls bare .unwrap() on X87Chop53::load_f64 and top-level #[cfg(any(test, feature = \"test-support\"))] #[test] functions are interleaved directly with production code instead of isolated in a mod tests submodule.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/building_art.rs",
+          "issue": "3,963-line module coupling BuildingArt animation slots to dozens of world/superweapon/lighting helpers while retaining BuildingStorage (TechnoClass+0x33C) economy amounts inside an art owner.",
+          "impact": "medium"
+        }
+      ]
+    },
+    "sim/extensions": {
+      "tree_hash": "94548530d8c457ad452f59376d9e301fecb01af39f2058613d03f1c37e0fbb73",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 86,
+        "ownership_modularity": 84,
+        "safety_resilience": 94,
+        "engine_craft": 89,
+        "test_confidence": 71
+      },
+      "score": 85.5,
+      "grade": "B",
+      "tech_debt_pct": 14.5,
+      "summary": "Well-bounded, zero-unsafe Wasm extension architecture with a clean ext_state/ext_modules dependency boundary, deterministic sandboxing, and ultra-low unwrap density (0.57/1k SLOC), tempered primarily by sparse in-tree unit tests (3.5% test-to-prod SLOC) and whole-world &mut Simulation host/vtable coupling.",
+      "strengths": [
+        "Clean architectural split between pure Wasm-free simulation state in src/sim/ext_state/ (ModifierStore, VarStore, ExtModules) and the Wasm host/loader runtime in src/sim/ext_modules/.",
+        "Exemplary untrusted-input resilience: 0 unsafe blocks, 0.57 unwraps per 1k SLOC (9 total), strict per-source operation budgets (FRAME_BUDGET, MAP_FRAME_BUDGET, BOT_FRAME_BUDGET), bounded logs/orders, and deterministic per-module fault isolation.",
+        "Single-owner action and modifier discipline: actions::run_action delegates every atomic and stock action to existing state owners, while PageDigests and DynHasher keep Wasm memory hashing deterministic across platforms."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/ext_modules/ini_triggers.rs",
+          "issue": "Sparse localized unit test coverage across the subsystem (550 test SLOC vs 15,855 prod SLOC; 0 inline test lines across ext_modules/mod.rs, actions.rs, ini_triggers.rs, triggers.rs, and ext_state/modifiers.rs), leaving IniTriggers syntax parsing and modifier folding reliant on external integration suites.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/ext_modules/mod.rs",
+          "issue": "2,614-line hub module where Host<'a, 'f> (and Run in actions.rs) wraps a whole-world &'a mut Simulation alongside split borrows (&RuleSet, &mut FrameEffects, &mut SimRng) rather than narrower domain capabilities.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/ext_state/mod.rs",
+          "issue": "ExtDriverVTable function-pointer indirection, Box<dyn ExtRuntimeBackend> + Any downcasting in ExtRuntimeSlot::get_or_insert_with, and provisional bit-packed i64 reference handles (HOUSE_REF_BIT, SUPER_REF_BIT) carry preview-stage bridging complexity.",
+          "impact": "low"
+        }
+      ]
+    },
+    "sim/movement": {
+      "tree_hash": "25c08fe0ed2a78e26afd3a89d3261152b9fdace6cb6f1b04ad73d4e63fe5643f",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 82,
+        "ownership_modularity": 76,
+        "safety_resilience": 84,
+        "engine_craft": 91,
+        "test_confidence": 88
+      },
+      "score": 83.6,
+      "grade": "B",
+      "tech_debt_pct": 17.5,
+      "summary": "High-craft deterministic movement and locomotor engine featuring a standout parallel read-plan/deferred-commit movement pass, zero unsafe code, and minimal clone churn, but carrying noticeable structural debt across eight 3,000+ line files, 20-parameter split-borrow signatures, and &mut Simulation recursion in radio/approach handlers.",
+      "strengths": [
+        "Exemplary data-oriented parallel movement phase in parallel_pass.rs: compute_movement_batch runs over read-only ParallelMoveView borrows using SharedCellDummy::detached_stamps, falling back to MovePlan::Deferred on world side-effects before deterministic slot commits.",
+        "Zero unsafe blocks across 78,007 prod SLOC and an ultra-low 0.22 clones per 1k SLOC, reflecting disciplined zero-allocation hot paths and lock-free pass-level ApproachThreatMemoCache sharing.",
+        "Cleanly structured retail parity tables in drive_track.rs (TurnTrack[72], RawTrack[16], transform_track_point) and strong 48.9k-SLOC test/spatial-oracle verification (refinery_dock.json, fv_cell_attack)."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/radio/receive.rs",
+          "issue": "3,835-line synchronous RPC receiver (receive_radio, unit_docking, building_receive) threading whole-world &mut Simulation across nested transmit calls, requiring repeated entity/type re-lookups after recursive mutations.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/movement/foot_approach.rs",
+          "issue": "3,685-line module with 23 unwraps/expects (e.g., self.map.resolved_terrain.as_ref().unwrap() in the neighbor walk) and 15-to-21-argument positional borrow lists in approach_admits and approach_accepts.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/movement/parallel_pass.rs",
+          "issue": "4,652-line file combining ParallelMoveView batch planning, 20-argument calls into find_path_target_answer/find_path_redirect, pure occupancy crossing commits, and post-move body-frame/sound evaluation in a single module.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/movement/foot_path.rs",
+          "issue": "3,218-line path wrapper using std::cell::Cell interior mutability (FootSearchEntry::read_own_cell, LastRealCell) behind shared &dyn SearchFootEntry borrows, paired with a 3,037-line track_path.rs carrying 0 inline unit test lines.",
+          "impact": "medium"
+        }
+      ]
+    },
+    "sim/pathfinding": {
+      "tree_hash": "c7d8b42ca18334c5b809bc881a56ef736c181e9f32500fa669d8dbfa44786916",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 90,
+        "ownership_modularity": 87,
+        "safety_resilience": 91,
+        "engine_craft": 94,
+        "test_confidence": 91
+      },
+      "score": 90.4,
+      "grade": "A-",
+      "tech_debt_pct": 10.0,
+      "summary": "Cohesive, zero-unsafe, high-performance pathfinding subsystem cleanly isolated from world state via SearchFootEntry, combining allocation-free thread-local A* workspaces, sharded corridor memoization, and verified x87 cost parity with strong test coverage (69% test-to-prod SLOC) and only localized file-size/memo-lock rough edges.",
+      "strengths": [
+        "Completely decoupled from Simulation and AppState, interacting with live movers strictly through the narrow SearchFootEntry trait and explicit PathSearchFailure error provenance.",
+        "High-performance deterministic search engineering: thread-local PathfindWorkspace with 1-bit-per-cell SearchTable resets eliminates repath heap churn, while 16-shard PrecheckMemo shares Arc<PrecheckLevelResult> corridors across worker threads and invalidates via ZoneHierarchy::levels_mut generation bumps.",
+        "Exact binary32 x87 parity in precheck_edge_cost combining a fast chop_sum_f32 path with debug_assert equivalence against X87Chop53, backed by 5,022 test SLOC (~69% test-to-prod ratio) and spatial-oracle fixtures.",
+        "Zero unsafe blocks, zero 3,000+ line files, and thorough deserialization invariant validation in ZoneHierarchy::from_saved_levels."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/pathfinding/core.rs",
+          "issue": "2,550-line file combining thread-local RefCell PathfindWorkspace scratch, thread-local Cell SEARCH_STEPS telemetry (skewable when worker-pool waits steal tasks), main A* expansion, train-pose logic, and path finishing with only 6 inline test lines.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/pathfinding/zone_hierarchy.rs",
+          "issue": "1,745-line hierarchy precheck module carrying 12 .expect()/.unwrap() calls on X87Chop53 cost math (precheck_edge_cost, precheck_cost_less) and embedded interior synchronization (16-shard RwLock PrecheckMemo and OnceLock ThreatPrecheckMemo).",
+          "impact": "low"
+        }
+      ]
+    },
+    "sim/production": {
+      "tree_hash": "b73febd12bf3a025ccd39e302ab2b056a5215a1d53eb5c8d1b0ae1d089974d25",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 86,
+        "ownership_modularity": 82,
+        "safety_resilience": 87,
+        "engine_craft": 90,
+        "test_confidence": 92
+      },
+      "score": 86.9,
+      "grade": "B",
+      "tech_debt_pct": 13.1,
+      "summary": "Well-structured deterministic production and economy subsystem with a clean `FactoryRegistry` state machine, deferred `CallFollowUp` world settlement, zero `unsafe`, and >1.1x test-to-prod oracle coverage, held back primarily by seven 1,500-2,880 line multi-extension files and 14-to-21-argument split-borrow world boundaries.",
+      "strengths": [
+        "Authoritative deterministic `FactoryRegistry` (`factory.rs`) uses `BTreeMap` plus monotonic `insertion_seq` (`construction_order`) without `HashMap` or 8-player bitmasks, scaling lockstep production cleanly to 30 players.",
+        "Versioned save-state validation via `TryFrom<SavedPendingObject>` (`PendingObject`) and zero `unsafe` blocks with very low clone churn (0.72/1k SLOC).",
+        "Clean deferred-commit lifecycle boundary in `settle_abandoned` and `abandon_production` (`CallFollowUp::SettleAbandoned`, `AbandonTail`, `DeleteFactory`) plus x87-exact `time_to_build` (`NativeF32Bits`/`NativeF64Bits`).",
+        "High verification depth (15,298 test SLOC exceeding 13,850 prod SLOC) backed by native oracle goldens (`time_to_build.json`, `factory_cadence.json`, `pending_production.json`, `can_build_oracle.py`)."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/production/factory_lifecycle.rs",
+          "issue": "2,302-line (1,868 prod SLOC, 8 unwraps) lifecycle coordinator intertwines stock YR, Ares, NPatch, Phobos, and Wasm rules across `&mut Simulation` (`abandon_house_factories`) and 11-to-15-argument split-borrow calls (`settle_abandoned`, `update_single_factory_queue` passing raw boolean triples `true, false, true` to `find_factory`).",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/production/production_queue.rs",
+          "issue": "1,860-line module couples `exit_at_dock`, `kick_out_ares_clones`, and `publish_production_changes` to `&mut Simulation` while unpacking 21 split fields into `dock_exit`, and embeds a 45-line `[BUILD-DIAG]` `log::warn!` entity scan inside the read query `build_options_for_owner`.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/production/can_build.rs",
+          "issue": "2,012-line prerequisite/factory matcher exposes 14-to-15-argument signatures (`can_build`, `find_factory`) with trailing boolean flag parameters (`skip_tech`, `count_in_production`) rather than a typed query context and option enum.",
+          "impact": "low"
+        },
+        {
+          "file": "src/sim/production/factory.rs",
+          "issue": "2,880-line file mixes authoritative `FactoryRegistry` kernels with `#[cfg(any(test, feature = \"test-support\"))]` JSON `.unwrap()` oracle loaders (`native_time_to_build_inputs`) and `f.pending_abandonment().unwrap()` in `CancelOutcome::AbandonedActive` instead of pattern-matching `f.object`.",
+          "impact": "low"
+        }
+      ]
+    },
+    "sim/scenario-tests": {
+      "tree_hash": "3ad0d5acd28e1856eb563f66fb533f278ce64ac2cb2c36786dac3404f153a59d",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 88,
+        "ownership_modularity": 89,
+        "safety_resilience": 95,
+        "engine_craft": 93,
+        "test_confidence": 95
+      },
+      "score": 91.7,
+      "grade": "A-",
+      "tech_debt_pct": 8.3,
+      "summary": "High-signal scenario, snapshot-determinism, retail-map, and native-oracle verification suite with clean crate-layering discipline and zero production unwraps/unsafe; minor maintenance debt stems from 20+-argument white-box calls into `Simulation` internals and three 1,550-2,140 line test files.",
+      "strengths": [
+        "32,642 test SLOC across 67 domain-organized modules verifying algebraic `gamemd.exe` invariants (e.g., `SetHeight`/`GetHeight` bridge elevation, `UpdateReveal` cell-arrival cadence, native Tiberium heap/bitmap parity) with zero `unsafe` and zero production unwraps.",
+        "Explicit crate-boundary hygiene in `bridge_sim_tests/mod.rs`, keeping `Simulation`-coupled bridge-gap restamp tests in `vera20k-sim` so `vera20k-sim-bridge` stays cleanly decoupled below `Simulation`.",
+        "Graceful `Option`-based environment detection (`retail_dir()`, `retail_arena()`) when retail RA2/YR assets are absent, paired with deterministic seeds (`SEED = 0x0B21_D6E5`) and `GameSnapshot::save`/`load` round-trip assertions."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/scenario_tests/world/sight_cadence_tests.rs",
+          "issue": "2,140-line test file couples directly to `Simulation` split-borrow internals (`make_enemy` with 24 arguments, `release_object_sight_with_context` with 19, `refresh_sight_sources` with 17) and `sim.substrate.entities` fields, making tests fragile to world refactors.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/scenario_tests/world/wall_entry_tests.rs",
+          "issue": "1,463-line test file manually unpacks 21 `Simulation` fields into `foot_can_enter` and duplicates ad-hoc inline INI rule strings (`RULES`), a pattern repeated across `destruction_effects_tests.rs`.",
+          "impact": "low"
+        },
+        {
+          "file": "src/sim/scenario_tests/ore_growth/queue_oracle_tests.rs",
+          "issue": "1,559-line oracle harness navigates untyped `serde_json::Value` trees with `.as_u64().unwrap()` and `.as_array().unwrap()` chains (`seed_queue`, `compare_queues`) rather than typed golden fixture structs.",
+          "impact": "low"
+        },
+        {
+          "file": "src/sim/bridge_sim_tests/mod.rs",
+          "issue": "Uses textual `include!(\"gap_restamp_tests.rs\")` (alongside multi-file `#[path = \"...\"]` wiring in `movement_bridge_retail_tests.rs`) instead of standard Rust module hierarchy.",
+          "impact": "low"
+        }
+      ]
+    },
+    "sim/superweapon": {
+      "tree_hash": "7dfbcc474f14140c3d23e0408e83d0510e928f1bac52b8ffd3d09b06c5ad41e5",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 85,
+        "ownership_modularity": 79,
+        "safety_resilience": 91,
+        "engine_craft": 89,
+        "test_confidence": 89
+      },
+      "score": 86.1,
+      "grade": "B",
+      "tech_debt_pct": 13.9,
+      "summary": "Resilient, well-tested superweapon subsystem featuring 1.02/1k unwrap density, zero `unsafe`, explicit `OwnedSupersWalk` follow-up cursors, and strong stock/Ares parity across 68 files, weighed down structurally by a 3,698-line `mod.rs` root and `&mut Simulation` / 22-to-24-argument fan-outs in `fire.rs` and `chronosphere.rs`.",
+      "strengths": [
+        "Very low unwrap (1.02/1k SLOC, 19 total) and clone (0.81/1k SLOC) density with zero `unsafe` and thorough defensive guards against malformed mod/INI rules (out-of-range `PreDependent`, non-Ares forged extension types, zero `LightningHitDelay=` or empty cloud/bolt lists).",
+        "`#[must_use]` `OwnedSupersWalk` cursor (`mod.rs`) deterministically drains `CallFollowUp` side effects between superweapon revocation steps without re-entrant borrow conflicts.",
+        "Clean x87 FPU parity (`MaskedX87Chop53` in `charge_nearly_full`), documented RNG draw ordering and `RESIDUALS` blocks, runtime-configurable `LightningStormMaxConcurrent`, and 13,736 test SLOC backed by `superweapon_oracle.py`."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/superweapon/mod.rs",
+          "issue": "3,698-line (2,815 prod SLOC) god-module combines 60+ submodule declarations and re-exports with `SuperWeaponInstance`/`SuperWeapons` storage, building provider scans (`collect_super_providers`), `OwnedSupersWalk`, `SuperTimerView`, and x87 charge math (`super_nearly_ready`).",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/superweapon/fire.rs",
+          "issue": "1,843-line launch dispatcher defines `place_super_weapon` and `fire_super_weapon_selected` directly on `impl Simulation`, unpacks 24 positional arguments into `ares_presentation::on_launch`, and duplicates `finish_ares_launch` blocks across `HunterSeeker`, `DropPod`, `UnitDelivery`, and stock-override arms.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/superweapon/chronosphere.rs",
+          "issue": "2,386-line module places methods directly on `Simulation` (`super_placement_anims`, `release_super_anim`), mutates `&mut Simulation` through `ares_launch_warp` and `ares_chronoport`, and passes 22 split-borrow arguments to `create_chrono_anim` and `spawn_super_anim`.",
+          "impact": "medium"
+        }
+      ]
+    },
+    "sim/world": {
+      "tree_hash": "85d829e5eaa10e83380e13b972926c7c201e905e16fef7267d189f2d53ec657b",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 76,
+        "ownership_modularity": 68,
+        "safety_resilience": 77,
+        "engine_craft": 89,
+        "test_confidence": 88
+      },
+      "score": 78.6,
+      "grade": "C+",
+      "tech_debt_pct": 21.4,
+      "summary": "Core simulation engine combines high-caliber deterministic craft—parallel `PreMoveView` passes, journaled fog walks, resumable `FrameContinuation` ticks, and 140.7k test SLOC—with heavy structural debt across 11 god-files over 3,000 lines (up to 4,813 in `world_spawn.rs`), 18-to-34-field `Simulation` split-borrow knots, and 577 production unwraps (4.10/1k SLOC).",
+      "strengths": [
+        "Data-oriented parallel Phase 1 pre-movement evaluation (`PreMoveView`, `PreMovePlan`, `Phase1WorldInvalidation` bitflags in `parallel_ai.rs`) runs across worker threads without borrowing `Simulation` and falls back deterministically to serial execution.",
+        "Performance-conscious deterministic data structures: zero-alloc reusable `PassScratch` (`object_turn.rs`), `ParanoidMaps` journaled alliance fog walks preserving `SharedCellDummy` parity (`shroud_refresh.rs`), and O(1) tombstoned `PlanningState` with validated custom `Serialize`/`Deserialize` (`planning.rs`).",
+        "Explicit `FrameContinuation` resumable state machine and typed output channels (`SimFrameOutput`, `FrameChannel`, `CallFollowUps`), backed by 140,757 test SLOC (1:1 with prod SLOC) and only 4 `unsafe` blocks across 140,667 prod SLOC."
+      ],
+      "debt_items": [
+        {
+          "file": "src/sim/world/world_spawn.rs",
+          "issue": "4,813-line (4,084 prod SLOC, 15 unwraps) god-file tangles map-load spawning, runtime Techno construction/Unlimbo, MCV deploy/rollback, and building idle-mode entry with 18-to-21-argument split-borrow helpers (`constructor_unlimbo_placement`, `foot_mark_put` call sites).",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/world/techno_ai/mission_handlers.rs",
+          "issue": "4,595-line (3,345 prod SLOC, 6 unwraps) monolith bundles `dispatch_foot_mission`, `techno_unlimbo_idle_mode`, `foot_enter_idle_mode_selection`, and per-mission state machines over `&mut Simulation`.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/world/shroud_refresh.rs",
+          "issue": "4,128-line (3,488 prod SLOC) fog/sight engine threads 16-to-18 individual `Simulation` sub-fields through `reveal_allocated_map_cell`, `reveal_map_for_owner`, and `transition_house_map` due to missing mid-level fog/map borrow bundles.",
+          "impact": "high"
+        },
+        {
+          "file": "src/sim/world/object_turn.rs",
+          "issue": "3,952-line (3,431 prod SLOC) live-object turn coordinator (`process_active_locomotor`, `advance_live_object_pass`) concentrates locomotor, drop-pod, and Wasm motion dispatch on `&mut Simulation`, paired with 34-field manual borrow unpacking in `PreMoveView` (`parallel_ai.rs`).",
+          "impact": "medium"
+        },
+        {
+          "file": "src/sim/world/world_orders.rs",
+          "issue": "3,919-line file (alongside 3,648-line `planning.rs`) carries repetitive `impl Simulation` forwarding boilerplate, contributes to 577 subsystem production unwraps (4.10/1k, e.g. `entities.get_mut(id).unwrap()` in `assign_control_group`), and uses `std::collections::HashSet<u64>` in `assigned_control_group`.",
+          "impact": "medium"
+        }
+      ]
+    },
+    "tools/verification": {
+      "tree_hash": "a1d3d07ca45f5a704decabdb5b146c1cd111e83b37cfed68a32f04b160aee700",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 81,
+        "ownership_modularity": 82,
+        "safety_resilience": 74,
+        "engine_craft": 88,
+        "test_confidence": 76
+      },
+      "score": 80.5,
+      "grade": "B-",
+      "tech_debt_pct": 19.5,
+      "summary": "Compact, high-signal hardware x87 probes and historical save-compatibility fixture writers that validate real `gamemd.exe` FPU behavior and `GameSnapshot` tick round-trips, but carry high CLI `.unwrap()` density (79.25/1k), an unvalidated `&[u8]` slice-length precondition into inline `asm!`, brittle `include!` staging from `target/`, and no standalone unit tests.",
+      "strengths": [
+        "`x87_masked_hardware.rs` cleanly isolates host x86_64 FPU probing with `#[repr(align(16))] FloatingState`, `fxsave64`/`fxrstor64` caller FPU preservation, pinned `0x0e7f` control-word checks, and x87 stack balance assertions (`status & 0x3800 == 0`).",
+        "`Scenario` and `write_world` in `tools/save_compatibility/writer/scenario.rs` validate full `GameSnapshot::save_validated_with_presentation`, `load_with_resources`, `restore_player_world`, and `Simulation::advance_tick` round-trips across skirmish, campaign, temporal (`warp.rs`), and commander (`commander.rs`) cases.",
+        "All 9 verification tool files stay small and focused (max 236 lines, 694 total SLOC) with zero runtime engine pollution."
+      ],
+      "debt_items": [
+        {
+          "file": "tools/spatial_oracle/x87_masked_hardware.rs",
+          "issue": "`run()` accepts arbitrary `&[u8]` slices (`left`, `right`) in a safe signature and passes `left.as_ptr()`/`right.as_ptr()` into `unsafe { core::arch::asm!(...) }` reading fixed offsets `+0x50` and `+0x330` without asserting `len >= 0x360` (should take `&[u8; 0x360]`), alongside raw `u32` op/format codes and stdin `.unwrap()` panics.",
+          "impact": "high"
+        },
+        {
+          "file": "tools/save_compatibility/writer/main.rs",
+          "issue": "Uses textual `include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../target/save-fixture-writer/...\"))` staging across `main.rs`, `warp.rs` (`write_temporal`), and `commander.rs` (`super::factory_ai`), creating implicit cross-file scope coupling and hardcoded relative `target/save-fixture-writer` paths.",
+          "impact": "medium"
+        },
+        {
+          "file": "tools/save_compatibility/writer/scenario.rs",
+          "issue": "Elevated `.unwrap()` density (`79.25` unwraps/1k SLOC across the subsystem; 18 in `scenario.rs`), `*_for_test()` world mutation backdoors (`session_mut_for_test`, `entities_mut_for_test` + untyped `serde_json::from_value(json!(...))` in `warp.rs`), and 0 unit `test_sloc` covering the CLI probes themselves.",
+          "impact": "medium"
+        },
+        {
+          "file": "tools/spatial_oracle/bridge_retail_terrain_inputs.rs",
+          "issue": "`main()` constructs JSON via manual `format!(\"{{\\\"file\\\":{name:?},...}}\")` string formatting instead of typed `serde::Serialize` structs.",
+          "impact": "low"
+        }
+      ]
+    },
+    "ui": {
+      "tree_hash": "a6709a494408e148c8144c374df093e3ba8e0e754229a9e584abc586222fd6d4",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 87,
+        "ownership_modularity": 79,
+        "safety_resilience": 92,
+        "engine_craft": 90,
+        "test_confidence": 93
+      },
+      "score": 87.5,
+      "grade": "B+",
+      "tech_debt_pct": 13.5,
+      "summary": "Well-isolated, resilient presentation layer backed by `vera20k_gui`, strong Unicorn native-dialog goldens (15.2k test SLOC), and graceful `VERAUI.INI` validation (1.34 unwraps/1k), held back primarily by five 1,700–3,270 line multi-concern dialog/layout files (`multiplayer_setup.rs`, `options.rs`, `options/shell.rs`, `match_layout.rs`, `wol_lobby.rs`) and localized option boilerplate.",
+      "strengths": [
+        "Strict single-owner decoupling from simulation and rendering: `multiplayer_setup.rs` consumes read-only `SetupView` projections from `MatchSession`, `options.rs` maintains pure `LauncherOptionsValues` emitting `LauncherOptionsFrameOutput`, and `match_layout.rs` depends only on `rules::ini_parser`.",
+        "Near-zero panic and unsafe surface (`1.34` unwraps/1k across 37,336 prod SLOC and a single pointer-free Win32 `unsafe` block in `DialogController::host_double_click_limits`), with `match_layout.rs` clamping untrusted `VERAUI.INI` values and returning `LayoutProblem` diagnostics rather than failing.",
+        "15,184 SLOC of unit and Unicorn-executed native golden tests (`native_fixtures.rs` verifying `owner_button_frame`, 450 `thumb_height` scrollbar vectors, and 2,736 `launcher_trackbar` pointer cases against retail `gamemd.exe` execution)."
+      ],
+      "debt_items": [
+        {
+          "file": "src/ui/multiplayer_setup.rs",
+          "issue": "3,270-line multi-concern hotspot mixing retail `0xBC`/`0xBD`/`0xC2`/`0xC9` DLU layout, VERA 48-row responsive `RosterColumns` geometry, modal `NodeSpec` builders (`game_options_spec`, `map_offer_spec`), `DialogController` widget-tree `sync()`, `Cell<RoomNodes>` interior-mutability caching on `&MultiplayerSetupState`, and `RowDrag` state.",
+          "impact": "high"
+        },
+        {
+          "file": "src/ui/main_menu_dialogs/options.rs",
+          "issue": "2,664-line retained options module (paired with 2,246-line `options/shell.rs`, ~4,910 combined lines) with repeated extension-setting boilerplate (`ares_choices`/`ares_label`, `kratos_choices`/`kratos_label`, `npatch_choices`/`npatch_label`, `phobos_choices`/`phobos_label` and parallel `LauncherOptionsEvent`/`LauncherOptionsValues` entries).",
+          "impact": "medium"
+        },
+        {
+          "file": "src/ui/match_layout.rs",
+          "issue": "2,146-line multi-responsibility file combining `VERAUI.INI` schema tables (`NUMBERS`, `COMMON_KEYS`, `TYPE_KEYS`), INI tree resolution, sidebar/field geometry clamping, and layout-edit persistence (part of 5 `ui` files exceeding 1,500 lines alongside 1,738-line `src/ui/wol_lobby.rs`).",
+          "impact": "medium"
+        },
+        {
+          "file": "src/ui/shell/native_fixtures.rs",
+          "issue": "Public golden-fixture loaders (`executed_child_window_for_side`, `native_static_timer_cases`) lack `#[cfg(test)]` gating, contributing 20 `.unwrap()`/`panic!` calls (40% of `ui`'s total production unwraps) to non-test code.",
+          "impact": "low"
+        }
+      ]
+    },
+    "util": {
+      "tree_hash": "8e4b539b635afd98ee8278656f95ff7b2332af98074a325827fa3a9f13632d60",
+      "graded_commit": "918604a9f4",
+      "updated": "2026-12-11T00:29:40Z",
+      "pillars": {
+        "idiomatic_rust": 93,
+        "ownership_modularity": 92,
+        "safety_resilience": 87,
+        "engine_craft": 96,
+        "test_confidence": 92
+      },
+      "score": 92.0,
+      "grade": "A-",
+      "tech_debt_pct": 8.0,
+      "summary": "Exemplary foundational crate subsystem with 90 cohesive files (none over 1,414 lines), panic-denied external archive/save/config boundaries, high-craft deterministic integer x87/trig parity, and 4,445 SLOC of tests; minor technical debt sits in `native_affine.rs` panicking `f32` helpers and the cross-platform Win32/POSIX `unsafe` FFI surface.",
+      "strengths": [
+        "Exemplary modular file sizing and boundary discipline: 90 single-purpose files with 0 files >= 1,500 lines, low `.clone()` churn (`2.22/1k`), zero upward game-module dependencies, and `deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)` on external-input modules (`mod_package.rs`, `save_codec.rs`, `save_codec/layout.rs`, `config.rs`).",
+        "Outstanding deterministic `gamemd.exe` math craft in `native_x87.rs` (`X87Chop53` integer FPU, `distance_3d_leptons` `< 2^25` fast path with `debug_assert_eq!` equivalence check), `native_trig.rs` (exact `i128` dyadic `walk_table_units` and documented asymmetric `GetFLH` tables), and `native_ballistics.rs`.",
+        "Hardened I/O, concurrency, and serialization primitives: `mod_package.rs` and `file_system::regular_file` block symlinks/reparse points, Windows device names (`portable_component`), zip bombs, and TOCTOU races (`renamex_np`/`SYS_renameat2`), `save_codec::layout::describe` traces full `Deserialize` schemas, and `NeverWaitingOnceLock` avoids Wasm main-thread blocking."
+      ],
+      "debt_items": [
+        {
+          "file": "src/util/native_affine.rs",
+          "issue": "Inconsistent fallibility on `f32` matrix operations: `matrix_product` and `transform_point` return `Option`, whereas public `rotate_x`, `rotate_y`, `rotate_z`, `translate`, and `translate_xyz` accept arbitrary `Mat4`/`f32` inputs and call `.unwrap()`/`.expect()` (30 panicking calls in 179 lines) on non-finite values or overflowing intermediate float stores.",
+          "impact": "medium"
+        },
+        {
+          "file": "src/util/mod_package.rs",
+          "issue": "At 1,414 lines (1,073 prod SLOC) and part of `util`'s 40-block OS/FFI `unsafe` surface (alongside Win32/POSIX calls in `native_file_name.rs` and `native_file_time.rs`), combines ZIP validation, staging, locking, hard-link snapshots, and platform-specific atomic directory exchange syscalls in one module.",
+          "impact": "low"
+        },
+        {
+          "file": "src/util/file_system.rs",
+          "issue": "Relies on dual-backend `#[cfg(...)]` wildcard re-exports (`pub use std::fs::*` vs `pub use memory::*`) and process/thread globals (`memory::PERSISTENCE`, `save_codec::HISTORICAL_LAYOUT`, `save_codec/layout::DESCRIBING`), plus non-test-gated `.unwrap()` helpers in `src/util/test_fixture.rs`.",
+          "impact": "low"
+        }
+      ]
+    }
+  },
+  "history_checkpoints": [
+    {
+      "date": "2026-07-27",
+      "commit": "73735fa100",
+      "prod_sloc": 131615,
+      "test_sloc": 97981,
+      "score": 81.8,
+      "grade": "B-",
+      "tech_debt_pct": 18.2,
+      "pillars": {
+        "idiomatic_rust": 82,
+        "ownership_modularity": 75,
+        "safety_resilience": 87,
+        "engine_craft": 84,
+        "test_confidence": 83
+      },
+      "note": "Single-crate engine with flat app modules and 6 3k+ line files, offset by low unwraps (0.73/1k), tiny unsafe, and a 0.74 test ratio."
+    },
+    {
+      "date": "2026-08-16",
+      "commit": "450ba589dc",
+      "prod_sloc": 222102,
+      "test_sloc": 200170,
+      "score": 81.6,
+      "grade": "B-",
+      "tech_debt_pct": 18.8,
+      "pillars": {
+        "idiomatic_rust": 83,
+        "ownership_modularity": 73,
+        "safety_resilience": 80,
+        "engine_craft": 87,
+        "test_confidence": 89
+      },
+      "note": "Domain guards and app-tree split landed with 0.90 test ratio, while single-crate growth swelled 3k+ files to 21 and unwraps to 1.72/1k."
+    },
+    {
+      "date": "2026-08-30",
+      "commit": "33a91dae61",
+      "prod_sloc": 242158,
+      "test_sloc": 240265,
+      "score": 80.2,
+      "grade": "B-",
+      "tech_debt_pct": 20.4,
+      "pillars": {
+        "idiomatic_rust": 81,
+        "ownership_modularity": 70,
+        "safety_resilience": 77,
+        "engine_craft": 87,
+        "test_confidence": 91
+      },
+      "note": "Near-1:1 test ratio (0.99) and deep parity, but single-crate monolith debt grew to 30 3k+ files (three ~7.7k) and 2.15/1k unwraps."
+    },
+    {
+      "date": "2026-09-09",
+      "commit": "b818f7ebaf",
+      "prod_sloc": 271890,
+      "test_sloc": 288257,
+      "score": 80.9,
+      "grade": "B-",
+      "tech_debt_pct": 19.2,
+      "pillars": {
+        "idiomatic_rust": 82,
+        "ownership_modularity": 72,
+        "safety_resilience": 83,
+        "engine_craft": 84,
+        "test_confidence": 87
+      },
+      "note": "Monolithic crate with strong tests (1.06x) and low unsafe (0.63/10k), but 36 3k+ line god-files (10.2k terrain) and no arch ratchets."
+    },
+    {
+      "date": "2026-09-21",
+      "commit": "3a7a76dda5",
+      "prod_sloc": 296760,
+      "test_sloc": 326612,
+      "score": 80.7,
+      "grade": "B-",
+      "tech_debt_pct": 19.8,
+      "pillars": {
+        "idiomatic_rust": 83,
+        "ownership_modularity": 71,
+        "safety_resilience": 80,
+        "engine_craft": 85,
+        "test_confidence": 89
+      },
+      "note": "Rapid parity growth lifted tests to 1.10x, but single-crate god-files peaked at 40 >=3k lines (11.2k terrain) and unwraps hit 2.95/1k."
+    },
+    {
+      "date": "2026-10-01",
+      "commit": "6a7c20a7b2",
+      "prod_sloc": 329103,
+      "test_sloc": 378601,
+      "score": 81.2,
+      "grade": "B-",
+      "tech_debt_pct": 19.0,
+      "pillars": {
+        "idiomatic_rust": 84,
+        "ownership_modularity": 74,
+        "safety_resilience": 75,
+        "engine_craft": 86,
+        "test_confidence": 91
+      },
+      "note": "Submodule splits cut 3k+ files from 40 to 31 and tests reached 1.15x, offset by monolithic crate coupling and unwraps rising to 3.90/1k."
+    },
+    {
+      "date": "2026-10-11",
+      "commit": "b9c22bf713",
+      "prod_sloc": 362129,
+      "test_sloc": 470168,
+      "score": 82.3,
+      "grade": "B-",
+      "tech_debt_pct": 17.7,
+      "pillars": {
+        "idiomatic_rust": 84,
+        "ownership_modularity": 73,
+        "safety_resilience": 82,
+        "engine_craft": 86,
+        "test_confidence": 91
+      },
+      "note": "Monolithic crate with 1.30x test ratio and low unsafe, but 34 3k+-line god-files (9.9k ruleset.rs, 7.0k world) and no ratchets."
+    },
+    {
+      "date": "2026-10-21",
+      "commit": "6f77078694",
+      "prod_sloc": 499470,
+      "test_sloc": 619179,
+      "score": 82.0,
+      "grade": "B-",
+      "tech_debt_pct": 18.0,
+      "pillars": {
+        "idiomatic_rust": 83,
+        "ownership_modularity": 74,
+        "safety_resilience": 80,
+        "engine_craft": 87,
+        "test_confidence": 90
+      },
+      "note": "Split out GPU-free vera20k-core crate, though rapid WOL/trigger expansion pushed 3k+-line files to 50 and prod unwraps to 4.76/1k."
+    },
+    {
+      "date": "2026-10-31",
+      "commit": "c5eec61c48",
+      "prod_sloc": 617220,
+      "test_sloc": 731718,
+      "score": 81.3,
+      "grade": "B-",
+      "tech_debt_pct": 18.7,
+      "pillars": {
+        "idiomatic_rust": 82,
+        "ownership_modularity": 72,
+        "safety_resilience": 80,
+        "engine_craft": 88,
+        "test_confidence": 89
+      },
+      "note": "Added relay crates, Wasm/LAN multiplayer, and Phobos gates, but 3k+-line monoliths hit 67 (15.7k ruleset.rs) with unwraps at 4.88/1k."
+    },
+    {
+      "date": "2026-11-10",
+      "commit": "3ed34cd39d",
+      "prod_sloc": 708189,
+      "test_sloc": 785709,
+      "score": 84.1,
+      "grade": "B",
+      "tech_debt_pct": 15.9,
+      "pillars": {
+        "idiomatic_rust": 85,
+        "ownership_modularity": 75,
+        "safety_resilience": 83,
+        "engine_craft": 89,
+        "test_confidence": 93
+      },
+      "note": "Core/client split, zero layer exceptions, and 1.11x test ratio, but 6k-11k god-files lack size/knot caps and unwraps sit at 4.85/1k."
+    },
+    {
+      "date": "2026-11-20",
+      "commit": "00f668c76a",
+      "prod_sloc": 758857,
+      "test_sloc": 820156,
+      "score": 86.3,
+      "grade": "B",
+      "tech_debt_pct": 13.7,
+      "pillars": {
+        "idiomatic_rust": 87,
+        "ownership_modularity": 79,
+        "safety_resilience": 85,
+        "engine_craft": 91,
+        "test_confidence": 93
+      },
+      "note": "New 5k-line guard splits all 6k-11k god-files (3k+ files 76->60) and cuts unwraps to 4.23/1k, while world borrow knots remain unpinned."
+    },
+    {
+      "date": "2026-11-30",
+      "commit": "aed987b800",
+      "prod_sloc": 966155,
+      "test_sloc": 928173,
+      "score": 87.3,
+      "grade": "B+",
+      "tech_debt_pct": 12.8,
+      "pillars": {
+        "idiomatic_rust": 89,
+        "ownership_modularity": 80,
+        "safety_resilience": 87,
+        "engine_craft": 92,
+        "test_confidence": 91
+      },
+      "note": "Multi-crate split, runtime Ares, 1125-knot guard, and 3.28/1k unwraps cut debt, tempered by 90 3k+ files, FFI unsafe, and 0.96x tests."
+    },
+    {
+      "date": "2026-12-08",
+      "commit": "7729914694",
+      "prod_sloc": 1088787,
+      "test_sloc": 722405,
+      "score": 83.7,
+      "grade": "B",
+      "tech_debt_pct": 16.3,
+      "pillars": {
+        "idiomatic_rust": 85,
+        "ownership_modularity": 75,
+        "safety_resilience": 85,
+        "engine_craft": 88,
+        "test_confidence": 89
+      },
+      "note": "11-crate engine split with 0.663 test ratio and low unsafe, but monolithic core/app crates, 76 3k+ line files, and 79 cells remain."
+    },
+    {
+      "date": "2026-12-10",
+      "commit": "0e56334773",
+      "prod_sloc": 1113560,
+      "test_sloc": 742213,
+      "score": 85.2,
+      "grade": "B",
+      "tech_debt_pct": 14.8,
+      "pillars": {
+        "idiomatic_rust": 86,
+        "ownership_modularity": 79,
+        "safety_resilience": 85,
+        "engine_craft": 89,
+        "test_confidence": 90
+      },
+      "note": "Carved core/app into 25 engine crates with 0 layer exceptions and 589 ratcheted borrow knots, though 76 3k+ line files persist."
+    }
+  ],
+  "daily_metrics": [
+    {
+      "date": "2026-07-27",
+      "commit": "73735fa100",
+      "files": 514,
+      "prod_sloc": 131615,
+      "test_sloc": 97981,
+      "total_sloc": 229596,
+      "unsafe_blocks": 5,
+      "unwrap_per_1k": 0.73,
+      "large_files_1500": 36
+    },
+    {
+      "date": "2026-07-28",
+      "commit": "533b27f93b",
+      "files": 612,
+      "prod_sloc": 165387,
+      "test_sloc": 132059,
+      "total_sloc": 297446,
+      "unsafe_blocks": 6,
+      "unwrap_per_1k": 1.24,
+      "large_files_1500": 43
+    },
+    {
+      "date": "2026-08-02",
+      "commit": "980c6196c4",
+      "files": 661,
+      "prod_sloc": 188251,
+      "test_sloc": 151863,
+      "total_sloc": 340114,
+      "unsafe_blocks": 12,
+      "unwrap_per_1k": 1.53,
+      "large_files_1500": 55
+    },
+    {
+      "date": "2026-08-03",
+      "commit": "678c465f8a",
+      "files": 674,
+      "prod_sloc": 194717,
+      "test_sloc": 159305,
+      "total_sloc": 354022,
+      "unsafe_blocks": 15,
+      "unwrap_per_1k": 1.49,
+      "large_files_1500": 57
+    },
+    {
+      "date": "2026-08-05",
+      "commit": "73347e114f",
+      "files": 675,
+      "prod_sloc": 197277,
+      "test_sloc": 166008,
+      "total_sloc": 363285,
+      "unsafe_blocks": 15,
+      "unwrap_per_1k": 1.48,
+      "large_files_1500": 62
+    },
+    {
+      "date": "2026-08-11",
+      "commit": "71c9702c65",
+      "files": 689,
+      "prod_sloc": 214356,
+      "test_sloc": 186174,
+      "total_sloc": 400530,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.61,
+      "large_files_1500": 78
+    },
+    {
+      "date": "2026-08-12",
+      "commit": "944fd76fed",
+      "files": 689,
+      "prod_sloc": 214356,
+      "test_sloc": 186174,
+      "total_sloc": 400530,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.61,
+      "large_files_1500": 78
+    },
+    {
+      "date": "2026-08-13",
+      "commit": "a544a563a7",
+      "files": 690,
+      "prod_sloc": 216462,
+      "test_sloc": 190032,
+      "total_sloc": 406494,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.63,
+      "large_files_1500": 79
+    },
+    {
+      "date": "2026-08-14",
+      "commit": "9775400cd4",
+      "files": 692,
+      "prod_sloc": 219199,
+      "test_sloc": 194933,
+      "total_sloc": 414132,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.65,
+      "large_files_1500": 79
+    },
+    {
+      "date": "2026-08-15",
+      "commit": "e318661dc3",
+      "files": 710,
+      "prod_sloc": 220399,
+      "test_sloc": 198449,
+      "total_sloc": 418848,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.68,
+      "large_files_1500": 78
+    },
+    {
+      "date": "2026-08-16",
+      "commit": "450ba589dc",
+      "files": 742,
+      "prod_sloc": 222102,
+      "test_sloc": 200170,
+      "total_sloc": 422272,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.72,
+      "large_files_1500": 78
+    },
+    {
+      "date": "2026-08-17",
+      "commit": "b47cb26412",
+      "files": 742,
+      "prod_sloc": 222095,
+      "test_sloc": 200168,
+      "total_sloc": 422263,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.72,
+      "large_files_1500": 78
+    },
+    {
+      "date": "2026-08-18",
+      "commit": "50c07ca77a",
+      "files": 746,
+      "prod_sloc": 223516,
+      "test_sloc": 202654,
+      "total_sloc": 426170,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.74,
+      "large_files_1500": 79
+    },
+    {
+      "date": "2026-08-19",
+      "commit": "2fba7bc25f",
+      "files": 746,
+      "prod_sloc": 223726,
+      "test_sloc": 203343,
+      "total_sloc": 427069,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.74,
+      "large_files_1500": 80
+    },
+    {
+      "date": "2026-08-20",
+      "commit": "f3358a8ec7",
+      "files": 748,
+      "prod_sloc": 224138,
+      "test_sloc": 203858,
+      "total_sloc": 427996,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.74,
+      "large_files_1500": 80
+    },
+    {
+      "date": "2026-08-22",
+      "commit": "ac7ba10e14",
+      "files": 779,
+      "prod_sloc": 229631,
+      "test_sloc": 211943,
+      "total_sloc": 441574,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.86,
+      "large_files_1500": 82
+    },
+    {
+      "date": "2026-08-24",
+      "commit": "b70a8bc0c4",
+      "files": 779,
+      "prod_sloc": 229631,
+      "test_sloc": 211943,
+      "total_sloc": 441574,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 1.86,
+      "large_files_1500": 82
+    },
+    {
+      "date": "2026-08-26",
+      "commit": "eeb2515e36",
+      "files": 786,
+      "prod_sloc": 237100,
+      "test_sloc": 222987,
+      "total_sloc": 460087,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.0,
+      "large_files_1500": 87
+    },
+    {
+      "date": "2026-08-28",
+      "commit": "0a6e6742e8",
+      "files": 788,
+      "prod_sloc": 237155,
+      "test_sloc": 227115,
+      "total_sloc": 464270,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.0,
+      "large_files_1500": 88
+    },
+    {
+      "date": "2026-08-29",
+      "commit": "f4baff6e62",
+      "files": 790,
+      "prod_sloc": 239918,
+      "test_sloc": 232991,
+      "total_sloc": 472909,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.1,
+      "large_files_1500": 92
+    },
+    {
+      "date": "2026-08-30",
+      "commit": "33a91dae61",
+      "files": 796,
+      "prod_sloc": 242158,
+      "test_sloc": 240265,
+      "total_sloc": 482423,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.15,
+      "large_files_1500": 93
+    },
+    {
+      "date": "2026-08-31",
+      "commit": "c9b97157f4",
+      "files": 797,
+      "prod_sloc": 243258,
+      "test_sloc": 242301,
+      "total_sloc": 485559,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.15,
+      "large_files_1500": 93
+    },
+    {
+      "date": "2026-09-01",
+      "commit": "cef481d7ee",
+      "files": 809,
+      "prod_sloc": 254122,
+      "test_sloc": 252224,
+      "total_sloc": 506346,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.21,
+      "large_files_1500": 100
+    },
+    {
+      "date": "2026-09-02",
+      "commit": "183656c092",
+      "files": 813,
+      "prod_sloc": 257019,
+      "test_sloc": 256777,
+      "total_sloc": 513796,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.2,
+      "large_files_1500": 102
+    },
+    {
+      "date": "2026-09-03",
+      "commit": "9627fe80c8",
+      "files": 820,
+      "prod_sloc": 261797,
+      "test_sloc": 264282,
+      "total_sloc": 526079,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.17,
+      "large_files_1500": 106
+    },
+    {
+      "date": "2026-09-04",
+      "commit": "42a2ab9325",
+      "files": 820,
+      "prod_sloc": 261797,
+      "test_sloc": 264282,
+      "total_sloc": 526079,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.17,
+      "large_files_1500": 106
+    },
+    {
+      "date": "2026-09-05",
+      "commit": "3c8c4cd757",
+      "files": 828,
+      "prod_sloc": 265512,
+      "test_sloc": 270472,
+      "total_sloc": 535984,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.41,
+      "large_files_1500": 109
+    },
+    {
+      "date": "2026-09-06",
+      "commit": "45af724105",
+      "files": 850,
+      "prod_sloc": 266925,
+      "test_sloc": 275940,
+      "total_sloc": 542865,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.39,
+      "large_files_1500": 111
+    },
+    {
+      "date": "2026-09-07",
+      "commit": "f612fba36b",
+      "files": 858,
+      "prod_sloc": 267009,
+      "test_sloc": 276893,
+      "total_sloc": 543902,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.39,
+      "large_files_1500": 114
+    },
+    {
+      "date": "2026-09-08",
+      "commit": "78e9deb129",
+      "files": 871,
+      "prod_sloc": 268936,
+      "test_sloc": 281955,
+      "total_sloc": 550891,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.39,
+      "large_files_1500": 114
+    },
+    {
+      "date": "2026-09-09",
+      "commit": "b818f7ebaf",
+      "files": 891,
+      "prod_sloc": 271890,
+      "test_sloc": 288257,
+      "total_sloc": 560147,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.43,
+      "large_files_1500": 115
+    },
+    {
+      "date": "2026-09-10",
+      "commit": "ed8f483791",
+      "files": 909,
+      "prod_sloc": 273791,
+      "test_sloc": 292572,
+      "total_sloc": 566363,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.52,
+      "large_files_1500": 115
+    },
+    {
+      "date": "2026-09-11",
+      "commit": "56dab9f240",
+      "files": 926,
+      "prod_sloc": 275608,
+      "test_sloc": 295710,
+      "total_sloc": 571318,
+      "unsafe_blocks": 17,
+      "unwrap_per_1k": 2.53,
+      "large_files_1500": 115
+    },
+    {
+      "date": "2026-09-12",
+      "commit": "ad3e6c797b",
+      "files": 965,
+      "prod_sloc": 283369,
+      "test_sloc": 298566,
+      "total_sloc": 581935,
+      "unsafe_blocks": 28,
+      "unwrap_per_1k": 2.6,
+      "large_files_1500": 115
+    },
+    {
+      "date": "2026-09-13",
+      "commit": "e658ef4251",
+      "files": 1003,
+      "prod_sloc": 288444,
+      "test_sloc": 306294,
+      "total_sloc": 594738,
+      "unsafe_blocks": 28,
+      "unwrap_per_1k": 2.72,
+      "large_files_1500": 115
+    },
+    {
+      "date": "2026-09-14",
+      "commit": "75839192d3",
+      "files": 1003,
+      "prod_sloc": 288792,
+      "test_sloc": 307999,
+      "total_sloc": 596791,
+      "unsafe_blocks": 28,
+      "unwrap_per_1k": 2.73,
+      "large_files_1500": 116
+    },
+    {
+      "date": "2026-09-15",
+      "commit": "58d1a04f46",
+      "files": 1020,
+      "prod_sloc": 297135,
+      "test_sloc": 315300,
+      "total_sloc": 612435,
+      "unsafe_blocks": 28,
+      "unwrap_per_1k": 2.77,
+      "large_files_1500": 119
+    },
+    {
+      "date": "2026-09-16",
+      "commit": "e09ec18cb6",
+      "files": 1022,
+      "prod_sloc": 299227,
+      "test_sloc": 317268,
+      "total_sloc": 616495,
+      "unsafe_blocks": 28,
+      "unwrap_per_1k": 2.76,
+      "large_files_1500": 122
+    },
+    {
+      "date": "2026-09-18",
+      "commit": "33c92aefe2",
+      "files": 1022,
+      "prod_sloc": 298799,
+      "test_sloc": 317268,
+      "total_sloc": 616067,
+      "unsafe_blocks": 28,
+      "unwrap_per_1k": 2.76,
+      "large_files_1500": 122
+    },
+    {
+      "date": "2026-09-20",
+      "commit": "099bd21d79",
+      "files": 1063,
+      "prod_sloc": 297509,
+      "test_sloc": 325595,
+      "total_sloc": 623104,
+      "unsafe_blocks": 30,
+      "unwrap_per_1k": 2.93,
+      "large_files_1500": 119
+    },
+    {
+      "date": "2026-09-21",
+      "commit": "3a7a76dda5",
+      "files": 1067,
+      "prod_sloc": 296760,
+      "test_sloc": 326612,
+      "total_sloc": 623372,
+      "unsafe_blocks": 30,
+      "unwrap_per_1k": 2.95,
+      "large_files_1500": 118
+    },
+    {
+      "date": "2026-09-22",
+      "commit": "9bab8fbaf3",
+      "files": 1098,
+      "prod_sloc": 300430,
+      "test_sloc": 335778,
+      "total_sloc": 636208,
+      "unsafe_blocks": 30,
+      "unwrap_per_1k": 3.36,
+      "large_files_1500": 119
+    },
+    {
+      "date": "2026-09-23",
+      "commit": "52a044cda2",
+      "files": 1117,
+      "prod_sloc": 306036,
+      "test_sloc": 342614,
+      "total_sloc": 648650,
+      "unsafe_blocks": 30,
+      "unwrap_per_1k": 3.35,
+      "large_files_1500": 121
+    },
+    {
+      "date": "2026-09-24",
+      "commit": "512e5331f0",
+      "files": 1143,
+      "prod_sloc": 313918,
+      "test_sloc": 350225,
+      "total_sloc": 664143,
+      "unsafe_blocks": 31,
+      "unwrap_per_1k": 3.28,
+      "large_files_1500": 123
+    },
+    {
+      "date": "2026-09-25",
+      "commit": "c0d257ee7d",
+      "files": 1169,
+      "prod_sloc": 322757,
+      "test_sloc": 352155,
+      "total_sloc": 674912,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 3.31,
+      "large_files_1500": 127
+    },
+    {
+      "date": "2026-09-26",
+      "commit": "350ae69591",
+      "files": 1211,
+      "prod_sloc": 328570,
+      "test_sloc": 366386,
+      "total_sloc": 694956,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 3.38,
+      "large_files_1500": 130
+    },
+    {
+      "date": "2026-09-27",
+      "commit": "60502aa54a",
+      "files": 1271,
+      "prod_sloc": 332619,
+      "test_sloc": 378020,
+      "total_sloc": 710639,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 3.63,
+      "large_files_1500": 129
+    },
+    {
+      "date": "2026-09-28",
+      "commit": "e83df3de8b",
+      "files": 1292,
+      "prod_sloc": 335962,
+      "test_sloc": 382328,
+      "total_sloc": 718290,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 3.59,
+      "large_files_1500": 125
+    },
+    {
+      "date": "2026-09-29",
+      "commit": "43308337cf",
+      "files": 1275,
+      "prod_sloc": 332802,
+      "test_sloc": 369153,
+      "total_sloc": 701955,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 3.61,
+      "large_files_1500": 121
+    },
+    {
+      "date": "2026-09-30",
+      "commit": "ae88297abf",
+      "files": 1297,
+      "prod_sloc": 332632,
+      "test_sloc": 376437,
+      "total_sloc": 709069,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 3.78,
+      "large_files_1500": 117
+    },
+    {
+      "date": "2026-10-01",
+      "commit": "6a7c20a7b2",
+      "files": 1307,
+      "prod_sloc": 329103,
+      "test_sloc": 378601,
+      "total_sloc": 707704,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 3.9,
+      "large_files_1500": 116
+    },
+    {
+      "date": "2026-10-02",
+      "commit": "c8a794a798",
+      "files": 1327,
+      "prod_sloc": 331004,
+      "test_sloc": 387549,
+      "total_sloc": 718553,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 3.91,
+      "large_files_1500": 119
+    },
+    {
+      "date": "2026-10-03",
+      "commit": "7229c2df25",
+      "files": 1347,
+      "prod_sloc": 335187,
+      "test_sloc": 406408,
+      "total_sloc": 741595,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.13,
+      "large_files_1500": 124
+    },
+    {
+      "date": "2026-10-04",
+      "commit": "bb843e1742",
+      "files": 1359,
+      "prod_sloc": 336819,
+      "test_sloc": 412387,
+      "total_sloc": 749206,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.13,
+      "large_files_1500": 125
+    },
+    {
+      "date": "2026-10-05",
+      "commit": "3e720cb97d",
+      "files": 1360,
+      "prod_sloc": 336924,
+      "test_sloc": 412493,
+      "total_sloc": 749417,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.13,
+      "large_files_1500": 125
+    },
+    {
+      "date": "2026-10-06",
+      "commit": "035a4f259e",
+      "files": 1360,
+      "prod_sloc": 336924,
+      "test_sloc": 412493,
+      "total_sloc": 749417,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.13,
+      "large_files_1500": 125
+    },
+    {
+      "date": "2026-10-07",
+      "commit": "6a92a436df",
+      "files": 1388,
+      "prod_sloc": 342157,
+      "test_sloc": 419640,
+      "total_sloc": 761797,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.16,
+      "large_files_1500": 125
+    },
+    {
+      "date": "2026-10-08",
+      "commit": "d965ee0983",
+      "files": 1402,
+      "prod_sloc": 342745,
+      "test_sloc": 425162,
+      "total_sloc": 767907,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.04,
+      "large_files_1500": 126
+    },
+    {
+      "date": "2026-10-09",
+      "commit": "093aa2db56",
+      "files": 1443,
+      "prod_sloc": 346298,
+      "test_sloc": 438133,
+      "total_sloc": 784431,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.1,
+      "large_files_1500": 127
+    },
+    {
+      "date": "2026-10-10",
+      "commit": "580d2d3277",
+      "files": 1477,
+      "prod_sloc": 354867,
+      "test_sloc": 458760,
+      "total_sloc": 813627,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.17,
+      "large_files_1500": 134
+    },
+    {
+      "date": "2026-10-11",
+      "commit": "b9c22bf713",
+      "files": 1517,
+      "prod_sloc": 362129,
+      "test_sloc": 470168,
+      "total_sloc": 832297,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.21,
+      "large_files_1500": 139
+    },
+    {
+      "date": "2026-10-12",
+      "commit": "21b464292f",
+      "files": 1569,
+      "prod_sloc": 373648,
+      "test_sloc": 492334,
+      "total_sloc": 865982,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.26,
+      "large_files_1500": 145
+    },
+    {
+      "date": "2026-10-13",
+      "commit": "b736c1df45",
+      "files": 1588,
+      "prod_sloc": 377408,
+      "test_sloc": 499528,
+      "total_sloc": 876936,
+      "unsafe_blocks": 34,
+      "unwrap_per_1k": 4.3,
+      "large_files_1500": 146
+    },
+    {
+      "date": "2026-10-14",
+      "commit": "6ee2a381b7",
+      "files": 1607,
+      "prod_sloc": 384161,
+      "test_sloc": 511342,
+      "total_sloc": 895503,
+      "unsafe_blocks": 37,
+      "unwrap_per_1k": 4.34,
+      "large_files_1500": 151
+    },
+    {
+      "date": "2026-10-15",
+      "commit": "9c4e78ec08",
+      "files": 1641,
+      "prod_sloc": 394033,
+      "test_sloc": 531328,
+      "total_sloc": 925361,
+      "unsafe_blocks": 37,
+      "unwrap_per_1k": 4.41,
+      "large_files_1500": 159
+    },
+    {
+      "date": "2026-10-16",
+      "commit": "20e3c38ab4",
+      "files": 1670,
+      "prod_sloc": 399475,
+      "test_sloc": 549571,
+      "total_sloc": 949046,
+      "unsafe_blocks": 37,
+      "unwrap_per_1k": 4.76,
+      "large_files_1500": 164
+    },
+    {
+      "date": "2026-10-17",
+      "commit": "609e4566d1",
+      "files": 1695,
+      "prod_sloc": 404968,
+      "test_sloc": 538319,
+      "total_sloc": 943287,
+      "unsafe_blocks": 37,
+      "unwrap_per_1k": 4.94,
+      "large_files_1500": 157
+    },
+    {
+      "date": "2026-10-18",
+      "commit": "0eb2576cc8",
+      "files": 1779,
+      "prod_sloc": 414205,
+      "test_sloc": 566284,
+      "total_sloc": 980489,
+      "unsafe_blocks": 41,
+      "unwrap_per_1k": 5.03,
+      "large_files_1500": 158
+    },
+    {
+      "date": "2026-10-19",
+      "commit": "a5771f54b1",
+      "files": 1861,
+      "prod_sloc": 436131,
+      "test_sloc": 593483,
+      "total_sloc": 1029614,
+      "unsafe_blocks": 49,
+      "unwrap_per_1k": 5.13,
+      "large_files_1500": 169
+    },
+    {
+      "date": "2026-10-20",
+      "commit": "3b8edbd4b0",
+      "files": 1981,
+      "prod_sloc": 480537,
+      "test_sloc": 586701,
+      "total_sloc": 1067238,
+      "unsafe_blocks": 49,
+      "unwrap_per_1k": 4.85,
+      "large_files_1500": 178
+    },
+    {
+      "date": "2026-10-21",
+      "commit": "6f77078694",
+      "files": 2075,
+      "prod_sloc": 499470,
+      "test_sloc": 619179,
+      "total_sloc": 1118649,
+      "unsafe_blocks": 49,
+      "unwrap_per_1k": 4.76,
+      "large_files_1500": 186
+    },
+    {
+      "date": "2026-10-22",
+      "commit": "00c471d3a3",
+      "files": 2153,
+      "prod_sloc": 523791,
+      "test_sloc": 646474,
+      "total_sloc": 1170265,
+      "unsafe_blocks": 49,
+      "unwrap_per_1k": 4.78,
+      "large_files_1500": 193
+    },
+    {
+      "date": "2026-10-23",
+      "commit": "f2c5725032",
+      "files": 2182,
+      "prod_sloc": 531382,
+      "test_sloc": 661376,
+      "total_sloc": 1192758,
+      "unsafe_blocks": 49,
+      "unwrap_per_1k": 4.87,
+      "large_files_1500": 199
+    },
+    {
+      "date": "2026-10-24",
+      "commit": "ea6f3407dc",
+      "files": 2249,
+      "prod_sloc": 565849,
+      "test_sloc": 692487,
+      "total_sloc": 1258336,
+      "unsafe_blocks": 49,
+      "unwrap_per_1k": 5.0,
+      "large_files_1500": 211
+    },
+    {
+      "date": "2026-10-25",
+      "commit": "a4bbd7fd6c",
+      "files": 2268,
+      "prod_sloc": 572383,
+      "test_sloc": 696299,
+      "total_sloc": 1268682,
+      "unsafe_blocks": 49,
+      "unwrap_per_1k": 4.98,
+      "large_files_1500": 213
+    },
+    {
+      "date": "2026-10-26",
+      "commit": "02c2fc7b59",
+      "files": 2294,
+      "prod_sloc": 579256,
+      "test_sloc": 700746,
+      "total_sloc": 1280002,
+      "unsafe_blocks": 50,
+      "unwrap_per_1k": 4.98,
+      "large_files_1500": 215
+    },
+    {
+      "date": "2026-10-27",
+      "commit": "ab588ea949",
+      "files": 2322,
+      "prod_sloc": 588972,
+      "test_sloc": 707631,
+      "total_sloc": 1296603,
+      "unsafe_blocks": 50,
+      "unwrap_per_1k": 4.96,
+      "large_files_1500": 218
+    },
+    {
+      "date": "2026-10-28",
+      "commit": "97ed7516cf",
+      "files": 2336,
+      "prod_sloc": 593339,
+      "test_sloc": 712314,
+      "total_sloc": 1305653,
+      "unsafe_blocks": 50,
+      "unwrap_per_1k": 4.95,
+      "large_files_1500": 223
+    },
+    {
+      "date": "2026-10-29",
+      "commit": "0b6a073d09",
+      "files": 2349,
+      "prod_sloc": 602828,
+      "test_sloc": 720094,
+      "total_sloc": 1322922,
+      "unsafe_blocks": 50,
+      "unwrap_per_1k": 4.94,
+      "large_files_1500": 227
+    },
+    {
+      "date": "2026-10-30",
+      "commit": "eba9fea7e2",
+      "files": 2364,
+      "prod_sloc": 610009,
+      "test_sloc": 726785,
+      "total_sloc": 1336794,
+      "unsafe_blocks": 50,
+      "unwrap_per_1k": 4.9,
+      "large_files_1500": 230
+    },
+    {
+      "date": "2026-10-31",
+      "commit": "c5eec61c48",
+      "files": 2383,
+      "prod_sloc": 617220,
+      "test_sloc": 731718,
+      "total_sloc": 1348938,
+      "unsafe_blocks": 53,
+      "unwrap_per_1k": 4.88,
+      "large_files_1500": 234
+    },
+    {
+      "date": "2026-11-01",
+      "commit": "83ecb4a61a",
+      "files": 2396,
+      "prod_sloc": 622528,
+      "test_sloc": 735706,
+      "total_sloc": 1358234,
+      "unsafe_blocks": 53,
+      "unwrap_per_1k": 4.85,
+      "large_files_1500": 236
+    },
+    {
+      "date": "2026-11-02",
+      "commit": "42a052ab16",
+      "files": 2401,
+      "prod_sloc": 625199,
+      "test_sloc": 738075,
+      "total_sloc": 1363274,
+      "unsafe_blocks": 53,
+      "unwrap_per_1k": 4.84,
+      "large_files_1500": 237
+    },
+    {
+      "date": "2026-11-03",
+      "commit": "80f23e84df",
+      "files": 2412,
+      "prod_sloc": 629456,
+      "test_sloc": 741292,
+      "total_sloc": 1370748,
+      "unsafe_blocks": 53,
+      "unwrap_per_1k": 4.84,
+      "large_files_1500": 241
+    },
+    {
+      "date": "2026-11-04",
+      "commit": "5ef03bbf3e",
+      "files": 2416,
+      "prod_sloc": 631749,
+      "test_sloc": 743728,
+      "total_sloc": 1375477,
+      "unsafe_blocks": 53,
+      "unwrap_per_1k": 4.81,
+      "large_files_1500": 243
+    },
+    {
+      "date": "2026-11-05",
+      "commit": "a1e3c8aca1",
+      "files": 2464,
+      "prod_sloc": 649867,
+      "test_sloc": 749921,
+      "total_sloc": 1399788,
+      "unsafe_blocks": 53,
+      "unwrap_per_1k": 5.08,
+      "large_files_1500": 247
+    },
+    {
+      "date": "2026-11-06",
+      "commit": "5a32506f12",
+      "files": 2479,
+      "prod_sloc": 656178,
+      "test_sloc": 755909,
+      "total_sloc": 1412087,
+      "unsafe_blocks": 58,
+      "unwrap_per_1k": 5.06,
+      "large_files_1500": 248
+    },
+    {
+      "date": "2026-11-07",
+      "commit": "fb495cb219",
+      "files": 2485,
+      "prod_sloc": 659242,
+      "test_sloc": 759937,
+      "total_sloc": 1419179,
+      "unsafe_blocks": 58,
+      "unwrap_per_1k": 5.06,
+      "large_files_1500": 250
+    },
+    {
+      "date": "2026-11-08",
+      "commit": "22a62decf2",
+      "files": 2582,
+      "prod_sloc": 696849,
+      "test_sloc": 780689,
+      "total_sloc": 1477538,
+      "unsafe_blocks": 58,
+      "unwrap_per_1k": 4.88,
+      "large_files_1500": 258
+    },
+    {
+      "date": "2026-11-09",
+      "commit": "3f91b6ead9",
+      "files": 2586,
+      "prod_sloc": 702119,
+      "test_sloc": 781659,
+      "total_sloc": 1483778,
+      "unsafe_blocks": 58,
+      "unwrap_per_1k": 4.89,
+      "large_files_1500": 262
+    },
+    {
+      "date": "2026-11-10",
+      "commit": "3ed34cd39d",
+      "files": 2603,
+      "prod_sloc": 708189,
+      "test_sloc": 785709,
+      "total_sloc": 1493898,
+      "unsafe_blocks": 60,
+      "unwrap_per_1k": 4.85,
+      "large_files_1500": 267
+    },
+    {
+      "date": "2026-11-11",
+      "commit": "31c09ca954",
+      "files": 2624,
+      "prod_sloc": 716347,
+      "test_sloc": 789820,
+      "total_sloc": 1506167,
+      "unsafe_blocks": 60,
+      "unwrap_per_1k": 4.82,
+      "large_files_1500": 268
+    },
+    {
+      "date": "2026-11-12",
+      "commit": "3978fd185f",
+      "files": 2649,
+      "prod_sloc": 727986,
+      "test_sloc": 794002,
+      "total_sloc": 1521988,
+      "unsafe_blocks": 67,
+      "unwrap_per_1k": 4.74,
+      "large_files_1500": 271
+    },
+    {
+      "date": "2026-11-13",
+      "commit": "b961aeb7dd",
+      "files": 2650,
+      "prod_sloc": 727684,
+      "test_sloc": 795153,
+      "total_sloc": 1522837,
+      "unsafe_blocks": 67,
+      "unwrap_per_1k": 4.75,
+      "large_files_1500": 271
+    },
+    {
+      "date": "2026-11-14",
+      "commit": "2896cbd1ee",
+      "files": 2655,
+      "prod_sloc": 730891,
+      "test_sloc": 796376,
+      "total_sloc": 1527267,
+      "unsafe_blocks": 68,
+      "unwrap_per_1k": 4.73,
+      "large_files_1500": 271
+    },
+    {
+      "date": "2026-11-15",
+      "commit": "16f18f4b72",
+      "files": 2663,
+      "prod_sloc": 734115,
+      "test_sloc": 798967,
+      "total_sloc": 1533082,
+      "unsafe_blocks": 68,
+      "unwrap_per_1k": 4.7,
+      "large_files_1500": 271
+    },
+    {
+      "date": "2026-11-16",
+      "commit": "e64d9a2802",
+      "files": 2670,
+      "prod_sloc": 739776,
+      "test_sloc": 801838,
+      "total_sloc": 1541614,
+      "unsafe_blocks": 75,
+      "unwrap_per_1k": 4.68,
+      "large_files_1500": 275
+    },
+    {
+      "date": "2026-11-17",
+      "commit": "9550a6f03d",
+      "files": 2677,
+      "prod_sloc": 743165,
+      "test_sloc": 805057,
+      "total_sloc": 1548222,
+      "unsafe_blocks": 75,
+      "unwrap_per_1k": 4.65,
+      "large_files_1500": 274
+    },
+    {
+      "date": "2026-11-18",
+      "commit": "29268bf03a",
+      "files": 2675,
+      "prod_sloc": 737559,
+      "test_sloc": 805475,
+      "total_sloc": 1543034,
+      "unsafe_blocks": 75,
+      "unwrap_per_1k": 4.62,
+      "large_files_1500": 275
+    },
+    {
+      "date": "2026-11-19",
+      "commit": "7ab8bcc1f9",
+      "files": 2684,
+      "prod_sloc": 740687,
+      "test_sloc": 809073,
+      "total_sloc": 1549760,
+      "unsafe_blocks": 75,
+      "unwrap_per_1k": 4.6,
+      "large_files_1500": 276
+    },
+    {
+      "date": "2026-11-20",
+      "commit": "00f668c76a",
+      "files": 2901,
+      "prod_sloc": 758857,
+      "test_sloc": 820156,
+      "total_sloc": 1579013,
+      "unsafe_blocks": 83,
+      "unwrap_per_1k": 4.23,
+      "large_files_1500": 290
+    },
+    {
+      "date": "2026-11-21",
+      "commit": "fee2773ca3",
+      "files": 2915,
+      "prod_sloc": 766845,
+      "test_sloc": 829531,
+      "total_sloc": 1596376,
+      "unsafe_blocks": 83,
+      "unwrap_per_1k": 4.03,
+      "large_files_1500": 295
+    },
+    {
+      "date": "2026-11-22",
+      "commit": "b963ab3139",
+      "files": 2939,
+      "prod_sloc": 758195,
+      "test_sloc": 831877,
+      "total_sloc": 1590072,
+      "unsafe_blocks": 83,
+      "unwrap_per_1k": 4.04,
+      "large_files_1500": 295
+    },
+    {
+      "date": "2026-11-23",
+      "commit": "5d9bc67d82",
+      "files": 2954,
+      "prod_sloc": 763270,
+      "test_sloc": 837059,
+      "total_sloc": 1600329,
+      "unsafe_blocks": 84,
+      "unwrap_per_1k": 4.05,
+      "large_files_1500": 297
+    },
+    {
+      "date": "2026-11-24",
+      "commit": "e0e5c5d404",
+      "files": 2990,
+      "prod_sloc": 773060,
+      "test_sloc": 844266,
+      "total_sloc": 1617326,
+      "unsafe_blocks": 84,
+      "unwrap_per_1k": 4.02,
+      "large_files_1500": 300
+    },
+    {
+      "date": "2026-11-25",
+      "commit": "b9f2eaad0a",
+      "files": 3098,
+      "prod_sloc": 819416,
+      "test_sloc": 855030,
+      "total_sloc": 1674446,
+      "unsafe_blocks": 134,
+      "unwrap_per_1k": 3.82,
+      "large_files_1500": 314
+    },
+    {
+      "date": "2026-11-26",
+      "commit": "05908caccd",
+      "files": 3155,
+      "prod_sloc": 853206,
+      "test_sloc": 862052,
+      "total_sloc": 1715258,
+      "unsafe_blocks": 177,
+      "unwrap_per_1k": 3.68,
+      "large_files_1500": 319
+    },
+    {
+      "date": "2026-11-27",
+      "commit": "dafc4d6ed6",
+      "files": 3176,
+      "prod_sloc": 867491,
+      "test_sloc": 867162,
+      "total_sloc": 1734653,
+      "unsafe_blocks": 181,
+      "unwrap_per_1k": 3.64,
+      "large_files_1500": 327
+    },
+    {
+      "date": "2026-11-28",
+      "commit": "c72d169099",
+      "files": 3189,
+      "prod_sloc": 872130,
+      "test_sloc": 871454,
+      "total_sloc": 1743584,
+      "unsafe_blocks": 182,
+      "unwrap_per_1k": 3.63,
+      "large_files_1500": 329
+    },
+    {
+      "date": "2026-11-29",
+      "commit": "1280be928c",
+      "files": 3200,
+      "prod_sloc": 912408,
+      "test_sloc": 904779,
+      "total_sloc": 1817187,
+      "unsafe_blocks": 182,
+      "unwrap_per_1k": 3.47,
+      "large_files_1500": 352
+    },
+    {
+      "date": "2026-11-30",
+      "commit": "aed987b800",
+      "files": 3231,
+      "prod_sloc": 966155,
+      "test_sloc": 928173,
+      "total_sloc": 1894328,
+      "unsafe_blocks": 190,
+      "unwrap_per_1k": 3.28,
+      "large_files_1500": 375
+    },
+    {
+      "date": "2026-12-01",
+      "commit": "050b1d0c64",
+      "files": 3248,
+      "prod_sloc": 985143,
+      "test_sloc": 655544,
+      "total_sloc": 1640687,
+      "unsafe_blocks": 190,
+      "unwrap_per_1k": 3.21,
+      "large_files_1500": 273
+    },
+    {
+      "date": "2026-12-02",
+      "commit": "714ea86df2",
+      "files": 3269,
+      "prod_sloc": 1005075,
+      "test_sloc": 662899,
+      "total_sloc": 1667974,
+      "unsafe_blocks": 193,
+      "unwrap_per_1k": 3.15,
+      "large_files_1500": 280
+    },
+    {
+      "date": "2026-12-03",
+      "commit": "72d7d0b0f5",
+      "files": 3278,
+      "prod_sloc": 1021402,
+      "test_sloc": 665353,
+      "total_sloc": 1686755,
+      "unsafe_blocks": 194,
+      "unwrap_per_1k": 3.09,
+      "large_files_1500": 288
+    },
+    {
+      "date": "2026-12-04",
+      "commit": "9339f59bee",
+      "files": 3310,
+      "prod_sloc": 1038833,
+      "test_sloc": 672686,
+      "total_sloc": 1711519,
+      "unsafe_blocks": 194,
+      "unwrap_per_1k": 3.05,
+      "large_files_1500": 292
+    },
+    {
+      "date": "2026-12-05",
+      "commit": "7a9ffe9487",
+      "files": 3261,
+      "prod_sloc": 1031050,
+      "test_sloc": 685189,
+      "total_sloc": 1716239,
+      "unsafe_blocks": 110,
+      "unwrap_per_1k": 3.08,
+      "large_files_1500": 297
+    },
+    {
+      "date": "2026-12-06",
+      "commit": "30c4baccb1",
+      "files": 3286,
+      "prod_sloc": 1049318,
+      "test_sloc": 698821,
+      "total_sloc": 1748139,
+      "unsafe_blocks": 127,
+      "unwrap_per_1k": 3.04,
+      "large_files_1500": 303
+    },
+    {
+      "date": "2026-12-07",
+      "commit": "6ea82fa7c5",
+      "files": 3338,
+      "prod_sloc": 1061779,
+      "test_sloc": 709307,
+      "total_sloc": 1771086,
+      "unsafe_blocks": 130,
+      "unwrap_per_1k": 3.04,
+      "large_files_1500": 304
+    },
+    {
+      "date": "2026-12-08",
+      "commit": "7729914694",
+      "files": 3379,
+      "prod_sloc": 1088787,
+      "test_sloc": 722405,
+      "total_sloc": 1811192,
+      "unsafe_blocks": 144,
+      "unwrap_per_1k": 2.99,
+      "large_files_1500": 318
+    },
+    {
+      "date": "2026-12-09",
+      "commit": "a88f97a021",
+      "files": 3442,
+      "prod_sloc": 1097102,
+      "test_sloc": 731252,
+      "total_sloc": 1828354,
+      "unsafe_blocks": 144,
+      "unwrap_per_1k": 3.05,
+      "large_files_1500": 320
+    },
+    {
+      "date": "2026-12-10",
+      "commit": "0e56334773",
+      "files": 3538,
+      "prod_sloc": 1113560,
+      "test_sloc": 742213,
+      "total_sloc": 1855773,
+      "unsafe_blocks": 144,
+      "unwrap_per_1k": 3.02,
+      "large_files_1500": 318
+    }
+  ]
+}
