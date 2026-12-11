@@ -82,7 +82,6 @@ export function renderVeraOnlineCoverPanelHtml(opts: {
   imgId: string;
   captionId?: string;
   panelClass: string;
-  captionPaddingClass?: string;
 }): string {
   return `
     <div class="vera-online-cover relative shrink-0 min-h-0 overflow-hidden border-b md:border-b-0 md:border-r border-[#52a0f2]/30 bg-[#040c1a] select-none ${opts.panelClass}">
@@ -99,11 +98,11 @@ export function renderVeraOnlineCoverPanelHtml(opts: {
             'Đặc vụ Tanya — Ảnh bìa VERA 20000 Online'
           )
         )}"
-        class="w-full h-full md:absolute md:inset-0 object-cover object-[center_8%] md:object-top"
+        class="block w-full h-full md:absolute md:inset-0 lg:static lg:h-full lg:w-auto lg:max-w-full object-cover object-[center_8%] md:object-top"
       />
       <div class="vera-online-cover-scrim absolute inset-0 pointer-events-none"></div>
-      <div class="absolute inset-x-0 bottom-0 ${opts.captionPaddingClass || 'p-4'} pointer-events-none flex items-end justify-between gap-2">
-        <div${opts.captionId ? ` id="${opts.captionId}"` : ''} class="hidden md:block text-[11px] font-medium text-[#d8ecff]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+      <div class="vera-online-cover-caption-bar absolute inset-x-0 bottom-0 pointer-events-none flex items-end justify-between gap-2">
+        <div${opts.captionId ? ` id="${opts.captionId}"` : ''} class="vera-online-cover-caption hidden md:block font-medium text-[#d8ecff]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
           ${esc(
             L(
               'Ranked Ladder · Global Lobbies · Live Relay',
