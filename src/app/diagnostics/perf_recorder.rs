@@ -389,10 +389,7 @@ mod tests {
     fn phase_key_tables_are_consistent() {
         // The recorder zips these tables with the ledgers' span arrays; a
         // mismatch would silently misalign every CSV column.
-        assert_eq!(
-            PHASE_KEYS.len(),
-            crate::sim::frame_profile::PHASE_COUNT
-        );
+        assert_eq!(PHASE_KEYS.len(), crate::sim::frame_profile::PHASE_COUNT);
         assert_eq!(RENDER_PHASE_KEYS.len(), RenderPhases::COUNT);
     }
 
