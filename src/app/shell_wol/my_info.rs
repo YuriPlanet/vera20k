@@ -350,7 +350,7 @@ fn apply(
             });
         }
         MyInfoAction::Close(control) => {
-            effects.slide = Some(WolSlide::MyInfoClose(control));
+            effects.request_slide(WolSlide::MyInfoClose(control));
         }
         // 0x00773E90 needs the registry URL and an HTMLPath; a retail
         // install has neither and it returns.

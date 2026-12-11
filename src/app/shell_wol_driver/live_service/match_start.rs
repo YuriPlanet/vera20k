@@ -243,13 +243,11 @@ pub(super) fn prepare_watch(
     }
     let options = started.options.into_options(&followed)?;
     let speed = options.launch.options.game_speed;
-    let session_mode = match_state.session_mode();
     crate::app::shell_network_setup::install_watch_setup(
         frontend.wol.as_ref(),
         &mut frontend.network_setup_protocol,
         shell_layout,
         &mut match_state.session,
-        session_mode,
         options,
         crate::app::match_runtime::session::NetworkRoom {
             tournament: started.tournament != 0,
@@ -491,14 +489,12 @@ pub(crate) fn begin_spawned_match(
         .map(|(source, human)| (human.name.clone(), u32::from(source == 0)))
         .collect();
     let host_name = users[0].0.clone();
-    let session_mode = state.match_state.session_mode();
     crate::app::shell_network_setup::install_external_setup(
         state.config.game_config(),
         state.frontend.wol.as_ref(),
         &mut state.frontend.network_setup_protocol,
         &state.shell_layout,
         &mut state.match_state.session,
-        session_mode,
         &state.process_assets,
         launch,
         crate::app::match_runtime::session::NetworkReturnContext::Wol,

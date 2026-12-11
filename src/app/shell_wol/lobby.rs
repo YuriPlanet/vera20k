@@ -2290,23 +2290,31 @@ fn join_channel(
         );
         return;
     }
-    send_join(owners, rt, effects, channel, key.to_owned(), game, entry);
+    if let Some(slide) = send_join(
+        owners.wol.as_mut(),
+        rt.dialogs,
+        rt.strings,
+        channel,
+        key.to_owned(),
+        game,
+        entry,
+    ) {
+        effects.request_slide(slide);
+    }
 }
 
-/// The join's request behind `TXT_JOINLOB`; a game join from the shown
-/// dialog records its slide on `effects`.
+/// The join's request behind `TXT_JOINLOB`; returns the slide to run when
+/// joining a game from the shown lobby dialog.
 fn send_join(
-    owners: &mut WolShellOwners<'_>,
-    rt: &mut WolRuntime<'_>,
-    effects: &mut WolEffects,
+    mut wol: Option<&mut WolVisit>,
+    dialogs: &mut DialogController,
+    strings: &Strings,
     channel: WolChannel,
     key: String,
     game: bool,
     entry: bool,
-) {
-    let Some(lobby) = lobby_mut(owners.wol.as_mut()) else {
-        return;
-    };
+) -> Option<WolSlide> {
+    let lobby = lobby_mut(wol.as_deref_mut())?;
     lobby.pending = Some(channel.clone());
     if game {
         // VERA: joining a game ends the wait for another's room.
@@ -2323,17 +2331,18 @@ fn send_join(
             request: None,
         }
     };
-    show_wait(owners.wol.as_mut(), rt.dialogs, rt.strings, "TXT_JOINLOB");
+    show_wait(wol.as_deref_mut(), dialogs, strings, "TXT_JOINLOB");
     request(
-        owners.wol.as_mut(),
+        wol.as_deref_mut(),
         WolServiceRequest::JoinChannel { channel, key },
     );
-    if game && !switching && lobby_dialog(owners.wol.as_ref()).is_some() {
+    if game && !switching && lobby_dialog(wol.as_deref()).is_some() {
         // 0x00789960 returned true: 0x0078C281 slides the dialog out
         // (0x006071E0), draws the empty backdrop and hides it; C9 comes from
         // the join sink afterwards.
-        effects.slide = Some(WolSlide::LobbyHide);
+        return Some(WolSlide::LobbyHide);
     }
+    None
 }
 
 /// `0x00785740` for this user: `TXT_YOULEFT` with the room text (a
@@ -2482,7 +2491,17 @@ fn leave_finished(
             entry,
         } => {
             if left {
-                send_join(owners, rt, effects, channel, key, game, entry);
+                if let Some(slide) = send_join(
+                    owners.wol.as_mut(),
+                    rt.dialogs,
+                    rt.strings,
+                    channel,
+                    key,
+                    game,
+                    entry,
+                ) {
+                    effects.request_slide(slide);
+                }
             } else {
                 // Still in the channel: 0x00788800 returns 1. The box keeps
                 // flag 1 ([0xB77DC8] only loses 0x40), so it stays open.
@@ -2498,7 +2517,18 @@ fn leave_finished(
             ranked,
         } => {
             close_wait(owners.wol.as_mut(), rt.dialogs);
-            send_create(owners, rt, channel, key, observe, ranked);
+            send_create(
+                owners.wol.as_mut(),
+                owners.wol_account,
+                owners.multiplayer_shell_runtime,
+                rt.config.game_config(),
+                rt.dialogs,
+                rt.strings,
+                channel,
+                key,
+                observe,
+                ranked,
+            );
         }
         AfterLeave::Return => {
             close_wait(owners.wol.as_mut(), rt.dialogs);
@@ -3357,7 +3387,7 @@ pub(super) fn dispatch(
         // A visitor's Back goes back to their room.
         WolLobbyAction::Back if visiting(owners.wol.as_ref()) => back_to_room(owners, rt),
         WolLobbyAction::Back => {
-            effects.slide = Some(WolSlide::LobbyBack);
+            effects.request_slide(WolSlide::LobbyBack);
         }
         WolLobbyAction::Refresh => {
             if let Some(lobby) = lobby_mut(owners.wol.as_mut()) {
@@ -3445,7 +3475,7 @@ pub(super) fn dispatch(
         }
         // 0x0078B829: 0x113 slides out over the empty backdrop before 0x2BC.
         WolLobbyAction::Options => {
-            effects.slide = Some(WolSlide::LobbyOptions);
+            effects.request_slide(WolSlide::LobbyOptions);
         }
         WolLobbyAction::Page => super::page::open_page_dialog(
             owners.wol.as_mut(),
@@ -3462,7 +3492,7 @@ pub(super) fn dispatch(
         // 0x0078BF7D: mode 5 with return mode 4; event 6 then ends the
         // runner as Back does, and WOL_Main runs the Buddy List runner.
         WolLobbyAction::Unported(BUDDY) => {
-            effects.slide = Some(WolSlide::LobbyRunnerSwitch(
+            effects.request_slide(WolSlide::LobbyRunnerSwitch(
                 crate::ui::wol_shell::WolMode::PlayBuddy,
             ));
         }
@@ -3524,7 +3554,7 @@ pub(super) fn dispatch(
         // VERA: the online page's Quick Match ends the runner as Buddy List
         // does, with return mode 4, and the Quick Match runner follows.
         WolLobbyAction::QuickMatch => {
-            effects.slide = Some(WolSlide::LobbyRunnerSwitch(
+            effects.request_slide(WolSlide::LobbyRunnerSwitch(
                 crate::ui::wol_shell::WolMode::QuickMatch,
             ));
         }

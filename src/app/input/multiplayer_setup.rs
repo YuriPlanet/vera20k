@@ -669,7 +669,7 @@ pub fn cursor_moved_room(
     strings: &Strings,
     touch_send: bool,
     view: &SetupView,
-    layout: &MultiplayerSetupLayout,
+    layout: MultiplayerSetupLayout,
 ) -> bool {
     let (x, y) = input.cursor_px();
     // A held trackbar keeps the pointer from the status help too.
@@ -679,7 +679,6 @@ pub fn cursor_moved_room(
         // VERA's send key has no control id, so it answers its own hint here:
         // the emote button's, whose tile it borrows (`STT:EmoteButton`).
         let send_help = layout
-            .clone()
             .with_touch_send(touch_send)
             .chat_send(view.dialog)
             .is_some_and(|key| key.contains(x, y))
@@ -712,12 +711,12 @@ pub fn mouse_room(
     input: &MatchInputState,
     touch_send: bool,
     view: &SetupView,
-    layout: &MultiplayerSetupLayout,
+    layout: MultiplayerSetupLayout,
     pressed: bool,
 ) -> SetupMouseOutcome {
     let (x, y) = input.cursor_px();
     // The LAN send button submits the chat edit through its Enter handler.
-    let layout = layout.clone().with_touch_send(touch_send);
+    let layout = layout.with_touch_send(touch_send);
     if pressed
         && layout
             .chat_send(view.dialog)

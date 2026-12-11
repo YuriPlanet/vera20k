@@ -37,7 +37,7 @@ pub fn commit_create(
         owners.lan,
         owners.multiplayer_setup,
         owners.network_setup_protocol,
-        owners.wol,
+        owners.wol.as_ref(),
         rt.dialogs,
         rt.shell_layout,
         rt.maps,
@@ -75,8 +75,12 @@ pub fn commit_create(
 /// runs before it (GameMode options, the host node, `[0x8316A4]`) belongs
 /// to the setup owner that creates C2 (`shell_network_setup::open_host_setup`).
 pub(super) fn send_create(
-    owners: &mut WolShellOwners<'_>,
-    rt: &mut WolRuntime<'_>,
+    mut wol: Option<&mut WolVisit>,
+    wol_account: &crate::app::frontend::online_owners::WolAccountOwner,
+    multiplayer_shell_runtime: &mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
+    game_config: Option<&crate::util::config::GameConfig>,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    strings: &crate::app::strings::Strings,
     channel: WolChannel,
     key: String,
     observe: bool,
@@ -85,15 +89,15 @@ pub(super) fn send_create(
     // 0x00789F55..0x00789FB4: with registry Options bit 1 clear (VERA reads
     // no registry), the nickname's persona Country and Color become the
     // MultiPlayer picks the host node then takes (0x0069B700/0x0069B720).
-    let nickname = nickname(owners.wol_account);
+    let nickname = nickname(wol_account);
     super::persona::take_side_and_color(
-        owners.wol.as_ref(),
-        owners.multiplayer_shell_runtime,
-        rt.config.game_config(),
-        rt.strings,
+        wol.as_deref(),
+        multiplayer_shell_runtime,
+        game_config,
+        strings,
         &nickname,
     );
-    if let Some(lobby) = lobby_mut(owners.wol.as_mut()) {
+    if let Some(lobby) = lobby_mut(wol.as_deref_mut()) {
         // VERA: a player who makes their own room no longer waits for another.
         lobby.next_room = None;
         lobby.step = Step::Creating {
@@ -103,14 +107,14 @@ pub(super) fn send_create(
         };
     }
     request(
-        owners.wol.as_mut(),
+        wol.as_deref_mut(),
         WolServiceRequest::CreateChannel {
             channel,
             key,
             ranked,
         },
     );
-    show_wait(owners.wol.as_mut(), rt.dialogs, rt.strings, "GUI:CreatingChannel");
+    show_wait(wol, dialogs, strings, "GUI:CreatingChannel");
 }
 
 /// `0x00789B60`'s record (`0x10C` bytes): type `0x29`, `"%s's_game"` of the
@@ -336,7 +340,18 @@ pub(super) fn leave_then_create(
         request(owners.wol.as_mut(), WolServiceRequest::LeaveChannel);
         retext_wait(owners.wol.as_mut(), rt.strings, "WOL:LeavingChannel");
     } else {
-        send_create(owners, rt, channel, key, observe, ranked);
+        send_create(
+            owners.wol.as_mut(),
+            owners.wol_account,
+            owners.multiplayer_shell_runtime,
+            rt.config.game_config(),
+            rt.dialogs,
+            rt.strings,
+            channel,
+            key,
+            observe,
+            ranked,
+        );
     }
 }
 

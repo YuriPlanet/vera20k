@@ -617,7 +617,7 @@ fn apply(
 ) {
     match action {
         WolBuddyAction::End(control) => {
-            effects.slide = Some(WolSlide::BuddyClose(control));
+            effects.request_slide(WolSlide::BuddyClose(control));
         }
         WolBuddyAction::Select(name) => {
             wol_buddies.set_selected(name);

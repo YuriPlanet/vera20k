@@ -67,7 +67,7 @@ pub(crate) fn open_host_setup(state: &mut AppState, observe: bool) -> bool {
         &mut state.frontend.lan,
         &mut state.frontend.multiplayer_setup,
         &mut state.frontend.network_setup_protocol,
-        &mut state.frontend.wol,
+        state.frontend.wol.as_ref(),
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
@@ -817,7 +817,7 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
         &state.strings,
         state.platform.touch_send(),
         &view,
-        &layout,
+        layout,
     ) {
         return;
     }
@@ -864,7 +864,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
         &state.match_state.input,
         state.platform.touch_send(),
         &view,
-        &layout,
+        layout,
         pressed,
     ) {
         SetupMouseOutcome::None => {}

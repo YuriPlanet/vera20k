@@ -535,7 +535,6 @@ pub fn install_external_setup(
     protocol: &mut Option<NetworkSetupProtocol>,
     shell_layout: &ShellLayout,
     session: &mut MatchSession,
-    session_mode: SessionMode,
     process_assets: &ProcessAssets,
     launch: SkirmishLaunchSession,
     context: crate::app::match_runtime::session::NetworkReturnContext,
@@ -575,13 +574,26 @@ pub fn install_external_setup(
     launch.selected_map_file = Some(logical);
     accept_external_session(session, launch, context)?;
     session.accept_external_network_map_source(loaded.source, effective)?;
-    *protocol = Some(NetworkSetupProtocol::dialogless(dialog(
+    *protocol = Some(dialogless_for_context(
         wol,
         shell_layout,
-        session,
-        session_mode,
-    )));
+        session.host(),
+        context,
+    ));
     Ok(())
+}
+
+fn dialogless_for_context(
+    wol: Option<&WolVisit>,
+    shell_layout: &ShellLayout,
+    host: bool,
+    context: crate::app::match_runtime::session::NetworkReturnContext,
+) -> NetworkSetupProtocol {
+    let flavor = match context {
+        crate::app::match_runtime::session::NetworkReturnContext::Wol => SetupFlavor::Wol,
+        crate::app::match_runtime::session::NetworkReturnContext::LanLobby => SetupFlavor::Lan,
+    };
+    NetworkSetupProtocol::dialogless(setup_dialog(wol, shell_layout, host, flavor))
 }
 
 /// A watcher's setup (docs/en/lobby-protocol.md "Watching"): the options every
@@ -594,7 +606,6 @@ pub fn install_watch_setup(
     protocol: &mut Option<NetworkSetupProtocol>,
     shell_layout: &ShellLayout,
     session: &mut MatchSession,
-    session_mode: SessionMode,
     options: HostOptions,
     room: crate::app::match_runtime::session::NetworkRoom,
 ) -> anyhow::Result<()> {
@@ -620,12 +631,12 @@ pub fn install_watch_setup(
     let capacity = map_metadata.player_capacity;
     session.accept_network_host_setup(launch, vacancies, capacity, observer_row, false)?;
     session.accept_network_map_metadata(map_metadata, None, true)?;
-    *protocol = Some(NetworkSetupProtocol::dialogless(dialog(
+    *protocol = Some(dialogless_for_context(
         wol,
         shell_layout,
-        session,
-        session_mode,
-    )));
+        false,
+        crate::app::match_runtime::session::NetworkReturnContext::Wol,
+    ));
     Ok(())
 }
 
@@ -738,9 +749,9 @@ fn profile(dialog: SetupDialog) -> SetupProfile {
 /// at0052E619.
 ///
 /// Returns `Ok(())` when the setup opened, or `Err(dialog)` when the caller
-/// must reopen the service lobby. VERA: map archives are optional, so a
-/// catalog can have no eligible map; a WOL host then leaves the channel it
-/// just created.
+/// must leave any newly created WOL game channel and reopen the service lobby.
+/// VERA: map archives are optional, so a catalog can have no eligible map; the
+/// caller owns leaving the channel before reopening the lobby.
 pub fn open_host_setup(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -753,7 +764,7 @@ pub fn open_host_setup(
     lan: &mut Option<LanShellRuntime>,
     multiplayer_setup: &mut MultiplayerSetupOwner,
     protocol: &mut Option<NetworkSetupProtocol>,
-    wol: &mut Option<WolVisit>,
+    wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
@@ -766,12 +777,12 @@ pub fn open_host_setup(
 ) -> Result<(), SetupDialog> {
     let dialog = SetupDialog {
         host: true,
-        ..dialog(wol.as_ref(), shell_layout, session, session_mode)
+        ..dialog(wol, shell_layout, session, session_mode)
     };
     // VERA's compact online flow opens a mode that offers AI opponents.
     // Native diagnostic visits retain their saved mode selection.
     let prefer_computer_mode =
-        dialog.wol() && !observe && wol.as_ref().is_some_and(|visit| visit.modern_ui());
+        dialog.wol() && !observe && wol.is_some_and(|visit| visit.modern_ui());
     let result = multiplayer_shell_runtime.new_network_setup(
         profile(dialog),
         prefer_computer_mode,
@@ -781,7 +792,7 @@ pub fn open_host_setup(
         skirmish_shell_state.trackbar_bounds(),
         observe,
         if dialog.wol() {
-            crate::app::shell_wol::lobby::room(wol.as_ref())
+            crate::app::shell_wol::lobby::room(wol)
         } else {
             Default::default()
         },
@@ -790,9 +801,6 @@ pub fn open_host_setup(
         Ok(value) => value,
         Err(error) => {
             log::error!("Could not restore network setup: {error:#}");
-            if dialog.wol() {
-                crate::app::shell_wol::lobby::host_setup_left(wol.as_mut());
-            }
             return Err(dialog);
         }
     };
@@ -802,7 +810,7 @@ pub fn open_host_setup(
     // change in the room's Game Options. Quick Match plays the original
     // game; `MatchSession::network_personal_rules` decides what a match
     // plays.
-    if !(dialog.wol() && crate::app::shell_wol::lobby::quick_match_runner(wol.as_ref())) {
+    if !(dialog.wol() && crate::app::shell_wol::lobby::quick_match_runner(wol)) {
         launch.options.host_rules =
             crate::skirmish_launch::HostRules::from_own(process_assets.personal_rules());
     }
@@ -817,7 +825,7 @@ pub fn open_host_setup(
         lan,
         multiplayer_setup,
         protocol,
-        wol.as_ref(),
+        wol,
         dialogs,
         maps,
         session,
@@ -828,9 +836,6 @@ pub fn open_host_setup(
         Some(if observe { 0 } else { 7 }),
     ) {
         log::error!("Could not admit local network setup: {error:#}");
-        if dialog.wol() {
-            crate::app::shell_wol::lobby::host_setup_left(wol.as_mut());
-        }
         return Err(dialog);
     }
     // The WOL C2's own +20/+18 calls (0x791293, 0x7912A3) belong to a
@@ -1750,5 +1755,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn external_and_watch_setup_derive_wol_flavor_from_admitted_context() {
+        use crate::app::match_runtime::session::{
+            MatchSession, NetworkMapMetadata, NetworkReturnContext, NetworkRoom, NetworkVacancy,
+        };
+        let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/map_observation.command-bar.example.json",
+        ))
+        .unwrap();
+        let mut launch: SkirmishLaunchSession =
+            serde_json::from_value(profile["launch"].clone()).unwrap();
+        launch.selected_map_file = Some("tn04t2.map".into());
+
+        let layout = ShellLayout::default();
+        let wol_guest = dialogless_for_context(None, &layout, false, NetworkReturnContext::Wol);
+        assert!(wol_guest.external);
+        assert!(wol_guest.quiet_joins_until.is_none());
+
+        let lan_guest =
+            dialogless_for_context(None, &layout, false, NetworkReturnContext::LanLobby);
+        assert!(lan_guest.external);
+        assert!(lan_guest.quiet_joins_until.is_some());
+
+        // Fresh process starts in Campaign mode before watch admission enters WOL.
+        let mut session = MatchSession::default();
+        assert!(session.network_return_context().is_none());
+        let mut protocol = None;
+        let options = HostOptions {
+            launch,
+            map_metadata: NetworkMapMetadata {
+                display_name: "Test".into(),
+                player_capacity: 2,
+                official: true,
+                byte_length: 128,
+                digest: "11".repeat(16),
+                source_sha256: "22".repeat(32),
+                effective_digest: "33".repeat(32),
+            },
+            vacancies: [NetworkVacancy::Open; crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT],
+            observer_row: None,
+            cooperative_difficulty: 0,
+            seed: None,
+        };
+        install_watch_setup(
+            None,
+            &mut protocol,
+            &layout,
+            &mut session,
+            options,
+            NetworkRoom::default(),
+        )
+        .unwrap();
+        let installed = protocol.expect("watch setup installs dialogless protocol");
+        assert!(installed.external);
+        assert!(installed.quiet_joins_until.is_none());
+        assert_eq!(
+            session.network_return_context(),
+            Some(NetworkReturnContext::Wol)
+        );
     }
 }

@@ -125,6 +125,9 @@ pub fn guest_users_listed(
     session: &mut MatchSession,
     users: &[(String, bool)],
 ) -> bool {
+    if protocol.is_none() || session.network_setup().is_none() {
+        return false;
+    }
     for (name, _) in users {
         let human = crate::skirmish_launch::SkirmishHumanSlot {
             raw_slot_index: None,

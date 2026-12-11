@@ -452,7 +452,7 @@ fn dispatch(
 ) {
     match action {
         WolLoginAction::Close(result) => {
-            effects.slide = Some(WolSlide::LoginClose(result));
+            effects.request_slide(WolSlide::LoginClose(result));
         }
         WolLoginAction::Forget { slot, nickname } => {
             // 0x0079A6F0..0x0079A7B6: a lowered match clears AutoLogin, then

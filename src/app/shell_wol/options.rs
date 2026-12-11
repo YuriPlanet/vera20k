@@ -240,10 +240,10 @@ fn dispatch(
 ) {
     match action {
         WolOptionsAction::Ok(staged, translate) => {
-            effects.slide = Some(WolSlide::OptionsClose(Some((staged, translate))));
+            effects.request_slide(WolSlide::OptionsClose(Some((staged, translate))));
         }
         WolOptionsAction::Cancel | WolOptionsAction::Back => {
-            effects.slide = Some(WolSlide::OptionsClose(None));
+            effects.request_slide(WolSlide::OptionsClose(None));
         }
         WolOptionsAction::SoundOptions => {
             // 0x2BC only hides under 0xD6: it shows the same states again.
@@ -252,7 +252,7 @@ fn dispatch(
             {
                 page.shown = shown;
             }
-            effects.slide = Some(WolSlide::OptionsOpenSound);
+            effects.request_slide(WolSlide::OptionsOpenSound);
         }
         WolOptionsAction::MusicPreview(checked) => apply_lobby_music(audio, checked),
         WolOptionsAction::LobbyMusic(checked) => {
@@ -411,7 +411,7 @@ fn handle_events(
             PageEvent::Activated(id) if on_sound && id == SHELL_SOUND_PAGE.back.id => {
                 let positions = sound::shell_sound_positions(gui, root);
                 crate::app::input::sound::apply_back_volumes(audio, settings, positions);
-                effects.slide = Some(WolSlide::SoundBack);
+                effects.request_slide(WolSlide::SoundBack);
             }
             _ if on_sound => {
                 if let Some((id, volume)) = sound::shell_sound_volume(&event) {

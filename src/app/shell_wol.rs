@@ -85,8 +85,25 @@ pub struct WolEffects {
     pub in_match_rows: Vec<String>,
     pub in_match_connection_lost: bool,
     pub return_from_wol: bool,
-    pub slide: Option<WolSlide>,
+    slide: Option<WolSlide>,
     pub leave_setup: Option<crate::ui::multiplayer_setup::SetupDialog>,
+}
+
+impl WolEffects {
+    /// Queue a dialog slide transition, keeping the first accepted transition
+    /// in a batch (matching `ShellTransitionOutcome::AlreadyLeaving`).
+    pub fn request_slide(&mut self, slide: WolSlide) {
+        self.slide.get_or_insert(slide);
+    }
+
+    pub fn take_slide(&mut self) -> Option<WolSlide> {
+        self.slide.take()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn slide(&self) -> Option<&WolSlide> {
+        self.slide.as_ref()
+    }
 }
 
 /// Disjoint mutable borrows of the WOL/online shell sub-owners used by
@@ -1231,21 +1248,25 @@ fn wol_box_or_welcome_pointer(
             at,
         ),
     };
+    if let Some(slide) = welcome_slide_for_events(&events) {
+        effects.request_slide(slide);
+    }
+}
+
+/// First accepted slide transition in a batch of welcome-page events.
+fn welcome_slide_for_events(events: &[PageEvent]) -> Option<WolSlide> {
     for event in events {
-        let PageEvent::Activated(id) = event else {
+        let PageEvent::Activated(id) = *event else {
             continue;
         };
         match action_for_control(id) {
-            Some(WolWelcomeAction::MainMenu) => {
-                effects.slide = Some(WolSlide::WelcomeToMainMenu);
-            }
-            Some(WolWelcomeAction::Mode(mode)) => {
-                effects.slide = Some(WolSlide::WelcomeMode(mode));
-            }
+            Some(WolWelcomeAction::MainMenu) => return Some(WolSlide::WelcomeToMainMenu),
+            Some(WolWelcomeAction::Mode(mode)) => return Some(WolSlide::WelcomeMode(mode)),
             // No `Community` URL in the registry: nothing happens.
             Some(WolWelcomeAction::Community) | None => {}
         }
     }
+    None
 }
 
 /// The pointer on `0x130`, a page dialog, the page under it, or else on
@@ -1485,7 +1506,7 @@ pub fn back_pressed(
     effects: &mut WolEffects,
 ) -> bool {
     if lobby::cancel_popup(owners, rt, effects) {
-        clear_back_help(owners, rt);
+        clear_back_help(owners.wol.as_mut(), owners.chrome, &rt.platform.window);
         return true;
     }
     let page = match owners.wol.as_ref().map(|visit| &visit.page) {
@@ -1498,7 +1519,7 @@ pub fn back_pressed(
     match page {
         // The Options page's Cancel: it slides out and the lobby comes back.
         1 => {
-            effects.slide = Some(WolSlide::OptionsClose(None));
+            effects.request_slide(WolSlide::OptionsClose(None));
         }
         // Quick Match's Cancel: its runner leaves the search.
         2 => {
@@ -1524,21 +1545,25 @@ pub fn back_pressed(
         }
     }
     // BACK is not a hover: the opener's help must not stay on the status line.
-    clear_back_help(owners, rt);
+    clear_back_help(owners.wol.as_mut(), owners.chrome, &rt.platform.window);
     true
 }
 
 /// The pointer still reads as over the control BACK came from; move it off
 /// so the status line's next paint is empty.
 #[cfg(target_os = "android")]
-fn clear_back_help(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<'_>) {
-    if let Some(visit) = owners.wol.as_mut()
+fn clear_back_help(
+    wol: Option<&mut WolVisit>,
+    chrome: &mut crate::app::frontend::shell_chrome::ShellChromeOwner,
+    window: &crate::app::state::PlatformWindow,
+) {
+    if let Some(visit) = wol
         && let Some(lobby) = visit.lobby_mut()
     {
         let _ = lobby.ui.pointer(-1, -1, None);
     }
-    owners.chrome.status_line_mut().reset();
-    rt.platform.window.request_redraw();
+    chrome.status_line_mut().reset();
+    window.request_redraw();
 }
 
 /// Keys while a WOL page shows. `0x10E` ignores IDOK/IDCANCEL
@@ -1690,4 +1715,44 @@ pub fn commit_wol_login_close(
     result: u16,
 ) {
     login::commit_close(owners, rt, effects, result);
+}
+
+#[cfg(all(test, tests_app_online_wol))]
+mod tests {
+    use super::*;
+    use crate::ui::wol_shell::{
+        COMMUNITY, CUSTOM_MATCH, MAIN_MENU, QUICK_MATCH, WolMode,
+    };
+
+    #[test]
+    fn batched_welcome_activations_keep_first_accepted_slide() {
+        let slide = welcome_slide_for_events(&[
+            PageEvent::Activated(COMMUNITY),
+            PageEvent::Activated(MAIN_MENU),
+            PageEvent::Activated(CUSTOM_MATCH),
+        ]);
+        assert!(matches!(slide, Some(WolSlide::WelcomeToMainMenu)));
+
+        let mode_first = welcome_slide_for_events(&[
+            PageEvent::Activated(QUICK_MATCH),
+            PageEvent::Activated(MAIN_MENU),
+        ]);
+        assert!(matches!(
+            mode_first,
+            Some(WolSlide::WelcomeMode(WolMode::QuickMatch))
+        ));
+
+        let mut effects = WolEffects::default();
+        effects.request_slide(WolSlide::WelcomeToMainMenu);
+        effects.request_slide(WolSlide::WelcomeMode(WolMode::CustomMatch));
+        assert!(matches!(
+            effects.slide(),
+            Some(WolSlide::WelcomeToMainMenu)
+        ));
+        assert!(matches!(
+            effects.take_slide(),
+            Some(WolSlide::WelcomeToMainMenu)
+        ));
+        assert!(effects.take_slide().is_none());
+    }
 }

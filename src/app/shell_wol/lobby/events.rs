@@ -495,17 +495,24 @@ fn sender(member: &WolMember) -> wol_chat::WolSender<'_> {
 /// up. The local record is found by the login nickname
 /// (`[0xB73E40]`) among the channel's users.
 /// `room`: the line is the game room's, shown or a visitor's hidden one.
-fn sender_passes(owners: &WolShellOwners<'_>, from: &WolMember, text: &[u16], room: bool) -> bool {
-    let visit = owners.wol.as_ref();
+fn sender_passes(
+    visit: Option<&WolVisit>,
+    wol_account: &crate::app::frontend::online_owners::WolAccountOwner,
+    wol_buddies: &crate::app::shell_wol::buddies::WolBuddies,
+    wol_preferences: &crate::app::frontend::online_owners::WolPreferencesOwner,
+    from: &WolMember,
+    text: &[u16],
+    room: bool,
+) -> bool {
     let filters = wol_chat::WolDisplayFilters::new(
-        owners.wol_preferences.as_ref(),
+        wol_preferences.as_ref(),
         visit.is_some_and(|visit| visit.modern_ui()),
     );
     let sender = sender(from);
     let setup_open = room;
-    let local = nickname(owners.wol_account);
+    let local = nickname(wol_account);
     let in_game = visit.is_none_or(|visit| visit.in_game);
-    let lobby = lobby_dialog(owners.wol.as_ref()).filter(|_| !in_game);
+    let lobby = lobby_dialog(visit).filter(|_| !in_game);
     let local_clan = lobby
         .and_then(|lobby| {
             lobby
@@ -518,7 +525,7 @@ fn sender_passes(owners: &WolShellOwners<'_>, from: &WolMember, text: &[u16], ro
         && wol_chat::buddy_clan_gate(
             &sender,
             local_clan,
-            owners.wol_buddies.names(),
+            wol_buddies.names(),
             filters,
             lobby.is_some(),
         )
@@ -583,7 +590,15 @@ pub(in crate::app::shell_wol) fn message_received(
         return;
     }
     if owners.wol.as_ref().is_none_or(|visit| visit.in_game)
-        || !sender_passes(owners, &from, &text, room)
+        || !sender_passes(
+            owners.wol.as_ref(),
+            owners.wol_account,
+            owners.wol_buddies,
+            owners.wol_preferences,
+            &from,
+            &text,
+            room,
+        )
         || from
             .name
             .eq_ignore_ascii_case(&nickname(owners.wol_account))
@@ -1090,7 +1105,10 @@ pub(in crate::app::shell_wol) fn page_received(
 ) {
     if owners.wol.is_none()
         || !sender_passes(
-            owners,
+            owners.wol.as_ref(),
+            owners.wol_account,
+            owners.wol_buddies,
+            owners.wol_preferences,
             &from,
             &text,
             owners.chrome.shell_route() == ShellRoute::NetworkSetup,

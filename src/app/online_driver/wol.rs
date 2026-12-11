@@ -132,6 +132,7 @@ fn finish_effects(state: &mut AppState, mut effects: WolEffects) {
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
+    let slide = effects.take_slide();
     play_ui_sounds(
         rules,
         state.process_assets.audio_catalog(),
@@ -145,7 +146,7 @@ fn finish_effects(state: &mut AppState, mut effects: WolEffects) {
     if let Some(dialog) = effects.leave_setup {
         App::leave_network_setup_dialog(state, dialog);
     }
-    if let Some(slide) = effects.slide {
+    if let Some(slide) = slide {
         apply_slide(state, slide);
     }
 }

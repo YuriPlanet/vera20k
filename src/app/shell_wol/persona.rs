@@ -486,7 +486,7 @@ pub(super) fn mouse(
             _ => None,
         };
         if let Some(slide) = slide {
-            effects.slide = Some(slide);
+            effects.request_slide(slide);
         }
     }
 }

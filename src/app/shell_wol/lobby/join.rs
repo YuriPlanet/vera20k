@@ -268,7 +268,7 @@ pub(super) fn enter_game_as_guest(
         local.role = crate::skirmish_launch::LaunchHumanRole::Observer;
     }
     // [0x8316A4] = 7 until the host's "O<n>" arrives.
-    if let Err(Some(dialog)) = setup::open_wol_joined_setup(
+    if let Err(failed) = setup::open_wol_joined_setup(
         rt.platform,
         rt.config,
         rt.shell_art,
@@ -287,9 +287,14 @@ pub(super) fn enter_game_as_guest(
         rt.process_assets,
         local,
         Some(7),
-    ) && dialog.wol()
-    {
-        crate::app::shell_wol::open_lobby(owners, rt, effects, false);
+    ) {
+        super::host_setup_left(owners.wol.as_mut());
+        if quick_match_runner(owners.wol.as_ref()) {
+            super::quick_match::game_joined(owners, rt, false);
+        } else if failed.is_none_or(|dialog| dialog.wol()) {
+            crate::app::shell_wol::open_lobby(owners, rt, effects, false);
+        }
+        return;
     }
     // The user-list sink 0x7A7110: the others as nodes, then the
     // persona's Country and Color as the MultiPlayer picks
@@ -569,7 +574,7 @@ pub(super) fn created(
                     owners.lan,
                     owners.multiplayer_setup,
                     owners.network_setup_protocol,
-                    owners.wol,
+                    owners.wol.as_ref(),
                     rt.dialogs,
                     rt.shell_layout,
                     rt.maps,
@@ -594,7 +599,7 @@ pub(super) fn created(
                 // 0x116 has ended: C2 opens over the empty backdrop.
                 commit_create(owners, rt, effects, observe);
             } else {
-                effects.slide = Some(WolSlide::LobbyCreate { observe });
+                effects.request_slide(WolSlide::LobbyCreate { observe });
             }
         }
     }

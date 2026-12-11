@@ -36,14 +36,12 @@ pub(crate) fn begin_direct_spawn(
         .iter()
         .map(|human| human.name.clone())
         .collect();
-    let session_mode = match_state.session_mode();
     crate::app::shell_network_setup::install_external_setup(
         game_config,
         frontend.wol.as_ref(),
         &mut frontend.network_setup_protocol,
         shell_layout,
         &mut match_state.session,
-        session_mode,
         process_assets,
         launch,
         crate::app::match_runtime::session::NetworkReturnContext::LanLobby,
