@@ -685,25 +685,25 @@
     },
     "en/phobos-timer-blink-color.md": {
       "status": "ok",
-      "note": "AI review: runtime Phobos switch and timer colour test checked",
-      "hash": "da7bce331c635ed6ee4a5e102b6168eba3214fdaf8a4211adb2e6171147bbe16",
-      "updated": "2026-12-11T08:46:15Z",
+      "note": "AI review: runtime Phobos switch and Scenario/blackout blink extension checked",
+      "hash": "0a3812a9b1883d3041d4c1303ac0d058f24f82402cefabb00874b9e89daa7cb6",
+      "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-timer-blink-color.md": {
       "status": "ok",
-      "note": "AI review: runtime Phobos switch and timer colour test checked",
-      "hash": "8f0a6492d65bf2d9d23535257f254427cb310b0b0a8cbc38b1980c40266ddd0c",
-      "updated": "2026-12-11T08:46:15Z",
+      "note": "AI review: runtime Phobos switch and Scenario/blackout blink extension checked",
+      "hash": "790b2abdb66d3312f040032a9212325e676efcce82d88834e91ca003ebef3caf",
+      "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-timer-blink-color.md": {
       "status": "ok",
-      "note": "AI review: runtime Phobos switch and timer colour test checked",
-      "hash": "190b72cd7ee73eaa352fb35b8c158b45b782c4f4c3f28352d05470ed79e2c60c",
-      "updated": "2026-12-11T08:46:15Z",
+      "note": "AI review: runtime Phobos switch and Scenario/blackout blink extension checked",
+      "hash": "4826eb8e1e73ac3b9c523a788b7f991e87c20be67a57551690e5483c28352d90",
+      "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
     },
