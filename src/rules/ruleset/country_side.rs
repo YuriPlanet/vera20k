@@ -661,9 +661,10 @@ impl RuleSet {
 
     /// Phobos `[General] FixRepairStepCost`: share the type's cost over the
     /// fractional `Strength / RepairStep` step count instead of the truncated
-    /// integer one retail `0x007120D0` uses. Only while Phobos plays; an
-    /// absent switch keeps `sim::production::repair_step_cost` on the retail
-    /// IDIV.
+    /// integer one retail `0x007120D0` uses. Only while Phobos plays and the
+    /// key is on; with Phobos on and the key off,
+    /// `sim::production::repair_step_cost` still takes the hook's integer
+    /// fallback rather than retail's x87 path.
     pub fn fix_repair_step_cost(&self) -> bool {
         self.phobos() && self.general.fix_repair_step_cost
     }
