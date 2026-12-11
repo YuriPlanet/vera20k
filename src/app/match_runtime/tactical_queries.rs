@@ -143,18 +143,46 @@ pub fn translucent_fog_conceals(
     position: &Position,
     owner: InternedId,
 ) -> bool {
-    let interner = sim.interner();
-    if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
-        return false;
-    }
-    // `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
-    // lobby observer) drops FogOfWar blending and keeps only ground shroud.
     let fog_of_war = sim.effective_fog_of_war(Some(viewer));
     let building = fog_of_war
         .then(|| sim.entities().get(id))
         .flatten()
         .filter(|entity| entity.category() == EntityCategory::Structure);
-    if let Some(building) = building {
+    translucent_fog_conceals_with_building(sim, viewer, position, owner, building)
+}
+
+/// [`translucent_fog_conceals`] when the caller already holds the live entity,
+/// avoiding an extra entity-store lookup (and used at presentation-frame
+/// capture so rendering never touches a detached entity store).
+pub fn translucent_fog_conceals_entity(
+    sim: &Simulation,
+    viewer: InternedId,
+    entity: &crate::sim::game_entity::GameEntity,
+) -> bool {
+    translucent_fog_conceals_with_building(
+        sim,
+        viewer,
+        &entity.position,
+        entity.owner(),
+        (entity.category() == EntityCategory::Structure).then_some(entity),
+    )
+}
+
+fn translucent_fog_conceals_with_building(
+    sim: &Simulation,
+    viewer: InternedId,
+    position: &Position,
+    owner: InternedId,
+    building: Option<&crate::sim::game_entity::GameEntity>,
+) -> bool {
+    let interner = sim.interner();
+    if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
+        return false;
+    }
+    // A defeated local house (or seated lobby observer) drops FogOfWar blending
+    // and keeps only ground shroud.
+    let fog_of_war = sim.effective_fog_of_war(Some(viewer));
+    if fog_of_war && let Some(building) = building {
         let terrain = sim.resolved_terrain();
         let mut cells = building
             .seldom

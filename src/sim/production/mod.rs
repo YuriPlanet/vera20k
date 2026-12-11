@@ -55,8 +55,8 @@ pub(crate) use self::factory_lifecycle::{
 pub use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub use self::per_factory::{
-    Demand, cancel_demand, factories_able_to_take, next_taker, player_factory_slots_for_owner,
-    queue_demand,
+    Demand, cancel_demand, factories_able_to_take, next_taker, next_taker_from_available,
+    player_factory_slots_for_owner, queue_demand,
 };
 pub(crate) use self::per_factory::{
     deliver_completed_per_factory_mobiles, publish_completed_per_factory_buildings,

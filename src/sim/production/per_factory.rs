@@ -588,17 +588,34 @@ fn any_idle_factory(
 
 /// The lowest-id factory of `available` in `scope` (any of them when empty)
 /// whose `category` slot holds nothing: where [`pull`] starts an order.
+pub fn next_taker_from_available(
+    production: &super::ProductionState,
+    available: &[u64],
+    scope: &[u64],
+    category: ProductionCategory,
+) -> Option<u64> {
+    available
+        .iter()
+        .copied()
+        .filter(|id| scope.is_empty() || scope.binary_search(id).is_ok())
+        .filter(|&id| {
+            production
+                .factories()
+                .factory(FactoryHolder::PlayerBuilding(id, category))
+                .is_none_or(|factory| factory.object().is_none())
+        })
+        .min()
+}
+
+/// The lowest-id factory of `available` in `scope` (any of them when empty)
+/// whose `category` slot holds nothing: where [`pull`] starts an order.
 fn idle_taker(
     sim: &Simulation,
     available: Vec<u64>,
     scope: &[u64],
     category: ProductionCategory,
 ) -> Option<u64> {
-    available
-        .into_iter()
-        .filter(|id| scope.is_empty() || scope.binary_search(id).is_ok())
-        .filter(|&id| factory_idle(sim, id, category))
-        .min()
+    next_taker_from_available(&sim.production, &available, scope, category)
 }
 
 /// The factory an order of `type_id` for `scope` (sorted; empty is ALL)
