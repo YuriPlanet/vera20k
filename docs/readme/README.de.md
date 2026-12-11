@@ -116,6 +116,8 @@ Spielmechaniken und Dateiformate in Rust neu und prüfen die Kompatibilität mit
 [Vergleichswerkzeugen](../../tools/native_oracle.md) und Spieltests. Die Agenten folgen
 [AGENTS.md](../../AGENTS.md).
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K-Statistiken: Zeilen Rust-Code, KI-Codequalität, technische Schulden und 150-Tage-Verlauf" width="100%"></a>
+
 ## Anpassung
 
 Du kannst eigene Mods, Karten, Musik und mehr hinzufügen. Sie gehören in den VERA20K-Ordner:

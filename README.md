@@ -114,6 +114,8 @@ and review. We study how the original game behaves, reimplement compatible mecha
 formats in Rust, and verify compatibility with [comparison tools](tools/native_oracle.md) and
 playtesting. Agents follow [AGENTS.md](AGENTS.md).
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K repository statistics: lines of Rust, AI code quality, technical debt and 150-day trends" width="100%"></a>
+
 ## Customization
 
 You can add your own mods, maps, music and more. They go in the VERA20K folder: the install

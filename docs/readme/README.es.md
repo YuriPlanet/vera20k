@@ -116,6 +116,8 @@ mecánicas y formatos de archivo compatibles en Rust y verificamos la compatibil
 [herramientas de comparación](../../tools/native_oracle.md) y partidas de prueba. Los agentes siguen
 [AGENTS.md](../../AGENTS.md).
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Estadísticas del repositorio VERA20K: líneas de Rust, calidad de código IA, deuda técnica y tendencias de 150 días" width="100%"></a>
+
 ## Personalización
 
 Puedes añadir tus propios mods, mapas, música y más. Van en la carpeta de VERA20K: la carpeta de

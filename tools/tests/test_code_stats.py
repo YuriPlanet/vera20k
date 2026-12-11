@@ -232,6 +232,7 @@ pub fn trailing_prod() -> u32 {
             html_text = (repo / "docs" / "stats" / "index.html").read_text(encoding="utf-8")
             self.assertNotIn("</script> tokens", html_text)
             self.assertNotIn("<!-- <script>", html_text)
+            self.assertTrue((repo / "docs" / "stats" / "repo-stats.svg").is_file())
 
             # Now mutate src/util/lib.rs so it drifts, and ensure HEAD checkpoint note does NOT claim full audit.
             lib_rs.write_bytes(b"pub fn clamp_val(x: i32) -> i32 { x.max(1) }\n")

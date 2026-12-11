@@ -1,476 +1,134 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#070a0c">
-<script>
-(function(){
-  try {
-    var t = localStorage.getItem("vera20k.atlas.theme");
-    if (t !== "dark" && t !== "paper") t = "dark";
-    document.documentElement.dataset.theme = t;
-  } catch (e) {
-    document.documentElement.dataset.theme = "dark";
-  }
-})();
-</script>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f161b'/%3E%3Cpath d='M7 22l5-7 4 4 9-10' fill='none' stroke='%23f2a12a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='9' r='2.4' fill='%2345c9b8'/%3E%3C/svg%3E">
-<title>VERA20K · Engine Stats &amp; Rust Code Health</title>
+<title>VERA20K · Repository Statistics</title>
 <style>
 :root {
-  --bg: #070a0c;
-  --bg-2: #0b1014;
-  --panel: #0f161b;
-  --panel-2: #131c22;
-  --panel-3: #17232a;
-  --line: rgba(160,185,198,.13);
-  --line-2: rgba(160,185,198,.26);
-  --text: #e3ebf0;
-  --dim: #93a6b2;
-  --faint: #647785;
-  --amber: #f2a12a;
-  --amber-2: #ff7a1a;
-  --teal: #45c9b8;
-  --blue: #5aa9e6;
-  --coral: #ef8354;
-  --green: #6fcf97;
-  --red: #e05d5d;
-  --mono: "JetBrains Mono","SF Mono","Cascadia Mono",Consolas,"Courier New",monospace;
-  --sans: "Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-  --r: 14px;
-  --shadow: 0 24px 70px rgba(0,0,0,.55);
-}
-html[data-theme="paper"] {
-  color-scheme: light;
-  --bg: #f5f1e8;
-  --bg-2: #ece6d9;
-  --panel: #fbf9f4;
-  --panel-2: #f1ece0;
-  --panel-3: #e7e0d0;
-  --line: rgba(31,36,40,.12);
-  --line-2: rgba(31,36,40,.24);
-  --text: #1c2226;
-  --dim: #4c5963;
-  --faint: #76838d;
-  --amber: #c46a08;
-  --amber-2: #b4462d;
-  --teal: #177e72;
-  --blue: #236ba3;
-  --coral: #c45326;
-  --green: #227d49;
-  --red: #c23636;
-  --shadow: 0 20px 55px rgba(25,30,34,.16);
+  --bg: #ffffff;
+  --surface: #fafbfc;
+  --line: #dce4ec;
+  --text: #0f1f2e;
+  --muted: #52667a;
+  --faint: #7b8fa3;
+  --blue: #3b6e9c;
+  --blue-bg: #f0f5fa;
+  --green: #3d7a5a;
+  --green-bg: #eef8f3;
+  --rose: #b8564d;
+  --rose-bg: #fdf3f2;
+  --amber: #b7791f;
+  --amber-bg: #fef9ec;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 14.5px;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
 }
-html[data-theme="dark"] body {
-  background-image:
-    radial-gradient(1100px 620px at 82% -12%, rgba(242,161,42,.075), transparent 62%),
-    radial-gradient(900px 520px at 4% 108%, rgba(69,201,184,.055), transparent 60%);
-  background-attachment: fixed;
-}
-a { color: var(--amber); text-decoration: none; }
+a { color: var(--blue); text-decoration: none; }
 a:hover { text-decoration: underline; }
-button, input, select { font-family: inherit; color: inherit; }
-button { background: none; border: 0; cursor: pointer; }
+
+.wrap { max-width: 940px; margin: 0 auto; padding: 28px 20px 72px; }
 
 .top {
-  position: sticky; top: 0; z-index: 50; height: 60px;
-  display: flex; align-items: center; gap: 18px;
-  padding: 0 26px; border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(14px);
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap; padding-bottom: 18px; margin-bottom: 22px;
+  border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 11px; text-decoration: none !important; color: var(--text); }
-.brand-mark {
-  width: 30px; height: 30px; display: grid; place-items: center;
-  border: 1px solid var(--line-2); border-radius: 8px;
-  background: linear-gradient(160deg, color-mix(in srgb, var(--amber) 18%, transparent), transparent);
-}
-.brand-text { display: flex; flex-direction: column; line-height: 1.15; }
-.brand-text b { font-family: var(--mono); font-size: 13px; letter-spacing: .06em; }
-.brand-text i { font-style: normal; font-family: var(--mono); font-size: 9px; letter-spacing: .22em; color: var(--faint); }
-.nav { display: flex; align-items: center; gap: 4px; margin-left: 8px; flex-wrap: wrap; }
-.nav a {
-  padding: 7px 12px; font-size: 12.5px; color: var(--dim); border-radius: 8px;
-  text-decoration: none; transition: .16s;
-}
-.nav a:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
-.top-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
-.top-meta { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; color: var(--faint); text-align: right; line-height: 1.45; }
-.top-meta b { color: var(--dim); font-weight: 600; }
-.theme-btn {
-  padding: 6px 11px; border: 1px solid var(--line-2); border-radius: 8px;
-  font-family: var(--mono); font-size: 10.5px; color: var(--dim);
-}
-.theme-btn:hover { color: var(--amber); border-color: var(--amber); }
+.top h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+.top h1 span { font-weight: 400; color: var(--muted); }
+.top-links { display: flex; align-items: center; gap: 16px; font-size: 13px; color: var(--muted); }
 
-.wrap { max-width: 1320px; margin: 0 auto; padding: 32px 26px 80px; }
+.summary-svg { display: block; width: 100%; height: auto; margin-bottom: 32px; }
 
-/* Hero */
-.hero {
-  display: grid; grid-template-columns: 1fr 310px; gap: 32px; align-items: center;
-  padding-bottom: 26px;
-}
-.eyebrow {
-  display: inline-flex; align-items: center; gap: 9px;
-  font-family: var(--mono); font-size: 10px; letter-spacing: .18em; color: var(--faint);
-  text-transform: uppercase;
-}
-.eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 10px var(--teal); }
-h1 { margin: 12px 0 12px; font-size: clamp(28px, 3.6vw, 44px); line-height: 1.1; letter-spacing: -.02em; }
-h1 .thin { font-weight: 300; color: var(--dim); }
-.lead { max-width: 690px; margin: 0; font-size: 14.5px; line-height: 1.75; color: var(--dim); }
-.lead b { color: var(--text); font-weight: 600; }
-.hero-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.pill {
-  display: inline-flex; align-items: center; gap: 7px;
-  padding: 5px 11px; border-radius: 7px; border: 1px solid var(--line-2);
-  background: var(--panel); font-family: var(--mono); font-size: 11px; color: var(--dim);
-}
-.pill b { color: var(--text); }
-.pill.teal { border-color: color-mix(in srgb, var(--teal) 45%, transparent); color: var(--teal); }
-.pill.amber { border-color: color-mix(in srgb, var(--amber) 45%, transparent); color: var(--amber); }
+h2 { margin: 32px 0 12px; font-size: 16.5px; font-weight: 600; color: var(--text); }
+.sub-note { margin: -8px 0 14px; font-size: 13px; color: var(--muted); }
 
-.gauge-card {
-  border: 1px solid var(--line-2); border-radius: var(--r);
-  background: var(--panel); padding: 20px;
-  display: flex; flex-direction: column; align-items: center; text-align: center;
+.pillars {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
 }
-.ring-wrap {
-  width: 164px; height: 164px; border-radius: 50%; position: relative;
-  display: grid; place-items: center;
-  background: conic-gradient(var(--teal) calc(var(--pct, 0) * 1%), color-mix(in srgb, var(--line-2) 60%, transparent) 0);
+.p-card {
+  padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface);
 }
-.ring-inner {
-  width: 132px; height: 132px; border-radius: 50%; background: var(--panel);
-  border: 1px solid var(--line);
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-}
-.ring-grade { font-family: var(--mono); font-size: 36px; font-weight: 800; line-height: 1; color: var(--text); }
-.ring-score { font-family: var(--mono); font-size: 11.5px; color: var(--teal); margin-top: 5px; font-weight: 600; }
-.ring-sub { font-family: var(--mono); font-size: 9px; letter-spacing: .16em; color: var(--faint); margin-top: 4px; }
-.gauge-foot {
-  margin-top: 14px; width: 100%; padding-top: 12px; border-top: 1px solid var(--line);
-  display: flex; justify-content: space-around; font-family: var(--mono); font-size: 11px;
-}
-.gauge-foot div span { display: block; font-size: 9px; letter-spacing: .12em; color: var(--faint); }
-.gauge-foot div b { font-size: 15px; }
+.p-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 7px; }
+.p-top b { font-size: 13.5px; }
+.p-top span { font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.bar { height: 7px; background: #e6edf3; border-radius: 4px; overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 4px; }
+.p-desc { margin-top: 7px; font-size: 12px; color: var(--muted); line-height: 1.45; }
 
-/* Facts strip */
-.facts {
-  display: grid; grid-template-columns: repeat(4, 1fr);
-  border: 1px solid var(--line-2); border-radius: var(--r); overflow: hidden;
-  background: var(--panel); margin-bottom: 28px;
+.table-wrap { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #edf1f5; vertical-align: top; }
+th { background: var(--surface); font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+tr:last-child td { border-bottom: 0; }
+tr:hover td { background: #f8fafd; }
+.num { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.badge {
+  display: inline-block; padding: 2px 8px; border-radius: 6px;
+  font-family: var(--mono); font-size: 12px; font-weight: 600;
 }
-.fact { padding: 17px 20px; border-right: 1px solid var(--line); }
-.fact:last-child { border-right: 0; }
-.fact .k { font-family: var(--mono); font-size: 9.5px; letter-spacing: .15em; color: var(--faint); text-transform: uppercase; }
-.fact .v { font-family: var(--mono); font-size: 26px; font-weight: 700; line-height: 1.15; margin-top: 5px; }
-.fact .s { font-size: 12px; color: var(--dim); margin-top: 4px; }
-.fact:nth-child(1) .v { color: var(--amber); }
-.fact:nth-child(2) .v { color: var(--blue); }
-.fact:nth-child(3) .v { color: var(--coral); }
-.fact:nth-child(4) .v { color: var(--teal); }
+.b-good { background: var(--green-bg); color: var(--green); }
+.b-mid  { background: var(--amber-bg); color: var(--amber); }
+.b-low  { background: var(--rose-bg);  color: var(--rose); }
+.focus-note { font-size: 12.5px; color: var(--muted); }
+.focus-note code { font-family: var(--mono); font-size: 11.5px; color: var(--blue); }
 
-/* Section headers */
-.sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 32px 0 14px; flex-wrap: wrap; }
-.sec-head h2 { margin: 0; font-size: 19px; letter-spacing: -.01em; }
-.sec-head span { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
-
-/* Charts grid */
-.charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-.card {
-  border: 1px solid var(--line); border-radius: var(--r);
-  background: var(--panel); padding: 18px 20px; position: relative;
-}
-.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-.card-head h3 { margin: 0; font-size: 14.5px; font-weight: 600; }
-.legend-inline { display: flex; gap: 12px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
-.legend-inline i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
-.chart-box { width: 100%; height: 230px; position: relative; }
-.chart-box svg { width: 100%; height: 100%; overflow: visible; display: block; }
-.chart-readout {
-  min-height: 22px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
-  font-family: var(--mono); font-size: 11px; color: var(--dim);
-  display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-}
-
-/* Pillars + Hygiene two-column */
-.pillars-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; margin-top: 18px; }
-.pillar-row { margin-bottom: 14px; }
-.pillar-row:last-child { margin-bottom: 0; }
-.pillar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.pillar-top b { font-size: 13px; }
-.pillar-top .pw { font-family: var(--mono); font-size: 10px; color: var(--faint); margin-left: 6px; }
-.pillar-top .ps { font-family: var(--mono); font-size: 12.5px; font-weight: 700; }
-.bar-track { height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--text) 9%, transparent); overflow: hidden; }
-.bar-fill { height: 100%; border-radius: 4px; transition: width .35s ease; }
-.pillar-desc { font-size: 11.5px; color: var(--faint); margin-top: 3px; }
-
-.kv-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.kv {
-  padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--panel-2);
-}
-.kv span { display: block; font-family: var(--mono); font-size: 9.5px; letter-spacing: .1em; color: var(--faint); text-transform: uppercase; }
-.kv b { display: block; font-family: var(--mono); font-size: 18px; margin-top: 3px; }
-.kv em { display: block; font-style: normal; font-size: 11px; color: var(--dim); margin-top: 2px; }
-
-/* Subsystem explorer */
-.toolbar { display: flex; gap: 10px; align-items: center; margin: 14px 0 10px; flex-wrap: wrap; }
-.search-input {
-  flex: 1 1 260px; height: 38px; padding: 0 13px; border: 1px solid var(--line-2);
-  border-radius: 9px; background: var(--panel); font-size: 13px; outline: none;
-}
-.search-input:focus { border-color: var(--amber); }
-.select-input {
-  height: 38px; padding: 0 12px; border: 1px solid var(--line-2);
-  border-radius: 9px; background: var(--panel); font-size: 12.5px; cursor: pointer;
-}
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-.chip {
-  padding: 5px 11px; border: 1px solid var(--line); border-radius: 7px;
-  font-size: 11.5px; color: var(--dim); background: var(--panel);
-}
-.chip:hover { color: var(--text); border-color: var(--line-2); }
-.chip.on { color: var(--amber); border-color: var(--amber); background: color-mix(in srgb, var(--amber) 11%, transparent); }
-
-.sub-table {
-  border: 1px solid var(--line-2); border-radius: var(--r); overflow: hidden;
-  background: var(--panel);
-}
-.sub-hdr, .sub-row {
-  display: grid;
-  grid-template-columns: 70px minmax(210px, 1.5fr) 92px 110px 130px minmax(180px, 1.8fr);
-  gap: 12px; align-items: center; padding: 11px 16px;
-}
-.sub-hdr {
-  font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase;
-  color: var(--faint); background: var(--panel-2); border-bottom: 1px solid var(--line-2);
-}
-.sub-row {
-  width: 100%; text-align: left; border-bottom: 1px solid var(--line);
-  transition: background .14s; cursor: pointer;
-}
-.sub-row:last-child { border-bottom: 0; }
-.sub-row:hover { background: color-mix(in srgb, var(--amber) 7%, transparent); }
-.grade-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 52px; height: 28px; border-radius: 7px;
-  font-family: var(--mono); font-size: 12.5px; font-weight: 700;
-  border: 1px solid var(--line-2);
-}
-.g-good { color: var(--teal); border-color: color-mix(in srgb, var(--teal) 45%, transparent); background: color-mix(in srgb, var(--teal) 10%, transparent); }
-.g-mid  { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: color-mix(in srgb, var(--amber) 10%, transparent); }
-.g-low  { color: var(--coral); border-color: color-mix(in srgb, var(--coral) 45%, transparent); background: color-mix(in srgb, var(--coral) 10%, transparent); }
-.sub-title b { display: block; font-size: 13.5px; color: var(--text); }
-.sub-title span { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
-.mono-cell { font-family: var(--mono); font-size: 12px; color: var(--dim); }
-.mono-cell small { display: block; font-size: 9.5px; color: var(--faint); }
-.note-cell { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag-ver {
-  display: inline-block; padding: 1px 5px; border-radius: 4px; font-family: var(--mono);
-  font-size: 8.5px; letter-spacing: .06em; margin-left: 6px; vertical-align: middle;
-}
-.tag-ver.ok { color: var(--teal); border: 1px solid color-mix(in srgb, var(--teal) 40%, transparent); }
-.tag-ver.drift { color: var(--amber); border: 1px dashed var(--amber); }
-
-/* Drawer */
-.scrim {
-  position: fixed; inset: 0; z-index: 70; background: rgba(3,6,8,.62);
-  backdrop-filter: blur(3px); opacity: 0; pointer-events: none; transition: .22s;
-}
-body.drawer-open .scrim { opacity: 1; pointer-events: auto; }
-.drawer {
-  position: fixed; top: 0; right: 0; bottom: 0; z-index: 80;
-  width: min(700px, 95vw); background: var(--panel);
-  border-left: 1px solid var(--line-2); box-shadow: var(--shadow);
-  transform: translateX(102%); transition: transform .26s cubic-bezier(.2,.7,.2,1);
-  display: flex; flex-direction: column;
-}
-body.drawer-open .drawer { transform: translateX(0); }
-.d-head { padding: 20px 24px 16px; border-bottom: 1px solid var(--line); position: relative; }
-.d-close {
-  position: absolute; right: 18px; top: 18px; width: 32px; height: 32px;
-  border: 1px solid var(--line-2); border-radius: 8px; font-size: 17px; color: var(--dim);
-}
-.d-close:hover { color: var(--amber); border-color: var(--amber); }
-.d-body { flex: 1; overflow: auto; padding: 20px 24px 36px; }
-.d-section { margin-top: 20px; }
-.d-section h4 {
-  margin: 0 0 10px; font-family: var(--mono); font-size: 10.5px;
-  letter-spacing: .15em; text-transform: uppercase; color: var(--faint);
-}
-.debt-card {
-  padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--panel-2); margin-bottom: 8px;
-}
-.debt-card .imp {
-  font-family: var(--mono); font-size: 9px; letter-spacing: .1em; text-transform: uppercase;
-  padding: 2px 6px; border-radius: 4px; margin-right: 7px;
-}
-.imp-high { color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 45%, transparent); }
-.imp-medium { color: var(--amber); border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); }
-.imp-low { color: var(--teal); border: 1px solid color-mix(in srgb, var(--teal) 45%, transparent); }
-.debt-card code { font-family: var(--mono); font-size: 11px; color: var(--amber); }
-.debt-card p { margin: 6px 0 0; font-size: 12.5px; color: var(--text); }
-.mini-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11px; }
-.mini-table th, .mini-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; }
-.mini-table th { color: var(--faint); font-size: 9.5px; text-transform: uppercase; }
-
-@media (max-width: 980px) {
-  .hero { grid-template-columns: 1fr; }
-  .facts { grid-template-columns: 1fr 1fr; }
-  .fact:nth-child(2) { border-right: 0; }
-  .fact:nth-child(1), .fact:nth-child(2) { border-bottom: 1px solid var(--line); }
-  .charts-grid, .pillars-grid { grid-template-columns: 1fr; }
-  .sub-hdr { display: none; }
-  .sub-row { grid-template-columns: 58px 1fr auto; }
-  .sub-row .hide-sm { display: none; }
+@media (max-width: 700px) {
+  .hide-sm { display: none; }
 }
 </style>
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="./">
-    <span class="brand-mark">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M3 17l6-6 4 4 8-8" stroke="var(--amber)" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="21" cy="7" r="2" fill="var(--teal)" stroke="none"/>
-      </svg>
-    </span>
-    <span class="brand-text">
-      <b>VERA20K</b>
-      <i>ENGINE STATS &amp; RUST HEALTH</i>
-    </span>
-  </a>
-  <nav class="nav">
-    <a href="#overview">Overview</a>
-    <a href="#history">150-Day History</a>
-    <a href="#pillars">Rust Rubric</a>
-    <a href="#subsystems">Subsystems</a>
-    <a href="../atlas/">Docs Atlas ↗</a>
-    <a href="https://github.com/YuriPlanet/vera20k">GitHub ↗</a>
-  </nav>
-  <div class="top-right">
-    <div class="top-meta" id="top-meta"></div>
-    <button class="theme-btn" id="theme-btn" type="button">Theme</button>
-  </div>
-</header>
-
-<main class="wrap" id="overview">
-  <section class="hero">
-    <div>
-      <div class="eyebrow"><span class="dot"></span> HASH-PINNED AI RUST AUDIT &amp; GIT TELEMETRY</div>
-      <h1>Engine Scale <span class="thin">&amp;</span> Rust Health</h1>
-      <p class="lead">
-        Deterministic source telemetry paired with an <b>AI Rust engineering rubric</b> across every
-        subsystem of the VERA20K engine. Each subsystem grade is pinned to its Git tree SHA-256 so scores
-        stay rock-steady and re-evaluate as code evolves.
-      </p>
-      <div class="hero-badges" id="hero-badges"></div>
+<main class="wrap">
+  <header class="top">
+    <h1>VERA20K <span>· Repository Statistics</span></h1>
+    <div class="top-links">
+      <span id="updated-meta"></span>
+      <a href="../atlas/">Docs Atlas</a>
+      <a href="https://github.com/YuriPlanet/vera20k">GitHub</a>
     </div>
-    <div class="gauge-card" id="gauge-card"></div>
-  </section>
+  </header>
 
-  <section class="facts" id="facts-strip"></section>
+  <img class="summary-svg" src="./repo-stats.svg" alt="VERA20K repository statistics summary">
 
-  <div class="sec-head" id="history">
-    <h2>150-Day Repository Evolution</h2>
-    <span id="history-span">Hover or tap either chart to inspect historical commits</span>
-  </div>
-  <section class="charts-grid">
-    <div class="card">
-      <div class="card-head">
-        <h3>Codebase Scale (Daily · 150 Days)</h3>
-        <div class="legend-inline">
-          <span><i style="background:var(--amber)"></i>Engine SLOC</span>
-          <span><i style="background:var(--blue)"></i>Test SLOC</span>
-        </div>
-      </div>
-      <div class="chart-box" id="loc-chart"></div>
-      <div class="chart-readout" id="loc-readout"></div>
-    </div>
-    <div class="card">
-      <div class="card-head">
-        <h3>AI Rust Health &amp; Technical Debt Trajectory</h3>
-        <div class="legend-inline">
-          <span><i style="background:var(--teal)"></i>Rust Score (/100)</span>
-          <span><i style="background:var(--coral)"></i>Tech Debt (%)</span>
-        </div>
-      </div>
-      <div class="chart-box" id="debt-chart"></div>
-      <div class="chart-readout" id="debt-readout"></div>
-    </div>
-  </section>
+  <h2>Code Quality Breakdown</h2>
+  <p class="sub-note">AI review across 35 engine subsystems, weighted by lines of code.</p>
+  <section class="pillars" id="pillars"></section>
 
-  <div class="sec-head" id="pillars">
-    <h2>5-Pillar Rust Practice Scorecard &amp; Architecture Guards</h2>
-    <span>SLOC-weighted across all audited subsystems</span>
-  </div>
-  <section class="pillars-grid">
-    <div class="card" id="pillars-card"></div>
-    <div class="card">
-      <div class="card-head"><h3>Deterministic Guards &amp; Hygiene</h3></div>
-      <div class="kv-list" id="hygiene-grid"></div>
-    </div>
-  </section>
-
-  <div class="sec-head" id="subsystems">
-    <h2>Subsystem Quality &amp; Tech-Debt Map</h2>
-    <span id="sub-count-label">Click any subsystem to inspect refactoring targets</span>
-  </div>
-  <div class="toolbar">
-    <input class="search-input" id="sub-search" type="search" placeholder="Filter subsystems, files, or refactoring notes…">
-    <select class="select-input" id="sub-sort" aria-label="Sort subsystems">
-      <option value="debt-desc">Sort: Highest Tech Debt %</option>
-      <option value="score-asc">Sort: Lowest Rust Score</option>
-      <option value="sloc-desc">Sort: Largest SLOC</option>
-      <option value="unwrap-desc">Sort: Highest Unwrap Density</option>
-      <option value="score-desc">Sort: Highest Rust Score</option>
-    </select>
-  </div>
-  <div class="chips" id="domain-chips"></div>
-  <div class="sub-table">
-    <div class="sub-hdr">
-      <div>Grade</div>
-      <div>Subsystem</div>
-      <div>Tech Debt</div>
-      <div>Engine SLOC</div>
-      <div>Test SLOC</div>
-      <div>Top AI Finding / Summary</div>
-    </div>
-    <div id="sub-rows"></div>
+  <h2>Technical Debt by Engine Area</h2>
+  <p class="sub-note">Sorted by highest technical debt first so contributors can spot the best refactoring targets.</p>
+  <div class="table-wrap" id="subsystems">
+    <table>
+      <thead>
+        <tr>
+          <th>Area</th>
+          <th>Lines of Rust</th>
+          <th>Quality</th>
+          <th>Tech Debt</th>
+          <th class="hide-sm">Main Refactoring Focus</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
   </div>
 </main>
-
-<div class="scrim" id="scrim"></div>
-<aside class="drawer" id="drawer" aria-hidden="true">
-  <div class="d-head">
-    <button class="d-close" id="d-close" type="button" aria-label="Close">×</button>
-    <div id="d-header-content"></div>
-  </div>
-  <div class="d-body" id="d-body-content"></div>
-</aside>
 
 <script id="stats-data" type="application/json">__VERA20K_STATS_PAYLOAD__</script>
 <script>
 (function() {
   var DATA = JSON.parse(document.getElementById("stats-data").textContent);
   var S = DATA.summary;
-  var H = DATA.health;
 
   function esc(v) {
     return String(v == null ? "" : v)
@@ -480,416 +138,50 @@ body.drawer-open .drawer { transform: translateX(0); }
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
   }
-  function fmtNum(n) { return Number(n || 0).toLocaleString("en-US"); }
   function fmtCompact(n) {
     n = Number(n || 0);
     if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
-    if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+    if (n >= 1e3) return Math.round(n / 1e3) + "k";
     return String(n);
   }
-  function gradeClass(score) {
-    if (score == null) return "";
-    if (score >= 83) return "g-good";
-    if (score >= 75) return "g-mid";
-    return "g-low";
-  }
   function barColor(score) {
-    if (score >= 85) return "var(--teal)";
-    if (score >= 76) return "var(--amber)";
-    return "var(--coral)";
+    if (score >= 84) return "var(--green)";
+    if (score >= 76) return "var(--blue)";
+    return "var(--rose)";
+  }
+  function badgeCls(score) {
+    if (score >= 84) return "b-good";
+    if (score >= 76) return "b-mid";
+    return "b-low";
   }
 
-  // Theme button
-  var themeBtn = document.getElementById("theme-btn");
-  function syncThemeLabel() {
-    var cur = document.documentElement.dataset.theme || "dark";
-    themeBtn.textContent = cur === "dark" ? "☀ Paper" : "☾ Dark";
-  }
-  syncThemeLabel();
-  themeBtn.addEventListener("click", function() {
-    var next = document.documentElement.dataset.theme === "dark" ? "paper" : "dark";
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem("vera20k.atlas.theme", next); } catch (e) {}
-    syncThemeLabel();
-  });
+  document.getElementById("updated-meta").textContent = "Updated " + S.date + " (" + S.commit + ")";
 
-  // Top metadata
-  document.getElementById("top-meta").innerHTML =
-    "HEAD <b>" + esc(S.commit) + "</b><br>UPDATED <b>" + esc(S.date) + "</b>";
-
-  // Hero badges & gauge
-  document.getElementById("hero-badges").innerHTML =
-    '<span class="pill teal"><b>' + esc(H.verified_sloc_pct) + '%</b> SLOC hash-verified</span>' +
-    '<span class="pill"><b>' + fmtNum(S.subsystems_count) + '</b> subsystems</span>' +
-    '<span class="pill"><b>' + fmtNum(S.files) + '</b> Rust files</span>' +
-    '<span class="pill amber"><b>' + fmtNum(H.debt_items_total) + '</b> cataloged refactor targets</span>';
-
-  document.getElementById("gauge-card").innerHTML =
-    '<div class="ring-wrap" style="--pct:' + (H.has_grades ? H.score : 0) + '">' +
-      '<div class="ring-inner">' +
-        '<div class="ring-grade">' + esc(H.grade) + '</div>' +
-        '<div class="ring-score">' + (H.has_grades ? H.score.toFixed(1) + ' / 100' : 'Pending') + '</div>' +
-        '<div class="ring-sub">RUST HEALTH</div>' +
-      '</div>' +
-    '</div>' +
-    '<div class="gauge-foot">' +
-      '<div><span>TECH DEBT</span><b style="color:var(--coral)">' + (H.has_grades ? H.tech_debt_pct.toFixed(1) + '%' : '—') + '</b></div>' +
-      '<div><span>AUDITED</span><b style="color:var(--teal)">' + H.subsystems_graded + '/' + H.subsystems_total + '</b></div>' +
+  document.getElementById("pillars").innerHTML = DATA.pillars.map(function(p) {
+    return '<div class="p-card">' +
+      '<div class="p-top"><b>' + esc(p.label) + '</b><span style="color:' + barColor(p.score) + '">' + Math.round(p.score) + ' / 100</span></div>' +
+      '<div class="bar"><i style="width:' + Math.min(100, p.score) + '%;background:' + barColor(p.score) + '"></i></div>' +
+      '<div class="p-desc">' + esc(p.description) + '</div>' +
     '</div>';
+  }).join("");
 
-  var R = S.ratchets || {};
-  var layerViol = R.layer_exceptions != null ? R.layer_exceptions : 0;
-  document.getElementById("facts-strip").innerHTML =
-    '<div class="fact"><div class="k">Total Rust SLOC</div><div class="v">' + fmtCompact(S.total_sloc) + '</div>' +
-      '<div class="s">' + fmtNum(S.raw_lines) + ' raw lines · ' + fmtNum(S.comment_lines) + ' comments</div></div>' +
-    '<div class="fact"><div class="k">Engine vs. Tests</div><div class="v">' + fmtCompact(S.prod_sloc) + ' <span style="font-size:15px;color:var(--faint)">/ ' + fmtCompact(S.test_sloc) + '</span></div>' +
-      '<div class="s">' + (S.test_to_prod_ratio * 100).toFixed(1) + '% test-to-engine SLOC ratio</div></div>' +
-    '<div class="fact"><div class="k">AI Technical Debt</div><div class="v">' + (H.has_grades ? H.tech_debt_pct.toFixed(1) + '%' : '—') + '</div>' +
-      '<div class="s">' + fmtNum(H.debt_items_total) + ' concrete subsystem findings</div></div>' +
-    '<div class="fact"><div class="k">Layer Violations</div><div class="v">' + fmtNum(layerViol) + '</div>' +
-      '<div class="s">' + fmtNum(S.unsafe_blocks) + ' unsafe blocks (' + S.unsafe_per_10k + '/10k SLOC)</div></div>';
-
-  // Pillars
-  document.getElementById("pillars-card").innerHTML =
-    '<div class="card-head"><h3>Rust Engineering Pillars</h3></div>' +
-    DATA.pillars.map(function(p) {
-      return '<div class="pillar-row">' +
-        '<div class="pillar-top"><div><b>' + esc(p.label) + '</b><span class="pw">' + p.weight + '% weight</span></div>' +
-        '<span class="ps" style="color:' + barColor(p.score) + '">' + p.score.toFixed(1) + ' / 100</span></div>' +
-        '<div class="bar-track"><div class="bar-fill" style="width:' + Math.min(100, p.score) + '%;background:' + barColor(p.score) + '"></div></div>' +
-        '<div class="pillar-desc">' + esc(p.description) + '</div>' +
-      '</div>';
-    }).join("");
-
-  // Hygiene & ratchets grid
-  var knotsText = (R.hot_knots != null ? R.hot_knots + " hot" : "—") +
-                  (R.cold_knots != null ? " / " + R.cold_knots + " cold" : "");
-  var cellsText = (R.cells_to_remove != null ? R.cells_to_remove + " cells" : "—") +
-                  (R.statics_to_remove != null ? " · " + R.statics_to_remove + " statics" : "");
-  document.getElementById("hygiene-grid").innerHTML =
-    '<div class="kv"><span>Forbidden Layer Edges</span><b style="color:var(--teal)">' + fmtNum(layerViol) + '</b><em>CI architecture guard enforced</em></div>' +
-    '<div class="kv"><span>Sim World-Borrow Knots</span><b>' + esc(knotsText) + '</b><em>Monotonic shrinking ratchet</em></div>' +
-    '<div class="kv"><span>Client Cells / Statics Ratchet</span><b>' + esc(cellsText) + '</b><em>Pinned for owner extraction</em></div>' +
-    '<div class="kv"><span>Unsafe Density</span><b>' + S.unsafe_per_10k + ' / 10k</b><em>' + fmtNum(S.unsafe_blocks) + ' blocks across ' + fmtCompact(S.prod_sloc) + ' SLOC</em></div>' +
-    '<div class="kv"><span>Prod unwrap / expect</span><b>' + S.unwrap_per_1k + ' / 1k</b><em>' + fmtNum(S.prod_unwraps) + ' calls outside tests</em></div>' +
-    '<div class="kv"><span>Large Files (≥1,500 lines)</span><b>' + fmtNum(S.large_files_1500) + '</b><em>' + fmtNum(S.large_files_3000) + ' files ≥3,000 lines (cap 5,000)</em></div>';
-
-  // Chart 1: 150-day daily SLOC area chart
-  function renderLocChart() {
-    var box = document.getElementById("loc-chart");
-    var readout = document.getElementById("loc-readout");
-    var pts = DATA.daily_metrics || [];
-    if (pts.length < 2) {
-      box.innerHTML = '<div style="padding:50px;text-align:center;color:var(--faint)">Run backfill-daily to populate 150-day history</div>';
-      return;
-    }
-    var W = 560, Hc = 210, padL = 46, padR = 12, padT = 12, padB = 26;
-    var plotW = W - padL - padR, plotH = Hc - padT - padB;
-    var maxY = Math.max.apply(null, pts.map(function(p) { return (p.prod_sloc || 0) + (p.test_sloc || 0); })) * 1.06;
-    function xOf(i) { return padL + (i / (pts.length - 1)) * plotW; }
-    function yOf(v) { return padT + plotH - (v / maxY) * plotH; }
-
-    var totalPath = pts.map(function(p, i) {
-      return (i === 0 ? "M" : "L") + xOf(i).toFixed(1) + "," + yOf(p.prod_sloc + p.test_sloc).toFixed(1);
-    }).join(" ");
-    var totalArea = totalPath + " L" + xOf(pts.length - 1).toFixed(1) + "," + (padT + plotH) +
-                    " L" + xOf(0).toFixed(1) + "," + (padT + plotH) + " Z";
-
-    var prodPath = pts.map(function(p, i) {
-      return (i === 0 ? "M" : "L") + xOf(i).toFixed(1) + "," + yOf(p.prod_sloc).toFixed(1);
-    }).join(" ");
-    var prodArea = prodPath + " L" + xOf(pts.length - 1).toFixed(1) + "," + (padT + plotH) +
-                   " L" + xOf(0).toFixed(1) + "," + (padT + plotH) + " Z";
-
-    var yTicks = [0, 0.25, 0.5, 0.75, 1].map(function(f) {
-      var val = maxY * f;
-      var y = yOf(val).toFixed(1);
-      return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-dasharray="3,3"/>' +
-             '<text x="' + (padL - 6) + '" y="' + (Number(y) + 3.5) + '" text-anchor="end" fill="var(--faint)" font-family="var(--mono)" font-size="9.5">' + fmtCompact(Math.round(val)) + '</text>';
-    }).join("");
-
-    var xLabels = [0, Math.floor((pts.length - 1) / 2), pts.length - 1].map(function(idx, k) {
-      var anchor = k === 0 ? "start" : (k === 2 ? "end" : "middle");
-      return '<text x="' + xOf(idx).toFixed(1) + '" y="' + (Hc - 5) + '" text-anchor="' + anchor + '" fill="var(--faint)" font-family="var(--mono)" font-size="9.5">' + esc(pts[idx].date) + '</text>';
-    }).join("");
-
-    box.innerHTML =
-      '<svg viewBox="0 0 ' + W + ' ' + Hc + '" id="loc-svg">' +
-        yTicks + xLabels +
-        '<path d="' + totalArea + '" fill="var(--blue)" fill-opacity="0.22"/>' +
-        '<path d="' + totalPath + '" fill="none" stroke="var(--blue)" stroke-width="2"/>' +
-        '<path d="' + prodArea + '" fill="var(--amber)" fill-opacity="0.25"/>' +
-        '<path d="' + prodPath + '" fill="none" stroke="var(--amber)" stroke-width="2.2"/>' +
-        '<line id="loc-cur" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + plotH) + '" stroke="var(--text)" stroke-opacity="0.35" stroke-dasharray="2,2" visibility="hidden"/>' +
-        '<rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '" fill="transparent" id="loc-hit"/>' +
-      '</svg>';
-
-    function showIdx(idx) {
-      var p = pts[idx];
-      readout.innerHTML =
-        "<span><b>" + esc(p.date) + "</b> (" + esc(p.commit) + ") · " + fmtNum(p.files) + " files</span>" +
-        "<span>Engine <b>" + fmtCompact(p.prod_sloc) + "</b> + Test <b>" + fmtCompact(p.test_sloc) + "</b> = <b>" + fmtCompact(p.prod_sloc + p.test_sloc) + "</b></span>";
-    }
-    showIdx(pts.length - 1);
-
-    var svg = document.getElementById("loc-svg");
-    var cur = document.getElementById("loc-cur");
-    svg.addEventListener("mousemove", function(ev) {
-      var r = svg.getBoundingClientRect();
-      var relX = ((ev.clientX - r.left) / r.width) * W;
-      var frac = Math.max(0, Math.min(1, (relX - padL) / plotW));
-      var idx = Math.round(frac * (pts.length - 1));
-      var cx = xOf(idx).toFixed(1);
-      cur.setAttribute("x1", cx);
-      cur.setAttribute("x2", cx);
-      cur.setAttribute("visibility", "visible");
-      showIdx(idx);
-    });
-    svg.addEventListener("mouseleave", function() {
-      cur.setAttribute("visibility", "hidden");
-      showIdx(pts.length - 1);
-    });
-  }
-
-  // Chart 2: 150-day AI Health & Tech Debt checkpoints
-  function renderDebtChart() {
-    var box = document.getElementById("debt-chart");
-    var readout = document.getElementById("debt-readout");
-    var cps = DATA.history_checkpoints || [];
-    if (cps.length < 1) {
-      box.innerHTML = '<div style="padding:50px;text-align:center;color:var(--faint)">No AI checkpoints recorded yet</div>';
-      return;
-    }
-    var W = 560, Hc = 210, padL = 38, padR = 14, padT = 14, padB = 26;
-    var plotW = W - padL - padR, plotH = Hc - padT - padB;
-    function xOf(i) { return cps.length === 1 ? padL + plotW / 2 : padL + (i / (cps.length - 1)) * plotW; }
-    function yOf(pct) { return padT + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH; }
-
-    var yTicks = [0, 25, 50, 75, 100].map(function(val) {
-      var y = yOf(val).toFixed(1);
-      return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-dasharray="3,3"/>' +
-             '<text x="' + (padL - 6) + '" y="' + (Number(y) + 3.5) + '" text-anchor="end" fill="var(--faint)" font-family="var(--mono)" font-size="9.5">' + val + '</text>';
-    }).join("");
-
-    var scorePath = cps.map(function(c, i) {
-      return (i === 0 ? "M" : "L") + xOf(i).toFixed(1) + "," + yOf(c.score).toFixed(1);
-    }).join(" ");
-    var debtPath = cps.map(function(c, i) {
-      return (i === 0 ? "M" : "L") + xOf(i).toFixed(1) + "," + yOf(c.tech_debt_pct).toFixed(1);
-    }).join(" ");
-
-    var dots = cps.map(function(c, i) {
-      var cx = xOf(i).toFixed(1);
-      return '<circle cx="' + cx + '" cy="' + yOf(c.score).toFixed(1) + '" r="4" fill="var(--teal)" stroke="var(--panel)" stroke-width="1.5"/>' +
-             '<circle cx="' + cx + '" cy="' + yOf(c.tech_debt_pct).toFixed(1) + '" r="3.6" fill="var(--coral)" stroke="var(--panel)" stroke-width="1.5"/>';
-    }).join("");
-
-    var xLabels = cps.length >= 2 ? [0, Math.floor((cps.length - 1) / 2), cps.length - 1].map(function(idx, k) {
-      var anchor = k === 0 ? "start" : (k === 2 ? "end" : "middle");
-      return '<text x="' + xOf(idx).toFixed(1) + '" y="' + (Hc - 5) + '" text-anchor="' + anchor + '" fill="var(--faint)" font-family="var(--mono)" font-size="9.5">' + esc(cps[idx].date) + '</text>';
-    }).join("") : "";
-
-    box.innerHTML =
-      '<svg viewBox="0 0 ' + W + ' ' + Hc + '" id="debt-svg">' +
-        yTicks + xLabels +
-        (cps.length > 1 ? '<path d="' + scorePath + '" fill="none" stroke="var(--teal)" stroke-width="2.4"/>' : '') +
-        (cps.length > 1 ? '<path d="' + debtPath + '" fill="none" stroke="var(--coral)" stroke-width="2.2" stroke-dasharray="5,3"/>' : '') +
-        dots +
-        '<line id="debt-cur" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + plotH) + '" stroke="var(--text)" stroke-opacity="0.35" stroke-dasharray="2,2" visibility="hidden"/>' +
-        '<rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '" fill="transparent"/>' +
-      '</svg>';
-
-    function showCp(idx) {
-      var c = cps[idx];
-      readout.innerHTML =
-        "<span><b>" + esc(c.date) + "</b> (" + esc(c.commit) + ") · Grade <b style='color:var(--teal)'>" + esc(c.grade) + " (" + c.score.toFixed(1) + ")</b> · Debt <b style='color:var(--coral)'>" + c.tech_debt_pct.toFixed(1) + "%</b></span>" +
-        "<span style='color:var(--faint)'>" + esc(c.note || "") + "</span>";
-    }
-    showCp(cps.length - 1);
-
-    var svg = document.getElementById("debt-svg");
-    var cur = document.getElementById("debt-cur");
-    svg.addEventListener("mousemove", function(ev) {
-      if (cps.length < 2) return;
-      var r = svg.getBoundingClientRect();
-      var relX = ((ev.clientX - r.left) / r.width) * W;
-      var frac = Math.max(0, Math.min(1, (relX - padL) / plotW));
-      var idx = Math.round(frac * (cps.length - 1));
-      var cx = xOf(idx).toFixed(1);
-      cur.setAttribute("x1", cx);
-      cur.setAttribute("x2", cx);
-      cur.setAttribute("visibility", "visible");
-      showCp(idx);
-    });
-    svg.addEventListener("mouseleave", function() {
-      cur.setAttribute("visibility", "hidden");
-      showCp(cps.length - 1);
-    });
-  }
-
-  renderLocChart();
-  renderDebtChart();
-
-  // Subsystem explorer
-  var activeDomain = "All";
-  var domains = ["All"];
-  DATA.subsystems.forEach(function(s) {
-    if (domains.indexOf(s.domain) === -1) domains.push(s.domain);
+  var subs = DATA.subsystems.slice().sort(function(a, b) {
+    return (b.ai.tech_debt_pct || 0) - (a.ai.tech_debt_pct || 0) || b.total_sloc - a.total_sloc;
   });
 
-  var chipsEl = document.getElementById("domain-chips");
-  function renderChips() {
-    chipsEl.innerHTML = domains.map(function(d) {
-      var count = d === "All" ? DATA.subsystems.length : DATA.subsystems.filter(function(s) { return s.domain === d; }).length;
-      return '<button type="button" class="chip' + (d === activeDomain ? ' on' : '') + '" data-dom="' + esc(d) + '">' +
-             esc(d) + ' <b style="font-family:var(--mono);font-size:10px;opacity:.75">' + count + '</b></button>';
-    }).join("");
-    Array.prototype.forEach.call(chipsEl.querySelectorAll(".chip"), function(btn) {
-      btn.addEventListener("click", function() {
-        activeDomain = btn.getAttribute("data-dom");
-        renderChips();
-        renderSubsystems();
-      });
-    });
-  }
-
-  var rowsEl = document.getElementById("sub-rows");
-  var searchEl = document.getElementById("sub-search");
-  var sortEl = document.getElementById("sub-sort");
-
-  function renderSubsystems() {
-    var q = (searchEl.value || "").trim().toLowerCase();
-    var mode = sortEl.value;
-    var list = DATA.subsystems.filter(function(s) {
-      if (activeDomain !== "All" && s.domain !== activeDomain) return false;
-      if (!q) return true;
-      var hay = (s.id + " " + s.title + " " + s.domain + " " + (s.ai.summary || "") + " " +
-        (s.ai.debt_items || []).map(function(d) { return d.file + " " + d.issue; }).join(" ")).toLowerCase();
-      return hay.indexOf(q) !== -1;
-    });
-
-    list.sort(function(a, b) {
-      var sa = a.ai.score != null ? a.ai.score : -1;
-      var sb = b.ai.score != null ? b.ai.score : -1;
-      var da = a.ai.tech_debt_pct != null ? a.ai.tech_debt_pct : -1;
-      var db = b.ai.tech_debt_pct != null ? b.ai.tech_debt_pct : -1;
-      if (mode === "debt-desc") return db - da || b.total_sloc - a.total_sloc;
-      if (mode === "score-asc") return (sa === -1 ? 999 : sa) - (sb === -1 ? 999 : sb);
-      if (mode === "score-desc") return sb - sa;
-      if (mode === "unwrap-desc") return b.unwrap_per_1k - a.unwrap_per_1k;
-      return b.total_sloc - a.total_sloc;
-    });
-
-    document.getElementById("sub-count-label").textContent =
-      "Showing " + list.length + " of " + DATA.subsystems.length + " subsystems — click any row for AI audit details";
-
-    rowsEl.innerHTML = list.map(function(s) {
-      var topNote = (s.ai.debt_items && s.ai.debt_items.length)
-        ? s.ai.debt_items[0].issue
-        : (s.ai.summary || "No AI assessment recorded yet.");
-      var verBadge = s.ai.status === "verified"
-        ? '<span class="tag-ver ok">SHA OK</span>'
-        : (s.ai.status === "drifted" ? '<span class="tag-ver drift">DRIFTED</span>' : '');
-      return '<button type="button" class="sub-row" data-sub="' + esc(s.id) + '">' +
-        '<div><span class="grade-badge ' + gradeClass(s.ai.score) + '">' + esc(s.ai.grade) + '</span></div>' +
-        '<div class="sub-title"><b>' + esc(s.title) + verBadge + '</b><span>' + esc(s.id) + ' · ' + fmtNum(s.files) + ' files</span></div>' +
-        '<div class="mono-cell">' + (s.ai.tech_debt_pct != null ? s.ai.tech_debt_pct.toFixed(0) + '% debt' : '—') +
-          '<small>' + (s.ai.score != null ? s.ai.score.toFixed(1) + '/100' : '') + '</small></div>' +
-        '<div class="mono-cell hide-sm">' + fmtNum(s.prod_sloc) + '<small>' + s.unwrap_per_1k + ' unwrap/1k</small></div>' +
-        '<div class="mono-cell hide-sm">' + fmtNum(s.test_sloc) + '<small>' + s.unsafe_blocks + ' unsafe</small></div>' +
-        '<div class="note-cell hide-sm">' + esc(topNote) + '</div>' +
-      '</button>';
-    }).join("");
-
-    Array.prototype.forEach.call(rowsEl.querySelectorAll(".sub-row"), function(row) {
-      row.addEventListener("click", function() {
-        openDrawer(row.getAttribute("data-sub"));
-      });
-    });
-  }
-
-  searchEl.addEventListener("input", renderSubsystems);
-  sortEl.addEventListener("change", renderSubsystems);
-  renderChips();
-  renderSubsystems();
-
-  // Detail drawer
-  var scrim = document.getElementById("scrim");
-  var dHead = document.getElementById("d-header-content");
-  var dBody = document.getElementById("d-body-content");
-
-  function closeDrawer() { document.body.classList.remove("drawer-open"); }
-  scrim.addEventListener("click", closeDrawer);
-  document.getElementById("d-close").addEventListener("click", closeDrawer);
-  document.addEventListener("keydown", function(e) { if (e.key === "Escape") closeDrawer(); });
-
-  function openDrawer(subId) {
-    var s = DATA.subsystems.find(function(item) { return item.id === subId; });
-    if (!s) return;
-    dHead.innerHTML =
-      '<div style="font-family:var(--mono);font-size:10px;letter-spacing:.16em;color:var(--amber);text-transform:uppercase">' + esc(s.domain) + ' · ' + esc(s.id) + '</div>' +
-      '<h3 style="margin:6px 0 8px;font-size:21px;padding-right:36px">' + esc(s.title) + '</h3>' +
-      '<div style="display:flex;flex-wrap:wrap;gap:8px;font-family:var(--mono);font-size:11px;color:var(--dim)">' +
-        '<span class="pill">Grade <b>' + esc(s.ai.grade) + '</b> (' + (s.ai.score != null ? s.ai.score.toFixed(1) : '—') + '/100)</span>' +
-        '<span class="pill">Tech Debt <b style="color:var(--coral)">' + (s.ai.tech_debt_pct != null ? s.ai.tech_debt_pct.toFixed(1) + '%' : '—') + '</b></span>' +
-        '<span class="pill">Engine <b>' + fmtNum(s.prod_sloc) + '</b> · Test <b>' + fmtNum(s.test_sloc) + '</b> SLOC</span>' +
-      '</div>';
-
-    var pMap = s.ai.pillars || {};
-    var pHtml = DATA.pillars.map(function(pm) {
-      var val = pMap[pm.key] != null ? Number(pMap[pm.key]) : 0;
-      return '<div class="pillar-row">' +
-        '<div class="pillar-top"><b>' + esc(pm.label) + '</b><span class="ps" style="color:' + barColor(val) + '">' + val + ' / 100</span></div>' +
-        '<div class="bar-track"><div class="bar-fill" style="width:' + val + '%;background:' + barColor(val) + '"></div></div>' +
-      '</div>';
-    }).join("");
-
-    var debtHtml = (s.ai.debt_items && s.ai.debt_items.length)
-      ? s.ai.debt_items.map(function(d) {
-          var imp = (d.impact || "medium").toLowerCase();
-          var fileLink = d.file
-            ? '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(d.file) + '" target="_blank" rel="noopener"><code>' + esc(d.file) + '</code></a>'
-            : '';
-          return '<div class="debt-card">' +
-            '<div><span class="imp imp-' + esc(imp) + '">' + esc(imp) + ' impact</span>' + fileLink + '</div>' +
-            '<p>' + esc(d.issue) + '</p>' +
-          '</div>';
-        }).join("")
-      : '<p style="color:var(--faint)">No specific technical debt items flagged.</p>';
-
-    var strengthsHtml = (s.ai.strengths && s.ai.strengths.length)
-      ? '<ul style="margin:6px 0 0;padding-left:18px;color:var(--dim);font-size:12.5px">' +
-        s.ai.strengths.map(function(st) { return '<li>' + esc(st) + '</li>'; }).join("") + '</ul>'
-      : '';
-
-    var hotHtml = (s.hotspots || []).map(function(h) {
-      return '<tr>' +
-        '<td><a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(h.file) + '" target="_blank" rel="noopener">' + esc(h.file) + '</a></td>' +
-        '<td>' + fmtNum(h.prod_sloc) + '</td>' +
-        '<td>' + fmtNum(h.test_sloc) + '</td>' +
-        '<td>' + fmtNum(h.unwraps) + '</td>' +
-        '<td>' + fmtNum(h.unsafe_blocks) + '</td>' +
-      '</tr>';
-    }).join("");
-
-    dBody.innerHTML =
-      (s.ai.summary ? '<p style="margin:0;font-size:13.5px;color:var(--text);line-height:1.7">' + esc(s.ai.summary) + '</p>' : '') +
-      strengthsHtml +
-      '<div class="d-section"><h4>5-Pillar Rust Breakdown</h4>' + pHtml + '</div>' +
-      '<div class="d-section"><h4>Actionable Technical Debt &amp; Refactoring Targets</h4>' + debtHtml + '</div>' +
-      '<div class="d-section"><h4>Largest Files in Subsystem</h4>' +
-        '<table class="mini-table"><thead><tr><th>File</th><th>Prod</th><th>Test</th><th>Unwrap</th><th>Unsafe</th></tr></thead><tbody>' +
-        hotHtml + '</tbody></table></div>' +
-      '<div class="d-section"><h4>Hash &amp; Hygiene Metadata</h4>' +
-        '<div style="font-family:var(--mono);font-size:10.5px;color:var(--faint);line-height:1.8;word-break:break-all">' +
-          'Tree SHA-256: ' + esc(s.tree_hash) + '<br>' +
-          'Audit status: ' + esc(s.ai.status.toUpperCase()) + ' · Graded commit: ' + esc(s.ai.graded_commit || '—') + '<br>' +
-          'Max file lines: ' + fmtNum(s.max_file_lines) + ' · Files ≥1,500 lines: ' + fmtNum(s.large_files_1500) +
-          ' · Clone/1k: ' + s.clone_per_1k + ' · TODOs: ' + fmtNum(s.todo_markers) +
-        '</div></div>';
-
-    document.body.classList.add("drawer-open");
-  }
+  document.getElementById("rows").innerHTML = subs.map(function(s) {
+    var item = (s.ai.debt_items && s.ai.debt_items.length) ? s.ai.debt_items[0] : null;
+    var noteHtml = item
+      ? (item.file ? '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(item.file) + '"><code>' + esc(item.file) + '</code></a> — ' : '') + esc(item.issue)
+      : esc(s.ai.summary || "");
+    return '<tr>' +
+      '<td><b>' + esc(s.title) + '</b></td>' +
+      '<td class="num">' + fmtCompact(s.total_sloc) + ' <span style="color:var(--faint)">(' + fmtCompact(s.prod_sloc) + ' + ' + fmtCompact(s.test_sloc) + ' test)</span></td>' +
+      '<td><span class="badge ' + badgeCls(s.ai.score || 0) + '">' + esc(s.ai.grade) + ' · ' + Math.round(s.ai.score || 0) + '</span></td>' +
+      '<td class="num" style="color:var(--rose);font-weight:600">' + Math.round(s.ai.tech_debt_pct || 0) + '%</td>' +
+      '<td class="focus-note hide-sm">' + noteHtml + '</td>' +
+    '</tr>';
+  }).join("");
 })();
 </script>
 </body>

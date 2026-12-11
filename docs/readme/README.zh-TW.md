@@ -105,6 +105,8 @@ cargo run --release --bin vera20k
 
 貢獻者在人工指導與審查下，借助 AI 程式設計助手構建和維護 VERA20K。我們研究原版遊戲的行為，在 Rust 中重新實現相容的遊戲機制與檔案格式，並通過[對比工具](../../tools/native_oracle.md)和實際遊玩驗證相容性。AI 助手遵循 [AGENTS.md](../../AGENTS.md)。
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K 倉庫統計：Rust 程式碼行數、AI 程式碼品質評分、技術債務與 150 天趨勢" width="100%"></a>
+
 <!-- Chinese-only section: intentionally absent from README.md and the other translations. -->
 ## 致中國玩家和開發者
 

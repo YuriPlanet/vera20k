@@ -107,6 +107,8 @@ cargo run --release --bin vera20k
 เราศึกษาการทำงานของเกมต้นฉบับ สร้างกลไกและรูปแบบไฟล์ที่เข้ากันได้ขึ้นใหม่ในภาษา Rust และตรวจสอบความเข้ากันได้ด้วย[เครื่องมือเปรียบเทียบ](../../tools/native_oracle.md)และการทดลองเล่น
 เอเจนต์ทำตาม [AGENTS.md](../../AGENTS.md)
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="สถิติคลังโค้ด VERA20K: จำนวนบรรทัด Rust คุณภาพโค้ดโดย AI หนี้ทางเทคนิค และแนวโน้ม 150 วัน" width="100%"></a>
+
 ## การปรับแต่ง
 
 คุณเพิ่มม็อด แผนที่ เพลง และอื่น ๆ ของคุณเองได้ โดยวางไว้ในโฟลเดอร์ VERA20K ซึ่งบน Windows คือโฟลเดอร์ที่ติดตั้งเกม บน macOS คือ `~/Library/Application Support/VERA20k` และบน Linux คือ `~/.local/share/VERA20k`

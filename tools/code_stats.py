@@ -1008,6 +1008,206 @@ def _debt_badge_color(debt_pct: float, has_grades: bool) -> str:
     return "#da3633"
 
 
+def _fmt_short_date(iso_date: str) -> str:
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    parts = iso_date.split("-")
+    if len(parts) == 3:
+        try:
+            m = int(parts[1])
+            d = int(parts[2])
+            if 1 <= m <= 12:
+                return f"{months[m - 1]} {d}"
+        except ValueError:
+            pass
+    return iso_date
+
+
+def render_repo_stats_svg(payload: dict[str, Any]) -> str:
+    """Render a clean, light-mode README infographic matching docs/images/architecture.png."""
+    s = payload["summary"]
+    h = payload["health"]
+    daily = payload.get("daily_metrics") or []
+    cps = payload.get("history_checkpoints") or []
+
+    total_str = format_compact_loc(s["total_sloc"])
+    prod_str = format_compact_loc(s["prod_sloc"])
+    test_str = format_compact_loc(s["test_sloc"])
+
+    if h["has_grades"]:
+        qual_str = f"{h['score']:.0f} / 100"
+        grade_str = f"Grade {h['grade']}"
+        debt_str = f"{h['tech_debt_pct']:.0f}%"
+    else:
+        qual_str = "—"
+        grade_str = "Pending"
+        debt_str = "—"
+
+    safe_pct = min(99.9, max(0.0, (1.0 - s["unsafe_blocks"] / max(1, s["prod_sloc"])) * 100.0))
+    safe_str = f"{safe_pct:.1f}%"
+    files_str = f"{s['files']:,} files · {s['unsafe_blocks']} unsafe blocks"
+
+    font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif"
+
+    # Left chart: 150-day Lines of Rust (x: 68..432, y: 176..298)
+    lx0, lx1, ly0, ly1 = 68.0, 432.0, 176.0, 298.0
+    lw, lh = lx1 - lx0, ly1 - ly0
+    max_sloc = max([p["total_sloc"] for p in daily] + [s["total_sloc"], 100_000])
+    # Nice round ceiling (e.g., 2.0M)
+    step_m = 500_000
+    ceil_sloc = ((int(max_sloc * 1.05) + step_m - 1) // step_m) * step_m
+
+    loc_chart_elems: list[str] = []
+    for frac, tick_val in ((0.0, 0), (0.5, ceil_sloc // 2), (1.0, ceil_sloc)):
+        yy = ly1 - frac * lh
+        lbl = "0" if tick_val == 0 else format_compact_loc(tick_val).replace(".00M", "M").replace(".50M", ".5M")
+        loc_chart_elems.append(
+            f'<line x1="{lx0:.1f}" y1="{yy:.1f}" x2="{lx1:.1f}" y2="{yy:.1f}" '
+            'stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>'
+        )
+        loc_chart_elems.append(
+            f'<text x="{lx0 - 8:.1f}" y="{yy + 3.5:.1f}" text-anchor="end" '
+            f'fill="#64748b" font-size="10.5">{html.escape(lbl)}</text>'
+        )
+
+    if len(daily) >= 2:
+        tot_pts = []
+        eng_pts = []
+        for idx, pt in enumerate(daily):
+            xx = lx0 + (idx / (len(daily) - 1)) * lw
+            yt = ly1 - (min(ceil_sloc, pt["total_sloc"]) / ceil_sloc) * lh
+            ye = ly1 - (min(ceil_sloc, pt["prod_sloc"]) / ceil_sloc) * lh
+            tot_pts.append((xx, yt))
+            eng_pts.append((xx, ye))
+        tot_d = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(tot_pts))
+        tot_area = f"{tot_d} L{tot_pts[-1][0]:.1f},{ly1:.1f} L{tot_pts[0][0]:.1f},{ly1:.1f} Z"
+        eng_d = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(eng_pts))
+        loc_chart_elems.append(f'<path d="{tot_area}" fill="#4a7ba7" fill-opacity="0.13"/>')
+        loc_chart_elems.append(
+            f'<path d="{tot_d}" fill="none" stroke="#3b6e9c" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+        loc_chart_elems.append(
+            f'<path d="{eng_d}" fill="none" stroke="#7c97b3" stroke-width="1.8" stroke-dasharray="4,3" stroke-linecap="round"/>'
+        )
+        loc_chart_elems.append(
+            f'<circle cx="{tot_pts[-1][0]:.1f}" cy="{tot_pts[-1][1]:.1f}" r="3.5" fill="#3b6e9c"/>'
+        )
+        for k, idx in enumerate((0, len(daily) // 2, len(daily) - 1)):
+            anchor = "start" if k == 0 else ("end" if k == 2 else "middle")
+            xx = lx0 + (idx / (len(daily) - 1)) * lw
+            loc_chart_elems.append(
+                f'<text x="{xx:.1f}" y="{ly1 + 17:.1f}" text-anchor="{anchor}" '
+                f'fill="#64748b" font-size="10.5">{html.escape(_fmt_short_date(daily[idx]["date"]))}</text>'
+            )
+
+    # Right chart: 150-day AI Code Quality & Tech Debt (x: 512..880, y: 176..298)
+    rx0, rx1, ry0, ry1 = 512.0, 880.0, 176.0, 298.0
+    rw, rh = rx1 - rx0, ry1 - ry0
+    qual_chart_elems: list[str] = []
+    for pct in (0, 50, 100):
+        yy = ry1 - (pct / 100.0) * rh
+        qual_chart_elems.append(
+            f'<line x1="{rx0:.1f}" y1="{yy:.1f}" x2="{rx1:.1f}" y2="{yy:.1f}" '
+            'stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>'
+        )
+        qual_chart_elems.append(
+            f'<text x="{rx0 - 8:.1f}" y="{yy + 3.5:.1f}" text-anchor="end" '
+            f'fill="#64748b" font-size="10.5">{pct}%</text>'
+        )
+
+    if len(cps) >= 2:
+        q_pts = []
+        d_pts = []
+        for idx, cp in enumerate(cps):
+            xx = rx0 + (idx / (len(cps) - 1)) * rw
+            yq = ry1 - (max(0.0, min(100.0, float(cp["score"]))) / 100.0) * rh
+            yd = ry1 - (max(0.0, min(100.0, float(cp["tech_debt_pct"]))) / 100.0) * rh
+            q_pts.append((xx, yq))
+            d_pts.append((xx, yd))
+        qd = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(q_pts))
+        dd = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(d_pts))
+        qual_chart_elems.append(
+            f'<path d="{qd}" fill="none" stroke="#3d7a5a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+        qual_chart_elems.append(
+            f'<path d="{dd}" fill="none" stroke="#b8564d" stroke-width="2.1" stroke-dasharray="5,3" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+        for x, y in q_pts:
+            qual_chart_elems.append(
+                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.8" fill="#3d7a5a" stroke="#ffffff" stroke-width="1"/>'
+            )
+        for x, y in d_pts:
+            qual_chart_elems.append(
+                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.6" fill="#b8564d" stroke="#ffffff" stroke-width="1"/>'
+            )
+        for k, idx in enumerate((0, len(cps) // 2, len(cps) - 1)):
+            anchor = "start" if k == 0 else ("end" if k == 2 else "middle")
+            xx = rx0 + (idx / (len(cps) - 1)) * rw
+            qual_chart_elems.append(
+                f'<text x="{xx:.1f}" y="{ry1 + 17:.1f}" text-anchor="{anchor}" '
+                f'fill="#64748b" font-size="10.5">{html.escape(_fmt_short_date(cps[idx]["date"]))}</text>'
+            )
+    elif len(cps) == 1:
+        xx = rx0 + rw / 2.0
+        yq = ry1 - (float(cps[0]["score"]) / 100.0) * rh
+        yd = ry1 - (float(cps[0]["tech_debt_pct"]) / 100.0) * rh
+        qual_chart_elems.append(f'<circle cx="{xx:.1f}" cy="{yq:.1f}" r="4" fill="#3d7a5a"/>')
+        qual_chart_elems.append(f'<circle cx="{xx:.1f}" cy="{yd:.1f}" r="4" fill="#b8564d"/>')
+
+    title_attr = html.escape(
+        f"VERA20K Repository Statistics: {total_str} lines of Rust, {qual_str} ({grade_str}) AI code quality, {debt_str} technical debt"
+    )
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="920" height="350" viewBox="0 0 920 350" role="img" aria-label="{title_attr}">
+  <title>{title_attr}</title>
+  <rect x="1" y="1" width="918" height="348" rx="14" fill="#ffffff" stroke="#d8e1e8" stroke-width="1.5"/>
+  <g font-family="{font}">
+    <!-- Card 1: Lines of Rust -->
+    <rect x="22" y="20" width="207" height="96" rx="10" fill="#f0f5fa" stroke="#5b7fa3" stroke-width="1.3"/>
+    <text x="38" y="43" fill="#3b5b7c" font-size="12.5" font-weight="600">Lines of Rust</text>
+    <text x="38" y="79" fill="#0f1f2e" font-size="29" font-weight="700">{html.escape(total_str)}</text>
+    <text x="38" y="100" fill="#52667a" font-size="11.5">{html.escape(prod_str)} engine · {html.escape(test_str)} tests</text>
+
+    <!-- Card 2: Code Quality (AI) -->
+    <rect x="245" y="20" width="207" height="96" rx="10" fill="#eef8f3" stroke="#458564" stroke-width="1.3"/>
+    <text x="261" y="43" fill="#2d6346" font-size="12.5" font-weight="600">Code Quality (AI)</text>
+    <rect x="380" y="28" width="58" height="20" rx="5" fill="#d7efe2"/>
+    <text x="409" y="42" text-anchor="middle" fill="#1e5638" font-size="10.5" font-weight="700">{html.escape(grade_str)}</text>
+    <text x="261" y="79" fill="#0f1f2e" font-size="29" font-weight="700">{html.escape(qual_str)}</text>
+    <text x="261" y="100" fill="#4b6b5a" font-size="11.5">Idiomatic Rust &amp; architecture</text>
+
+    <!-- Card 3: Technical Debt (AI) -->
+    <rect x="468" y="20" width="207" height="96" rx="10" fill="#fdf3f2" stroke="#c05c53" stroke-width="1.3"/>
+    <text x="484" y="43" fill="#923b33" font-size="12.5" font-weight="600">Technical Debt (AI)</text>
+    <text x="484" y="79" fill="#0f1f2e" font-size="29" font-weight="700">{html.escape(debt_str)}</text>
+    <text x="484" y="100" fill="#7a524e" font-size="11.5">Code needing refactoring</text>
+
+    <!-- Card 4: Safe Rust -->
+    <rect x="691" y="20" width="207" height="96" rx="10" fill="#f6f8fa" stroke="#7b8fa3" stroke-width="1.3"/>
+    <text x="707" y="43" fill="#475569" font-size="12.5" font-weight="600">Safe Rust</text>
+    <text x="707" y="79" fill="#0f1f2e" font-size="29" font-weight="700">{html.escape(safe_str)}</text>
+    <text x="707" y="100" fill="#52667a" font-size="11.5">{html.escape(files_str)}</text>
+
+    <!-- Left 150-day Chart: Lines of Rust -->
+    <rect x="22" y="132" width="430" height="198" rx="10" fill="#fafbfc" stroke="#d8e1e8" stroke-width="1.2"/>
+    <text x="38" y="156" fill="#0f1f2e" font-size="13" font-weight="600">Lines of Rust (150 Days)</text>
+    <line x1="292" y1="152" x2="306" y2="152" stroke="#3b6e9c" stroke-width="2.3"/>
+    <text x="311" y="156" fill="#475569" font-size="11">Total</text>
+    <line x1="352" y1="152" x2="366" y2="152" stroke="#7c97b3" stroke-width="1.8" stroke-dasharray="4,3"/>
+    <text x="371" y="156" fill="#475569" font-size="11">Engine</text>
+    {"".join(loc_chart_elems)}
+
+    <!-- Right 150-day Chart: Quality & Tech Debt -->
+    <rect x="468" y="132" width="430" height="198" rx="10" fill="#fafbfc" stroke="#d8e1e8" stroke-width="1.2"/>
+    <text x="484" y="156" fill="#0f1f2e" font-size="13" font-weight="600">Quality &amp; Tech Debt (150 Days)</text>
+    <circle cx="752" cy="152" r="3.5" fill="#3d7a5a"/>
+    <text x="760" y="156" fill="#475569" font-size="11">Quality</text>
+    <circle cx="815" cy="152" r="3.5" fill="#b8564d"/>
+    <text x="823" y="156" fill="#475569" font-size="11">Tech Debt</text>
+    {"".join(qual_chart_elems)}
+  </g>
+</svg>
+"""
+
+
 def build_stats_site(
     repo_root: Path,
     *,
@@ -1168,6 +1368,10 @@ def build_stats_site(
             debt_val,
             _debt_badge_color(health["tech_debt_pct"], health["has_grades"]),
         ),
+        encoding="utf-8",
+    )
+    (out_dir / "repo-stats.svg").write_text(
+        render_repo_stats_svg(payload),
         encoding="utf-8",
     )
 

@@ -114,6 +114,8 @@ hướng và xem xét của con người. Chúng tôi nghiên cứu cách trò c
 các cơ chế và định dạng tệp tương thích bằng Rust, rồi kiểm chứng độ tương thích bằng
 [công cụ so sánh](../../tools/native_oracle.md) và chơi thử. Các agent tuân theo [AGENTS.md](../../AGENTS.md).
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Thống kê kho mã VERA20K: số dòng mã Rust, chất lượng mã AI, nợ kỹ thuật và xu hướng 150 ngày" width="100%"></a>
+
 ## Tùy biến
 
 Bạn có thể thêm mod, bản đồ, nhạc của riêng mình và nhiều thứ khác. Chúng được đặt trong thư mục

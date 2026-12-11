@@ -115,6 +115,8 @@ oyun mekaniklerini ve dosya biçimlerini Rust ile yeniden uyguluyor ve uyumlulu�
 [karşılaştırma araçları](../../tools/native_oracle.md) ile oyun testleri kullanarak doğruluyoruz.
 Ajanlar [AGENTS.md](../../AGENTS.md) dosyasını izler.
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K depo istatistikleri: Rust kod satırları, YZ kod kalitesi, teknik borç ve 150 günlük eğilimler" width="100%"></a>
+
 ## Özelleştirme
 
 Kendi modlarınızı, haritalarınızı, müziklerinizi ve daha fazlasını ekleyebilirsiniz. Bunlar VERA20K

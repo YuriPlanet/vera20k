@@ -114,6 +114,8 @@ cargo run --release --bin vera20k
 [инструментами сравнения](../../tools/native_oracle.md) и игровыми тестами. Агенты следуют
 [AGENTS.md](../../AGENTS.md).
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Статистика репозитория VERA20K: строки кода Rust, ИИ-оценка качества, технический долг и динамика за 150 дней" width="100%"></a>
+
 ## Настройка
 
 Можно добавлять свои моды, карты, музыку и не только. Их кладут в папку VERA20K: в Windows это

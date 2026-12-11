@@ -112,6 +112,8 @@ cargo run --release --bin vera20k
 ندرس كيفية عمل اللعبة الأصلية، ونعيد تنفيذ الآليات وصيغ الملفات المتوافقة بلغة Rust، ونتحقق من
 التوافق باستخدام [أدوات المقارنة](../../tools/native_oracle.md) واختبارات اللعب. يتبع الوكلاء [AGENTS.md](../../AGENTS.md).
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="إحصائيات مستودع VERA20K: عدد أسطر Rust، جودة الكود بالذكاء الاصطناعي، الدين التقني واتجاهات 150 يومًا" width="100%"></a>
+
 ## التخصيص
 
 يمكنك إضافة تعديلاتك وخرائطك وموسيقاك وغير ذلك. توضع هذه الملفات في مجلد VERA20K: مجلد التثبيت

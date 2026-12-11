@@ -114,6 +114,8 @@ och kompatibla filformat i Rust och kontrollerar kompatibiliteten med
 [jämförelseverktyg](../../tools/native_oracle.md) och speltester. Agenterna följer
 [AGENTS.md](../../AGENTS.md).
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K-statistik: rader Rust-kod, AI-kodkvalitet, teknisk skuld och 150-dagarstrender" width="100%"></a>
+
 ## Anpassning
 
 Du kan lägga till egna moddar, kartor, musik och mer. De läggs i VERA20K-mappen: installationsmappen

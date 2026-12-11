@@ -105,6 +105,8 @@ cargo run --release --bin vera20k
 
 기여자들은 사람의 지휘와 검토 아래 AI 코딩 에이전트의 도움을 받아 VERA20K를 개발하고 유지보수합니다. 원작 게임의 동작을 연구하여 호환되는 게임 메커니즘과 파일 형식을 Rust로 다시 구현하고, [비교 도구](../../tools/native_oracle.md)와 플레이테스트로 호환성을 검증합니다. 에이전트는 [AGENTS.md](../../AGENTS.md)를 따릅니다.
 
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K 저장소 통계: Rust 코드 라인 수, AI 코드 품질, 기술 부채 및 150일 추세" width="100%"></a>
+
 ## 사용자 지정
 
 나만의 모드, 맵, 음악 등을 추가할 수 있습니다. 이 파일들은 VERA20K 폴더에 넣습니다. Windows에서는 설치 폴더, macOS에서는 `~/Library/Application Support/VERA20k`, Linux에서는 `~/.local/share/VERA20k`입니다.
