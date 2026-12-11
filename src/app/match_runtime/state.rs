@@ -147,20 +147,29 @@ impl MatchState {
     }
 
     pub(crate) fn paused(&self) -> bool {
-        self.local_paused() || self.multiplayer_paused()
+        self.debug_pause || self.paused_excluding_debug_pause()
     }
 
     pub(crate) fn local_paused(&self) -> bool {
-        self.match_presentation.in_game_menu.is_open()
-            || self.match_presentation.narrative_sync.pending()
-            || self.debug_pause
-            || self.spectate_hold
-            || self.spectate_pause
-            || self
-                .match_presentation
+        self.debug_pause || self.local_paused_excluding_debug_pause()
+    }
+
+    fn local_paused_excluding_debug_pause(&self) -> bool {
+        local_pause_excluding_debug_pause(
+            self.match_presentation.in_game_menu.is_open(),
+            self.match_presentation.narrative_sync.pending(),
+            self.spectate_hold,
+            self.spectate_pause,
+            self.match_presentation
                 .radar_anim
                 .as_ref()
-                .is_some_and(|radar| radar.movie_pause())
+                .is_some_and(|radar| radar.movie_pause()),
+        )
+    }
+
+    /// Whether any pause reason other than `debug_pause` currently holds the match.
+    pub(crate) fn paused_excluding_debug_pause(&self) -> bool {
+        self.local_paused_excluding_debug_pause() || self.multiplayer_paused()
     }
 
     /// The relay's marker applies after the entire barrier frame, including a
@@ -741,19 +750,6 @@ impl MatchState {
         )
     }
 
-    /// Read-only picking world bound to this match's last painted unit anchors.
-    pub(crate) fn pick_world<'a>(
-        &'a self,
-        config: &'a crate::app::config::Config,
-    ) -> crate::app::input::commands::PickWorld<'a> {
-        crate::app::input::commands::PickWorld {
-            config,
-            sim_runtime: &self.sim_runtime,
-            painted_anchors: self.match_presentation.unit_motion.painted_anchors(),
-            sandbox_full_visibility: self.sandbox_full_visibility,
-        }
-    }
-
     /// Queue one ordinary deterministic command on this match state.
     pub(crate) fn try_schedule_command(
         &mut self,
@@ -1083,7 +1079,6 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         targets: &crate::app::input::cursor::CursorTargets,
     ) -> Option<crate::app::types::CursorFeedbackKind> {
-        let facts = self.cursor_presentation_facts(platform, renderer, frontend, rules, settings);
         crate::app::input::cursor::current_cursor_feedback_kind(
             platform,
             config,
@@ -1092,7 +1087,7 @@ impl MatchState {
             &self.input,
             &self.sim_runtime,
             self.sandbox_full_visibility,
-            facts,
+            || self.cursor_presentation_facts(platform, renderer, frontend, rules, settings),
             rules,
             overlay_registry,
             settings,
@@ -1645,6 +1640,73 @@ mod tests {
         assert!(!host.thread_enabled());
         assert!(!super::super::sim_host::sim_thread_always());
     }
+
+    /// Releasing `debug_pause` while another pause reason (e.g. an open menu,
+    /// radar movie, or spectate hold) still holds the match must keep the match
+    /// paused and must not reset the frame pacer.
+    #[cfg(feature = "dev-overlays")]
+    #[test]
+    fn paused_excluding_debug_pause_preserves_overlapping_pause_reasons() {
+        assert!(!super::local_pause_excluding_debug_pause(
+            false, false, false, false, false
+        ));
+        assert!(super::local_pause_excluding_debug_pause(
+            true, false, false, false, false
+        ));
+        assert!(super::local_pause_excluding_debug_pause(
+            false, false, false, true, false
+        ));
+        assert!(super::local_pause_excluding_debug_pause(
+            false, false, false, false, true
+        ));
+
+        let mut debug_pause = true;
+        let mut pacer = crate::app::match_runtime::frame_pacer::LocalFramePacer::default();
+        pacer.record_admitted_frame(1_000);
+        assert_eq!(pacer.last_frame_start(1_050), Some(1_000));
+
+        // Overlapping pause (menu open) stays true independent of `debug_pause`.
+        let other_paused = super::local_pause_excluding_debug_pause(true, false, false, false, false);
+        assert!(other_paused);
+        crate::app::input::dispatch::toggle_debug_pause_flags(
+            &mut pacer,
+            &mut debug_pause,
+            other_paused,
+        );
+        assert!(!debug_pause);
+        assert!(
+            debug_pause || other_paused,
+            "overlapping pause must remain active"
+        );
+        assert_eq!(
+            pacer.last_frame_start(1_050),
+            Some(1_000),
+            "pacer must not reset while another pause reason still holds the match"
+        );
+
+        // Once the overlapping pause clears, releasing a sole debug pause resets the pacer.
+        debug_pause = true;
+        let other_paused =
+            super::local_pause_excluding_debug_pause(false, false, false, false, false);
+        assert!(!other_paused);
+        crate::app::input::dispatch::toggle_debug_pause_flags(
+            &mut pacer,
+            &mut debug_pause,
+            other_paused,
+        );
+        assert!(!(debug_pause || other_paused));
+        assert_eq!(pacer.last_frame_start(1_050), None);
+    }
+}
+
+fn local_pause_excluding_debug_pause(
+    menu_open: bool,
+    narrative_sync: bool,
+    spectate_hold: bool,
+    spectate_pause: bool,
+    radar_movie_pause: bool,
+) -> bool {
+    menu_open || narrative_sync || spectate_hold || spectate_pause || radar_movie_pause
 }
 
 /// Native current House A83D4C is saved67F802, loaded67F9F3 and swizzled67FA0E.

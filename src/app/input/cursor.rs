@@ -140,7 +140,7 @@ pub struct CursorPresentationFacts<'a> {
 /// objects, so it is answered with the world home and kept for the draws
 /// beside a lent tick (`sim_host::home_answer`).
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for cursor feedback")]
-pub fn current_cursor_feedback_kind(
+pub fn current_cursor_feedback_kind<'a>(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -148,13 +148,14 @@ pub fn current_cursor_feedback_kind(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     sandbox_full_visibility: bool,
-    facts: CursorPresentationFacts<'_>,
+    make_facts: impl FnOnce() -> CursorPresentationFacts<'a>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorFeedbackKind> {
     input.answer_cursor_feedback(sim_runtime, || {
+        let facts = make_facts();
         find_cursor_feedback_kind(
             platform,
             config,

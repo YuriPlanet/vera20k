@@ -134,8 +134,8 @@ root = ["web", "entry"]
 
 [package.metadata.test-groups-follow]
 app = ["vera20k-app-services"]
-app-input-a-c = ["vera20k-app-input"]
-app-input-d-z = ["vera20k-app-input"]
+app-input-a-c = ["vera20k-app-input:app-input-a-c"]
+app-input-d-z = ["vera20k-app-input:app-input-d-z"]
 app-leaf-host = ["vera20k-app-leaf"]
 app-match-host = ["vera20k-app-match"]
 

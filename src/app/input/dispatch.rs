@@ -257,11 +257,13 @@ pub fn mask_view_for_silo(
 #[cfg(all(test, tests_app_input_d_z))]
 mod drag_tests {
     use super::clamp_tactical_drag_endpoint;
-    use crate::sim::selection::{SelectAction, SelectionState};
+    use crate::app::input::state::BandBoxState;
+    use crate::sim::selection::SelectAction;
 
     #[test]
     fn item82_captured_drag_live_and_release_endpoints_stop_at_tactical_rect() {
-        let endpoint = clamp_tactical_drag_endpoint(950.0, 650.0, (0, 0, 632, 568));
+        let tactical = (0, 0, 632, 568);
+        let endpoint = clamp_tactical_drag_endpoint(950.0, 650.0, tactical);
         assert_eq!(endpoint, (631.0, 567.0));
         // A battlefield a layout sets in from the frame's corner clamps to
         // its own rectangle.
@@ -275,17 +277,42 @@ mod drag_tests {
             (799.0, 599.0)
         );
 
-        let mut selection = SelectionState::new();
-        selection.begin_drag(100.0, 100.0);
-        selection.update_drag(950.0, 650.0);
-        selection.drag_current = Some(endpoint);
-        assert_eq!(selection.drag_rect(), Some((100.0, 100.0, 631.0, 567.0)));
+        let mut band_box = BandBoxState::new();
+        band_box.begin_drag(100.0, 100.0);
+        band_box.update_drag_clamped(950.0, 650.0, endpoint);
+        assert!(band_box.is_band_box_active());
+        assert_eq!(band_box.drag_rect(), Some((100.0, 100.0, 631.0, 567.0)));
         let SelectAction::BoxSelect(min_x, min_y, max_x, max_y) =
-            selection.end_drag(endpoint.0, endpoint.1)
+            band_box.end_drag(endpoint.0, endpoint.1)
         else {
             panic!("active drag must end as a box selection");
         };
         assert_eq!((min_x, min_y, max_x, max_y), (100.0, 100.0, 631.0, 567.0));
+
+        // Pressing near the sidebar and dragging past the activation threshold
+        // into the sidebar must activate using the live pointer while keeping
+        // the displayed and released drag rectangle clamped inside the tactical
+        // viewport.
+        let mut edge_box = BandBoxState::new();
+        edge_box.begin_drag(630.0, 100.0);
+        let clamped_edge = clamp_tactical_drag_endpoint(660.0, 100.0, tactical);
+        assert_eq!(clamped_edge, (631.0, 100.0));
+        edge_box.update_drag_clamped(660.0, 100.0, clamped_edge);
+        assert!(
+            edge_box.is_band_box_active(),
+            "live pointer past sidebar edge must cross the band-box threshold"
+        );
+        assert_eq!(
+            edge_box.drag_rect(),
+            Some((630.0, 100.0, 631.0, 100.0)),
+            "displayed drag rectangle must stay clamped inside the tactical rect"
+        );
+        let SelectAction::BoxSelect(min_x, min_y, max_x, max_y) =
+            edge_box.end_drag(clamped_edge.0, clamped_edge.1)
+        else {
+            panic!("active near-sidebar drag must end as a clamped box selection");
+        };
+        assert_eq!((min_x, min_y, max_x, max_y), (630.0, 100.0, 631.0, 100.0));
     }
 }
 

@@ -536,7 +536,7 @@ impl App {
                 || state.match_state.scenario_outcome.is_some();
             let live_network_present = state.match_state.live_network.is_some();
             let frame_stopped = state.match_state.frame_stopped;
-            let other_paused = state.match_state.paused() && !state.match_state.debug_pause;
+            let other_paused = state.match_state.paused_excluding_debug_pause();
             let mut ctx = crate::app::debug_tools::DebugToolsContext {
                 frame_pacer: &mut state.platform.frame_pacer,
                 diag: &mut state.diag,
@@ -562,36 +562,39 @@ impl App {
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
             {
-                let mut chat_lines = Vec::new();
-                while let Some(dispatch) =
-                    crate::app::mobile_hud::step_next_command(state, &mut chat_lines)
-                {
-                    if let Some(kind) = crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
-                        &mut state.platform,
-                        &state.config,
-                        &mut state.renderer,
-                        &state.diag,
-                        &mut state.shell_art,
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &mut state.maps,
-                        &mut state.match_state,
-                        &state.shell_rules,
-                        &state.process_assets,
-                        &mut state.strings,
-                        &mut state.audio,
-                        &state.persistence,
-                        &mut state.settings,
-                        dispatch,
-                    ) {
-                        crate::app::mobile_hud::keep_category(state, &kind);
+                while let Some(step) = crate::app::mobile_hud::step_next_command(state) {
+                    match step {
+                        crate::app::mobile_hud::HudStep::Chat(line) => {
+                            crate::app::input_driver::chat_send_line(state, &line);
+                        }
+                        crate::app::mobile_hud::HudStep::Action(dispatch) => {
+                            if let Some(kind) =
+                                crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
+                                    &mut state.platform,
+                                    &state.config,
+                                    &mut state.renderer,
+                                    &state.diag,
+                                    &mut state.shell_art,
+                                    &mut state.frontend,
+                                    &mut state.dialogs,
+                                    &state.shell_layout,
+                                    &mut state.maps,
+                                    &mut state.match_state,
+                                    &state.shell_rules,
+                                    &state.process_assets,
+                                    &mut state.strings,
+                                    &mut state.audio,
+                                    &state.persistence,
+                                    &mut state.settings,
+                                    dispatch,
+                                )
+                            {
+                                crate::app::mobile_hud::keep_category(state, &kind);
+                            }
+                        }
                     }
                 }
                 crate::app::mobile_hud::finish_tick(state);
-                for line in chat_lines {
-                    crate::app::input_driver::chat_send_line(state, &line);
-                }
             }
             #[cfg(target_os = "android")]
             if let Some(request) = crate::app::mobile_hud::take_leave_request() {
@@ -658,36 +661,39 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         {
-            let mut chat_lines = Vec::new();
-            while let Some(dispatch) =
-                crate::app::mobile_hud::step_next_command(state, &mut chat_lines)
-            {
-                if let Some(kind) = crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
-                    &mut state.platform,
-                    &state.config,
-                    &mut state.renderer,
-                    &state.diag,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &mut state.maps,
-                    &mut state.match_state,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &mut state.strings,
-                    &mut state.audio,
-                    &state.persistence,
-                    &mut state.settings,
-                    dispatch,
-                ) {
-                    crate::app::mobile_hud::keep_category(state, &kind);
+            while let Some(step) = crate::app::mobile_hud::step_next_command(state) {
+                match step {
+                    crate::app::mobile_hud::HudStep::Chat(line) => {
+                        crate::app::input_driver::chat_send_line(state, &line);
+                    }
+                    crate::app::mobile_hud::HudStep::Action(dispatch) => {
+                        if let Some(kind) =
+                            crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
+                                &mut state.platform,
+                                &state.config,
+                                &mut state.renderer,
+                                &state.diag,
+                                &mut state.shell_art,
+                                &mut state.frontend,
+                                &mut state.dialogs,
+                                &state.shell_layout,
+                                &mut state.maps,
+                                &mut state.match_state,
+                                &state.shell_rules,
+                                &state.process_assets,
+                                &mut state.strings,
+                                &mut state.audio,
+                                &state.persistence,
+                                &mut state.settings,
+                                dispatch,
+                            )
+                        {
+                            crate::app::mobile_hud::keep_category(state, &kind);
+                        }
+                    }
                 }
             }
             crate::app::mobile_hud::finish_tick(state);
-            for line in chat_lines {
-                crate::app::input_driver::chat_send_line(state, &line);
-            }
         }
         #[cfg(any(
             target_os = "android",

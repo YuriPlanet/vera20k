@@ -1666,7 +1666,7 @@ fn request_debug_frame_step(frame_step: &mut DebugFrameStep, match_state: &Match
 
 #[cfg(feature = "dev-overlays")]
 fn toggle_debug_pause(frame_pacer: &mut LocalFramePacer, match_state: &mut MatchState) {
-    let other_paused = match_state.paused() && !match_state.debug_pause;
+    let other_paused = match_state.paused_excluding_debug_pause();
     crate::app::input::dispatch::toggle_debug_pause_flags(
         frame_pacer,
         &mut match_state.debug_pause,

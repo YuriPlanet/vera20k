@@ -184,7 +184,7 @@ impl MatchMessagesState {
         &self.list
     }
 
-    pub fn list_mut(&mut self) -> &mut crate::ui::messages::MessageList {
+    pub(super) fn list_mut(&mut self) -> &mut crate::ui::messages::MessageList {
         &mut self.list
     }
 
@@ -209,7 +209,7 @@ impl MatchMessagesState {
         self.chat = Default::default();
     }
 
-    pub fn list_and_chat_mut(
+    pub(super) fn list_and_chat_mut(
         &mut self,
     ) -> (
         &mut crate::ui::messages::MessageList,

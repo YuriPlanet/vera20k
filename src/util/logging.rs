@@ -261,10 +261,17 @@ const SPLIT_CRATES: &[(&str, &str)] = &[
     ("vera20k_app_services::", "vera20k::"),
     ("vera20k_app_input::", "vera20k::"),
     ("vera20k_asset_tools::", "vera20k::"),
+    (
+        "vera20k::app::in_game_dispatch::",
+        "vera20k::app::input::dispatch::",
+    ),
 ];
 
 /// `target` as it read before the crates were split (see [`SPLIT_CRATES`]).
 fn canonical_target(target: &str) -> std::borrow::Cow<'_, str> {
+    if target == "vera20k::app::in_game_dispatch" {
+        return "vera20k::app::input::dispatch".into();
+    }
     for (split, home) in SPLIT_CRATES {
         if let Some(rest) = target.strip_prefix(split) {
             return format!("{home}{rest}").into();
@@ -647,6 +654,19 @@ mod tests {
         assert_eq!(
             canonical_target("vera20k_app_input::app::input::camera"),
             "vera20k::app::input::camera"
+        );
+        assert_eq!(
+            canonical_target("vera20k::app::in_game_dispatch"),
+            "vera20k::app::input::dispatch"
+        );
+        assert_eq!(
+            canonical_target("vera20k::app::in_game_dispatch::hotkeys"),
+            "vera20k::app::input::dispatch::hotkeys"
+        );
+        assert_eq!(
+            Filter::parse("warn,vera20k::app::input::dispatch=info")
+                .level_for(&canonical_target("vera20k::app::in_game_dispatch::hotkeys")),
+            LevelFilter::Info
         );
         assert_eq!(
             canonical_target("vera20k_asset_tools::asset_tools::verb_ls"),

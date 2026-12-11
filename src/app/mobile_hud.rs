@@ -304,9 +304,6 @@ pub(crate) fn cancel_aim_radar_touch() {
     hud(|hud| hud.aim_radar_touch = None);
 }
 
-/// Apply the overlay's queued buttons and publish what it shows. Runs once
-/// per pass of the app's frame service. Returns any chat lines queued by the
-/// touch HUD for the frame driver to send.
 /// Higher-layer dispatch emitted by a touch HUD button press for the
 /// `Layer::Entry` frame loop to apply via `in_game_dispatch`.
 pub(crate) enum HudDispatch {
@@ -316,14 +313,17 @@ pub(crate) enum HudDispatch {
     CombatSelect { kind: Option<String> },
 }
 
+/// One deferred touch HUD step returned in queue order by [`step_next_command`].
+pub(crate) enum HudStep {
+    Action(HudDispatch),
+    Chat(String),
+}
+
 /// Drain touch HUD commands until either the queue empties or a command needs
-/// `Layer::Entry` dispatch (sidebar/command-bar/hotkey). Returns `Some` for
-/// each deferred dispatch so the caller applies it in command order before
+/// `Layer::Entry` dispatch (sidebar/command-bar/hotkey/chat). Returns `Some`
+/// for each deferred step so the caller applies it in command order before
 /// calling again, then finishes the tick with [`finish_tick`].
-pub(crate) fn step_next_command(
-    state: &mut AppState,
-    chat_lines: &mut Vec<String>,
-) -> Option<HudDispatch> {
+pub(crate) fn step_next_command(state: &mut AppState) -> Option<HudStep> {
     if !active() {
         return None;
     }
@@ -343,8 +343,8 @@ pub(crate) fn step_next_command(
             Ok(
                 command @ (Command::Dock { .. } | Command::Drawer { .. } | Command::Safe { .. }),
             ) => {
-                if let Some(dispatch) = apply(state, command, chat_lines) {
-                    return Some(dispatch);
+                if let Some(step) = apply(state, command) {
+                    return Some(step);
                 }
             }
             #[cfg(target_os = "android")]
@@ -361,8 +361,8 @@ pub(crate) fn step_next_command(
                             | Command::Event
                     ) => {}
             Ok(command) => {
-                if let Some(dispatch) = apply(state, command, chat_lines) {
-                    return Some(dispatch);
+                if let Some(step) = apply(state, command) {
+                    return Some(step);
                 }
             }
             Err(error) => log::warn!("Touch HUD: bad command {line}: {error}"),
@@ -425,11 +425,7 @@ pub(crate) fn finish_tick(state: &mut AppState) {
     crate::touch_hud::publish(snapshot.to_string());
 }
 
-fn apply(
-    state: &mut AppState,
-    command: Command,
-    chat_lines: &mut Vec<String>,
-) -> Option<HudDispatch> {
+fn apply(state: &mut AppState, command: Command) -> Option<HudStep> {
     match command {
         Command::Tab { tab } => {
             let selected = if state.settings.effective_six_tabs() {
@@ -437,7 +433,8 @@ fn apply(
             } else {
                 SidebarTab::all().get(tab).copied()
             };
-            return selected.map(|tab| HudDispatch::Sidebar(SidebarAction::SelectTab(tab)));
+            return selected
+                .map(|tab| HudStep::Action(HudDispatch::Sidebar(SidebarAction::SelectTab(tab))));
         }
         Command::Cameo { id, right } => {
             let at_build_limit = state
@@ -453,18 +450,22 @@ fn apply(
             {
                 state.match_state.match_presentation.active_sidebar_tab = tab;
             }
-            return Some(HudDispatch::Sidebar(SidebarAction::CameoPress {
-                type_id: id,
-                right,
-                shift: false,
-                at_build_limit,
-            }));
+            return Some(HudStep::Action(HudDispatch::Sidebar(
+                SidebarAction::CameoPress {
+                    type_id: id,
+                    right,
+                    shift: false,
+                    at_build_limit,
+                },
+            )));
         }
         Command::Super { section } => {
-            return Some(HudDispatch::Sidebar(SidebarAction::SuperWeaponPress {
-                section,
-                right: false,
-            }));
+            return Some(HudStep::Action(HudDispatch::Sidebar(
+                SidebarAction::SuperWeaponPress {
+                    section,
+                    right: false,
+                },
+            )));
         }
         Command::Order { order, lock } => {
             let wanted = match order.as_str() {
@@ -503,24 +504,28 @@ fn apply(
             };
             if let Some(bar) = bar {
                 state.match_state.input.set_touch_force_fire(false);
-                return Some(HudDispatch::CommandBar(bar));
+                return Some(HudStep::Action(HudDispatch::CommandBar(bar)));
             } else if order == "scatter" {
-                return Some(HudDispatch::Hotkey(HotkeyCommand::ScatterObject));
+                return Some(HudStep::Action(HudDispatch::Hotkey(
+                    HotkeyCommand::ScatterObject,
+                )));
             } else if order == "follow" {
-                return Some(HudDispatch::Hotkey(HotkeyCommand::Follow));
+                return Some(HudStep::Action(HudDispatch::Hotkey(HotkeyCommand::Follow)));
             } else if order == "formation" {
-                return Some(HudDispatch::Hotkey(HotkeyCommand::FormationLine));
+                return Some(HudStep::Action(HudDispatch::Hotkey(
+                    HotkeyCommand::FormationLine,
+                )));
             }
         }
         Command::Combat { kind } => {
-            return Some(HudDispatch::CombatSelect { kind });
+            return Some(HudStep::Action(HudDispatch::CombatSelect { kind }));
         }
         Command::Group { n, assign } if n < 10 => {
-            return Some(HudDispatch::Hotkey(if assign {
+            return Some(HudStep::Action(HudDispatch::Hotkey(if assign {
                 HotkeyCommand::TeamCreate(n)
             } else {
                 HotkeyCommand::TeamSelect(n)
-            }));
+            })));
         }
         Command::Group { .. } => {}
         Command::SelectType { id } => select_type(state, &id),
@@ -557,23 +562,35 @@ fn apply(
                 sounds,
             );
         }
-        Command::Base => return Some(HudDispatch::Hotkey(HotkeyCommand::CenterBase)),
-        Command::Event => return Some(HudDispatch::Hotkey(HotkeyCommand::CenterOnRadarEvent)),
+        Command::Base => {
+            return Some(HudStep::Action(HudDispatch::Hotkey(
+                HotkeyCommand::CenterBase,
+            )));
+        }
+        Command::Event => {
+            return Some(HudStep::Action(HudDispatch::Hotkey(
+                HotkeyCommand::CenterOnRadarEvent,
+            )));
+        }
         Command::Menu => {
             if state.match_state.match_diagnostics.is_replay_playback() {
                 request_leave(LeaveRequest::Replay);
             } else if state.match_state.is_watching() {
                 request_leave(LeaveRequest::Watching);
             } else {
-                return Some(HudDispatch::Hotkey(HotkeyCommand::Options));
+                return Some(HudStep::Action(HudDispatch::Hotkey(HotkeyCommand::Options)));
             }
         }
-        Command::Chat { text } => chat_lines.push(text),
+        Command::Chat { text } => return Some(HudStep::Chat(text)),
         Command::Repair => {
-            return Some(HudDispatch::Sidebar(SidebarAction::ToggleRepairMode));
+            return Some(HudStep::Action(HudDispatch::Sidebar(
+                SidebarAction::ToggleRepairMode,
+            )));
         }
         Command::Sell => {
-            return Some(HudDispatch::Sidebar(SidebarAction::ToggleSellMode));
+            return Some(HudStep::Action(HudDispatch::Sidebar(
+                SidebarAction::ToggleSellMode,
+            )));
         }
         Command::Confirm => {
             if state.match_state.input.targeting_mode().is_some() {

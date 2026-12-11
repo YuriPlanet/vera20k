@@ -486,7 +486,7 @@ pub(in crate::app::input) fn ares_ivan_grinds(
 /// whose action is Attack answers NoIvanBomb over an object that carries a
 /// bomb (`+0x38`) or is not `Bombable=` (`+0x22E`), else IvanBomb.
 pub fn ivan_bomb_refused(
-    target: &crate::sim::game_entity::GameEntity,
+    _target: &crate::sim::game_entity::GameEntity,
     target_obj: Option<&crate::rules::object_type::ObjectType>,
     bombed: bool,
 ) -> bool {
