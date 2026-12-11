@@ -397,7 +397,7 @@ impl Simulation {
                     ),
                 )
                 .expect("Disk effect target");
-                construct(
+                let birth = construct(
                     &self.session,
                     &mut self.lifecycle_outputs,
                     first,
@@ -407,6 +407,30 @@ impl Simulation {
                     color,
                     NativeF32Bits::POSITIVE_ZERO,
                 );
+                // Phobos hook 0x4A7696 tracks the activated main beam against
+                // the disk's owner and target; the rotating segment beams are
+                // not tracked. `Source == Target` is the native early return.
+                if first != impact
+                    && let Some(source) = shot.source
+                {
+                    birth.follow = crate::sim::combat::laser::follow_for_entity(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        self.map.resolved_terrain.as_ref(),
+                        rules,
+                        source,
+                        target.projectile_target(
+                            &self.terrain_objects,
+                            self.map.resolved_terrain.as_ref(),
+                        ),
+                        0,
+                        weapon,
+                        first,
+                        false,
+                    );
+                }
                 let warhead_name = weapon.warhead.as_deref().expect("Disk damage warhead");
                 let warhead = rules.weapon_warhead(weapon).expect("Disk damage warhead");
                 let warhead_id = self.interner.intern(warhead_name);

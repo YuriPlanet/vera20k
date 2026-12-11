@@ -1451,81 +1451,169 @@ impl RuleSet {
         }
         // Phobos airburst/splits inputs. Defaults leave the stock hash
         // unchanged; any authored value must invalidate a save.
-        #[cfg(feature = "phobos")]
         {
             let phobos_projectiles =
                 Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
                     let value = &projectile.phobos_airburst;
-                    (value != &crate::rules::phobos_airburst::PhobosAirburstType::default()).then(
-                        || {
-                            let fields = (
-                                (
-                                    value.splits,
-                                    value.airburst_spread.to_bits(),
-                                    value.retarget_accuracy.to_bits(),
-                                    value.retarget_self,
-                                    value.retarget_self_probability.to_bits(),
-                                ),
-                                (
-                                    value.around_target,
-                                    value.airburst_use_cluster,
-                                    value.airburst_random_clusters,
-                                    value.airburst_target_as_source,
-                                    value.airburst_target_as_source_skip_height,
-                                ),
-                                (
-                                    value.splits_targeting_distance,
-                                    value.splits_targeting_distance_cylindrical,
-                                    value.splits_allow_repeat_targets,
-                                    value.splits_target_cell_range,
-                                    value.splits_use_weapon_targeting,
-                                    value.airburst_weapon_apply_firepower_mult,
-                                    value.airburst_weapon_source_scatter_min,
-                                    value.airburst_weapon_source_scatter_max,
-                                    value.airburst_weapon_use_firing_effects,
-                                    value.airburst_weapon_head_to_target,
-                                    value.airburst_weapon_radial_fire_segments,
-                                    value.aa_only,
-                                ),
-                            );
-                            (id, fields)
-                        },
-                    )
+                    let authored = value
+                        != &crate::rules::phobos_airburst::PhobosAirburstType::default()
+                        || projectile.cluster_scatter_min != 0x100
+                        || projectile.cluster_scatter_max != 0x200
+                        || projectile.bullet_type_ext.ballistic_scatter_min.is_some()
+                        || projectile.bullet_type_ext.ballistic_scatter_max.is_some()
+                        || projectile.authored_gravity().is_some()
+                        || projectile.shrapnel_affects_ground.is_some()
+                        || projectile.shrapnel_affects_buildings.is_some()
+                        || projectile.shrapnel_ignore_hit_buildings.is_some()
+                        || projectile.shrapnel_use_weapon_targeting.is_some()
+                        || projectile
+                            .shrapnel_obey_warhead_trigger_conditions
+                            .is_some();
+                    authored.then(|| {
+                        let fields = (
+                            (
+                                value.splits,
+                                value.airburst_spread.to_bits(),
+                                value.retarget_accuracy.to_bits(),
+                                value.retarget_self,
+                                value.retarget_self_probability.to_bits(),
+                            ),
+                            (
+                                value.around_target,
+                                value.airburst_use_cluster,
+                                value.airburst_random_clusters,
+                                value.airburst_target_as_source,
+                                value.airburst_target_as_source_skip_height,
+                            ),
+                            (
+                                value.splits_targeting_distance,
+                                value.splits_targeting_distance_cylindrical,
+                                value.splits_allow_repeat_targets,
+                                value.splits_target_cell_range,
+                                value.splits_use_weapon_targeting,
+                                value.airburst_weapon_apply_firepower_mult,
+                                value.airburst_weapon_source_scatter_min,
+                                value.airburst_weapon_source_scatter_max,
+                                value.airburst_weapon_use_firing_effects,
+                                value.airburst_weapon_head_to_target,
+                                value.airburst_weapon_radial_fire_segments,
+                                value.aa_only,
+                            ),
+                            (
+                                projectile.cluster_scatter_min,
+                                projectile.cluster_scatter_max,
+                                projectile.bullet_type_ext.ballistic_scatter_min,
+                                projectile.bullet_type_ext.ballistic_scatter_max,
+                                projectile.authored_gravity(),
+                            ),
+                            (
+                                projectile.shrapnel_affects_ground,
+                                projectile.shrapnel_affects_buildings,
+                                projectile.shrapnel_ignore_hit_buildings,
+                                projectile.shrapnel_use_weapon_targeting,
+                                projectile.shrapnel_obey_warhead_trigger_conditions,
+                            ),
+                        );
+                        (id, fields)
+                    })
                 }));
             if !phobos_projectiles.is_empty() {
-                b"phobos-airburst-splits-v1".hash(&mut hasher);
+                b"phobos-airburst-splits-v3".hash(&mut hasher);
                 phobos_projectiles.hash(&mut hasher);
             }
             if self.phobos_airburst != Default::default() {
                 b"phobos-airburst-globals-v1".hash(&mut hasher);
                 self.phobos_airburst.hash(&mut hasher);
             }
-            let can_target_houses = Self::by_upper_id(
-                self.weapon_entries()
-                    .filter(|(_, weapon)| {
-                        weapon.can_target_houses()
-                            != crate::rules::phobos_shields::AffectedHouse::ALL
-                    })
-                    .map(|(id, weapon)| (id, weapon.can_target_houses().bits())),
-            );
-            if !can_target_houses.is_empty() {
-                b"phobos-weapon-can-target-houses-v1".hash(&mut hasher);
-                can_target_houses.hash(&mut hasher);
+            if self.phobos_globals != Default::default() {
+                b"phobos-shrapnel-globals-v2".hash(&mut hasher);
+                self.phobos_globals.hash(&mut hasher);
             }
-            let weapon_targeting = Self::by_upper_id(
-                self.weapon_entries()
-                    .filter(|(_, weapon)| {
-                        weapon.weapon_targeting()
-                            != crate::rules::phobos_airburst::PhobosWeaponTargeting::default()
+            let trigger_warheads = Self::by_upper_id(
+                self.warhead_entries()
+                    .filter(|(_, warhead)| {
+                        warhead.health_check()
+                            || warhead.veterancy_check()
+                            || warhead.affects_invoker_only
                     })
-                    .map(|(id, weapon)| (id, weapon.weapon_targeting())),
+                    .map(|(id, warhead)| {
+                        (
+                            id,
+                            (
+                                warhead.affects_above_percent.to_bits(),
+                                warhead.affects_below_percent.to_bits(),
+                                warhead.affects_veterancy.bits(),
+                                warhead.affects_invoker_only,
+                                warhead.affects_invoker_only_reverse,
+                                warhead.affects_invoker_only_ignore_invoker_state,
+                            ),
+                        )
+                    }),
             );
-            if !weapon_targeting.is_empty() {
-                b"phobos-weapon-targeting-v1".hash(&mut hasher);
-                weapon_targeting.len().hash(&mut hasher);
-                for (id, targeting) in &weapon_targeting {
-                    id.hash(&mut hasher);
-                    targeting.hash_state(&mut hasher);
+            if !trigger_warheads.is_empty() {
+                b"phobos-warhead-triggers-v1".hash(&mut hasher);
+                trigger_warheads.hash(&mut hasher);
+            }
+            {
+                let can_target_houses = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| {
+                            weapon.can_target_houses()
+                                != crate::rules::phobos_shields::AffectedHouse::ALL
+                        })
+                        .map(|(id, weapon)| (id, weapon.can_target_houses().bits())),
+                );
+                if !can_target_houses.is_empty() {
+                    b"phobos-weapon-can-target-houses-v1".hash(&mut hasher);
+                    can_target_houses.hash(&mut hasher);
+                }
+                let driver_killed = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| !weapon.can_target_driver_killed())
+                        .map(|(id, weapon)| (id, weapon.can_target_driver_killed())),
+                );
+                if !driver_killed.is_empty() {
+                    b"phobos-weapon-can-target-driver-killed-v1".hash(&mut hasher);
+                    driver_killed.hash(&mut hasher);
+                }
+                let laser_position = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| {
+                            weapon.phobos_laser_position_update
+                                != crate::rules::weapon_type::PhobosLaserPositionUpdate::None
+                                || weapon
+                                    .phobos_laser_position_update_stop_on_firer_convert
+                                    .is_some()
+                        })
+                        .map(|(id, weapon)| {
+                            (
+                                id,
+                                (
+                                    weapon.phobos_laser_position_update,
+                                    weapon.phobos_laser_position_update_stop_on_firer_convert,
+                                ),
+                            )
+                        }),
+                );
+                if !laser_position.is_empty() {
+                    b"phobos-weapon-laser-position-v1".hash(&mut hasher);
+                    laser_position.hash(&mut hasher);
+                }
+                let weapon_targeting = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| {
+                            weapon.weapon_targeting()
+                                != crate::rules::phobos_airburst::PhobosWeaponTargeting::default()
+                        })
+                        .map(|(id, weapon)| (id, weapon.weapon_targeting())),
+                );
+                if !weapon_targeting.is_empty() {
+                    b"phobos-weapon-targeting-v1".hash(&mut hasher);
+                    weapon_targeting.len().hash(&mut hasher);
+                    for (id, targeting) in &weapon_targeting {
+                        id.hash(&mut hasher);
+                        targeting.hash_state(&mut hasher);
+                    }
                 }
             }
         }

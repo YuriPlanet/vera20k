@@ -5,9 +5,11 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::rules::flh::Flh;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
@@ -15,6 +17,39 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::{FrameChannel, LifecycleOutput};
 use crate::util::native_x87::NativeF32Bits;
+
+/// Phobos `LaserRT::TrackingData`: the endpoints a live laser re-reads every
+/// frame. Phobos stores raw object pointers; VERA stores the stable ids and
+/// target that the simulation already uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaserFollow {
+    pub shooter: Option<u64>,
+    pub target: Option<ProjectileTarget>,
+    pub weapon_index: i32,
+    /// `localFLH` passed to `GetFLH`; the current weapon's own FLH is added by
+    /// the fire-coordinate owner, so this stays zero for ordinary shots.
+    pub local_flh: Flh,
+    /// `BurstIndex` frozen at laser creation.
+    pub frozen_burst_index: i32,
+    /// `Source - GetFLH(...)` at creation. Phobos keeps the offset after a
+    /// firer starts moving so the beam's muzzle point stays attached.
+    pub saved_offset: ProjectileCoord,
+    pub stop_on_firer_convert: bool,
+    /// `ShooterType` at creation, compared with the live type when
+    /// `stop_on_firer_convert` is set.
+    pub original_type: Option<InternedId>,
+}
+
+/// One frame's resolved endpoints. `None` keeps the last coordinate, matching
+/// Phobos clearing `Shooter`/`Target` when the object disappears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaserTrackingUpdate {
+    pub from: Option<ProjectileCoord>,
+    pub to: Option<ProjectileCoord>,
+    /// Phobos clears `Shooter` once its type differs from the creation type;
+    /// the pointer stays null even if the type changes back.
+    pub clear_shooter: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaserBirth {
@@ -34,6 +69,8 @@ pub struct LaserBirth {
     /// Laser+58, copied by54FE60. Ordinary lasers fade1→0; the delayed
     /// ring caller4A778E/4A785F retains0.5 as its other endpoint.
     pub fade_end: NativeF32Bits,
+    /// Phobos `LaserPositionUpdate`; `None` for a copied fixed birth.
+    pub follow: Option<LaserFollow>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +199,121 @@ pub(crate) fn fired(
 /// ZAdjust0; only the NullCoord arm computes GetFLH and building ZAdjust.
 /// StaticInit6F2A50 establishes NullCoordB0EA90 as [0,0,0], so an explicitly
 /// supplied zero coordinate takes the same arm as `None`.
+/// Phobos `LaserRT::TrackingData::Initialize` (`Misc/Hooks.LaserDraw.cpp`).
+/// The building-occupancy arm drops only the firer; `ignore_shooter` is the
+/// shrapnel wrapper's explicit `nullptr`.
+#[allow(clippy::too_many_arguments)]
+fn laser_follow(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    source: &GameEntity,
+    target: ProjectileTarget,
+    weapon_index: i32,
+    weapon: &WeaponType,
+    from: ProjectileCoord,
+    ignore_shooter: bool,
+) -> Option<LaserFollow> {
+    let mode = weapon.laser_position_update(rules.phobos());
+    if mode == crate::rules::weapon_type::PhobosLaserPositionUpdate::None {
+        return None;
+    }
+    let frozen_burst_index = source.seldom.weapon_burst.index();
+    let mut shooter = None;
+    let mut saved_offset = ProjectileCoord::new(0, 0, 0);
+    let mut original_type = None;
+    if !ignore_shooter && mode.includes_firer() {
+        let object = interner.object_type(source.type_ref(), rules)?;
+        if !(source.category() == EntityCategory::Structure && object.max_number_occupants > 0) {
+            let world = super::fire_coord::fire_coordinate(
+                entities,
+                interner,
+                terrain_objects,
+                terrain,
+                session.binary_frame(),
+                rules,
+                &super::fire_coord::FireSource::of_entity(source),
+                object,
+                weapon_index,
+                frozen_burst_index,
+                Flh::default(),
+            )
+            .coord;
+            saved_offset = ProjectileCoord::new(
+                from.x.wrapping_sub(world.x),
+                from.y.wrapping_sub(world.y),
+                from.z.wrapping_sub(world.z),
+            );
+            shooter = Some(source.stable_id());
+            original_type = Some(source.type_ref());
+        }
+    }
+    let target = (mode.includes_target() && target.object_id().is_some()).then_some(target);
+    if shooter.is_none() && target.is_none() {
+        return None;
+    }
+    Some(LaserFollow {
+        shooter,
+        target,
+        weapon_index,
+        // Phobos freezes GetBurstFLH/weapon FLH as an extra GetFLH base, but
+        // that constant cancels in `SavedOffset` and in every update. VERA's
+        // zero base therefore yields the same endpoint motion without modeling
+        // per-burst FLH lists.
+        local_flh: Flh::default(),
+        frozen_burst_index,
+        saved_offset,
+        stop_on_firer_convert: weapon.laser_position_update_stop_on_firer_convert(
+            rules
+                .phobos_globals
+                .laser_position_update_stop_on_firer_convert,
+        ),
+        original_type,
+    })
+}
+
+/// Resolve and initialize Phobos tracking for a caller that already built a
+/// [`LaserBirth`] through [`construct`] (the DiskLaser main beam does this).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn follow_for_entity(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    source_id: u64,
+    target: ProjectileTarget,
+    weapon_index: i32,
+    weapon: &WeaponType,
+    from: ProjectileCoord,
+    ignore_shooter: bool,
+) -> Option<LaserFollow> {
+    if weapon.laser_position_update(rules.phobos())
+        == crate::rules::weapon_type::PhobosLaserPositionUpdate::None
+    {
+        return None;
+    }
+    let source = entities.get(source_id)?;
+    laser_follow(
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        terrain,
+        rules,
+        source,
+        target,
+        weapon_index,
+        weapon,
+        from,
+        ignore_shooter,
+    )
+}
+
 pub(crate) fn create<'w>(
     entities: &'w EntityStore,
     interner: &'w StringInterner,
@@ -177,11 +329,44 @@ pub(crate) fn create<'w>(
     weapon: &WeaponType,
     from: Option<ProjectileCoord>,
 ) -> Option<&'w mut LaserBirth> {
+    create_with_options(
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        lifecycle_outputs,
+        terrain,
+        shared_cell_dummy,
+        rules,
+        source_id,
+        target,
+        weapon_index,
+        weapon,
+        from,
+        false,
+    )
+}
+
+/// `ignore_shooter` is Phobos' `Shrapnel_CreateLaser_Wrapper` arm: it keeps
+/// the target tracking but passes `nullptr` as the shooter to `LaserRT`.
+pub(crate) fn create_with_options<'w>(
+    entities: &'w EntityStore,
+    interner: &'w StringInterner,
+    terrain_objects: &'w TerrainObjectStore,
+    session: &'w ScenarioSession,
+    lifecycle_outputs: &'w mut FrameChannel<LifecycleOutput>,
+    terrain: Option<&'w ResolvedTerrainGrid>,
+    shared_cell_dummy: &'w SharedCellDummy,
+    rules: &RuleSet,
+    source_id: u64,
+    target: ProjectileTarget,
+    weapon_index: i32,
+    weapon: &WeaponType,
+    from: Option<ProjectileCoord>,
+    ignore_shooter: bool,
+) -> Option<&'w mut LaserBirth> {
     let source = entities.get(source_id)?;
-    #[cfg(feature = "phobos")]
     let single_color = weapon.phobos_laser_is_single_color;
-    #[cfg(not(feature = "phobos"))]
-    let single_color = false;
     let color = if weapon.is_house_color {
         LaserColor::House(source.owner())
     } else if single_color {
@@ -248,6 +433,20 @@ pub(crate) fn create<'w>(
         color,
         NativeF32Bits::POSITIVE_ZERO,
     );
+    birth.follow = follow_for_entity(
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        terrain,
+        rules,
+        source_id,
+        target,
+        weapon_index,
+        weapon,
+        from,
+        ignore_shooter,
+    );
     // Ares 3.0 TechnoClass_FireLaser (100563A0, hook 0x6FD438): a
     // `LaserThickness=` above 1 replaces the constructed width.
     if rules.ares() && weapon.ares_visuals.laser_thickness > 1 {
@@ -260,7 +459,6 @@ pub(crate) fn create<'w>(
 /// explicit endpoints and the child's firing House, so a shot whose Techno
 /// already expired still draws. `IsSingleColor`/`LaserThickness` replace the
 /// stock color pair and width; `IsHouseColor` takes the House laser color.
-#[cfg(feature = "phobos")]
 pub(crate) fn create_effect(
     session: &ScenarioSession,
     lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
@@ -268,6 +466,8 @@ pub(crate) fn create_effect(
     from: ProjectileCoord,
     to: ProjectileCoord,
     weapon: &WeaponType,
+    target: ProjectileTarget,
+    phobos: bool,
 ) {
     let (color, width, supported) = if weapon.is_house_color || weapon.phobos_laser_is_single_color
     {
@@ -304,6 +504,80 @@ pub(crate) fn create_effect(
     );
     birth.width = width;
     birth.supported = supported;
+    // `SimulatedFiringLaser` passes `isSplit` as `IgnoreShooter=true`, so a
+    // split child tracks only its target; a cell has no ObjectClass target.
+    if weapon.laser_position_update(phobos).includes_target() && target.object_id().is_some() {
+        birth.follow = Some(LaserFollow {
+            shooter: None,
+            target: Some(target),
+            weapon_index: 0,
+            local_flh: Flh::default(),
+            frozen_burst_index: 0,
+            saved_offset: ProjectileCoord::new(0, 0, 0),
+            stop_on_firer_convert: false,
+            original_type: None,
+        });
+    }
+}
+
+impl crate::sim::world::Simulation {
+    /// Resolve one tracked laser for the presentation owner. This reads the
+    /// simulation only; the caller owns the clearance of a converted shooter,
+    /// as Phobos does once `ShooterType` differs from the creation type.
+    pub fn laser_tracking_update(
+        &self,
+        rules: &RuleSet,
+        follow: &LaserFollow,
+    ) -> LaserTrackingUpdate {
+        let mut clear_shooter = false;
+        let from = follow.shooter.and_then(|id| {
+            let source = self.substrate.entities.get(id)?;
+            if follow.stop_on_firer_convert
+                && follow
+                    .original_type
+                    .is_some_and(|original| original != source.type_ref())
+            {
+                clear_shooter = true;
+                return None;
+            }
+            let object = self.interner.object_type(source.type_ref(), rules)?;
+            let world = super::fire_coord::fire_coordinate(
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                rules,
+                &super::fire_coord::FireSource::of_entity(source),
+                object,
+                follow.weapon_index,
+                follow.frozen_burst_index,
+                follow.local_flh,
+            )
+            .coord;
+            Some(ProjectileCoord::new(
+                world.x.wrapping_add(follow.saved_offset.x),
+                world.y.wrapping_add(follow.saved_offset.y),
+                world.z.wrapping_add(follow.saved_offset.z),
+            ))
+        });
+        let to = follow.target.and_then(|target| {
+            super::fire_coord::effect_target_coordinate(
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
+                rules,
+                target,
+            )
+        });
+        LaserTrackingUpdate {
+            from,
+            to,
+            clear_shooter,
+        }
+    }
 }
 
 /// LaserDraw54FE60 initializes every caller's width1/unsupported object;
@@ -329,6 +603,7 @@ pub(crate) fn construct<'a>(
         color,
         fade_start: NativeF32Bits::ONE,
         fade_end,
+        follow: None,
     }));
     let LifecycleOutput::LaserCreated(laser) = birth else {
         unreachable!("newly appended laser birth")

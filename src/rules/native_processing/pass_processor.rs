@@ -138,13 +138,14 @@ pub struct RulesPassProcessor {
     /// Phobos `[General] ArtImageSwap=` (default false): whether a
     /// TechnoType's own ART `Image=` names its visual files.
     pub(super) rules_art_image_swap: bool,
-    /// Whether the effective Phobos switch lets the image swap act. The rules
-    /// stack sets it before any pass from the launch setting and the final
-    /// `[General] Phobos=` master switch; the key alone never overrides either.
-    /// Set the effective Phobos switch for the image swap before the first
-    /// pass. The stack computes it from the launch setting and the final
-    /// `[General] Phobos=` master switch; a later layer cannot undo an image
-    /// swap already applied to a type, so the answer has to be known up front.
+    /// Whether the effective Phobos switch allows a Phobos key read during
+    /// these passes to act. The rules stack sets it before any pass from the
+    /// launch setting and the final `[General] Phobos=` master switch; the
+    /// image swap also requires its own `ArtImageSwap=` key. A present
+    /// per-type key such as a projectile's `Gravity=` turns Phobos on, so
+    /// this gate is the answer a per-key speed read needs before the final
+    /// projection. Set before the first pass because a later layer cannot
+    /// undo an image swap already applied to a type.
     pub(super) phobos_art_image_swap: bool,
     pub(super) rules_mind_control_attack_line_frames: i32,
     pub(super) rules_drain_money_frame_delay: i32,

@@ -3300,7 +3300,16 @@ fn finish_simulation_frame(
                         .record_logic_visit();
                 }
                 LifecycleOutput::LaserUpdate { frame } => {
-                    state.match_state.match_presentation.lasers.update(frame);
+                    let runtime = state.match_state.sim_runtime.runtime();
+                    let presentation = &mut state.match_state.match_presentation;
+                    if let Some(runtime) = runtime {
+                        let rules = &runtime.resources.rules;
+                        presentation.lasers.update_tracking(frame, |follow| {
+                            runtime.simulation.laser_tracking_update(rules, follow)
+                        });
+                    } else {
+                        presentation.lasers.update(frame);
+                    }
                 }
                 LifecycleOutput::LaserCreated(birth) => {
                     let runtime = state.match_state.sim_runtime.runtime();

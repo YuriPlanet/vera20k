@@ -231,7 +231,7 @@ fn ares_emit(
         .payload()
         .projectile_type()
         .and_then(|id| interner.projectile_type(id, rules))
-        .filter(|kind| kind.airburst_arm())
+        .filter(|kind| kind.airburst_arm(rules.phobos()))
     else {
         return;
     };
