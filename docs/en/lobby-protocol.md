@@ -528,9 +528,10 @@ forbids, or a name Windows reserves. The catalog carries
 50 a page). The catalog and downloads also answer HEAD, and 503 `service_unavailable`
 when the library's storage fails. All three are public, and the search is limited per
 network; the service keeps no player, session or address with a map. The game reads the catalog
-when the player goes online and keeps it for the run once it arrives; a failed read is
-tried once more in that visit, and again on the next. In an online room (not one that
-takes only official maps), Choose Map lists its library members under Online Maps, starred maps first. An existing custom map in the selected mod,
+when the player selects Online Maps in Skirmish or goes online. It keeps the catalog
+for the run and retries a failed read once per visit. Skirmish needs no sign-in.
+In Skirmish and online rooms that allow custom maps, Choose Map lists library
+members under Online Maps, starred maps first. An existing custom map in the selected mod,
 game folder or VERA's `Maps` folder is identified by its length and SHA-256,
 including files the player renamed. Use Map on a missing map asks
 to download it, checks its length and SHA-256, and saves it in VERA's `Maps` folder,
@@ -540,7 +541,7 @@ is taken. Identical files keep their existing name and extension.
 
 For the official lobby, desktop games also fetch
 `https://vera20k.org/maps/categories.json` in a separate background request on
-the online visit. The website supplies `{"categories":{"<sha256>":["survival", …]}}`;
+the same visit. The website supplies `{"categories":{"<sha256>":["survival", …]}}`;
 a hash can have several category IDs. Unknown IDs are ignored. Category entries
 are joined by SHA-256 to the lobby's map records and their byte-matched local
 copies. Category data never selects a game mode or changes room rules. On feed
