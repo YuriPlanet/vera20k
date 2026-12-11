@@ -333,7 +333,7 @@ const MISSING_CAMEO_FIELD: (&str, &[&str]) = ("NativeRulesRegistryState", &["rul
 const MISSING_CAMEO_DEFAULT: &[u8] = b"\x0a\x00\x00\x00\x00\x00\x00\x00XXICON.SHP";
 /// The fields every layout older than `PHOBOS_MISSING_CAMEO` lacks: Phobos'
 /// airborne-projectile state and this writer's cameo name.
-macro_rules! with_missing_cameo {
+macro_rules! with_projectile_and_missing_cameo {
     ($($field:expr),* $(,)?) => {
         &[$($field,)* PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER, MISSING_CAMEO_FIELD]
     };
@@ -2412,7 +2412,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_CRATE_IMPROVEMENTS
         | PHOBOS_HEAL_BASE_NO_SCATTER
         | PHOBOS_ALTERNATE_FLH_PORTS
-        | PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE => &[],
+        | PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
+        | PROJECTILE_PHOBOS_FIELDS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2424,33 +2425,33 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     let common_absent_fields: &[(&str, &[&str])] = if source == PROJECTILE_PHOBOS_FIELDS {
         &[MISSING_CAMEO_FIELD]
     } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
-        with_missing_cameo![]
+        with_projectile_and_missing_cameo![]
     } else if source == PHOBOS_ALTERNATE_FLH_PORTS {
-        with_missing_cameo![CRATE_RULES_FIELDS]
+        with_projectile_and_missing_cameo![CRATE_RULES_FIELDS]
     } else if source == PHOBOS_HEAL_BASE_NO_SCATTER {
-        with_missing_cameo![WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS]
+        with_projectile_and_missing_cameo![WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS]
     } else if source == PHOBOS_CRATE_IMPROVEMENTS {
-        with_missing_cameo![
+        with_projectile_and_missing_cameo![
             HEAL_BASE_NO_SCATTER_FIELD,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS
         ]
     } else if source == PHOBOS_ORE_GATHERING {
-        with_missing_cameo![WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
+        with_projectile_and_missing_cameo![WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
     } else if source == PHOBOS_FALLING_DAMAGE {
-        with_missing_cameo![
+        with_projectile_and_missing_cameo![
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS
         ]
     } else if source == PER_FACTORY_QUEUES {
-        with_missing_cameo![
+        with_projectile_and_missing_cameo![
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_JUMPJET_CLIMB {
-        with_missing_cameo![
+        with_projectile_and_missing_cameo![
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
@@ -2458,7 +2459,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_INSIGNIA {
-        with_missing_cameo![
+        with_projectile_and_missing_cameo![
             CRASH_ROT,
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
@@ -2467,7 +2468,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_PIP_SCALE {
-        with_missing_cameo![
+        with_projectile_and_missing_cameo![
             PROCESSED_TYPE_INSIGNIA,
             CRASH_ROT,
             PER_FACTORY_DEMAND,
@@ -2477,7 +2478,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_ORE_SPAWNERS {
-        with_missing_cameo![
+        with_projectile_and_missing_cameo![
             WEED_STORAGE,
             PROCESSED_TYPE_INSIGNIA,
             CRASH_ROT,
@@ -2488,7 +2489,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             CRATE_RULES_FIELDS
         ]
     } else {
-        with_missing_cameo![
+        with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
             WEED_STORAGE,
             PROCESSED_TYPE_INSIGNIA,
