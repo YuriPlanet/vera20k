@@ -7,7 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::rng::SimRng;
-use crate::sim::snapshot::validate_ares_state_for_load;
+use crate::sim::snapshot_restore::validate_ares_state_for_load;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::cell_receiver_tests::{test_playfield_bounds, test_terrain_cell};
 use crate::sim::superweapon::targeting::super_weapon_target_check;

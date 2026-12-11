@@ -98,7 +98,7 @@ impl OrdinaryDamageHost for Observed<'_, '_> {
 
 fn spawn(scene: &mut HeadlessScenario, point: (u16, u16)) -> u64 {
     let runtime = &mut scene.runtime;
-    let owner = runtime.simulation.session.current_house().unwrap();
+    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     runtime
         .simulation
@@ -129,7 +129,7 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
         let sim = &mut scene.runtime.simulation;
         sim.remove_entity_occupancy(primary);
         sim.remove_entity_occupancy(second);
-        let entity = sim.substrate.entities.get_mut(second).unwrap();
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(second).unwrap();
         entity.position.set_rx_for_test(current.0);
         entity.position.set_ry_for_test(current.1);
         sim.add_entity_occupancy(second);
@@ -138,7 +138,7 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
     }
     let sim = &mut scene.runtime.simulation;
     for &id in &actors {
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        let actor = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
         actor.set_on_bridge(false);
         actor
             .seldom
@@ -209,15 +209,15 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
     }
     // The joined native constructors receive frame 1000 and GameSpeed 4 at
     // their supplied boundary (0x00A8EB60); normalized Anim rates depend on it.
-    sim.session.set_binary_frame_for_test(1000);
+    sim.test_parts_mut().session.set_binary_frame_for_test(1000);
     assert!(
-        sim.session
+        sim.test_parts_mut().session
             .game_options_mut_for_test()
             .apply_in_game_speed(4)
     );
-    sim.main_rng = serde_json::from_value(rng.clone()).unwrap();
-    sim.scenario_rng = serde_json::from_value(rng.clone()).unwrap();
-    sim.mapgen_rng = serde_json::from_value(rng.clone()).unwrap();
+    *sim.test_parts_mut().main_rng = serde_json::from_value(rng.clone()).unwrap();
+    *sim.test_parts_mut().scenario_rng = serde_json::from_value(rng.clone()).unwrap();
+    *sim.test_parts_mut().mapgen_rng = serde_json::from_value(rng.clone()).unwrap();
     actors
 }
 
@@ -244,17 +244,17 @@ fn snapshot(
     initial_losses: u32,
     other_active_units: i32,
 ) -> Value {
-    let actor = sim.substrate.entities.get(actors[0]).unwrap();
+    let actor = sim.test_parts().substrate.entities.get(actors[0]).unwrap();
     let owner = actor.owner();
     let second = actors.get(1).map(|&id| {
-        let member = sim.substrate.entities.get(id).unwrap();
+        let member = sim.test_parts().substrate.entities.get(id).unwrap();
         json!({"health":member.health.current(),"alive":u8::from(member.lifecycle.object_alive()),
             "limbo":u8::from(member.lifecycle.in_limbo()),"marked":u8::from(member.lifecycle.cell_marked()),
-            "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.substrate.occupancy, &sim.substrate.entities, &sim.terrain_objects, sim.map.resolved_terrain.as_ref(), CellObjectMember::Entity(id)),actors),
+            "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.test_parts().substrate.occupancy, &sim.test_parts().substrate.entities, &sim.test_parts().terrain_objects, sim.test_parts().map.resolved_terrain.as_ref(), CellObjectMember::Entity(id)),actors),
             "target":target_name(member.attack_target.target().as_ref())})
     });
     let current = (actor.position.rx(), actor.position.ry());
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let xyz = position_world_coord(&actor.position);
     let head = actor
         .locomotor
@@ -268,13 +268,13 @@ fn snapshot(
         "second":second,"health":actor.health.current(),"alive":u8::from(actor.lifecycle.object_alive()),
         "marked":u8::from(actor.lifecycle.cell_marked()),"limbo":u8::from(actor.lifecycle.in_limbo()),
         "on_bridge":u8::from(actor.on_bridge()),"sink":u8::from(actor.sinking.is_active()),
-        "ground_head":object_name(cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, current,MovementLayer::Ground).next(),actors),
-        "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.substrate.occupancy, &sim.substrate.entities, &sim.terrain_objects, sim.map.resolved_terrain.as_ref(), CellObjectMember::Entity(actors[0])),actors),
-        "deferred_count":actors.iter().filter(|id| sim.substrate.pending_delete.contains_object(id)).count(),
-        "owner_losses":sim.houses[&owner].stats().units_lost()-initial_losses,
+        "ground_head":object_name(cell_objects(&sim.test_parts().substrate.occupancy, &sim.test_parts().terrain_objects, current,MovementLayer::Ground).next(),actors),
+        "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.test_parts().substrate.occupancy, &sim.test_parts().substrate.entities, &sim.test_parts().terrain_objects, sim.test_parts().map.resolved_terrain.as_ref(), CellObjectMember::Entity(actors[0])),actors),
+        "deferred_count":actors.iter().filter(|id| sim.test_parts().substrate.pending_delete.contains_object(id)).count(),
+        "owner_losses":sim.test_parts().houses[&owner].stats().units_lost()-initial_losses,
         // Native House+5574 counts on-map units. EntityStore's type index
         // counts stored objects, including these retained dead receivers.
-        "owner_active_units":sim.houses[&owner].tracking().active_for_test().0-other_active_units,
+        "owner_active_units":sim.test_parts().houses[&owner].tracking().active_for_test().0-other_active_units,
         "current_land":terrain.cell(current.0,current.1).unwrap().land_type,
         "impact_land":terrain.cell(115,59).unwrap().land_type,
         "target":target_name(actor.attack_target.target().as_ref()),
@@ -300,7 +300,7 @@ fn assert_state(
             // Native Drive+50 is a double; the existing Drive owner stores
             // SimFixed. Compare its fixed representation, not float text.
             assert_eq!(
-                sim.substrate
+                sim.test_parts().substrate
                     .entities
                     .get(actors[0])
                     .unwrap()
@@ -330,8 +330,8 @@ struct EffectBoundary {
 impl EffectBoundary {
     fn capture(sim: &Simulation) -> Self {
         Self {
-            existing_anims: sim.substrate.anims.iter().map(|(id, _)| *id).collect(),
-            native_id_cursor: sim.native_unique_ids.as_ref().unwrap().current_raw(),
+            existing_anims: sim.test_parts().substrate.anims.iter().map(|(id, _)| *id).collect(),
+            native_id_cursor: sim.test_parts().native_unique_ids.as_ref().unwrap().current_raw(),
         }
     }
 
@@ -346,7 +346,7 @@ impl EffectBoundary {
         use crate::sim::world::display_layers::DisplayLayer;
 
         let anims: Vec<_> = sim
-            .substrate
+            .test_parts().substrate
             .anims
             .iter()
             .filter(|(id, _)| !self.existing_anims.contains(id))
@@ -384,7 +384,7 @@ impl EffectBoundary {
             "{context}: ordered memberships {boundary}"
         );
         assert_eq!(
-            sim.native_unique_ids
+            sim.test_parts().native_unique_ids
                 .as_ref()
                 .unwrap()
                 .current_raw()
@@ -469,7 +469,7 @@ fn assert_span(sim: &Simulation, native: &Value, context: &str) {
         let x = row[0].as_u64().unwrap() as u16;
         let y = row[1].as_u64().unwrap() as u16;
         let cell = sim
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -479,7 +479,7 @@ fn assert_span(sim: &Simulation, native: &Value, context: &str) {
             json!([
                 x,
                 y,
-                sim.map
+                sim.test_parts().map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -517,10 +517,10 @@ fn retail_wood_occupants_match_native_list_lifetime_detach_and_rng() {
             &corpus["rng_seed0"],
         );
         let sim = scene.sim();
-        let actor = sim.substrate.entities.get(actors[0]).unwrap();
-        let initial_losses = sim.houses[&actor.owner()].stats().units_lost();
+        let actor = sim.test_parts().substrate.entities.get(actors[0]).unwrap();
+        let initial_losses = sim.test_parts().houses[&actor.owner()].stats().units_lost();
         let other_active_units =
-            sim.houses[&actor.owner()].tracking().active_for_test().0 - actors.len() as i32;
+            sim.test_parts().houses[&actor.owner()].tracking().active_for_test().0 - actors.len() as i32;
         let effects = EffectBoundary::capture(sim);
         for stage in case["stages"].as_array().unwrap() {
             let context = format!("{name}/{}", stage["stage"].as_str().unwrap());
@@ -535,7 +535,7 @@ fn retail_wood_occupants_match_native_list_lifetime_detach_and_rng() {
             effects.assert_matches(scene.sim(), &actors, stage, "before", &context);
             let runtime = &mut scene.runtime;
             let sim = &mut runtime.simulation;
-            clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
+            clear_lifecycle_test_events_for_test(&mut sim.test_parts_mut().lifecycle_test_events);
             let mut live = LivePublication {
                 frame_effects: crate::sim::world::FrameEffects::default(),
                 sim,
@@ -603,7 +603,7 @@ fn retail_wood_occupants_match_native_list_lifetime_detach_and_rng() {
                 "{context}: lethal receiver/deferred-delete order"
             );
             assert_eq!(
-                json!({"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng}),
+                json!({"main":sim.test_parts().main_rng,"scenario":sim.test_parts().scenario_rng,"mapgen":sim.test_parts().mapgen_rng}),
                 stage["rng_after"],
                 "{context}: all three complete native RNG streams"
             );
@@ -635,9 +635,9 @@ fn retail_wood_hut_collapse_matches_native_live_occupants_and_animation_order() 
             &corpus["rng_seed0"],
         );
         let sim = scene.sim();
-        let owner = sim.substrate.entities.get(actors[0]).unwrap().owner();
-        let initial_losses = sim.houses[&owner].stats().units_lost();
-        let other_units = sim.houses[&owner].tracking().active_for_test().0 - actors.len() as i32;
+        let owner = sim.test_parts().substrate.entities.get(actors[0]).unwrap().owner();
+        let initial_losses = sim.test_parts().houses[&owner].stats().units_lost();
+        let other_units = sim.test_parts().houses[&owner].tracking().active_for_test().0 - actors.len() as i32;
         let effects = EffectBoundary::capture(sim);
         assert_state(
             sim,
@@ -674,7 +674,7 @@ fn retail_wood_hut_collapse_matches_native_live_occupants_and_animation_order() 
         effects.assert_matches(sim, &actors, stage, "after", context);
         assert_span(sim, &stage["span"], context);
         assert_eq!(
-            json!({"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng}),
+            json!({"main":sim.test_parts().main_rng,"scenario":sim.test_parts().scenario_rng,"mapgen":sim.test_parts().mapgen_rng}),
             stage["rng_after"],
             "{context}: complete native RNG streams"
         );

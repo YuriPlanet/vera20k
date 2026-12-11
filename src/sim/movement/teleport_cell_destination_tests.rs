@@ -375,17 +375,17 @@ fn assert_runtime(sim: &Simulation, id: u64, native: &Value, context: &str) {
         .unwrap();
     let runtime = loco.teleport_runtime().unwrap();
     assert_eq!(
-        runtime.warp.as_ref().and_then(|warp| warp.destination),
+        runtime.armed_destination(),
         nullable_coord(&native["armed_xyz"]),
         "{context}: armed+1C"
     );
     assert_eq!(
-        runtime.resolved,
+        runtime.resolved_destination(),
         nullable_coord(&native["resolved_xyz"]),
         "{context}: resolved+28"
     );
     assert_eq!(
-        runtime.requested,
+        runtime.is_moving(),
         signed(&native["request_byte"]) != 0,
         "{context}: request+34"
     );
@@ -639,14 +639,14 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
             .unwrap()
             .teleport_runtime_mut()
             .unwrap();
-        runtime.warp = Some(super::TeleportState {
-            phase: super::TeleportPhase::ChronoDelay,
-            destination: nullable_coord(&row["before"]["locomotor"]["armed_xyz"]),
-            delay_timer: crate::sim::timer::CdTimer::started(
+        runtime.install_warp(super::TeleportState::new(
+            super::TeleportPhase::ChronoDelay,
+            nullable_coord(&row["before"]["locomotor"]["armed_xyz"]),
+            crate::sim::timer::CdTimer::started(
                 signed(&row["input"]["teleport_timer"][0]),
                 signed(&row["input"]["teleport_timer"][2]),
             ),
-        });
+        ));
         // Fixture construction is not part of the executed native tail.
         import_rng(&mut sim, &row["rng_before"]);
         sim.per_cell_process(
@@ -909,7 +909,7 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
         assert_eq!(*actual, expected);
         //A legal stopped instance retains its resolver reservation. Holding
         //armed/request/physical/RNG fixed while changing +28 must change hash.
-        actual.resolved = None;
+        actual.forget_resolved_destination();
         assert_ne!(
             restored.state_hash(),
             hash,
@@ -925,7 +925,7 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
             .unwrap()
             .teleport_instance_for_test_mut()
             .unwrap()
-            .resolved = expected.resolved;
+            .store_resolved_option(expected.resolved_destination());
         assert_eq!(restored.state_hash(), hash, "exact resolver restoration");
         for world in [&mut sim, &mut restored] {
             if stashed {
@@ -996,9 +996,12 @@ fn two_ordinary_cleg_moves_publish_class_destinations_before_process() {
             .unwrap()
             .teleport_runtime()
             .unwrap();
-        assert!(runtime.requested);
-        assert_eq!(runtime.warp.as_ref().unwrap().destination, runtime.resolved);
-        let selected = runtime.resolved.unwrap();
+        assert!(runtime.is_moving());
+        assert_eq!(
+            runtime.warp().unwrap().destination_coord(),
+            runtime.resolved_destination()
+        );
+        let selected = runtime.resolved_destination().unwrap();
         assert_eq!(
             (selected.x / 256, selected.y / 256),
             (i32::from(target_rx), 10)
@@ -1064,7 +1067,7 @@ fn a_deferred_restore_keeps_a_cleg_object_navcom() {
             .unwrap()
             .teleport_runtime()
             .unwrap()
-            .requested,
+            .is_moving(),
         "his Teleport Move_To ran"
     );
 }

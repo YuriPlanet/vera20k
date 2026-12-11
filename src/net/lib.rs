@@ -4,7 +4,7 @@
 
 //! VERA20k multiplayer lockstep transport (`vera20k-net`).
 //!
-//! Sits above `vera20k-sim`, `vera20k-skirmish-launch`, `vera20k-util`, and
+//! Sits above `vera20k-sim-runtime`, `vera20k-skirmish-launch`, `vera20k-util`, and
 //! `vera20k-relay-protocol`.
 
 #![cfg_attr(
@@ -27,7 +27,7 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
 compile_error!("browser builds require --features wasm");
 
-use vera20k_sim::sim;
+use vera20k_sim_runtime::sim;
 use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 

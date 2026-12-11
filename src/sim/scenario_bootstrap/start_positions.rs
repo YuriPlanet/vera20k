@@ -5,6 +5,7 @@
 use super::PreFillScenarioPrefixPlanError;
 use super::normalized_launch_slots;
 use crate::map::map_file::{MapFile, MapHeader};
+#[cfg(any(test, feature = "test-support"))]
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::waypoints::Waypoint;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
@@ -14,26 +15,12 @@ use crate::sim::find_nearby_cell::{
     NearbyFootprint, NearbyQuery, PassabilityArgs, find_nearby_passable_cell, map_owned_radius_cap,
 };
 use crate::sim::rng::SimRng;
-use crate::sim::scenario_session::ScenarioSession;
 use crate::skirmish_launch::{LaunchStartPosition, SkirmishLaunchSession};
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 use std::collections::HashMap;
 
+pub use crate::sim::cell_rect::native_start_bounds_from_session;
 pub use crate::sim::sim_geo::NativeStartBounds;
-
-/// Construct [`NativeStartBounds`] from the live [`ScenarioSession`] extents,
-/// falling back to `terrain` dimensions in mapless headless fixtures.
-pub fn native_start_bounds_from_session(
-    session: &ScenarioSession,
-    terrain: &ResolvedTerrainGrid,
-) -> NativeStartBounds {
-    let (extent_x, extent_y) = if session.map_width() != 0 && session.map_height() != 0 {
-        (session.map_width(), session.map_height())
-    } else {
-        (terrain.width(), terrain.height())
-    };
-    NativeStartBounds::from_extents(extent_x, extent_y)
-}
 
 /// Build the native multiplayer-start vector before assigning houses.
 ///

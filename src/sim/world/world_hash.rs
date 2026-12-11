@@ -1294,18 +1294,9 @@ fn hash_production(
     // `remaining_base_frames` no longer exists (it was a `BuildQueueItem` field);
     // the sidebar ETA derives it from `progress` at view time and it is
     // intentionally NOT hashed (the 18->19 shape change).
-    production.hash_primary_factories(hasher);
-    production.next_enqueue_order().hash(hasher);
-    hash_factory_registry(production, hasher); // P5b: the authoritative factory registry
-    // A Wasm module's in-match production rules (RFC 0001 0.3.0); none in
-    // stock play, which keeps its hash.
-    if !production.live_rules().is_empty() {
-        b"live-production-rules-v1".hash(hasher);
-        production.live_rules().hash(hasher);
-    }
-    // VERA `PerFactoryQueues=yes`: the orders waiting for a factory; none in
-    // stock play, which keeps its hash.
-    production.hash_demands(hasher);
+    // Authoritative production state: primary flags, enqueue stamp, factories
+    // in construction order, live production rules, and per-factory demands.
+    production.hash_state(hasher);
 
     // Live ore/gem identity and quantity are folded by `hash_overlay_grid`.
     ore_growth_config.hash_enabled(hasher);
@@ -1317,30 +1308,6 @@ fn hash_production(
         // The fallback ore overlay id: `None` unless terrain spawners were
         // seeded from a registry, which the pinned fixtures never did.
         None::<u8>.hash(hasher);
-    }
-}
-
-/// Hash the authoritative factory registry in the deterministic temporal sweep
-/// order (`iter_insertion_ordered`, by `insertion_seq` = front `enqueue_order`) —
-/// the SAME order `step_all` charges in, so the fold order is part of the hash
-/// contract. Explicit-field folding (NOT `#[derive(Hash)]`) so the Option
-/// presence tags fold distinctly, consistent with the rest of this file.
-fn hash_factory_registry(production: &ProductionState, hasher: &mut impl Hasher) {
-    for (holder, f) in production.factories().holders_insertion_ordered() {
-        // The building that holds a computer's factory (`BuildingClass+0x524`);
-        // a House's factory folds as earlier schemas did.
-        if let crate::sim::production::FactoryHolder::Building(building) = holder {
-            b"building-factory-v1".hash(hasher);
-            building.hash(hasher);
-        }
-        // VERA `PerFactoryQueues=yes`: the building and kind of a player's
-        // factory slot; none in stock play, which keeps its hash.
-        if let crate::sim::production::FactoryHolder::PlayerBuilding(building, category) = holder {
-            b"player-building-factory-v1".hash(hasher);
-            building.hash(hasher);
-            category.hash(hasher);
-        }
-        f.hash_state(hasher);
     }
 }
 

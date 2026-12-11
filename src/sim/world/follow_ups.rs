@@ -1481,7 +1481,9 @@ impl Simulation {
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
                         let note = entity.note_names();
                         entity.navigation.store_nav_com(None, note);
-                        timing.accept(entity);
+                        crate::sim::movement::movement_commands::accept_destination_timing(
+                            timing, entity,
+                        );
                     }
                 }
                 CallFollowUp::PowerOffTail { id } => {

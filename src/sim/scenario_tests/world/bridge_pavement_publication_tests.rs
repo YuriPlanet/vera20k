@@ -25,7 +25,7 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
     assert_eq!(original["trace"], corpus["stock"]["steps"][0]["trace"]);
     let initial = scenario
         .sim()
-        .map
+        .test_parts().map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -39,7 +39,7 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
         })
     };
     let runtime = &mut scenario.runtime;
-    runtime.simulation.dirty_cells.clear_radar_for_test();
+    runtime.simulation.test_parts_mut().dirty_cells.clear_radar_for_test();
     let before_hash = runtime.simulation.state_hash();
     let mut live = LivePublication {
         frame_effects: crate::sim::world::FrameEffects::default(),
@@ -62,7 +62,7 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
         })
         .collect();
     assert_eq!(expected_radar.len(), 15);
-    assert_eq!(live.sim.dirty_cells.radar(), expected_radar);
+    assert_eq!(live.sim.test_parts().dirty_cells.radar(), expected_radar);
     assert_ne!(
         live.sim.state_hash(),
         before_hash,
@@ -79,7 +79,7 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
         assert_eq!(cell.bridge_facts.raw_flags, row[3].as_u64().unwrap() as u32);
         if expected_radar.contains(&p) {
             assert_eq!(
-                live.sim.map.dynamic_terrain_cells.get(&p),
+                live.sim.test_parts().map.dynamic_terrain_cells.get(&p),
                 Some(&DynamicTerrainCellState::capture(cell))
             );
             assert_eq!(live.terrain().tactical_draw_variant(p.0, p.1), Some(1));
@@ -88,20 +88,20 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
     }
     assert_eq!(plain, 11);
     let bytes = GameSnapshot::save_validated(live.sim, 1, 2, "Pavement", 3);
-    let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, &live.sim.session.map_name())
+    let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, &live.sim.test_parts().session.map_name())
         .unwrap()
         .sim;
     assert_eq!(
-        restored.map.dynamic_terrain_cells,
-        live.sim.map.dynamic_terrain_cells
+        restored.test_parts_mut().map.dynamic_terrain_cells,
+        live.sim.test_parts_mut().map.dynamic_terrain_cells
     );
-    restored.map.resolved_terrain = Some(initial.clone());
+    *restored.test_parts_mut().map.resolved_terrain = Some(initial.clone());
     restored.restore_after_snapshot_load().unwrap();
     restored
         .restore_map_authority_after_snapshot_load(live.rules, live.rules.overlay_registry(), None)
         .unwrap();
     for &p in &expected_radar {
-        let terrain = restored.map.resolved_terrain.as_ref().unwrap();
+        let terrain = restored.test_parts().map.resolved_terrain.as_ref().unwrap();
         assert!(terrain.pavement_damaged_at(p.0, p.1));
         assert_eq!(terrain.tactical_draw_variant(p.0, p.1), Some(1));
         assert_eq!(
@@ -112,7 +112,7 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
     // Core repetition and explicit clear use the original56E990 corpus. This
     // is not an assertion that the missing engineer fallback already works.
     for step in corpus["stock"]["steps"].as_array().unwrap().iter().skip(1) {
-        live.sim.dirty_cells.clear_radar_for_test();
+        live.sim.test_parts_mut().dirty_cells.clear_radar_for_test();
         live.pavement_at((66, 102), step["state"] == 1);
         for row in step["final"].as_array().unwrap() {
             let cell = live

@@ -32,7 +32,7 @@ fn read_frame_send_rate<'de, D: serde::Deserializer<'de>>(
 }
 
 impl NetworkCommandTiming {
-    pub(crate) fn new(
+    pub fn new(
         host_house: i8,
         frame_send_rate: NonZeroU8,
         max_ahead: u16,
@@ -81,21 +81,21 @@ impl NetworkCommandTiming {
         })
     }
 
-    pub(crate) fn admits_source(&self, house: i8) -> bool {
+    pub fn admits_source(&self, house: i8) -> bool {
         self.processing_millis.contains_key(&house)
     }
 
-    pub(crate) fn admitted_sources(&self) -> impl Iterator<Item = i8> + '_ {
+    pub fn admitted_sources(&self) -> impl Iterator<Item = i8> + '_ {
         self.processing_millis.keys().copied()
     }
 
     /// NodeNameTag removal5DAA8A..5DAB38 retires its timing sample too.
     /// EXIT/REMOVEPLAYER call this only at their synchronized command tail.
-    pub(crate) fn retire_source(&mut self, house: i8) {
+    pub fn retire_source(&mut self, house: i8) {
         self.processing_millis.remove(&house);
     }
 
-    pub(crate) fn record_processing_millis(&mut self, house: i8, milliseconds: u16) -> bool {
+    pub fn record_processing_millis(&mut self, house: i8, milliseconds: u16) -> bool {
         // EventClass4C80B1 looks up a NodeNameTag by its bound House, so an AI
         // or an unadmitted House cannot create a new process-timing row.
         if let Some(value) = self.processing_millis.get_mut(&house) {
@@ -106,14 +106,14 @@ impl NetworkCommandTiming {
         }
     }
 
-    pub(crate) fn apply(&mut self, timing: crate::sim::command::TimingRecord, adjusted_ahead: u16) {
+    pub fn apply(&mut self, timing: crate::sim::command::TimingRecord, adjusted_ahead: u16) {
         self.frames_per_second = timing.frames_per_second;
         self.frame_send_rate = timing.frame_send_rate;
         self.max_max_ahead = self.max_max_ahead.max(adjusted_ahead);
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

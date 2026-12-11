@@ -25,7 +25,9 @@ use crate::sim::projectile::{
     ProjectileSpawn, ProjectileTarget, ProjectileTrajectory, ProjectileVelocity,
     ProjectileVisualState, TargetExpiryPolicy, cell_target_coord,
 };
-use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
+#[cfg(test)]
+use crate::sim::snapshot::GameSnapshot;
+use crate::sim::snapshot_restore::SnapshotRestoreError;
 use crate::sim::terrain_object::{TerrainObjectLifecycle, TerrainObjectState};
 use crate::sim::wave::{Wave, WaveRecordedCell};
 use crate::util::fixed_math::SimFixed;

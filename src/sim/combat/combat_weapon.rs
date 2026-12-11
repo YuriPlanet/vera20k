@@ -47,39 +47,7 @@ use crate::sim::mission::MissionType;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 
-/// Which weapon slot the unit is using for this engagement.
-///
-/// Used to resolve the correct FLH (firing offset) from art.ini:
-/// Primary → `PrimaryFireFLH`, Secondary → `SecondaryFireFLH`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum WeaponSlot {
-    Primary,
-    Secondary,
-    /// Battle Bunker crew selection. Value 2 is already the delayed support-beam hash tag.
-    BunkerAir = 3,
-}
-
-// Occupants supply this gun. Keeping it outside the authored slots leaves
-// primary/secondary queries (including a garrison's healing role) intact.
-pub(super) const BUNKER_AIR_WEAPON: i32 = i32::MAX;
-
-impl WeaponSlot {
-    pub(crate) fn from_index(index: i32) -> Self {
-        match index {
-            BUNKER_AIR_WEAPON => Self::BunkerAir,
-            1 => Self::Secondary,
-            _ => Self::Primary,
-        }
-    }
-
-    pub(crate) fn index(self) -> i32 {
-        match self {
-            Self::Primary => 0,
-            Self::Secondary => 1,
-            Self::BunkerAir => BUNKER_AIR_WEAPON,
-        }
-    }
-}
+pub use vera20k_sim_world::sim::combat::{BUNKER_AIR_WEAPON, WeaponSlot};
 
 /// The modeled fields of a native WeaponStruct, borrowed at the query point.
 /// An existing record may have no WeaponType and still retain its FLH.

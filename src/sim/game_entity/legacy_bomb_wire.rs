@@ -137,8 +137,13 @@ mod tests {
     /// the same stable id must not inherit it.
     #[test]
     fn an_old_writer_emits_a_seeded_bomb_once() {
-        let previous =
-            crate::sim::snapshot::migration::previous_layout(0xE033_4F41).expect("old layout");
+        let previous = save_codec::PreviousLayout {
+            absent_fields: &[],
+            common_absent_fields: &[],
+            absent_fills: &[],
+            removed_fields: &[("GameEntity", &["bomb", "miner", "slave_manager"])],
+            absent_variants: &[],
+        };
         let house = crate::sim::intern::test_intern("Americans");
         seed(7, Bomb::for_test(Some(7), house, 5, 50));
 

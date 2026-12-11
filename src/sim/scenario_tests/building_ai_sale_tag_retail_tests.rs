@@ -23,7 +23,7 @@ fn insert_records(map: &mut String, section: &str, records: &str) {
 }
 
 fn queue(scene: &mut HeadlessScenario, owner: InternedId, command: Command) {
-    let tick = scene.sim().session.tick() + 1;
+    let tick = scene.sim().test_parts().session.tick() + 1;
     scene
         .runtime
         .simulation
@@ -119,13 +119,13 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
         let mut scene = load_session(&root, name, 0x1234_5678, launch)
             .expect("ordinary Hills Scenario with legal IQ and Tag records");
         let sim = scene.sim();
-        let player = sim.session.current_house().unwrap();
-        let neutral = sim.interner.get("Neutral").unwrap();
+        let player = sim.test_parts().session.current_house().unwrap();
+        let neutral = sim.test_parts().interner.get("Neutral").unwrap();
         let building = sim
             .entities()
             .values()
             .find(|entity| {
-                sim.interner.resolve(entity.type_ref()) == "GAPILE"
+                sim.test_parts().interner.resolve(entity.type_ref()) == "GAPILE"
                     && entity.owner() == neutral
                     && (entity.position.rx(), entity.position.ry()) == (31, 85)
             })
@@ -134,7 +134,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
             .entities()
             .values()
             .find(|entity| {
-                sim.interner.resolve(entity.type_ref()) == "LTNK"
+                sim.test_parts().interner.resolve(entity.type_ref()) == "LTNK"
                     && entity.owner() == player
                     && (entity.position.rx(), entity.position.ry()) == (30, 85)
             })
@@ -142,7 +142,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
         let (building, attacker) = (building.stable_id(), attacker.stable_id());
         let rules = &scene.runtime.resources.rules;
         assert_eq!(
-            object_has_trigger_tag(&sim.trigger_runtime, building),
+            object_has_trigger_tag(&sim.test_parts().trigger_runtime, building),
             tagged
         );
         assert_eq!(rules.general.iq_repair_sell, 0);
@@ -150,7 +150,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
         // The real hit history below must cross strictly below 125 HP.
         assert_eq!(rules.object("GAPILE").unwrap().strength, 500);
         assert_eq!(rules.general.condition_red, 0.25);
-        let house = &sim.houses[&neutral];
+        let house = &sim.test_parts().houses[&neutral];
         assert_eq!(
             (house.current_iq(), house.authored_iq(), house.tech_level()),
             (0, 0, 1)
@@ -172,7 +172,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
             let before = scene.sim().entities().get(building).unwrap();
             let red_before = before.health.current() > 0
                 && before.health.current() < 125
-                && before.seldom.ai_sell_repair.was_attacked_by_enemy();
+                && before.seldom.ai_sell_repair_for_test().was_attacked_by_enemy();
             let (output, roll) = frame(&mut scene, building);
             shots += output
                 .fire_events
@@ -190,7 +190,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
             assert!(target.health.current() > 0);
             assert_eq!(scene.sim().object_has_trigger_tag(building), tagged);
             let red = target.health.current() < 125;
-            let hit = target.seldom.ai_sell_repair.was_attacked_by_enemy();
+            let hit = target.seldom.ai_sell_repair_for_test().was_attacked_by_enemy();
             selling = target.mission.effective().known() == Some(MissionType::Selling);
             if red {
                 assert!(
@@ -222,7 +222,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
                 );
                 break;
             }
-            assert_eq!(scene.sim().houses[&neutral].economy().credits(), 0);
+            assert_eq!(scene.sim().test_parts().houses[&neutral].economy().credits(), 0);
             if tagged && qualified {
                 break;
             }
@@ -252,7 +252,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
                 "ordinary Selling must remove the untagged barracks"
             );
             assert!(
-                scene.sim().houses[&neutral].economy().credits() > 0,
+                scene.sim().test_parts().houses[&neutral].economy().credits() > 0,
                 "real sale refund reaches Neutral"
             );
         }

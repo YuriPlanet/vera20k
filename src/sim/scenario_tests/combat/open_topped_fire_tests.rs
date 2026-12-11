@@ -50,8 +50,8 @@ fn retail_dustbowl_battle_fortress_boarded(riders: u16) -> Fortress {
     } = &mut scenario.runtime;
     let rules = &resources.rules;
     for (name, side) in [("Americans", 0), ("Russians", 1)] {
-        let house = sim.interner.intern(name);
-        sim.houses.get_or_register_for_test(house, || {
+        let house = sim.test_parts_mut().interner.intern(name);
+        sim.test_parts_mut().houses.get_or_register_for_test(house, || {
             HouseState::new(house, side, None, true, 10_000, 10)
         });
     }
@@ -59,7 +59,7 @@ fn retail_dustbowl_battle_fortress_boarded(riders: u16) -> Fortress {
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.map.resolved_terrain.as_ref()?;
+            let terrain = sim.test_parts().map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x - 2..=x + 12).all(|cx| {
                 (y - 1..=y + 4).all(|cy| {
@@ -136,7 +136,7 @@ fn board_infantry(fortress: &mut Fortress, kind: &str) -> u64 {
         if fortress
             .scenario
             .sim()
-            .substrate
+            .test_parts().substrate
             .entities
             .get(rider)
             .is_some_and(|entity| {
@@ -178,15 +178,15 @@ fn spawn_enemy(fortress: &mut Fortress, kind: &str, cell: (u16, u16)) -> u64 {
 fn order(fortress: &Fortress, payload: Command) -> CommandEnvelope {
     let sim = fortress.scenario.sim();
     CommandEnvelope::new(
-        sim.interner.get("Americans").expect("Americans house"),
-        sim.session.tick() + 1,
+        sim.test_parts().interner.get("Americans").expect("Americans house"),
+        sim.test_parts().session.tick() + 1,
         payload,
     )
 }
 
 /// The 3-D lepton distance between two objects' coordinates.
 fn distance(fortress: &Fortress, a: u64, b: u64) -> i32 {
-    let entities = &fortress.scenario.sim().substrate.entities;
+    let entities = &fortress.scenario.sim().test_parts().substrate.entities;
     let [a, b] = [a, b].map(|id| {
         let coord = position_world_coord(&entities.get(id).expect("object lives").position);
         [coord.x, coord.y, coord.z]
@@ -214,7 +214,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     let targets = |fortress: &Fortress| -> Vec<Option<TargetKind>> {
         gis.iter()
             .map(|&id| {
-                let entities = &fortress.scenario.sim().substrate.entities;
+                let entities = &fortress.scenario.sim().test_parts().substrate.entities;
                 entities.get(id).unwrap().attack_target.target()
             })
             .collect()
@@ -236,7 +236,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     retail_frame(&mut fortress.scenario, Vec::new());
     assert_eq!(targets(&fortress), vec![None; 5], "out of reach on Guard");
     for &id in &gis {
-        let gi = fortress.scenario.sim().substrate.entities.get(id).unwrap();
+        let gi = fortress.scenario.sim().test_parts().substrate.entities.get(id).unwrap();
         assert_eq!(gi.mission.current().known(), Some(MissionType::Guard));
     }
 
@@ -248,7 +248,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
         let transport = fortress
             .scenario
             .sim()
-            .substrate
+            .test_parts().substrate
             .entities
             .get(bfrt)
             .unwrap();
@@ -268,7 +268,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     let rest = fortress
         .scenario
         .sim()
-        .substrate
+        .test_parts().substrate
         .entities
         .get(bfrt)
         .map(|transport| position_world_coord(&transport.position))
@@ -287,7 +287,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     // (`+0x50C`, `0x006FA6EE`), so the Stop below has targets to clear.
     let passive = |fortress: &Fortress| {
         gis.iter().all(|&id| {
-            let entities = &fortress.scenario.sim().substrate.entities;
+            let entities = &fortress.scenario.sim().test_parts().substrate.entities;
             let gi = entities.get(id).unwrap();
             entities.passive_scan(id).unwrap().acquired()
                 && gi.attack_target.target() == Some(TargetKind::Entity(apocalypse))
@@ -307,7 +307,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     let transport = fortress
         .scenario
         .sim()
-        .substrate
+        .test_parts().substrate
         .entities
         .get(bfrt)
         .unwrap();
@@ -330,7 +330,7 @@ fn retail_dustbowl_battle_fortress_riders_force_fire_at_the_ground() {
     let targets = |fortress: &Fortress| -> Vec<Option<TargetKind>> {
         gis.iter()
             .map(|&id| {
-                let entities = &fortress.scenario.sim().substrate.entities;
+                let entities = &fortress.scenario.sim().test_parts().substrate.entities;
                 entities.get(id).unwrap().attack_target.target()
             })
             .collect()
@@ -410,7 +410,7 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
         fortress
             .scenario
             .sim()
-            .substrate
+            .test_parts().substrate
             .entities
             .get(gi)
             .unwrap()
@@ -429,7 +429,7 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
         &fortress
             .scenario
             .sim()
-            .substrate
+            .test_parts().substrate
             .entities
             .get(gi)
             .unwrap()
@@ -439,7 +439,7 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
         retail_frame(&mut fortress.scenario, Vec::new());
         let sim = fortress.scenario.sim();
         let [rider, transport] =
-            [gi, bfrt].map(|id| sim.substrate.entities.get(id).expect("object lives"));
+            [gi, bfrt].map(|id| sim.test_parts().substrate.entities.get(id).expect("object lives"));
         assert!(inside(&fortress), "frame {frame}: still inside");
         assert!(rider.lifecycle.in_limbo(), "frame {frame}: in limbo");
         assert_eq!(
@@ -454,11 +454,11 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
         for cx in x - 3..=x + 1 {
             for cy in y - 1..=y + 3 {
                 assert!(
-                    !sim.substrate.occupancy.contains_entity(cx, cy, gi),
+                    !sim.test_parts().substrate.occupancy.contains_entity(cx, cy, gi),
                     "frame {frame}: the rider is listed in ({cx}, {cy})"
                 );
                 assert_eq!(
-                    sim.substrate.raw_cell_occupation.ground_bits(cx, cy) & 0x1F,
+                    sim.test_parts().substrate.raw_cell_occupation.ground_bits(cx, cy) & 0x1F,
                     0,
                     "frame {frame}: infantry occupation left at ({cx}, {cy})"
                 );
@@ -479,7 +479,7 @@ fn retail_battle_fortress_player_boarding_retires_walking_speed() {
         let actor = fortress
             .scenario
             .sim()
-            .substrate
+            .test_parts().substrate
             .entities
             .get(rider)
             .unwrap();
@@ -591,7 +591,7 @@ fn retail_battle_fortress_permitted_stock_riders_emit_their_weapons() {
                     fortress
                         .scenario
                         .sim()
-                        .interner
+                        .test_parts().interner
                         .resolve(event.weapon_id)
                         .to_string(),
                 );
@@ -610,7 +610,7 @@ fn retail_battle_fortress_permitted_stock_riders_emit_their_weapons() {
                     if fortress
                         .scenario
                         .sim()
-                        .substrate
+                        .test_parts().substrate
                         .entities
                         .get(target_id)
                         .is_some_and(|victim| {
@@ -622,7 +622,7 @@ fn retail_battle_fortress_permitted_stock_riders_emit_their_weapons() {
                     retail_frame(&mut fortress.scenario, Vec::new());
                 }
                 let sim = fortress.scenario.sim();
-                let victim = sim.substrate.entities.get(target_id).unwrap();
+                let victim = sim.test_parts().substrate.entities.get(target_id).unwrap();
                 assert_eq!(
                     victim.seldom.mind_control.controller(),
                     Some(rider),
@@ -630,7 +630,7 @@ fn retail_battle_fortress_permitted_stock_riders_emit_their_weapons() {
                 );
                 assert_eq!(
                     victim.owner(),
-                    sim.substrate.entities.get(rider).unwrap().owner()
+                    sim.test_parts().substrate.entities.get(rider).unwrap().owner()
                 );
             }
         }
@@ -656,7 +656,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
             fortress
                 .scenario
                 .sim()
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(rider)
                 .unwrap()
@@ -669,7 +669,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
             .scenario
             .runtime
             .simulation
-            .substrate
+            .test_parts_mut().substrate
             .entities
             .get_mut(target)
             .unwrap()
@@ -681,7 +681,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
         let original_health = fortress
             .scenario
             .sim()
-            .substrate
+            .test_parts().substrate
             .entities
             .get(target)
             .unwrap()
@@ -699,7 +699,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                 && !fortress
                     .scenario
                     .sim()
-                    .substrate
+                    .test_parts().substrate
                     .entities
                     .get(rider)
                     .unwrap()
@@ -721,7 +721,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                 let victim = fortress
                     .scenario
                     .sim()
-                    .substrate
+                    .test_parts().substrate
                     .entities
                     .get(target)
                     .unwrap();
@@ -732,10 +732,10 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
             }
             retail_frame(&mut fortress.scenario, pending.take().into_iter().collect());
             let sim = fortress.scenario.sim();
-            let actor = sim.substrate.entities.get(rider).unwrap();
+            let actor = sim.test_parts().substrate.entities.get(rider).unwrap();
             if actor.temporal.warp_target() == Some(target) {
                 assert!(!actor.is_warping_in());
-                let victim = sim.substrate.entities.get(target).unwrap();
+                let victim = sim.test_parts().substrate.entities.get(target).unwrap();
                 assert!(victim.ai_frozen());
                 assert_eq!(victim.health.current(), original_health);
                 frozen = true;
@@ -782,7 +782,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                 }
             }
             if sim
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(target)
                 .is_none_or(|victim| !victim.lifecycle.object_alive())

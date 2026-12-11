@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A wire field whose value is discarded on load and reset on save.
 #[derive(Debug, Clone, Default)]
-pub(in crate::sim) struct Discarded<T>(PhantomData<T>);
+pub struct Discarded<T>(PhantomData<T>);
 
 impl<T: Default + Serialize> Serialize for Discarded<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -24,7 +24,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Discarded<T> {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename = "DriverPolicy")]
-pub(in crate::sim) struct SavedDriverPolicy {
+pub struct SavedDriverPolicy {
     native_hard_grant: bool,
     credit_drip: Option<CreditDrip>,
     build_time_scale: Option<NativeF32Bits>,

@@ -12,7 +12,8 @@ mod create_at;
 mod mcv_deploy;
 mod wall_unlimbo;
 pub(in crate::sim) use construction::TypeProjectionWrite;
-pub(crate) use construction::{CrushableFacts, MoverFacts, TypeFacts};
+pub(crate) use construction::{CrushableFacts, MoverFacts};
+pub use construction::TypeFacts;
 pub(crate) use mcv_deploy::deploy_origin_from_unit_cell;
 use mcv_deploy::undeploy_unit_cell;
 

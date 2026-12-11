@@ -518,34 +518,34 @@ fn compare_case(row: &Value) {
     } = supplied_fixture(row);
     let types = &rules.tiberium_types;
     let mut constructors = Simulation::with_seed(0);
-    constructors.native_unique_ids = Some(
+    *constructors.test_parts_mut().native_unique_ids = Some(
         crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(
             input["scenario_serial"].as_u64().unwrap_or(0) as u32,
         ),
     );
-    constructors.map.overlay_grid = Some(grid);
-    constructors.map.resolved_terrain = Some(terrain);
-    constructors.ore_growth_state = state;
-    constructors.scenario_rng = rng;
-    constructors.substrate.entities = entities;
-    constructors.substrate.occupancy = occupancy;
-    constructors.interner = interner;
-    *constructors.terrain_objects.cell_index_mut_for_test() = trees;
-    *constructors.terrain_objects.spawning_cells_mut_for_test() = sources;
-    constructors.ore_growth_config = OreGrowthConfig::for_test(
+    *constructors.test_parts_mut().map.overlay_grid = Some(grid);
+    *constructors.test_parts_mut().map.resolved_terrain = Some(terrain);
+    *constructors.test_parts_mut().ore_growth_state = state;
+    *constructors.test_parts_mut().scenario_rng = rng;
+    *constructors.test_parts_mut().substrate.entities = entities;
+    *constructors.test_parts_mut().substrate.occupancy = occupancy;
+    *constructors.test_parts_mut().interner = interner;
+    *constructors.test_parts_mut().terrain_objects.cell_index_mut_for_test() = trees;
+    *constructors.test_parts_mut().terrain_objects.spawning_cells_mut_for_test() = sources;
+    *constructors.test_parts_mut().ore_growth_config = OreGrowthConfig::for_test(
         input["grows"] == true,
         input["spreads"] == true,
         input["fast_growth"] == true,
     );
     compare_overlay_state(&constructors, &row["before"], name);
     compare_dummy(
-        constructors.map.resolved_terrain.as_ref().unwrap(),
+        constructors.test_parts().map.resolved_terrain.as_ref().unwrap(),
         &row["before"],
         name,
     );
     compare_state(
-        &constructors.ore_growth_state,
-        &constructors.scenario_rng,
+        &constructors.test_parts().ore_growth_state,
+        &constructors.test_parts().scenario_rng,
         &row["before"],
         capacity,
         name,
@@ -564,68 +564,68 @@ fn compare_case(row: &Value) {
     );
     let mut total_draws = 0;
     for (step, frame) in frames.into_iter().enumerate() {
-        constructors.session.set_binary_frame_for_test(frame);
+        constructors.test_parts_mut().session.set_binary_frame_for_test(frame);
         let (_, draws) = crate::sim::rng::trace_draws(|| match input["entry"].as_str().unwrap() {
             "enqueue" if input["queue"] == "growth" => {
-                constructors
-                    .ore_growth_state
+                let __tp = constructors.test_parts_mut();
+                __tp.ore_growth_state
                     .add_native_growth_queue_cell(
-                        constructors.map.overlay_grid.as_ref().unwrap(),
+                        __tp.map.overlay_grid.as_ref().unwrap(),
                         &registry,
                         types,
-                        constructors.map.resolved_terrain.as_ref(),
+                        __tp.map.resolved_terrain.as_ref(),
                         input["grows"] == true,
                         receiver,
                         cell.0,
                         cell.1,
                         frame,
-                        &mut constructors.scenario_rng,
+                        __tp.scenario_rng,
                     )
                     .unwrap();
             }
             "enqueue" => {
-                constructors
-                    .ore_growth_state
+                let __tp = constructors.test_parts_mut();
+                __tp.ore_growth_state
                     .add_native_spread_queue_cell(
                         receiver,
-                        constructors.map.overlay_grid.as_ref().unwrap(),
+                        __tp.map.overlay_grid.as_ref().unwrap(),
                         &registry,
                         types,
-                        constructors.map.resolved_terrain.as_ref(),
-                        constructors.terrain_objects.spawning_cells(),
+                        __tp.map.resolved_terrain.as_ref(),
+                        __tp.terrain_objects.spawning_cells(),
                         Some(NativeCellObjectView::new(
-                            &constructors.substrate.occupancy,
-                            constructors.terrain_objects.cell_index(),
+                            &*__tp.substrate.occupancy,
+                            __tp.terrain_objects.cell_index(),
                         )),
                         cell.0,
                         cell.1,
                         frame,
                         input["spreads"] == true,
-                        &mut constructors.scenario_rng,
+                        __tp.scenario_rng,
                     )
                     .unwrap();
             }
             "reduce" => {
-                let result = reduce_tiberium(
+                let result = { let __tp = constructors.test_parts_mut(); reduce_tiberium(
                     &mut ReduceTiberiumContext {
-                        overlay_grid: constructors.map.overlay_grid.as_mut(),
-                        ore_growth_state: &mut constructors.ore_growth_state,
+                        overlay_grid: __tp.map.overlay_grid.as_mut(),
+                        ore_growth_state: __tp.ore_growth_state,
                         overlay_registry: Some(&registry),
                         tiberium_types: Some(types),
-                        resolved_terrain: constructors.map.resolved_terrain.as_mut(),
-                        source_object_cells: Some(constructors.terrain_objects.spawning_cells()),
+                        resolved_terrain: __tp.map.resolved_terrain.as_mut(),
+                        source_object_cells: Some(__tp.terrain_objects.spawning_cells()),
                         live_objects: Some(NativeCellObjectView::new(
-                            &constructors.substrate.occupancy,
-                            constructors.terrain_objects.cell_index(),
+                            &*__tp.substrate.occupancy,
+                            __tp.terrain_objects.cell_index(),
                         )),
-                        rng: Some(&mut constructors.scenario_rng),
+                        rng: Some(__tp.scenario_rng),
                         binary_frame: frame,
                         spread_enabled: input["spreads"] == true,
                         dirty_cells: None,
                     },
                     cell,
                     input["amount"].as_i64().unwrap_or(1) as i32,
-                )
+                ) }
                 .unwrap();
                 assert_eq!(
                     json!(result.removed_amount),
@@ -660,7 +660,7 @@ fn compare_case(row: &Value) {
             "spread_processor" | "spread_driver" | "growth_then_spread_driver"
         ) {
             let changed = constructors
-                .map
+                .test_parts_mut().map
                 .overlay_grid
                 .as_mut()
                 .unwrap()
@@ -670,7 +670,7 @@ fn compare_case(row: &Value) {
         total_draws += draws.len();
         if let Some(expected) = row["steps"].get(step) {
             compare_dummy(
-                constructors.map.resolved_terrain.as_ref().unwrap(),
+                constructors.test_parts().map.resolved_terrain.as_ref().unwrap(),
                 &expected["state"],
                 name,
             );
@@ -681,22 +681,22 @@ fn compare_case(row: &Value) {
                 "{name}: step {step} draws"
             );
             compare_state(
-                &constructors.ore_growth_state,
-                &constructors.scenario_rng,
+                &constructors.test_parts().ore_growth_state,
+                &constructors.test_parts().scenario_rng,
                 &expected["state"],
                 capacity,
                 &format!("{name}: step {step}"),
             );
             compare_cells(
-                constructors.map.overlay_grid.as_ref().unwrap(),
-                constructors.map.resolved_terrain.as_ref().unwrap(),
+                constructors.test_parts().map.overlay_grid.as_ref().unwrap(),
+                constructors.test_parts().map.resolved_terrain.as_ref().unwrap(),
                 &expected["cells"],
                 name,
             );
         }
         if let Some(expected) = row["after_drains"].get(step) {
             compare_dummy(
-                constructors.map.resolved_terrain.as_ref().unwrap(),
+                constructors.test_parts().map.resolved_terrain.as_ref().unwrap(),
                 &expected["state"],
                 name,
             );
@@ -708,8 +708,8 @@ fn compare_case(row: &Value) {
             );
             compare_overlay_state(&constructors, &expected["state"], name);
             compare_cells(
-                constructors.map.overlay_grid.as_ref().unwrap(),
-                constructors.map.resolved_terrain.as_ref().unwrap(),
+                constructors.test_parts().map.overlay_grid.as_ref().unwrap(),
+                constructors.test_parts().map.resolved_terrain.as_ref().unwrap(),
                 &expected["cells"],
                 name,
             );
@@ -717,26 +717,26 @@ fn compare_case(row: &Value) {
     }
     assert_eq!(json!(total_draws), row["draw_count"], "{name}: RNG draws");
     compare_state(
-        &constructors.ore_growth_state,
-        &constructors.scenario_rng,
+        &constructors.test_parts().ore_growth_state,
+        &constructors.test_parts().scenario_rng,
         &row["state"],
         capacity,
         name,
     );
     compare_overlay_state(&constructors, &row["state"], name);
     compare_dummy(
-        constructors.map.resolved_terrain.as_ref().unwrap(),
+        constructors.test_parts().map.resolved_terrain.as_ref().unwrap(),
         &row["state"],
         name,
     );
     compare_cells(
-        constructors.map.overlay_grid.as_ref().unwrap(),
-        constructors.map.resolved_terrain.as_ref().unwrap(),
+        constructors.test_parts().map.overlay_grid.as_ref().unwrap(),
+        constructors.test_parts().map.resolved_terrain.as_ref().unwrap(),
         &row["cells"],
         name,
     );
     let next: Vec<_> = (0..4)
-        .map(|_| constructors.scenario_rng.next_u32())
+        .map(|_| constructors.test_parts_mut().scenario_rng.next_u32())
         .collect();
     assert_eq!(json!(next), row["next_random"], "{name}: RNG continuation");
 }
@@ -776,17 +776,17 @@ pub(crate) fn compare_overlay_state(sim: &Simulation, expected: &Value, name: &s
         return;
     }
     assert_eq!(
-        json!(sim.native_unique_ids.as_ref().unwrap().current_raw()),
+        json!(sim.test_parts().native_unique_ids.as_ref().unwrap().current_raw()),
         expected["scenario_serial"],
         "{name}: Scenario constructor ID continuation",
     );
     assert_eq!(
-        json!(sim.load_objects.registry_counts()[4]),
+        json!(sim.test_parts().load_objects.registry_counts()[4]),
         expected["overlay_registrations"],
         "{name}: registered Overlay constructors",
     );
     assert_eq!(
-        json!(sim.substrate.pending_delete.overlay_count()),
+        json!(sim.test_parts().substrate.pending_delete.overlay_count()),
         expected["pending_deletes"],
         "{name}: deferred Overlay retirement",
     );
@@ -955,20 +955,20 @@ fn compare_authored_natural_phases(
     let rules = &scene.runtime.resources.rules;
     let registry = scene.runtime.resources.rules.overlay_registry();
     let mut actual = Simulation::with_seed(0);
-    actual.ore_growth_state = sim.ore_growth_state.clone();
-    actual.map.overlay_grid = sim.map.overlay_grid.clone();
-    let mut terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    *actual.test_parts_mut().ore_growth_state = sim.test_parts().ore_growth_state.clone();
+    *actual.test_parts_mut().map.overlay_grid = sim.test_parts().map.overlay_grid.clone();
+    let mut terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap().clone();
     terrain.bind_shared_cell_dummy(terrain.shared_cell_dummy().fork_query_identity());
-    actual.map.resolved_terrain = Some(terrain);
-    actual.substrate.entities = sim.substrate.entities.clone();
-    actual.substrate.occupancy = sim.substrate.occupancy.clone();
-    actual.substrate.raw_cell_occupation = sim.substrate.raw_cell_occupation.clone();
-    actual.interner = sim.interner.clone();
-    *actual.terrain_objects.cell_index_mut_for_test() = sim.terrain_objects.cell_index().clone();
-    *actual.terrain_objects.spawning_cells_mut_for_test() =
-        sim.terrain_objects.spawning_cells().clone();
+    *actual.test_parts_mut().map.resolved_terrain = Some(terrain);
+    *actual.test_parts_mut().substrate.entities = sim.test_parts().substrate.entities.clone();
+    *actual.test_parts_mut().substrate.occupancy = sim.test_parts().substrate.occupancy.clone();
+    *actual.test_parts_mut().substrate.raw_cell_occupation = sim.test_parts().substrate.raw_cell_occupation.clone();
+    *actual.test_parts_mut().interner = sim.test_parts().interner.clone();
+    *actual.test_parts_mut().terrain_objects.cell_index_mut_for_test() = sim.test_parts().terrain_objects.cell_index().clone();
+    *actual.test_parts_mut().terrain_objects.spawning_cells_mut_for_test() =
+        sim.test_parts().terrain_objects.spawning_cells().clone();
     let seed = native["inputs"]["seed"].as_u64().unwrap();
-    actual.scenario_rng = SimRng::new(seed);
+    *actual.test_parts_mut().scenario_rng = SimRng::new(seed);
     let main = MainRng::new(seed);
     let mapgen = SimRng::new(seed);
     // This component capture ran PregameSetup (0x005E74CD) before Full_Init.
@@ -976,15 +976,17 @@ fn compare_authored_natural_phases(
         .as_u64()
         .unwrap();
     actual
-        .session
+        .test_parts_mut().session
         .set_tiberium_grows_flag_for_test(native_flags & 0x40 != 0);
     actual
-        .session
+        .test_parts_mut().session
         .set_tiberium_spreads_flag_for_test(native_flags & 0x80 != 0);
-    actual
-        .ore_growth_config
-        .reload_for_scenario(&scene.map.basic, &actual.session);
-    let config = &actual.ore_growth_config;
+    {
+        let tp = actual.test_parts_mut();
+        tp.ore_growth_config
+            .reload_for_scenario(&scene.map.basic, tp.session);
+    }
+    let config = &actual.test_parts().ore_growth_config;
     assert_eq!(
         config.grows(),
         native["inputs"]["session"]["basic_growth_enabled"]
@@ -993,7 +995,7 @@ fn compare_authored_natural_phases(
     );
     assert!(config.spreads() && config.tiberium_grows_flag());
     compare_queues(
-        &actual.ore_growth_state,
+        &actual.test_parts().ore_growth_state,
         &native["initial"],
         capacity,
         "physical natural initial",
@@ -1005,15 +1007,15 @@ fn compare_authored_natural_phases(
         })
     };
     assert_eq!(
-        streams(&actual.scenario_rng),
+        streams(&actual.test_parts().scenario_rng),
         native["initial"]["rng_states"]
     );
     let steps = native["steps"].as_array().unwrap();
     let last = steps.last().unwrap()["frame"].as_u64().unwrap() as u32;
-    let mut previous_cells = actual.map.overlay_grid.as_ref().unwrap().cells().to_vec();
+    let mut previous_cells = actual.test_parts_mut().map.overlay_grid.as_ref().unwrap().cells().to_vec();
     let mut construction_count = 0;
     let mut native_cursor = native["initial"]["runtime_id_cursor"].as_u64().unwrap();
-    actual.native_unique_ids = Some(
+    *actual.test_parts_mut().native_unique_ids = Some(
         crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(
             native_cursor as u32,
         ),
@@ -1027,13 +1029,13 @@ fn compare_authored_natural_phases(
                 let before = &change["before"];
                 let cell = at(&before["cell"]);
                 let overlay = actual
-                    .map
+                    .test_parts().map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
                     .cell(cell.0, cell.1);
                 let resolved = actual
-                    .map
+                    .test_parts().map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -1049,8 +1051,8 @@ fn compare_authored_natural_phases(
                 assert_eq!(
                     json!(
                         NativeCellObjectView::new(
-                            &actual.substrate.occupancy,
-                            actual.terrain_objects.cell_index()
+                            &actual.test_parts().substrate.occupancy,
+                            actual.test_parts().terrain_objects.cell_index()
                         )
                         .ground_object_present(cell)
                     ),
@@ -1059,13 +1061,13 @@ fn compare_authored_natural_phases(
                 );
             }
         }
-        actual.session.set_binary_frame_for_test(frame);
+        actual.test_parts_mut().session.set_binary_frame_for_test(frame);
         let ((growth, spread), draws) = crate::sim::rng::trace_draws(|| {
             let growth = actual.tick_native_growth_driver(rules, registry).unwrap();
             let spread = actual.tick_native_spread_driver(rules, registry).unwrap();
             (growth, spread)
         });
-        let changed = actual.map.overlay_grid.as_mut().unwrap().take_dirty_cells();
+        let changed = actual.test_parts_mut().map.overlay_grid.as_mut().unwrap().take_dirty_cells();
         actual.publish_tiberium_cells(rules, registry, &changed);
         let Some(step) = expected_step else {
             assert!(draws.is_empty(), "native no-op frame {frame}");
@@ -1080,9 +1082,9 @@ fn compare_authored_natural_phases(
                 .unwrap()["after"]
         });
         let name = format!("physical natural frame {frame}");
-        compare_queues(&actual.ore_growth_state, expected, capacity, &name);
+        compare_queues(&actual.test_parts().ore_growth_state, expected, capacity, &name);
         assert_eq!(
-            streams(&actual.scenario_rng),
+            streams(&actual.test_parts().scenario_rng),
             expected["rng_states"],
             "{name}: all streams"
         );
@@ -1096,20 +1098,20 @@ fn compare_authored_natural_phases(
         let rust_draws: Vec<_> = draws.iter().map(|draw| &draw["value"]).collect();
         assert_eq!(rust_draws, native_draws, "{name}: raw draw order");
         assert_eq!(json!(draws.len()), step["draw_count"]);
-        let actual_cursor = actual.native_unique_ids.as_ref().unwrap().current_raw() as u64;
+        let actual_cursor = actual.test_parts_mut().native_unique_ids.as_ref().unwrap().current_raw() as u64;
         let constructed = actual_cursor.wrapping_sub(native_cursor) as usize;
         construction_count += constructed;
         let cursor = expected["runtime_id_cursor"].as_u64().unwrap();
         assert_eq!(actual_cursor, cursor, "{name}: constructor cursor");
         let pending = actual
-            .load_objects
+            .test_parts().load_objects
             .retained_overlay_ids()
-            .filter(|id| actual.substrate.pending_delete.contains_overlay(*id))
+            .filter(|id| actual.test_parts().substrate.pending_delete.contains_overlay(*id))
             .count();
         assert_eq!(json!(pending), step["pending_before_drain"]);
         native_cursor = cursor;
         let actual_changes: BTreeMap<_, _> = actual
-            .map
+            .test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -1120,11 +1122,11 @@ fn compare_authored_natural_phases(
             .filter(|(_, (after, before))| after != before)
             .map(|(index, (after, _))| {
                 let cell = (
-                    (index % usize::from(actual.map.overlay_grid.as_ref().unwrap().width())) as u16,
-                    (index / usize::from(actual.map.overlay_grid.as_ref().unwrap().width())) as u16,
+                    (index % usize::from(actual.test_parts().map.overlay_grid.as_ref().unwrap().width())) as u16,
+                    (index / usize::from(actual.test_parts().map.overlay_grid.as_ref().unwrap().width())) as u16,
                 );
                 let value = crate::sim::tiberium::tiberium_cell_view(
-                    actual.map.overlay_grid.as_ref().unwrap(),
+                    actual.test_parts().map.overlay_grid.as_ref().unwrap(),
                     registry,
                     &rules.tiberium_types,
                     cell,
@@ -1156,7 +1158,7 @@ fn compare_authored_natural_phases(
             "{name}: every changed cell"
         );
         previous_cells
-            .clone_from_slice(&actual.map.overlay_grid.as_ref().unwrap().cells().to_vec());
+            .clone_from_slice(&actual.test_parts_mut().map.overlay_grid.as_ref().unwrap().cells().to_vec());
         actual.process_pending_delete_with(rules, &mut FrameEffects::default(), 1, false);
     }
     assert_eq!(json!(construction_count), native["constructed_overlays"]);
@@ -1220,7 +1222,7 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
     )
     .unwrap();
     let witnesses = [(71, 24), (72, 24), (73, 24), (71, 25), (71, 26)];
-    let initial_frame = scene.sim().session.binary_frame();
+    let initial_frame = scene.sim().test_parts().session.binary_frame();
     assert_eq!(initial_frame, 0);
     let rules = &scene.runtime.resources.rules;
     assert_eq!(
@@ -1272,11 +1274,11 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
         );
     }
     let riparius = rules.tiberium_types.id_by_name("Riparius").unwrap();
-    assert!(scene.sim().ore_growth_config.grows());
-    assert!(scene.sim().ore_growth_config.spreads());
-    assert!(!scene.sim().ore_growth_config.tiberium_grows_flag());
+    assert!(scene.sim().test_parts().ore_growth_config.grows());
+    assert!(scene.sim().test_parts().ore_growth_config.spreads());
+    assert!(!scene.sim().test_parts().ore_growth_config.tiberium_grows_flag());
 
-    let state = &scene.sim().ore_growth_state;
+    let state = &scene.sim().test_parts().ore_growth_state;
     assert_eq!(
         json!([state.native_rect().0, state.native_rect().1]),
         native["native_rect"]
@@ -1290,25 +1292,25 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
     let objects = TiberiumPlacementObjectContext::new(
         scene.sim().entities(),
         scene.sim().occupancy(),
-        &scene.sim().substrate.raw_cell_occupation,
+        &scene.sim().test_parts().substrate.raw_cell_occupation,
         rules,
-        &scene.sim().interner,
-        scene.sim().terrain_objects.cell_index(),
+        &scene.sim().test_parts().interner,
+        scene.sim().test_parts().terrain_objects.cell_index(),
     );
     let occupied = objects.object_view().occupied_ground_cells().collect();
     let admission =
-        NewTiberiumAdmission::runtime(scene.sim().map.resolved_terrain.as_ref().unwrap(), objects);
+        NewTiberiumAdmission::runtime(scene.sim().test_parts().map.resolved_terrain.as_ref().unwrap(), objects);
     for expected in native["patch"].as_array().unwrap() {
         let (rx, ry) = at(&expected["cell"]);
         let cell = scene
             .sim()
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(rx, ry)
             .unwrap();
-        let overlay = scene.sim().map.overlay_grid.as_ref().unwrap().cell(rx, ry);
+        let overlay = scene.sim().test_parts().map.overlay_grid.as_ref().unwrap().cell(rx, ry);
         assert_eq!(json!(!cell.outside_playfield), expected["playfield"]);
         assert_eq!(
             json!(
@@ -1327,7 +1329,7 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
         assert_eq!(
             json!(
                 admit_new_tiberium_target(
-                    scene.sim().map.overlay_grid.as_ref().unwrap(),
+                    scene.sim().test_parts().map.overlay_grid.as_ref().unwrap(),
                     &occupied,
                     admission,
                     (rx, ry)
@@ -1353,7 +1355,7 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
             "native selected source/target prerequisites at {rx},{ry}"
         );
         let value = crate::sim::tiberium::tiberium_cell_view(
-            scene.sim().map.overlay_grid.as_ref().unwrap(),
+            scene.sim().test_parts().map.overlay_grid.as_ref().unwrap(),
             scene.runtime.resources.rules.overlay_registry(),
             &rules.tiberium_types,
             (rx, ry),
@@ -1381,24 +1383,24 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
     let initial_spread = queue_state(&class.spread, &class.spread_bitmap);
     let initial_pending: BTreeSet<_> = scene
         .sim()
-        .substrate
+        .test_parts().substrate
         .pending_delete
         .retained_tickets()
         .collect();
-    let initial_overlays: BTreeSet<_> = scene.sim().load_objects.retained_overlay_ids().collect();
+    let initial_overlays: BTreeSet<_> = scene.sim().test_parts().load_objects.retained_overlay_ids().collect();
     let event_start = scene.sim().lifecycle_test_events_for_test().len();
     let serial_before = scene
         .sim()
-        .native_unique_ids
+        .test_parts().native_unique_ids
         .as_ref()
         .unwrap()
         .current_raw();
-    let rng_before = scene.sim().scenario_rng.native_state_hex();
+    let rng_before = scene.sim().test_parts().scenario_rng.native_state_hex();
     for &(rx, ry) in &witnesses {
         assert!(
             scene
                 .sim()
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -1417,14 +1419,14 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
             .unwrap()
     });
     assert!(output.tick.frame_committed);
-    assert_eq!(scene.sim().session.binary_frame(), initial_frame + 1);
-    assert_ne!(scene.sim().scenario_rng.native_state_hex(), rng_before);
+    assert_eq!(scene.sim().test_parts().session.binary_frame(), initial_frame + 1);
+    assert_ne!(scene.sim().test_parts().scenario_rng.native_state_hex(), rng_before);
     assert!(!draws.is_empty());
 
     let rules = &scene.runtime.resources.rules;
     let registry = scene.runtime.resources.rules.overlay_registry();
-    let grid = scene.sim().map.overlay_grid.as_ref().unwrap();
-    let terrain = scene.sim().map.resolved_terrain.as_ref().unwrap();
+    let grid = scene.sim().test_parts().map.overlay_grid.as_ref().unwrap();
+    let terrain = scene.sim().test_parts().map.resolved_terrain.as_ref().unwrap();
     // The native initialization packet's first source is the first growth
     // root. Observe its ordinary Grow483710 effect as well as new-cell spread.
     let source = &native["patch"][0];
@@ -1463,13 +1465,13 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
         );
         assert!(scene.sim().path_grid().unwrap().resolved_cell_is_current(
             cell,
-            scene.sim().map.overlay_grid.as_ref(),
+            scene.sim().test_parts().map.overlay_grid.as_ref(),
             false
         ));
         assert!(
             scene
                 .sim()
-                .dirty_cells
+                .test_parts().dirty_cells
                 .tactical_for_test()
                 .contains(&(rx, ry))
         );
@@ -1487,7 +1489,7 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
         grid.pending_dirty_cells().is_empty(),
         "frame finalizer transferred the render facts"
     );
-    let class = &scene.sim().ore_growth_state.native_tiberium_state().classes[riparius.0 as usize];
+    let class = &scene.sim().test_parts().ore_growth_state.native_tiberium_state().classes[riparius.0 as usize];
     assert!(
         initial_growth != queue_state(&class.growth, &class.growth_bitmap)
             || initial_spread != queue_state(&class.spread, &class.spread_bitmap)
@@ -1540,11 +1542,11 @@ fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlay
         "new ordinary Overlay constructions reach the actual frame tail, apart from authored pending objects"
     );
     for id in &newly_drained {
-        assert!(!scene.sim().load_objects.has_overlay(*id));
+        assert!(!scene.sim().test_parts().load_objects.has_overlay(*id));
     }
     let serial_after = scene
         .sim()
-        .native_unique_ids
+        .test_parts().native_unique_ids
         .as_ref()
         .unwrap()
         .current_raw();

@@ -53,7 +53,7 @@ fn detonate(state: &mut RadiationState, rules: &RuleSet, detonation: RadDetonati
         "temperate",
         rules,
         None,
-        &mut LightingSources::default(),
+        &mut Vec::new(),
     );
 }
 
@@ -482,7 +482,7 @@ fn a_center_outside_the_map_does_not_create_a_site_or_consume_an_id() {
         "temperate",
         &rules,
         Some(&terrain),
-        &mut LightingSources::default(),
+        &mut Vec::new(),
     );
     assert!(state.sites.is_empty());
     assert_eq!(
@@ -505,9 +505,9 @@ fn a_dead_phobos_site_drops_a_retained_stock_cell_total() {
     // A converted save can still carry the stock F0 total under the same
     // cell as the per-site slot.
     state.cells.insert((3, 3), 9.0);
-    let mut lights = LightingSources::default();
+    let mut deltas = Vec::new();
     for frame in 1..=200 {
-        state.tick_decay(frame, &rules, None, &mut lights);
+        state.tick_decay(frame, &rules, None, &mut deltas);
     }
     assert!(state.sites.is_empty());
     assert_eq!(state.cell_level((3, 3)), 0.0);
@@ -524,9 +524,9 @@ fn phobos_deploy_guard_reads_the_full_site_level_not_the_decayed_share() {
         det(center.0, center.1, 20, 2, "Radiation", None, None),
         0,
     );
-    let mut lights = LightingSources::default();
+    let mut deltas = Vec::new();
     for frame in 1..=100 {
-        state.tick_decay(frame, &rules, None, &mut lights);
+        state.tick_decay(frame, &rules, None, &mut deltas);
     }
     let site = state.site_at(center).expect("the field is still alive");
     assert_eq!(RadiationState::current_site_level(site), 10);
@@ -628,7 +628,24 @@ fn retail_layout_save_gains_site_identities_on_conversion() {
 
     // The writer immediately before custom radiation keyed sites by center
     // and had no `RadSite.id`.
-    let previous = crate::sim::snapshot::migration::previous_layout(0x9F61_3D16).unwrap();
+    let previous = crate::util::save_codec::PreviousLayout {
+        absent_fields: &[
+            (
+                "RadiationStateWire",
+                &[
+                    "site_cells",
+                    "sites_by_id",
+                    "creation_order_by_id",
+                    "next_site_id",
+                ],
+            ),
+            ("RadSite", &["id"]),
+        ],
+        common_absent_fields: &[],
+        absent_fills: &[],
+        removed_fields: &[],
+        absent_variants: &[],
+    };
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
     let mut missing = Vec::new();
     let (restored, rest) = crate::util::save_codec::deserialize_previous::<RadiationState>(
@@ -657,12 +674,29 @@ fn a_phobos_load_moves_a_converted_stock_field_into_site_levels() {
         det(center.0, center.1, 50, 1, "Radiation", None, None),
         0,
     );
-    let mut lights = LightingSources::default();
+    let mut deltas = Vec::new();
     for frame in 1..=25 {
-        state.tick_decay(frame, &stock, None, &mut lights);
+        state.tick_decay(frame, &stock, None, &mut deltas);
     }
     state.cells.insert((20, 20), 0.5);
-    let previous = crate::sim::snapshot::migration::previous_layout(0x9F61_3D16).unwrap();
+    let previous = crate::util::save_codec::PreviousLayout {
+        absent_fields: &[
+            (
+                "RadiationStateWire",
+                &[
+                    "site_cells",
+                    "sites_by_id",
+                    "creation_order_by_id",
+                    "next_site_id",
+                ],
+            ),
+            ("RadSite", &["id"]),
+        ],
+        common_absent_fields: &[],
+        absent_fills: &[],
+        removed_fields: &[],
+        absent_variants: &[],
+    };
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
     let (mut converted, _) = crate::util::save_codec::deserialize_previous::<RadiationState>(
         &old,
@@ -707,7 +741,7 @@ fn a_phobos_load_moves_a_converted_stock_field_into_site_levels() {
     let mut level = converted.cell_level(center);
     let mut drops = 0;
     for frame in 26..=500 {
-        converted.tick_decay(frame, &phobos, None, &mut lights);
+        converted.tick_decay(frame, &phobos, None, &mut deltas);
         let next = converted.cell_level(center);
         assert!(next <= level, "frame {frame}: {next} > {level}");
         drops += usize::from(next < level);

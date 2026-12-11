@@ -135,7 +135,6 @@ impl StagedPlayerSave {
     /// native/legacy error-precedence points: `validate_tactical_view` runs
     /// before `restore_player_world`, and `prepare_sidebar` runs after
     /// `restore_player_world` and before `bind_saved_template_assets`.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_world_with<S, E>(
         self,
         local_view: SavedLocalView,

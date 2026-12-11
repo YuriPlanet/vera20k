@@ -1341,11 +1341,11 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
         attach_countdown
     );
     let ivan = scene
-        .simulation_mut()
+        .simulation_mut_for_test()
         .spawn_object("IVAN", "Russians", 48, 48, 0, &rules)
         .expect("retail Ivan supplied at the existing Attach entry");
     scene
-        .simulation_mut()
+        .simulation_mut_for_test()
         .bomb_attach_for_test(ivan, Some(mind), &rules);
     assert!(scene.simulation().bombs.has_bomb(mind));
 

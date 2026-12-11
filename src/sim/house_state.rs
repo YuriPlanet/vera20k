@@ -14,7 +14,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::economy::Economy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
-use crate::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
+use vera20k_sim_world::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
 use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
@@ -2588,7 +2588,7 @@ impl HouseState {
     }
 
     /// Retained input to original TEvent kind3, not current building ownership.
-    pub(crate) fn building_capture_notified(&self) -> bool {
+    pub fn building_capture_notified(&self) -> bool {
         self.building_capture_notified
     }
 
@@ -2895,7 +2895,7 @@ impl HouseState {
         self.discovered_by_current_house = true;
     }
 
-    pub(crate) fn discovered_by_current_house(&self) -> bool {
+    pub fn discovered_by_current_house(&self) -> bool {
         self.discovered_by_current_house
     }
 
@@ -2937,7 +2937,7 @@ impl HouseState {
         self.spatial_threat_values()
     }
 
-    pub(crate) fn spatial_threat_values(&self) -> &[i32] {
+    pub fn spatial_threat_values(&self) -> &[i32] {
         self.spatial_threat.values()
     }
 
@@ -3110,7 +3110,7 @@ impl HouseState {
 
     /// House+1C0; the computer auto-repair owner scales this retained double
     /// to its Scenario ranged-draw bounds (450759).
-    pub(crate) fn repair_delay(&self) -> f64 {
+    pub fn repair_delay(&self) -> f64 {
         f64::from_bits(self.difficulty_biases.repair_delay.bits())
     }
 

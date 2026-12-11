@@ -190,7 +190,7 @@ impl MatchStartBlueprint {
             anyhow::ensure!(
                 self.admitted.execution_topology().is_lockstep()
                     && self.admitted.multiplayer_mode_class().is_none()
-                    && self.admitted.campaign_mission_counter() == Some(start.mission_counter)
+                    && self.admitted.campaign_mission_counter() == Some(start.mission_counter())
                     && self.admitted.rule_policy() == start.rule_policy(),
                 "MapHouses replay disagrees with admitted campaign startup"
             );

@@ -30,8 +30,14 @@ members = [
     "src/sim/base",
     "src/sim/pathfinding",
     "src/sim/bridge_state",
+    "src/sim/radiation_crate",
     "src/skirmish_launch",
+    "src/sim/ecs_world",
+    "src/sim/production_crate",
+    "src/sim/runtime_crate",
     "src/sim",
+    "src/sim/snapshot_crate",
+    "src/sim/scenario_tests",
     "src/sim/vera_commander",
     "src/sim/ext_modules",
     "src/sim/team_script_vm",
@@ -76,8 +82,14 @@ default-members = [
     "src/sim/base",
     "src/sim/pathfinding",
     "src/sim/bridge_state",
+    "src/sim/radiation_crate",
     "src/skirmish_launch",
+    "src/sim/ecs_world",
+    "src/sim/production_crate",
+    "src/sim/runtime_crate",
     "src/sim",
+    "src/sim/snapshot_crate",
+    "src/sim/scenario_tests",
     "src/sim/vera_commander",
     "src/sim/ext_modules",
     "src/sim/team_script_vm",
@@ -603,6 +615,15 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-play-cli]
+debug = false
+
+[profile.test.package.vera20k-sim-scenario-tests]
+debug = false
+
+[profile.test.package.vera20k-sim-snapshot]
+debug = false
+
+[profile.test.package.vera20k-sim-world]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

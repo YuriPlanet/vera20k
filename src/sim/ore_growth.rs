@@ -28,7 +28,61 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::houses::Houses;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+
+/// Initialize per-type tiberium growth/spread queues from the current overlay grid.
+/// Returns `None` when no overlay grid exists (queues reset empty).
+pub fn initialize_native_tiberium_queues(
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    ore_growth_config: &mut OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    basic: &BasicSection,
+    rules: &RuleSet,
+    overlay_registry: &OverlayTypeRegistry,
+    native_rect: (u16, u16),
+) -> Result<Option<NativeTiberiumRebuildStats>, TiberiumImageError> {
+    ore_growth_config.reload_for_scenario(basic, session);
+    let overlay_grid = overlays;
+    let (width, height) = overlay_grid
+        .map(|grid| (grid.width(), grid.height()))
+        .or_else(|| resolved_terrain.map(|terrain| (terrain.width(), terrain.height())))
+        .unwrap_or((0, 0));
+    ore_growth_state.reset_for_cell_array(width, height);
+    let mut source_object_cells = terrain_objects
+        .cell_index()
+        .keys()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    source_object_cells.extend(
+        occupancy.occupied_cells_on_layer(crate::sim::movement::locomotor::MovementLayer::Ground),
+    );
+    let Some(overlay_grid) = overlay_grid else {
+        ore_growth_state.reset_native_tiberium_classes_for_rect(
+            native_rect,
+            0,
+            session.binary_frame(),
+        );
+        return Ok(None);
+    };
+    Ok(Some(
+        ore_growth_state.rebuild_native_tiberium_queues_from_overlays(
+            overlay_grid,
+            overlay_registry,
+            &rules.tiberium_types,
+            resolved_terrain,
+            &source_object_cells,
+            ore_growth_config.grows(),
+            ore_growth_config.spreads(),
+            session.binary_frame(),
+            native_rect,
+        )?,
+    ))
+}
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -590,7 +644,7 @@ impl OreGrowthState {
     /// Mimic a snapshot written before the rect was serialized, whose
     /// `native_rect` deserializes to the serde default.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_native_rect_for_tests(&mut self, native_rect: (u16, u16)) {
+    pub fn set_native_rect_for_tests(&mut self, native_rect: (u16, u16)) {
         self.native_rect = native_rect;
     }
 

@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::snapshot::SnapshotRestoreError;
+use crate::sim::snapshot_restore::SnapshotRestoreError;
 
 use super::Simulation;
 use crate::sim::houses::Houses;

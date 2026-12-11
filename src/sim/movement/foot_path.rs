@@ -494,12 +494,7 @@ fn query_foot_zone(
         .ok_or_else(|| "Foot precheck requires native zone topology".into())
 }
 
-pub fn coord_cell(coord: DriveCoord) -> (i16, i16) {
-    (
-        crate::util::lepton::lepton_to_cell_packed(coord.x),
-        crate::util::lepton::lepton_to_cell_packed(coord.y),
-    )
-}
+pub use vera20k_sim_world::sim::movement::state::coord_cell;
 
 /// `max(|dx|, |dy|)` over packed cell words, the shape at 0x4D3B7D..0x4D3BBD
 /// and 0x4D404A..0x4D40A4.
@@ -2336,7 +2331,7 @@ fn find_path_nearby_cell(
 /// No RNG, timer, destination or detach effect belongs to this function.
 /// A caller asking repeatedly for one Foot within one House threat passes
 /// a `memo` that answers the threat-weighted precheck's repeated searches.
-pub(crate) fn estimate_zone_cost(
+pub fn estimate_zone_cost(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     interner: &StringInterner,

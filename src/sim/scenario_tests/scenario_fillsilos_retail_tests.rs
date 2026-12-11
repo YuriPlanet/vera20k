@@ -67,17 +67,17 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
         assert_eq!(rules.object("NAHAND").unwrap().storage, 1);
         assert_eq!(rules.tiberium_types.types()[0].value, 25);
         let sim = scene.sim();
-        let player = sim.session.current_house().unwrap();
+        let player = sim.test_parts().session.current_house().unwrap();
         let computer =
-            crate::sim::world::Simulation::scenario_house_named(&sim.houses, "Computer").unwrap();
-        assert_eq!(sim.houses[&computer].tracking().storage_capacity(), 1);
-        assert_eq!(sim.houses[&player].tracking().storage_capacity(), 0);
+            crate::sim::world::Simulation::scenario_house_named(&sim.test_parts().houses, "Computer").unwrap();
+        assert_eq!(sim.test_parts().houses[&computer].tracking().storage_capacity(), 1);
+        assert_eq!(sim.test_parts().houses[&player].tracking().storage_capacity(), 0);
         assert_eq!(
             crate::sim::house_state::income_mult_for_owner(
-                &sim.houses,
-                &sim.interner,
+                &sim.test_parts().houses,
+                &sim.test_parts().interner,
                 rules,
-                sim.interner.resolve(computer),
+                sim.test_parts().interner.resolve(computer),
             ),
             crate::util::native_x87::NativeF32Bits::ONE
         );
@@ -86,7 +86,7 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
             .values()
             .find(|entity| {
                 entity.owner() == computer
-                    && sim.interner.resolve(entity.type_ref()) == "NAHAND"
+                    && sim.test_parts().interner.resolve(entity.type_ref()) == "NAHAND"
                     && (entity.position.rx(), entity.position.ry()) == (31, 85)
             })
             .expect("the actual authored Building must be admitted before Fill")
@@ -95,16 +95,16 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
             .entities()
             .values()
             .find(|entity| {
-                entity.owner() == player && sim.interner.resolve(entity.type_ref()) == "SPY"
+                entity.owner() == player && sim.test_parts().interner.resolve(entity.type_ref()) == "SPY"
             })
             .expect("the actual human SPY must be admitted")
             .stable_id();
         assert!(infiltrator_building_action(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
+            &sim.test_parts().substrate.entities,
+            &sim.test_parts().interner,
+            &sim.test_parts().session,
+            &sim.test_parts().house_alliances,
+            &sim.test_parts().houses,
             spy,
             target,
             rules
@@ -123,17 +123,17 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
             })
             .unwrap();
         assert_eq!(
-            sim.houses[&computer].economy().credits(),
+            sim.test_parts().houses[&computer].economy().credits(),
             control["expected"]["balance"].as_i64().unwrap() as i32,
             "startup uses its initial budget and the actually admitted capacity; enabled={enabled}"
         );
         assert_eq!(
-            sim.houses[&computer].economy().score(),
+            sim.test_parts().houses[&computer].economy().score(),
             control["expected"]["score"].as_i64().unwrap() as i32
         );
-        assert_eq!(sim.houses[&player].economy().credits(), 5000);
+        assert_eq!(sim.test_parts().houses[&player].economy().credits(), 5000);
         let health = sim.entities().get(target).unwrap().health;
-        let execute_tick = sim.session.tick() + 1;
+        let execute_tick = sim.test_parts().session.tick() + 1;
         scene.runtime.simulation.queue_command(CommandEnvelope::new(
             player,
             execute_tick,
@@ -145,7 +145,7 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
         let mut entries = 0;
         let mut entered = false;
         for _ in 0..200 {
-            let before = scene.sim().houses[&computer].economy().clone();
+            let before = scene.sim().test_parts().houses[&computer].economy().clone();
             let commands = scene.runtime.simulation.take_due_commands();
             let frame = scene
                 .runtime
@@ -162,24 +162,24 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
             )).count();
             let sim = scene.sim();
             if sim.entities().get(spy).is_none() {
-                let taken = sim.houses[&player].economy().credits() - 5000;
+                let taken = sim.test_parts().houses[&player].economy().credits() - 5000;
                 assert_eq!(
                     taken,
                     before.credits() / 2,
                     "cash uses the actual entry-frame wallet"
                 );
                 assert_eq!(
-                    sim.houses[&computer].economy().credits(),
+                    sim.test_parts().houses[&computer].economy().credits(),
                     before.credits() - taken
                 );
                 assert_eq!(
-                    sim.houses[&computer].economy().spent_credits(),
+                    sim.test_parts().houses[&computer].economy().spent_credits(),
                     before.spent_credits() + taken
                 );
                 entered = true;
                 break;
             }
-            assert_eq!(sim.houses[&player].economy().credits(), 5000);
+            assert_eq!(sim.test_parts().houses[&player].economy().credits(), 5000);
         }
         assert!(
             entered,

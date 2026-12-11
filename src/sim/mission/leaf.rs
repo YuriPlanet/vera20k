@@ -109,11 +109,11 @@ const fn no_firing_super_weapon() -> i32 {
 /// A Doing value rejected by the verified Infantry writer domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Infantry Doing value is outside the verified writer domain: {0}")]
-pub struct InvalidInfantryDoing(pub(crate) i32);
+pub struct InvalidInfantryDoing(pub i32);
 
 impl MissionLeafState {
     /// One inherited byte per Foot; Building does not inherit Foot6B3.
-    pub(crate) const fn foot_idle_entry_latch(&self) -> u8 {
+    pub const fn foot_idle_entry_latch(&self) -> u8 {
         match self {
             Self::Unit(leaf) => leaf.idle_entry_latch,
             Self::Infantry(leaf) => leaf.idle_entry_latch,
@@ -140,7 +140,7 @@ impl MissionLeafState {
     }
 
     /// Each native Building constructs its independent progress timer at Frame.
-    pub(crate) const fn constructed(category: EntityCategory, now: i32) -> Self {
+    pub const fn constructed(category: EntityCategory, now: i32) -> Self {
         match category {
             EntityCategory::Unit => Self::Unit(UnitMissionLeaf::initial()),
             EntityCategory::Infantry => Self::Infantry(InfantryMissionLeaf::initial()),
@@ -156,21 +156,21 @@ impl MissionLeafState {
 
     /// BuildingLoad453ECF -> NoInit43B68D..43B6C3 reconstructs only this
     /// independent Stage. Internal snapshot continuations retain its progress.
-    pub(crate) fn reconstruct_building_repair_progress_after_player_load(&mut self, now: i32) {
+    pub fn reconstruct_building_repair_progress_after_player_load(&mut self, now: i32) {
         if let Self::Building(leaf) = self {
             leaf.repair_progress = crate::sim::stage::StageClass::constructed(now);
         }
     }
 
     /// Repair44C577 starts the building-owned progress clock.
-    pub(crate) fn start_building_repair_progress(&mut self, now: i32) {
+    pub fn start_building_repair_progress(&mut self, now: i32) {
         self.expect_building_mut()
             .repair_progress
             .restart(0, now, 1);
     }
 
     /// Repair44BC18 arms a stopped stage;44BC35 advances at most once per visit.
-    pub(crate) fn advance_building_repair_progress(&mut self, now: i32) -> i32 {
+    pub fn advance_building_repair_progress(&mut self, now: i32) -> i32 {
         let stage = &mut self.expect_building_mut().repair_progress;
         if stage.rate() == 0 {
             stage.set_rate(1);
@@ -180,12 +180,12 @@ impl MissionLeafState {
     }
 
     ///44BD5F resets only the value, retaining rate/timer/changed/increment.
-    pub(crate) fn reset_building_repair_progress(&mut self) {
+    pub fn reset_building_repair_progress(&mut self) {
         self.expect_building_mut().repair_progress.set_value(0);
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_building_repair_progress_fixture(
+    pub fn install_building_repair_progress_fixture(
         &mut self,
         stage: crate::sim::stage::StageClass,
     ) {
@@ -209,7 +209,7 @@ impl MissionLeafState {
     }
 
     /// Borrow the Aircraft inputs without permitting mutation.
-    pub(crate) const fn as_aircraft(&self) -> Option<&AircraftMissionLeaf> {
+    pub const fn as_aircraft(&self) -> Option<&AircraftMissionLeaf> {
         match self {
             Self::Aircraft(leaf) => Some(leaf),
             _ => None,
@@ -224,20 +224,20 @@ impl MissionLeafState {
         }
     }
 
-    pub(crate) fn set_unit_deployed(&mut self, raw: u8) {
+    pub fn set_unit_deployed(&mut self, raw: u8) {
         self.expect_unit_mut().deployed = raw;
     }
 
-    pub(crate) fn set_unit_deploy_begin_active(&mut self, raw: u8) {
+    pub fn set_unit_deploy_begin_active(&mut self, raw: u8) {
         self.expect_unit_mut().deploy_begin_active = raw;
     }
 
-    pub(crate) fn set_unit_deploy_reverse_active(&mut self, raw: u8) {
+    pub fn set_unit_deploy_reverse_active(&mut self, raw: u8) {
         self.expect_unit_mut().deploy_reverse_active = raw;
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_unit_tracker_byte_18(&mut self, raw: u8) {
+    pub fn set_unit_tracker_byte_18(&mut self, raw: u8) {
         self.expect_unit_mut().tracker_byte_18 = raw;
     }
 
@@ -263,7 +263,7 @@ impl MissionLeafState {
     /// No ordinary Unit/Aircraft nonzero producer is claimed here. Native
     /// load retains this byte; do not infer it from a pending shot or Doing.
     #[track_caller]
-    pub(crate) fn set_foot_firing_sequence(&mut self, raw: u8) {
+    pub fn set_foot_firing_sequence(&mut self, raw: u8) {
         match self {
             Self::Unit(leaf) => leaf.firing_sequence_latch = raw,
             Self::Infantry(leaf) => leaf.firing_sequence_latch = raw,
@@ -285,49 +285,49 @@ impl MissionLeafState {
 
     /// Original51D8B8 is a pre-admission store: even an unchanged or
     /// noninterruptible action retains the new land/water state.
-    pub(crate) fn set_infantry_water_state(&mut self, on_land: bool) {
+    pub fn set_infantry_water_state(&mut self, on_land: bool) {
         self.expect_infantry_mut().water_state = i32::from(on_land);
     }
 
     /// `InfantryClass::Limbo` stores the constructor's sentinel again
     /// (`0x0051DF38`), so the next `Do_Action` plays no water sound.
-    pub(crate) fn reset_infantry_water_state(&mut self) {
+    pub fn reset_infantry_water_state(&mut self) {
         self.expect_infantry_mut().water_state = initial_infantry_water_state();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_infantry_water_state_fixture(&mut self, raw: i32) {
+    pub fn install_infantry_water_state_fixture(&mut self, raw: i32) {
         self.expect_infantry_mut().water_state = raw;
     }
 
     /// Aircraft `+0x6D4`, Ready_To_Commence's answer (`0x0041B5E0`):
     /// Mission_Guard and Mission_Enter write it.
-    pub(crate) fn set_aircraft_transition_ready(&mut self, raw: u8) {
+    pub fn set_aircraft_transition_ready(&mut self, raw: u8) {
         self.expect_aircraft_mut().transition_ready_latch = raw;
     }
 
     /// Aircraft Commence clears the action latch before the common base call.
-    pub(crate) fn clear_aircraft_action_for_commence(&mut self) {
+    pub fn clear_aircraft_action_for_commence(&mut self) {
         self.set_aircraft_action_latch(false);
     }
 
-    pub(crate) fn set_aircraft_action_latch(&mut self, active: bool) {
+    pub fn set_aircraft_action_latch(&mut self, active: bool) {
         self.expect_aircraft_mut().action_latch = u8::from(active);
     }
 
     /// Mission_ParadropApproach's `DEC byte [+0x6D3]` (`0x00415950`).
-    pub(crate) fn take_paradrop_pass(&mut self) {
+    pub fn take_paradrop_pass(&mut self) {
         let leaf = self.expect_aircraft_mut();
         leaf.paradrop_passes = leaf.paradrop_passes.wrapping_sub(1);
     }
 
     /// Drop_Payload's `MOV byte [+0x6D3], 5` (`0x00415E93`).
-    pub(crate) fn restore_paradrop_passes(&mut self) {
+    pub fn restore_paradrop_passes(&mut self) {
         self.expect_aircraft_mut().paradrop_passes = initial_paradrop_passes();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_paradrop_passes_for_test(&mut self, passes: i8) {
+    pub fn set_paradrop_passes_for_test(&mut self, passes: i8) {
         self.expect_aircraft_mut().paradrop_passes = passes;
     }
 
@@ -339,13 +339,13 @@ impl MissionLeafState {
     }
 
     /// Building `+0x5F8`, written by `SuperClass::Launch` (`0x006CDDD7`).
-    pub(crate) fn set_building_firing_super_weapon(&mut self, super_weapon_type: i32) {
+    pub fn set_building_firing_super_weapon(&mut self, super_weapon_type: i32) {
         self.expect_building_mut().firing_super_weapon = super_weapon_type;
     }
 
     /// VERA's own nuke target ([`BuildingMissionLeaf::own_nuke_target`]),
     /// written by a launch from a `SuperWeaponPerBuilding=` silo.
-    pub(crate) fn set_building_own_nuke_target(&mut self, cell: (u16, u16)) {
+    pub fn set_building_own_nuke_target(&mut self, cell: (u16, u16)) {
         self.expect_building_mut().own_nuke_target = Some(cell);
     }
 
@@ -367,13 +367,13 @@ impl MissionLeafState {
 
     /// Infantry Guard52167C writes this after Stop_Moving returns. The
     /// synchronous callback521B52 may consume an earlier byte during Stop.
-    pub(crate) fn set_infantry_pending_deploy(&mut self, raw: u8) {
+    pub fn set_infantry_pending_deploy(&mut self, raw: u8) {
         self.expect_infantry_mut().pending_deploy = raw;
     }
 
     /// Native521B52 clears the byte before the class Do_Action call, even
     /// when that call refuses. A recursive Stop observes the consumed byte.
-    pub(crate) fn take_infantry_pending_deploy(&mut self) -> bool {
+    pub fn take_infantry_pending_deploy(&mut self) -> bool {
         let leaf = self.expect_infantry_mut();
         let pending = leaf.pending_deploy != 0;
         leaf.pending_deploy = 0;
@@ -397,7 +397,7 @@ impl MissionLeafState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn unit_raw_for_test(
+    pub const fn unit_raw_for_test(
         deploy_begin_active: u8,
         deploy_reverse_active: u8,
         tracker_byte_18: u8,
@@ -415,7 +415,7 @@ impl MissionLeafState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn infantry_raw_for_test(firing_sequence_latch: u8, doing: i32) -> Self {
+    pub const fn infantry_raw_for_test(firing_sequence_latch: u8, doing: i32) -> Self {
         Self::Infantry(InfantryMissionLeaf {
             idle_entry_latch: 0,
             firing_sequence_latch,
@@ -426,7 +426,7 @@ impl MissionLeafState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn aircraft_raw_for_test(
+    pub const fn aircraft_raw_for_test(
         action_latch: u8,
         transition_ready_latch: u8,
     ) -> Self {
@@ -440,7 +440,7 @@ impl MissionLeafState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn building_raw_for_test(ready_latch: u8) -> Self {
+    pub fn building_raw_for_test(ready_latch: u8) -> Self {
         let mut leaf = Self::constructed(EntityCategory::Structure, 0);
         leaf.set_building_ready_latch(ready_latch);
         leaf
@@ -472,11 +472,11 @@ impl UnitMissionLeaf {
         self.deploy_reverse_active
     }
 
-    pub(crate) const fn tracker_byte_18(&self) -> u8 {
+    pub const fn tracker_byte_18(&self) -> u8 {
         self.tracker_byte_18
     }
 
-    pub(crate) const fn tracker_byte_19(&self) -> u8 {
+    pub const fn tracker_byte_19(&self) -> u8 {
         self.tracker_byte_19
     }
 }
@@ -492,7 +492,7 @@ impl InfantryMissionLeaf {
         }
     }
 
-    pub(crate) const fn firing_sequence_latch(&self) -> u8 {
+    pub const fn firing_sequence_latch(&self) -> u8 {
         self.firing_sequence_latch
     }
 
@@ -500,7 +500,7 @@ impl InfantryMissionLeaf {
         self.doing
     }
 
-    pub(crate) const fn water_state(&self) -> i32 {
+    pub const fn water_state(&self) -> i32 {
         self.water_state
     }
 
@@ -509,7 +509,7 @@ impl InfantryMissionLeaf {
         self.pending_deploy()
     }
 
-    pub(crate) const fn pending_deploy(&self) -> u8 {
+    pub const fn pending_deploy(&self) -> u8 {
         self.pending_deploy
     }
 }
@@ -525,21 +525,21 @@ impl AircraftMissionLeaf {
         }
     }
 
-    pub(crate) const fn paradrop_passes(&self) -> i8 {
+    pub const fn paradrop_passes(&self) -> i8 {
         self.paradrop_passes
     }
 
-    pub(crate) const fn action_latch(&self) -> u8 {
+    pub const fn action_latch(&self) -> u8 {
         self.action_latch
     }
 
-    pub(crate) const fn transition_ready_latch(&self) -> u8 {
+    pub const fn transition_ready_latch(&self) -> u8 {
         self.transition_ready_latch
     }
 }
 
 impl BuildingMissionLeaf {
-    pub(crate) const fn repair_progress(&self) -> &crate::sim::stage::StageClass {
+    pub const fn repair_progress(&self) -> &crate::sim::stage::StageClass {
         &self.repair_progress
     }
 
@@ -548,17 +548,17 @@ impl BuildingMissionLeaf {
     }
 
     /// Building `+0x5F8` (see the field).
-    pub(crate) const fn firing_super_weapon(&self) -> i32 {
+    pub const fn firing_super_weapon(&self) -> i32 {
         self.firing_super_weapon
     }
 
     /// See the field.
-    pub(crate) const fn own_nuke_target(&self) -> Option<(u16, u16)> {
+    pub const fn own_nuke_target(&self) -> Option<(u16, u16)> {
         self.own_nuke_target
     }
 }
 
-#[cfg(all(test, tests_sim_h_o))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

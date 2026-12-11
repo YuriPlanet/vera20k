@@ -28,7 +28,7 @@ const MOST_PLACES: usize = 1 << 22;
 /// definition for writing are counted ([`Self::writes`]), which is neither
 /// saved nor hashed.
 #[derive(Clone)]
-pub(super) struct Definitions<T> {
+pub struct Definitions<T> {
     /// Each name with its definition, in name order.
     entries: Vec<(InternedId, T)>,
     /// By [`InternedId::index`]: the name's place in `entries`, or [`NONE`].
@@ -52,13 +52,13 @@ impl<T> Definitions<T> {
         (place != NONE).then_some(place as usize)
     }
 
-    pub(super) fn get(&self, id: &InternedId) -> Option<&T> {
+    pub fn get(&self, id: &InternedId) -> Option<&T> {
         let (name, definition) = &self.entries[self.place(*id)?];
         debug_assert_eq!(name, id, "a definition's place holds another");
         Some(definition)
     }
 
-    pub(super) fn get_mut(&mut self, id: &InternedId) -> Option<&mut T> {
+    pub fn get_mut(&mut self, id: &InternedId) -> Option<&mut T> {
         let place = self.place(*id)?;
         self.writes += 1;
         Some(&mut self.entries[place].1)
@@ -66,16 +66,16 @@ impl<T> Definitions<T> {
 
     /// The ways to a definition for writing taken so far: while the count
     /// stays the same, every definition does.
-    pub(super) fn writes(&self) -> u64 {
+    pub fn writes(&self) -> u64 {
         self.writes
     }
 
-    pub(super) fn contains_key(&self, id: &InternedId) -> bool {
+    pub fn contains_key(&self, id: &InternedId) -> bool {
         self.place(*id).is_some()
     }
 
     /// Add `id`'s definition, or replace it.
-    pub(super) fn insert(&mut self, id: InternedId, definition: T) -> Option<T> {
+    pub fn insert(&mut self, id: InternedId, definition: T) -> Option<T> {
         self.writes += 1;
         match self.place(id) {
             Some(place) => Some(std::mem::replace(&mut self.entries[place].1, definition)),
@@ -87,7 +87,7 @@ impl<T> Definitions<T> {
     }
 
     /// `id`'s definition, added from `definition` when it has none.
-    pub(super) fn get_or_insert_with(
+    pub fn get_or_insert_with(
         &mut self,
         id: InternedId,
         definition: impl FnOnce() -> T,
@@ -119,12 +119,12 @@ impl<T> Definitions<T> {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// The definitions with their names, in name order.
-    pub(super) fn iter(
+    pub fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = (&InternedId, &T)> + ExactSizeIterator {
         self.entries
@@ -133,7 +133,7 @@ impl<T> Definitions<T> {
     }
 
     /// The definitions in name order.
-    pub(super) fn values(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
         self.entries.iter().map(|(_, definition)| definition)
     }
 }
@@ -174,7 +174,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Definitions<T> {
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

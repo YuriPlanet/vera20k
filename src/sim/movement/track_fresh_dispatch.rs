@@ -8,7 +8,7 @@
 //! is deliberately outside this fresh caller owner.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FreshStage {
+pub enum FreshStage {
     First,
     Second,
 }
@@ -16,7 +16,7 @@ pub(super) enum FreshStage {
 /// Arguments2/3 of the recursive Process_Movement call. Argument1 remains the
 /// same caller-owned retirement out-byte, independently of the returned AL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FreshRetry {
+pub struct FreshRetry {
     pub allow_retry: bool,
     pub force_single_direction: bool,
 }
@@ -24,7 +24,7 @@ pub(super) struct FreshRetry {
 /// Common continuation after the gate/scatter receiver, if that receiver's
 /// native stop/next-destination arm has not already returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FreshRejectedTail {
+pub enum FreshRejectedTail {
     ///4B3607..3649 then4B3AA1..3C81: clear head/valid, optional blocked voice,
     /// clear the voice latch and retire selector. This is not code2's delay.
     FirstRetireSelector,
@@ -37,7 +37,7 @@ pub(super) enum FreshRejectedTail {
 /// Retry flags on effect-bearing variants apply only at the native retry arm;
 /// the caller must not skip the earlier contact/head-clear/scatter decisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FreshDispatch {
+pub enum FreshDispatch {
     /// First: terrain/speed/entering receiver. Second: two-node queue shift.
     Accept,
     /// The second query/coercions have completed; owner+90 is now false.
@@ -75,7 +75,7 @@ pub(super) enum FreshDispatch {
 /// The second producer overwrites its saved packed cell at4B410B/6A3736, so
 /// overlay_index must refer to the actual queried candidate at either stage.
 /// Only the native predicate's0..7 domain is admitted by this interface.
-pub(super) const fn coerce_entry_code(
+pub const fn coerce_entry_code(
     code: u8,
     is_train: bool,
     is_crusher: bool,
@@ -94,7 +94,7 @@ pub(super) const fn coerce_entry_code(
 /// Select the required caller body from the already saved/coerced query code.
 /// owner_alive is sampled after second-query coercions4B4179/6A37A5; there is
 /// no corresponding first-query test here. This is not TrackHost::track_survives.
-pub(super) const fn dispatch_entry(
+pub const fn dispatch_entry(
     stage: FreshStage,
     effective_code: u8,
     allow_retry: bool,
@@ -143,7 +143,7 @@ pub(super) const fn dispatch_entry(
 ///4B3F7D..3F93 /6A35CC..35E2, before the later overlay/CrusherAll checks.
 /// Native queue words are signed; retain the signed domain and do not truncate
 /// a supplied word before these comparisons. The caller validates direction1.
-pub(super) const fn normalize_second_direction(
+pub const fn normalize_second_direction(
     first: i32,
     second: i32,
     force_single_direction: bool,
@@ -155,6 +155,6 @@ pub(super) const fn normalize_second_direction(
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 #[path = "track_fresh_dispatch_tests.rs"]
 mod tests;
