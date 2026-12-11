@@ -2177,7 +2177,7 @@ impl EntityStore {
 
     /// `stable_id`'s `SpatialThreat` (`Techno+0x508`).
     #[inline]
-    pub(crate) fn cached_spatial_threat(&self, stable_id: u64) -> Option<i32> {
+    pub fn cached_spatial_threat(&self, stable_id: u64) -> Option<i32> {
         self.read_col_of(stable_id, HotComponents::cached_spatial_threat)?
             .get()
     }

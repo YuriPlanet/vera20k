@@ -485,7 +485,7 @@ impl PowerStates {
         self.by_house.entry(house).or_default()
     }
 
-    pub(crate) fn iter(&self) -> std::collections::btree_map::Iter<'_, InternedId, PowerState> {
+    pub fn iter(&self) -> std::collections::btree_map::Iter<'_, InternedId, PowerState> {
         self.by_house.iter()
     }
 

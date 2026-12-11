@@ -925,7 +925,7 @@ impl ReplayRunner {
     /// recorded map. Overlay-backed simulation authority (including miner
     /// resource queries) must see the same registry on record and replay.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn run_fixture_with_overlay_registry(
+    pub fn run_fixture_with_overlay_registry(
         sim: &mut Simulation,
         replay: &ReplayLog,
         rules: Option<&RuleSet>,

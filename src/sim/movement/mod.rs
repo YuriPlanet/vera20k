@@ -205,7 +205,7 @@ pub(crate) use foot_path::foot_path_request_runs;
 pub use foot_path::foot_path_zone_precheck;
 pub(crate) use foot_path::foot_stop_driver;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use foot_speed::current_speed_for_test;
+pub use foot_speed::current_speed_for_test;
 pub(crate) use infantry_scatter::infantry_destination_inputs_available;
 pub(crate) use infantry_scatter::infantry_setter_receiver;
 pub(crate) use infantry_scatter::set_infantry_null_destination;

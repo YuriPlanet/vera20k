@@ -23,8 +23,12 @@ sim-cross-system = [
     "sim::ares_anim_type_tests",
     "sim::ares_bugfixes_buffer_tests",
     "sim::ares_bugfixes_tests",
+    "sim::bridge_parity_harness_tests",
     "sim::estimated_health_tests",
+    "sim::global_parity_harness_tests",
+    "sim::mastermind_overload_tests",
     "sim::replay_determinism_tests",
+    "sim::slice6_retask_tests",
     "sim::stable_identity_tests",
 ]
 sim-headless-movement = ["sim::scenario_tests::movement"]

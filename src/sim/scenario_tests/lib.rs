@@ -65,6 +65,10 @@ pub mod sim {
     #[path = "../ares_bugfixes_tests.rs"]
     mod ares_bugfixes_tests;
 
+    #[cfg(all(test, tests_sim_cross_system))]
+    #[path = "../world/bridge_parity_harness_tests.rs"]
+    mod bridge_parity_harness_tests;
+
     #[cfg(all(test, tests_sim_bridge_sim))]
     #[path = "../bridge_sim_tests/mod.rs"]
     mod bridge_sim_tests;
@@ -72,6 +76,14 @@ pub mod sim {
     #[cfg(all(test, tests_sim_cross_system))]
     #[path = "../estimated_health_tests.rs"]
     mod estimated_health_tests;
+
+    #[cfg(all(test, tests_sim_cross_system))]
+    #[path = "../world/global_parity_harness_tests.rs"]
+    mod global_parity_harness_tests;
+
+    #[cfg(all(test, tests_sim_cross_system))]
+    #[path = "../world/mastermind_overload_tests.rs"]
+    mod mastermind_overload_tests;
 
     #[cfg(all(test, tests_sim_pathfinding_sim))]
     #[path = "../pathfinding_sim_tests/mod.rs"]
@@ -91,6 +103,10 @@ pub mod sim {
     ))]
     #[path = "mod.rs"]
     mod scenario_tests;
+
+    #[cfg(all(test, tests_sim_cross_system))]
+    #[path = "../world/slice6_retask_tests.rs"]
+    mod slice6_retask_tests;
 
     #[cfg(all(test, tests_sim_cross_system))]
     #[path = "../stable_identity_tests.rs"]

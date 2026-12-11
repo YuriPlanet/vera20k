@@ -18,7 +18,7 @@ use crate::sim::snapshot_restore::{
 use crate::sim::world::{Simulation, TickLane};
 use crate::util::save_codec;
 
-#[cfg(test)]
+#[cfg(test)] // shared by test groups
 pub(crate) mod snapshot_shim {
     use super::*;
     use crate::sim::snapshot_restore::SnapshotMapRestoreOutput;
@@ -208,7 +208,7 @@ pub(crate) mod snapshot_shim {
     }
 }
 
-#[cfg(test)]
+#[cfg(test)] // shared by test groups
 pub(crate) mod replay_shim {
     use super::*;
     pub use crate::sim::scenario_services::ScenarioServiceInput;

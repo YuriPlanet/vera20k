@@ -329,7 +329,7 @@ impl MindScene {
         &self.sim
     }
 
-    pub(crate) fn simulation_mut(&mut self) -> &mut Simulation {
+    pub fn simulation_mut_for_test(&mut self) -> &mut Simulation {
         &mut self.sim
     }
 

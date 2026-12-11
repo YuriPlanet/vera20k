@@ -27,6 +27,50 @@ impl Simulation {
         &self.map.shared_cell_dummy
     }
 
+    pub fn planning_json_for_test(&self) -> serde_json::Value {
+        serde_json::to_value(&self.planning).expect("planning state serializes to JSON")
+    }
+
+    pub fn lifecycle_outputs_debug_for_test(&self) -> String {
+        format!("{:?}", self.lifecycle_outputs)
+    }
+
+    pub fn retain_process_state_for_load_for_test(&mut self, live: &Simulation) {
+        super::sim_state_access::retain_process_state_for_load(
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.session,
+            &mut self.main_rng,
+            &mut self.mapgen_rng,
+            &mut self.map.resolved_terrain,
+            &mut self.map.shared_cell_dummy,
+            super::SnapshotProcessState::Live(live),
+        );
+    }
+
+    pub fn capture_manager_update_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        overlays: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut super::FrameEffects<'_>,
+    ) {
+        self.capture_manager_update(id, rules, overlays, effects);
+    }
+
+    pub fn mission_ready_to_commence_for_test(&self, id: u64, rules: &RuleSet) -> bool {
+        crate::sim::mission::authority::mission_ready_to_commence(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.miners,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
+    }
+
     /// [`crate::sim::aircraft::remove_aircraft_off_map`] for aircraft `id`.
     /// Its follow-up calls wait for the caller.
     pub fn remove_aircraft_off_map_for_test(&mut self, id: u64, rules: &RuleSet) -> bool {

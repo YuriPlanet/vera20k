@@ -266,8 +266,6 @@ mod gsi_04_18_tests;
 mod house_ai_activation_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod lifecycle_tests;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod mastermind_overload_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_degenerates_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
@@ -1978,17 +1976,6 @@ mod rng_routing_tests;
 mod raw_record_convergence_tests;
 
 #[cfg(all(test, tests_sim_world_p_s))]
-#[path = "slice6_retask_tests.rs"]
-mod slice6_retask_tests;
-
-#[cfg(all(
-    test,
-    any(tests_sim_world_c_o, tests_sim_world_a_b, tests_sim_world_p_s)
-))]
-#[path = "global_parity_harness_tests.rs"]
-mod global_parity_harness_tests;
-
-#[cfg(all(test, tests_sim_world_p_s))]
 #[path = "production_shadow_tests.rs"]
 mod production_shadow_tests;
 
@@ -2000,10 +1987,6 @@ mod factory_jumpjet_output_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "radar_dirty_ack_tests.rs"]
 mod radar_dirty_ack_tests;
-
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bridge_parity_harness_tests.rs"]
-mod bridge_parity_harness_tests;
 
 /// Draw flags the drive locomotor passes to the wake `AnimClass` constructor
 /// (0x004B0823 region: `PUSH 0x600`).

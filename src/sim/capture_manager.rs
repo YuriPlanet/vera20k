@@ -3269,7 +3269,7 @@ pub(crate) fn capture_overload_aftermath(
 /// caller (`update_attached_managers`, `world::techno_ai::common_body`) runs
 /// it: [`capture_overload_hit`], the hit's commit, then
 /// [`capture_overload_aftermath`].
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Simulation {
     pub(crate) fn capture_manager_update(
         &mut self,
