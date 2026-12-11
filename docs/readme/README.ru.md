@@ -111,8 +111,6 @@ cargo run --release --bin vera20k
 [инструментами сравнения](../../tools/native_oracle.md) и игровыми тестами. Агенты следуют
 [AGENTS.md](../../AGENTS.md).
 
-<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Статистика репозитория VERA20K: строки кода Rust, ИИ-оценка качества, технический долг и динамика за 150 дней" width="100%"></a>
-
 ## Настройка
 
 Можно добавлять свои моды, карты, музыку и не только. Их кладут в папку VERA20K: в Windows это
@@ -218,7 +216,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Документация
 
 - [Атлас документации](https://yuriplanet.github.io/vera20k/atlas/): просматривайте всю документацию в браузере по темам: геймплей, расширения, сборка, правила, интерфейс и сетевая игра.
-- [Статистика движка и качество кода Rust](https://yuriplanet.github.io/vera20k/stats/): объём кодовой базы, динамика за 150 дней и ИИ-оценка качества Rust и технического долга.
+- [Статистика репозитория](https://yuriplanet.github.io/vera20k/stats/): строки кода Rust за 150 дней, число тестов, использование unsafe и цели рефакторинга по подсистемам.
 - [Предварительная версия на WebAssembly](../en/wasm.md): необязательная однопользовательская сборка, которая работает в браузере.
 - [Руководство по созданию модов](../en/modding.md): что моды могут и чего не могут и чем VERA20K отличается от оригинальной игры.
 - [Профили INI](../en/ini-roots.md): выбор файлов правил, графики и ИИ.
@@ -229,3 +227,5 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Сравнение с оригиналом](../../tools/native_oracle.md): сравнение поведения с оригинальной игрой.
 
 Перевод [README.md](../../README.md); поддерживайте его в соответствии с английской версией.
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Статистика репозитория VERA20K: строки кода Rust за 150 дней, автоматические тесты, крейты, безопасный Rust и счётчики технического долга" width="100%"></a>

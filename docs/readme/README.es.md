@@ -113,8 +113,6 @@ mecánicas y formatos de archivo compatibles en Rust y verificamos la compatibil
 [herramientas de comparación](../../tools/native_oracle.md) y partidas de prueba. Los agentes siguen
 [AGENTS.md](../../AGENTS.md).
 
-<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Estadísticas del repositorio VERA20K: líneas de Rust, calidad de código IA, deuda técnica y tendencias de 150 días" width="100%"></a>
-
 ## Personalización
 
 Puedes añadir tus propios mods, mapas, música y más. Van en la carpeta de VERA20K: la carpeta de
@@ -220,7 +218,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Documentación
 
 - [Atlas de documentación](https://yuriplanet.github.io/vera20k/atlas/): explora toda la documentación en el navegador por tema: jugabilidad, extensiones, compilación, reglas, interfaz y multijugador.
-- [Estadísticas del motor y salud del código Rust](https://yuriplanet.github.io/vera20k/stats/): líneas de código, tendencias de 150 días y calidad de Rust y deuda técnica evaluadas con IA.
+- [Estadísticas del repositorio](https://yuriplanet.github.io/vera20k/stats/): líneas de Rust en 150 días, número de pruebas, uso de unsafe y objetivos de refactorización por subsistema.
 - [Vista previa en WebAssembly](../en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
 - [Guía de modding](../en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
 - [Perfiles INI](../en/ini-roots.md): elegir los archivos de reglas, arte e IA.
@@ -231,3 +229,5 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Comparaciones con el original](../../tools/native_oracle.md): comparar el comportamiento con el juego original.
 
 Traducción de [README.md](../../README.md); mantenla al día con la versión en inglés.
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Estadísticas del repositorio VERA20K: líneas de Rust en 150 días, pruebas automatizadas, crates, Rust seguro y deuda técnica" width="100%"></a>

@@ -111,8 +111,6 @@ hướng và xem xét của con người. Chúng tôi nghiên cứu cách trò c
 các cơ chế và định dạng tệp tương thích bằng Rust, rồi kiểm chứng độ tương thích bằng
 [công cụ so sánh](../../tools/native_oracle.md) và chơi thử. Các agent tuân theo [AGENTS.md](../../AGENTS.md).
 
-<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Thống kê kho mã VERA20K: số dòng mã Rust, chất lượng mã AI, nợ kỹ thuật và xu hướng 150 ngày" width="100%"></a>
-
 ## Tùy biến
 
 Bạn có thể thêm mod, bản đồ, nhạc của riêng mình và nhiều thứ khác. Chúng được đặt trong thư mục
@@ -218,7 +216,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Tài liệu
 
 - [Bản đồ tài liệu](https://yuriplanet.github.io/vera20k/atlas/): duyệt toàn bộ tài liệu trong trình duyệt theo chủ đề: lối chơi, phần mở rộng, xây dựng, quy tắc, giao diện và nhiều người chơi.
-- [Thống kê Engine & Sức khỏe mã Rust](https://yuriplanet.github.io/vera20k/stats/): quy mô mã nguồn, xu hướng 150 ngày cùng đánh giá chất lượng Rust và nợ kỹ thuật bằng AI.
+- [Thống kê kho mã](https://yuriplanet.github.io/vera20k/stats/): số dòng mã Rust trong 150 ngày, số lượng bài kiểm thử, mức độ sử dụng unsafe và các mục tiêu tái cấu trúc theo phân hệ.
 - [Bản xem trước WebAssembly](../en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
 - [Hướng dẫn modding](../en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
 - [Hồ sơ INI](../en/ini-roots.md): chọn các tệp rules, art và AI.
@@ -227,3 +225,5 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Công cụ cho nhà phát triển](../../tools/README.md): build, kiểm thử và xem tài nguyên.
 - [Kiểm thử bản đồ](../../tools/map_observation.md): kịch bản dựng sẵn, ảnh chụp màn hình và quan sát trận đấu.
 - [So sánh với bản gốc](../../tools/native_oracle.md): so sánh hành vi với trò chơi gốc.
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="Thống kê kho mã VERA20K: số dòng mã Rust trong 150 ngày, kiểm thử tự động, crate, mã Rust an toàn và chỉ số nợ kỹ thuật" width="100%"></a>

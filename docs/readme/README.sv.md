@@ -111,8 +111,6 @@ och kompatibla filformat i Rust och kontrollerar kompatibiliteten med
 [jämförelseverktyg](../../tools/native_oracle.md) och speltester. Agenterna följer
 [AGENTS.md](../../AGENTS.md).
 
-<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K-statistik: rader Rust-kod, AI-kodkvalitet, teknisk skuld och 150-dagarstrender" width="100%"></a>
-
 ## Anpassning
 
 Du kan lägga till egna moddar, kartor, musik och mer. De läggs i VERA20K-mappen: installationsmappen
@@ -216,7 +214,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Dokumentation
 
 - [Dokumentationsatlas](https://yuriplanet.github.io/vera20k/atlas/): bläddra bland all dokumentation i webbläsaren efter ämne: spelmekanik, tillägg, bygge, regler, gränssnitt och flerspelarläge.
-- [Motorstatistik och Rust-kodhälsa](https://yuriplanet.github.io/vera20k/stats/): kodbasens storlek, 150-dagarstrender samt AI-bedömd Rust-kvalitet och teknisk skuld.
+- [Statistik för kodbasen](https://yuriplanet.github.io/vera20k/stats/): rader Rust-kod under 150 dagar, antal tester, användning av unsafe samt refaktoreringsmål per delsystem.
 - [WebAssembly-förhandsversion](../en/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
 - [Moddningsguide](../en/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
 - [INI-profiler](../en/ini-roots.md): välja regel-, grafik- och AI-filer.
@@ -227,3 +225,5 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Jämförelser med originalet](../../tools/native_oracle.md): jämföra beteendet med originalspelet.
 
 Översättning av [README.md](../../README.md); håll den uppdaterad i takt med den engelska versionen.
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K-statistik: rader Rust-kod under 150 dagar, automatiserade tester, crates, säker Rust och teknisk skuld" width="100%"></a>

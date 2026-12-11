@@ -111,8 +111,6 @@ and review. We study how the original game behaves, reimplement compatible mecha
 formats in Rust, and verify compatibility with [comparison tools](tools/native_oracle.md) and
 playtesting. Agents follow [AGENTS.md](AGENTS.md).
 
-<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K repository statistics: lines of Rust over 150 days, automated tests, crates, unsafe footprint and refactoring counters" width="100%"></a>
-
 ## Customization
 
 You can add your own mods, maps, music and more. They go in the VERA20K folder: the install
@@ -226,3 +224,5 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [Developer tools](tools/README.md): builds, tests and asset inspection.
 - [Map testing](tools/map_observation.md): scripted scenarios, screenshots and match observations.
 - [Native comparisons](tools/native_oracle.md): comparing behavior with the original game.
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K repository statistics: lines of Rust over 150 days, automated tests, workspace crates, safe Rust and technical debt counters" width="100%"></a>

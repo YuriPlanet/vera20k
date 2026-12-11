@@ -102,8 +102,6 @@ cargo run --release --bin vera20k
 
 貢獻者在人工指導與審查下，借助 AI 程式設計助手構建和維護 VERA20K。我們研究原版遊戲的行為，在 Rust 中重新實現相容的遊戲機制與檔案格式，並通過[對比工具](../../tools/native_oracle.md)和實際遊玩驗證相容性。AI 助手遵循 [AGENTS.md](../../AGENTS.md)。
 
-<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K 倉庫統計：Rust 程式碼行數、AI 程式碼品質評分、技術債務與 150 天趨勢" width="100%"></a>
-
 <!-- Chinese-only section: intentionally absent from README.md and the other translations. -->
 ## 致中國玩家和開發者
 
@@ -199,7 +197,7 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 ## 文件
 
 - [文件地形圖](https://yuriplanet.github.io/vera20k/atlas/)：依玩法、擴展、構建、規則、介面與連線等主題，線上瀏覽全部文件。
-- [引擎統計與 Rust 程式碼健康](https://yuriplanet.github.io/vera20k/stats/)：程式碼規模、150 天趨勢，以及由 AI 評估的 Rust 程式碼品質與技術債務。
+- [倉庫統計](https://yuriplanet.github.io/vera20k/stats/)：近 150 天 Rust 程式碼行數、自動化測試數量、unsafe 使用情況與各子系統重構目標。
 - [WebAssembly 預覽版](../zh-CN/wasm.md)：在瀏覽器中執行的可選單人版本。
 - [模組製作指南](../en/modding.md)：模組能做什麼、不能做什麼，以及 VERA20K 與原版遊戲的區別。
 - [INI 配置方案](../en/ini-roots.md)：選擇規則、美術和 AI 檔案。
@@ -210,3 +208,5 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 - [原版對比](../../tools/native_oracle.md)：將行為與原版遊戲進行對比。
 
 本檔案譯自 [README.md](../../README.md)，請與英文版保持同步。
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K 倉庫統計：150 天 Rust 程式碼行數、自動化測試、工作區 crate、安全 Rust 比例與技術債務指標" width="100%"></a>

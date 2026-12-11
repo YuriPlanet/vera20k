@@ -104,8 +104,6 @@ cargo run --release --bin vera20k
 เราศึกษาการทำงานของเกมต้นฉบับ สร้างกลไกและรูปแบบไฟล์ที่เข้ากันได้ขึ้นใหม่ในภาษา Rust และตรวจสอบความเข้ากันได้ด้วย[เครื่องมือเปรียบเทียบ](../../tools/native_oracle.md)และการทดลองเล่น
 เอเจนต์ทำตาม [AGENTS.md](../../AGENTS.md)
 
-<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="สถิติคลังโค้ด VERA20K: จำนวนบรรทัด Rust คุณภาพโค้ดโดย AI หนี้ทางเทคนิค และแนวโน้ม 150 วัน" width="100%"></a>
-
 ## การปรับแต่ง
 
 คุณเพิ่มม็อด แผนที่ เพลง และอื่น ๆ ของคุณเองได้ โดยวางไว้ในโฟลเดอร์ VERA20K ซึ่งบน Windows คือโฟลเดอร์ที่ติดตั้งเกม บน macOS คือ `~/Library/Application Support/VERA20k` และบน Linux คือ `~/.local/share/VERA20k`
@@ -195,7 +193,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## เอกสาร
 
 - [แผนที่เอกสาร](https://yuriplanet.github.io/vera20k/atlas/): เรียกดูเอกสารทั้งหมดในเบราว์เซอร์ตามหัวข้อ: การเล่นเกม ส่วนขยาย การบิลด์ กฎ อินเทอร์เฟซ และการเล่นหลายผู้เล่น
-- [สถิติเอนจินและสุขภาพโค้ด Rust](https://yuriplanet.github.io/vera20k/stats/): ขนาดฐานโค้ด แนวโน้ม 150 วัน และคุณภาพโค้ด Rust กับหนี้ทางเทคนิคที่ประเมินโดย AI
+- [สถิติคลังโค้ด](https://yuriplanet.github.io/vera20k/stats/): จำนวนบรรทัด Rust ใน 150 วัน จำนวนการทดสอบ การใช้ unsafe และเป้าหมายการปรับโครงสร้างโค้ดรายระบบย่อย
 - [รุ่นทดลอง WebAssembly](../en/wasm.md): บิลด์สำหรับผู้เล่นคนเดียวแบบเลือกใช้ได้ ซึ่งทำงานในเบราว์เซอร์
 - [คู่มือการทำม็อด](../en/modding.md): สิ่งที่ม็อดทำได้และทำไม่ได้ และ VERA20K แตกต่างจากเกมต้นฉบับอย่างไร
 - [โปรไฟล์ INI](../en/ini-roots.md): การเลือกไฟล์กฎ ไฟล์ art และไฟล์ AI
@@ -206,3 +204,5 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [การเปรียบเทียบกับต้นฉบับ](../../tools/native_oracle.md): การเปรียบเทียบพฤติกรรมกับเกมต้นฉบับ
 
 แปลจาก [README.md](../../README.md) โปรดปรับปรุงให้ตรงกับฉบับภาษาอังกฤษเสมอ
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="สถิติคลังโค้ด VERA20K: จำนวนบรรทัด Rust ใน 150 วัน การทดสอบอัตโนมัติ เครต สัดส่วน Rust ที่ปลอดภัย และตัวชี้วัดหนี้ทางเทคนิค" width="100%"></a>
