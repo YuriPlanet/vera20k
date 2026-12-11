@@ -64,9 +64,10 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         // The building chosen on the left support powers bar may be lost or
-        // have fired by the time its launch runs (another click, the lockstep
-        // delay): the next charged shot launches instead, as SPECIAL_PLACE
-        // launches it, and a house with none charged is refused there.
+        // have fired by the time its launch runs (another launch inside the
+        // command delay): the order runs as a stock SPECIAL_PLACE, which
+        // launches the next charged shot. With none charged that is the stock
+        // click on an uncharged Super, refusal and defense alerts included.
         let preferred_building = preferred_building.filter(|&bid| {
             super_instance(&mut self.super_weapons, owner, sw_type_id)
                 .is_some_and(|instance| instance.is_building_ready(bid))

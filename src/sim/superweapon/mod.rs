@@ -869,12 +869,20 @@ impl SuperWeaponInstance {
         self.charge_owner
     }
 
-    /// Whether a launch from `building` needs VERA's per-building record
-    /// (`SuperBuildingPlaceRecord`, 0x35): only while another building holds
-    /// the shot the stock SPECIAL_PLACE (0x12) fires, the charge owner. A
-    /// house with one such building never needs it.
-    pub fn launch_needs_building_record(&self, building: u64) -> bool {
-        self.charge_owner.is_some_and(|owner| owner != building)
+    /// Whether a launch from the left support powers bar names its building
+    /// (VERA's `SuperBuildingPlaceRecord`, 0x35). With one building the stock
+    /// SPECIAL_PLACE (0x12) fires that building's shot. With more, the charge
+    /// owner can change before the order runs (another launch inside the
+    /// command delay), so every click names its building.
+    pub fn launch_names_its_building(&self) -> bool {
+        self.charge_owner.is_some() && !self.building_charges.is_empty()
+    }
+
+    /// Superweapon Limit: make `buildings` this Super's providers, as the
+    /// tech tree recheck does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_providers_for_test(&mut self, buildings: &[u64], recharge: i32, frame: u32) {
+        self.set_building_count(buildings, recharge, frame);
     }
 
     /// Whether `building` currently holds a ready shot on this Super.
