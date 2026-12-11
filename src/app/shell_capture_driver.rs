@@ -345,7 +345,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplySkirmishLeave(leave) => {
-                App::apply_skirmish_leave(state, leave);
+                App::apply_skirmish_leave(state, *leave);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::CloseReplays => {

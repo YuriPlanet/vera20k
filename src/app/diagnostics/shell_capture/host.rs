@@ -879,7 +879,7 @@ pub enum ShellCaptureCommand {
     ApplyChooseMapLeave(ChooseMapLeave),
     ApplyRandomMapLeave(RandomMapLeave),
     ApplySavedGameInput(Vec<BrowserInputResult<PathBuf>>),
-    ApplySkirmishLeave(SkirmishLeave),
+    ApplySkirmishLeave(Box<SkirmishLeave>),
     CloseReplays,
     EnterInGameMenuState(InGameMenuState),
     HandleCampaignMouseUp,
@@ -1180,7 +1180,7 @@ pub(super) mod entry {
         host: &mut dyn ShellCaptureHost,
         leave: SkirmishLeave,
     ) {
-        run_done(host, Cmd::ApplySkirmishLeave(leave));
+        run_done(host, Cmd::ApplySkirmishLeave(Box::new(leave)));
     }
 
     pub(in crate::app::diagnostics::shell_capture) fn close_replays(

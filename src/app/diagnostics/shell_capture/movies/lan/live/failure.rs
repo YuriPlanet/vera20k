@@ -801,7 +801,7 @@ impl FailureCapture {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests {
     use super::*;
     use crate::net::live_commands::LiveCommandMode;

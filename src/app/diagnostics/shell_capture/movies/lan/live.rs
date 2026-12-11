@@ -146,7 +146,7 @@ impl StopObservation {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod stop_observation_tests {
     use super::{AiActivity, LanTarget, LiveLanCapture, StopObservation};
     use crate::app::match_diagnostics::CommandExecutionObservation;
@@ -1022,7 +1022,7 @@ impl LiveLanCapture {
                 self.guest_watched = true;
                 self.event(frame, "the guest watches from a spectator row");
             }
-            if frame % 120 == 0 {
+            if frame.is_multiple_of(120) {
                 log::debug!(
                     "live LAN {:?} render {frame}: phase={:?}, screen={:?}, setup={}",
                     self.target,
@@ -1729,15 +1729,14 @@ impl LiveLanCapture {
             }
             return Ok(());
         }
-        if self.battle.is_some() {
+        let is_host = self.host();
+        if let Some(battle) = self.battle.as_mut() {
             // Wait_For_Players is inside an unfinished native MainTick: Logic
             // may already have repaired a building, but DoList and the frame
             // commit are still pending. Observe only its committed result.
             if pending_network_wait {
                 return Ok(());
             }
-            let is_host = self.host();
-            let battle = self.battle.as_mut().expect("battle target");
             battle.step(host, committed, is_host, &mut self.actions)?;
             if committed >= required_frames {
                 let owners = host.owners_mut();

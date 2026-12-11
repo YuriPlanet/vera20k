@@ -1111,7 +1111,7 @@ impl LanCapture {
         }
         {
             let owners = host.owners();
-            if frame % 120 == 0 {
+            if frame.is_multiple_of(120) {
                 let rules = active_rules(
                     RulesSource::of(
                         owners.frontend.chrome.shell_route(),
@@ -4263,7 +4263,7 @@ impl LanCapture {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests {
     use super::*;
 

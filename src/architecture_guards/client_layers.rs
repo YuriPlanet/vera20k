@@ -254,6 +254,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/services_protocol.rs", Layer::Services),
     ("app/shell_campaign.rs", Layer::Pages),
     ("app/shell_capture_driver.rs", Layer::Entry),
+    ("app/shell_capture_layer/", Layer::Capture),
     ("app/shell_cursor_context.rs", Layer::Entry),
     ("app/shell_driver.rs", Layer::Entry),
     ("app/shell_lan.rs", Layer::Pages),
@@ -1898,6 +1899,35 @@ fn tactical_capture_manifest_excludes_services_online_and_core() {
                     key,
                     "vera20k-app-services" | "vera20k-app-online" | "vera20k-core"
                 ),
+                "{}:{} declares forbidden dependency `{key}` in {section}",
+                manifest_path.display(),
+                idx + 1,
+            );
+        }
+    }
+}
+
+/// `vera20k-app-shell-capture` stays independent of the full `vera20k-core`
+/// facade and sibling `vera20k-app-tactical-capture` crate.
+#[test]
+fn shell_capture_manifest_excludes_core_and_tactical_capture() {
+    let manifest_path = super::src_root().join("app/shell_capture_layer/Cargo.toml");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let mut section = "";
+    for (idx, raw) in manifest.lines().enumerate() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line;
+            continue;
+        }
+        if section == "[dependencies]" || section.ends_with(".dependencies]") {
+            let key = line.split('=').next().unwrap_or("").trim();
+            assert!(
+                !matches!(key, "vera20k-core" | "vera20k-app-tactical-capture"),
                 "{}:{} declares forbidden dependency `{key}` in {section}",
                 manifest_path.display(),
                 idx + 1,

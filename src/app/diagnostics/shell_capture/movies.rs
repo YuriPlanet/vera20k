@@ -26,7 +26,11 @@ pub(super) use opening::OpeningTarget;
 /// Diagnostics run from a development checkout, so the release binary does
 /// not embed the corpus (`architecture_guards` keeps fixtures out of builds).
 fn native_corpus(path: &str) -> Result<Value> {
-    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("vera20k-app-shell-capture sits under src/app/shell_capture_layer/")
+        .join(path);
     let text = std::fs::read_to_string(&full)
         .with_context(|| format!("cannot read native corpus {}", full.display()))?;
     Ok(serde_json::from_str(&text)?)
@@ -3187,9 +3191,15 @@ fn installed_campaign_runtime_receipt(
         })
     };
     let rules = &runtime.resources.rules;
-    let player_buildings: Vec<_> = sim.entities().iter_sorted().filter_map(|(id, entity)| {
-        (entity.owner() == current && entity.category() == crate::map::entities::EntityCategory::Structure)
-            .then(|| json!({
+    let player_buildings: Vec<_> = sim
+        .entities()
+        .iter_sorted()
+        .filter(|(_, entity)| {
+            entity.owner() == current
+                && entity.category() == crate::map::entities::EntityCategory::Structure
+        })
+        .map(|(id, entity)| {
+            json!({
                 "id": id, "type": sim.interner().resolve(entity.type_ref()),
                 "cell": [entity.position.rx(), entity.position.ry()],
                 "in_playfield": entity.in_playfield(),
@@ -3197,8 +3207,9 @@ fn installed_campaign_runtime_receipt(
                 "opened": entity.building_art.actually_placed(),
                 "ready": entity.building_ready_latch(),
                 "mission": entity.mission.current().raw(), "queued": entity.mission.queued().raw(),
-            }))
-    }).collect();
+            })
+        })
+        .collect();
     Ok(json!({
         "tick": sim.session().tick(), "binary_frame": sim.session().binary_frame(),
         "scenario_started": sim.session().started(),

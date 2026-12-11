@@ -203,10 +203,10 @@ impl MassInput {
                     .match_state
                     .live_network
                     .context("live transport")?
-                    .sent_commands() as u64;
+                    .sent_commands();
                 (input_before, capacity_wait, before, sent_before)
             };
-            let kind = if self.order % 2 == 0 {
+            let kind = if self.order.is_multiple_of(2) {
                 battle::selected_move_with_mouse(host, self.selected[0], self.order / 2)?;
                 "Move"
             } else {
@@ -385,7 +385,7 @@ impl MassInput {
         let sent = match_state
             .live_network
             .context("live transport")?
-            .sent_commands() as u64;
+            .sent_commands();
         ensure!(
             sent.saturating_sub(batch.sent_before) >= batch.submitted as u64,
             "command admission preceded the full network send"
@@ -458,7 +458,7 @@ impl Batch {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests {
     use super::*;
     #[test]

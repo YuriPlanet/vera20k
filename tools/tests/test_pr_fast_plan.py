@@ -494,6 +494,16 @@ class TestPrFastPlan(unittest.TestCase):
         self.assertIn('video', run.features.split(','))
         self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
 
+    def test_real_repo_shell_capture_edit_runs_capture_and_frontend_parser_groups(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/diagnostics/shell_capture/movies.rs'],
+        )
+        run = plan.run_for('vera20k-app-shell-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-shell-capture',))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
     def test_real_repo_rules_change_also_runs_the_rules_tests_that_need_the_engine(self):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])
         self.assertEqual(

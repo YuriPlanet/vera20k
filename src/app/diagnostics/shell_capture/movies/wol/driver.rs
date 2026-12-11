@@ -1921,8 +1921,7 @@ impl WolCapture {
                         .choices
                         .iter()
                         .map(|item| item.value)
-                        .filter(|value| *value >= 0 && Some(*value) != current)
-                        .last()
+                        .rfind(|value| *value >= 0 && Some(*value) != current)
                         .context("another side")?;
                     ensure!(side.enabled, "the host cannot set the guest's side");
                     entry::setup_apply_action(

@@ -83,11 +83,15 @@ pub(super) fn observe(
                 policy,
             )?;
             let count = pixels
-                .chunks_exact(4)
-                .filter(|pixel| *pixel != CLEAR_PIXEL)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| *pixel != &CLEAR_PIXEL)
                 .count();
             let black = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|pixel| pixel[..3] == [0, 0, 0])
                 .count();
             let path = output_prefix
@@ -98,7 +102,7 @@ pub(super) fn observe(
                 path.display()
             );
             let mut rgba = pixels.clone();
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             image::save_buffer(

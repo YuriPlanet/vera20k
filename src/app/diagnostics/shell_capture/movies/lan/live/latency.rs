@@ -613,26 +613,25 @@ impl LatencyCapture {
                 self.errors
                     .push("prepared actor was not rendered and GPU-completed within 30000ms".into());
             }
-            if let Some(action) = self.actions.last_mut() {
-                if !action_gpu_complete(action)
-                    && action.error.is_none()
-                    && now
-                        .instant
-                        .saturating_duration_since(action.issue.instant)
-                        .as_millis()
-                        >= u128::from(ACTION_TIMEOUT_MS)
-                {
-                    action.error = Some("no submitted response within 5000ms");
-                    log::info!(
-                        "Latency action timeout: kind={} actor={} issue_unix_us={} dispatch_unix_us={:?}",
-                        action.kind,
-                        action.actor,
-                        action.issue.unix_us,
-                        action
-                            .execution
-                            .map(|index| self.executions[index].observed.observed_at.unix_us)
-                    );
-                }
+            if let Some(action) = self.actions.last_mut()
+                && !action_gpu_complete(action)
+                && action.error.is_none()
+                && now
+                    .instant
+                    .saturating_duration_since(action.issue.instant)
+                    .as_millis()
+                    >= u128::from(ACTION_TIMEOUT_MS)
+            {
+                action.error = Some("no submitted response within 5000ms");
+                log::info!(
+                    "Latency action timeout: kind={} actor={} issue_unix_us={} dispatch_unix_us={:?}",
+                    action.kind,
+                    action.actor,
+                    action.issue.unix_us,
+                    action
+                        .execution
+                        .map(|index| self.executions[index].observed.observed_at.unix_us)
+                );
             }
             if let Some(action) = self.actions.last_mut()
                 && !action.completion_logged
@@ -721,7 +720,7 @@ impl LatencyCapture {
         {
             return Ok(false);
         }
-        let kind = if self.actions.len() % 2 == 0 {
+        let kind = if self.actions.len().is_multiple_of(2) {
             "Move"
         } else {
             "Stop"
@@ -819,7 +818,9 @@ impl LatencyCapture {
     /// observed. An at-rest Stop response alone measures no braking.
     fn completed_pairs(&self) -> usize {
         self.actions
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .filter(|pair| {
                 pair.iter()
                     .all(|a| action_gpu_complete(a) && a.error.is_none())
@@ -1047,7 +1048,7 @@ fn action_gpu_complete(action: &Action) -> bool {
         .is_some_and(|response| response.gpu_completed_at().is_some())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests {
     use super::*;
     use crate::sim::command::{CommandRecord, IDLE_OPCODE};

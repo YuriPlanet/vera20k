@@ -10,7 +10,7 @@ use crate::skirmish_launch::LaunchCountry;
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PresentedShell {
+pub enum PresentedShell {
     Other,
     MainMenu,
     SinglePlayer,
@@ -3106,7 +3106,7 @@ impl SkirmishCapture {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests {
     use super::*;
 

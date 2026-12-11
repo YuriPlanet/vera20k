@@ -1458,7 +1458,7 @@ impl BattleOpening {
                         "GAPILE healed before manual REPAIR was enabled for Logic"
                     );
                     ensure!(
-                        frame == previous.native_frame + 1 && (frame - 1) % period == 0,
+                        frame == previous.native_frame + 1 && (frame - 1).is_multiple_of(period),
                         "paid repair did not occur on its global native Logic frame: previous={}, current={frame}, period={period}, before_health={}, after_health={}",
                         previous.native_frame,
                         previous.health,
@@ -1617,7 +1617,7 @@ impl BattleOpening {
                 );
                 observation.baseline = Some(current.clone());
             }
-            if observation.head_birth.is_none() && frame >= first_frame + 1 {
+            if observation.head_birth.is_none() && frame > first_frame {
                 ensure!(
                     frame == first_frame + 1,
                     "capture missed sale-head construction boundary"
@@ -3311,7 +3311,7 @@ fn latency_input_admission(
     );
     let record = records.get(before).context("latency OutList record")?;
     let matched = match target {
-        Some((x, y)) => MegaMissionRecord::decode(&record).is_some_and(|command| {
+        Some((x, y)) => MegaMissionRecord::decode(record).is_some_and(|command| {
             command.source_id == actor as i32
                 && command.order
                     == MegaMissionOrder::Move {
@@ -3320,7 +3320,7 @@ fn latency_input_admission(
                     }
         }),
         None => {
-            StopRecord::decode(&record).is_some_and(|command| command.entity_id == actor as i32)
+            StopRecord::decode(record).is_some_and(|command| command.entity_id == actor as i32)
         }
     };
     ensure!(
@@ -3487,11 +3487,13 @@ fn latency_waypoint(origin: (u16, u16), offset: (i32, i32)) -> Option<(u16, u16)
     ))
 }
 
+pub(super) type MobileMoveResult = (u64, (u16, u16), (u16, u16));
+
 /// The bounded live-network input for maps with preplaced mobile units. It uses
 /// the same tactical selection, ground-click and key owners as the Battle route.
 pub(super) fn mobile_move_with_mouse(
     capture: &mut dyn ShellCaptureHost,
-) -> Result<(u64, (u16, u16), (u16, u16))> {
+) -> Result<MobileMoveResult> {
     let (id, from, to) = {
         let owners = capture.owners();
         let sim = simulation(owners.match_state.sim_runtime)?;
@@ -4295,7 +4297,7 @@ fn placement_cursor(
     anyhow::bail!("no legal {type_id} placement near deployed yard")
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod identity_tests {
     use super::*;
     use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};

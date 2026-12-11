@@ -310,15 +310,14 @@ impl CampaignScoreCapture {
         );
         let held = self.phase == CampaignScorePhase::CampaignScore
             && self.hold_entry(&mut owners.frontend)?;
-        if held {
-            self.phase = CampaignScorePhase::Settling(SETTLE_FRAMES);
-        } else if self.phase == CampaignScorePhase::CampaignScore
-            && self.fixture.hold_tick.is_none()
-            && owners
-                .frontend
-                .scores
-                .campaign_score_page()
-                .is_some_and(|page| page.statics.is_terminal())
+        if held
+            || (self.phase == CampaignScorePhase::CampaignScore
+                && self.fixture.hold_tick.is_none()
+                && owners
+                    .frontend
+                    .scores
+                    .campaign_score_page()
+                    .is_some_and(|page| page.statics.is_terminal()))
         {
             self.phase = CampaignScorePhase::Settling(SETTLE_FRAMES);
         } else if let CampaignScorePhase::Settling(remaining) = self.phase {
@@ -647,7 +646,7 @@ impl CampaignScoreCapture {
             .last()
             .map(|previous| {
                 let previous_roi = crop_bgra_roi(&previous.pixels, width, height, pending.roi)?;
-                Ok::<_, anyhow::Error>(changed_bgra_pixel_count(&previous_roi, &roi_pixels)?)
+                changed_bgra_pixel_count(&previous_roi, &roi_pixels)
             })
             .transpose()?;
         let sample = CampaignAnimationSample {
@@ -764,7 +763,7 @@ impl CampaignScoreCapture {
             .enumerate()
             .map(|(index, sample)| {
                 let mut rgba = Vec::with_capacity(sample.pixels.len());
-                for bgra in sample.pixels.chunks_exact(4) {
+                for bgra in sample.pixels.as_chunks::<4>().0 {
                     rgba.extend_from_slice(&[bgra[2], bgra[1], bgra[0], bgra[3]]);
                 }
                 let mut png = Vec::new();
@@ -947,12 +946,14 @@ fn crop_bgra_roi(pixels: &[u8], width: u32, height: u32, roi: RectPx) -> Result<
 
 fn changed_bgra_pixel_count(before: &[u8], after: &[u8]) -> Result<usize> {
     ensure!(
-        before.len() == after.len() && before.len() % 4 == 0,
+        before.len() == after.len() && before.len().is_multiple_of(4),
         "campaign ROI comparison has mismatched BGRA8 data"
     );
     Ok(before
-        .chunks_exact(4)
-        .zip(after.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(after.as_chunks::<4>().0)
         .filter(|(before, after)| before != after)
         .count())
 }
@@ -1265,7 +1266,7 @@ impl ScoreCapture {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests {
     use super::*;
 

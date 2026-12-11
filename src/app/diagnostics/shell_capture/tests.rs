@@ -70,7 +70,7 @@ fn skirmish_in_game_menu_checkpoints_round_trip_with_the_game_budget() {
     let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).expect("parse") else {
         panic!("expected capture");
     };
-    let session = ShellCaptureSession::new(request);
+    let session = ShellCaptureSession::new(*request);
     assert!(session.skirmish.is_some());
     assert_eq!(session.timeout(), Duration::from_secs(180));
 }
