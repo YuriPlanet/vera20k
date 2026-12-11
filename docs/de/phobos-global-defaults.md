@@ -23,7 +23,7 @@ LeptonMindControlOffset=70    ; Ganzzahl, in Leptons
 MindControlRingOffset=140     ; Ganzzahl, in Leptons
 ```
 
-Jeder globale Wert ist der Konstruktorwert, von dem ein Typ ausgeht. Ein Typ (oder Sprengkopf), der seinen eigenen Schlüssel schreibt, behält diesen Wert; nur ein Typ ohne eigenen Schlüssel übernimmt den globalen Wert. Die Standardwerte sind 70 und 140 Leptons sowie `false` – die Werte, von denen die Original-Engine und Ares ohnehin ausgehen; ein Mod ohne diese Schlüssel spielt also genau wie zuvor.
+Jeder globale Wert ist der Konstruktorwert, von dem ein Typ ausgeht. Ein Typ (oder Sprengkopf), der seinen eigenen Schlüssel schreibt, behält diesen Wert; nur ein Typ ohne eigenen Schlüssel übernimmt den globalen Wert. Text, den der Leser des Schlüssels nicht verwerten kann, ist seine Antwort: `ReadInt` macht einen leeren oder nicht numerischen Offset zu null, während Ares' boolescher Schlüssel den globalen Wert behält. Die Standardwerte sind 70 und 140 Leptons sowie `false` – die Werte, von denen die Original-Engine und Ares ohnehin ausgehen; ein Mod ohne diese Schlüssel spielt also genau wie zuvor.
 
 `[CombatDamage] Warhead.PreventScatter=` ist der Standardwert hinter Ares' `[Warhead] PreventScatter=`: Ein Sprengkopf ohne eigenen Schlüssel lässt das getroffene Objekt nicht mehr ausweichen. Wie Ares' Schlüssel zählt er nur, solange Ares läuft, denn Phobos ersetzt den Ares-Ausweichaufruf.
 

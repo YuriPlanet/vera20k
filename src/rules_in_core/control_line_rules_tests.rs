@@ -162,9 +162,10 @@ fn phobos_global_control_line_offsets_seed_unwritten_types() {
         IniFile::from_str(&format!(
             "[General]\nPhobos={phobos}\n\
              [AudioVisual]\nLeptonMindControlOffset=90\nMindControlRingOffset=150\n\
-             [VehicleTypes]\n0=PLAIN\n1=AUTHORED\n\
+             [VehicleTypes]\n0=PLAIN\n1=AUTHORED\n2=UNREADABLE\n\
              [PLAIN]\nStrength=100\n\
-             [AUTHORED]\nStrength=100\nLeptonMindControlOffset=80\nMindControlRingOffset=99\n"
+             [AUTHORED]\nStrength=100\nLeptonMindControlOffset=80\nMindControlRingOffset=99\n\
+             [UNREADABLE]\nStrength=100\nMindControlRingOffset=junk\n"
         ))
     };
     let pair = |rules: &RuleSet, name: &str| {
@@ -179,11 +180,15 @@ fn phobos_global_control_line_offsets_seed_unwritten_types() {
     assert!(on.phobos());
     assert_eq!(pair(&on, "PLAIN"), (90, 150));
     assert_eq!(pair(&on, "AUTHORED"), (80, 99));
+    // The type's own read still governs text it cannot use: `ReadInt` makes
+    // the unreadable value zero rather than letting the global stand.
+    assert_eq!(pair(&on, "UNREADABLE"), (90, 0));
 
     let off = RuleSet::from_rules_layers(&RulesLayerStack::new(ini("no"))).unwrap();
     assert!(!off.phobos());
     assert_eq!(pair(&off, "PLAIN"), (70, 140));
     assert_eq!(pair(&off, "AUTHORED"), (80, 99));
+    assert_eq!(pair(&off, "UNREADABLE"), (70, 0));
 
     // `LeptonMindControlOffset=` is an Ares type key: a game that reads the
     // INI the stock way never reaches the type's own 80, so the global stands

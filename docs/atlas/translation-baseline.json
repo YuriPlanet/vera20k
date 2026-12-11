@@ -1959,13 +1959,13 @@
     },
     "de/phobos-global-defaults.md": {
       "source": "en/phobos-global-defaults.md",
-      "sourceHash": "665bdc494e07953096e70cea83a14e840e1d07b7e6b39bf63d2929687d792351",
-      "translationHash": "ff9a744749c3cf58bdc99743a55e2f52cfdc73a9f58fd4495324834a31fde16b"
+      "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",
+      "translationHash": "cfd30bf6d0199ef27b1dc03e53f862ac1978955c491c7f4bd404ae7a9ace0ad0"
     },
     "zh-CN/phobos-global-defaults.md": {
       "source": "en/phobos-global-defaults.md",
-      "sourceHash": "665bdc494e07953096e70cea83a14e840e1d07b7e6b39bf63d2929687d792351",
-      "translationHash": "5045d36c2c77290dd1ab1380b30a0d1957081abea8ab178f6243962c882124d9"
+      "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",
+      "translationHash": "85638ee7a7cec1eca93f11659ae2a0a066bff5f1413ee8ad1497106106b28c69"
     }
   }
 }

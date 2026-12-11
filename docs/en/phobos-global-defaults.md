@@ -24,6 +24,8 @@ MindControlRingOffset=140     ; integer, in leptons
 
 Each global is the constructor value a type starts from. A type (or warhead)
 that writes its own key keeps that value; only a type that writes none takes
+the global. Text a key's own reader cannot use is that reader's answer:
+`ReadInt` makes an empty or non-numeric offset zero, while Ares' boolean keeps
 the global. The defaults are 70 and 140 leptons and `false`, the values the
 original engine and Ares already start from, so a mod that sets none of the
 keys plays exactly as before.

@@ -23,7 +23,7 @@ LeptonMindControlOffset=70    ; 整数，单位 leptons
 MindControlRingOffset=140     ; 整数，单位 leptons
 ```
 
-每个全局值都是类型构造时的起始值。自己写了对应键的类型（或弹头）保留自己的值；只有完全没写的类型才采用全局值。默认值分别是 70、140 leptons 与 `false`，也就是原版引擎和 Ares 本来就使用的值，因此没有设置这些键的 mod 与原版表现完全一致。
+每个全局值都是类型构造时的起始值。自己写了对应键的类型（或弹头）保留自己的值；只有完全没写的类型才采用全局值。键自己的读取器无法使用的文本按该读取器的结果处理：`ReadInt` 把空值或非数字偏移变成 0，而 Ares 的布尔键保留全局值。默认值分别是 70、140 leptons 与 `false`，也就是原版引擎和 Ares 本来就使用的值，因此没有设置这些键的 mod 与原版表现完全一致。
 
 `[CombatDamage] Warhead.PreventScatter=` 是 Ares `[Warhead] PreventScatter=` 的默认值：没有自己键的弹头不再使被命中的单位散开。与 Ares 的键一样，它只在 Ares 生效时有意义，因为 Phobos 替换的是 Ares 的散开调用。
 

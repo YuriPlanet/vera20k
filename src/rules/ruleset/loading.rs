@@ -128,10 +128,10 @@ impl RuleSet {
     /// (`0x00714145` for the Ares key, `0x00714350` for the gamemd ring
     /// offset) then override them. `[CombatDamage] Warhead.PreventScatter=`
     /// backs Ares' nullable `[Warhead] PreventScatter=`
-    /// (`AresPreventScatter_Override`, `src/Misc/Hooks.Ares.cpp:417`). A key
-    /// the type or the Ares reader authored always wins; only this branch
-    /// runs, so with the switch off each object keeps its constructor/default
-    /// value (70, 140, false).
+    /// (`AresPreventScatter_Override`, `src/Misc/Hooks.Ares.cpp:417`). The
+    /// type's own read then supplies the value, with whatever its reader
+    /// makes of the text. Only this branch runs, so with the switch off each
+    /// object keeps its constructor/default value (70, 140, false).
     fn apply_phobos_global_defaults(&mut self, processed: &ProcessedRulesLayers) {
         let ini = processed.ini();
         let lepton_offset = self.general.phobos_lepton_mind_control_offset;
@@ -143,22 +143,22 @@ impl RuleSet {
         // either way.
         let ares_read = processed.native_registry_state().reads_ares_way();
         for object in &mut self.object_list {
-            // An absent section owns no key, so a type the mod never named
-            // keeps the global seed, as Phobos' constructor hook does.
+            // Each field is the constructor seed, then the type's own read: an
+            // absent key keeps the seed, while text the reader cannot use is
+            // the reader's own answer (`ReadInt`'s atoi gives zero).
             let section = ini.section_or_empty(&object.id);
-            if !(ares_read && section.is_present("LeptonMindControlOffset")) {
-                object.lepton_mind_control_offset = lepton_offset;
-            }
-            if !section.is_present("MindControlRingOffset") {
-                object.mind_control_ring_offset = ring_offset;
-            }
+            object.mind_control_ring_offset =
+                section.read_int("MindControlRingOffset", ring_offset);
+            object.lepton_mind_control_offset = if ares_read {
+                section.read_int("LeptonMindControlOffset", lepton_offset)
+            } else {
+                lepton_offset
+            };
         }
         for warhead in &mut self.warhead_types {
-            let authored = ini
-                .section_or_empty(&warhead.id)
-                .is_present("PreventScatter");
-            if !authored && let Some(ares_rules) = warhead.ares_rules_mut() {
-                ares_rules.seed_prevent_scatter(prevent_scatter);
+            let section = ini.section_or_empty(&warhead.id);
+            if let Some(ares_rules) = warhead.ares_rules_mut() {
+                ares_rules.seed_prevent_scatter(section, prevent_scatter);
             }
         }
     }
@@ -1122,12 +1122,14 @@ impl RuleSet {
         self.general.enter_grinder_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "EnterGrinderSound", None));
-        self.general.psychic_dominator_activate_sound = ini.section("AudioVisual").and_then(
-            |section| sounds.read_rules_reference(section, "PsychicDominatorActivateSound", None),
-        );
-        self.general.genetic_mutator_activate_sound = ini.section("AudioVisual").and_then(
-            |section| sounds.read_rules_reference(section, "GeneticMutatorActivateSound", None),
-        );
+        self.general.psychic_dominator_activate_sound =
+            ini.section("AudioVisual").and_then(|section| {
+                sounds.read_rules_reference(section, "PsychicDominatorActivateSound", None)
+            });
+        self.general.genetic_mutator_activate_sound =
+            ini.section("AudioVisual").and_then(|section| {
+                sounds.read_rules_reference(section, "GeneticMutatorActivateSound", None)
+            });
         self.general.slaves_free_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "SlavesFreeSound", None));

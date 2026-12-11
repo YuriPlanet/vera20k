@@ -61,6 +61,14 @@ fn phobos_global_prevent_scatter_backs_up_the_warhead_key() {
     );
     assert!(!flag(&type_wins));
 
+    // Ares' boolean keeps the seed for a blank value, so the global stands.
+    let blank = rules(
+        "Phobos=yes\n",
+        "Warhead.PreventScatter=yes\n",
+        "PreventScatter=\n",
+    );
+    assert!(flag(&blank));
+
     // The switch off keeps the original false; Ares' own key still applies.
     let off = rules("Phobos=no\n", "Warhead.PreventScatter=yes\n", "");
     assert!(!off.phobos());
