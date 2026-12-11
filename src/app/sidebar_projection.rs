@@ -201,25 +201,25 @@ impl SidebarSimInputs {
             production::power_balance_for_owner(sim, rules, owner);
         let (factory_slots, factories_able_to_take) = if rules.general.per_factory_queues {
             let slots = production::player_factory_slots_for_owner(sim, rules, owner);
-            let owner_id = sim.interner().get(owner);
             let mut able = std::collections::HashMap::new();
-            for type_id in types.iter().chain(
-                sim.production()
-                    .demands()
-                    .iter()
-                    .filter(|demand| Some(demand.owner()) == owner_id)
-                    .map(|demand| demand.type_id()),
-            ) {
-                able.entry(type_id).or_insert_with(|| {
-                    production::factories_able_to_take(
-                        sim,
-                        rules,
-                        owner,
-                        sim.interner().resolve(type_id),
-                    )
-                });
+            if !slots.is_empty() {
+                let owner_id = sim.interner().get(owner);
+                for type_id in types.iter().chain(
+                    sim.production()
+                        .demands()
+                        .iter()
+                        .filter(|demand| Some(demand.owner()) == owner_id)
+                        .map(|demand| demand.type_id()),
+                ) {
+                    let Some(type_name) = sim.interner().try_resolve(type_id) else {
+                        continue;
+                    };
+                    able.entry(type_id).or_insert_with(|| {
+                        production::factories_able_to_take(sim, rules, owner, type_name)
+                    });
+                }
+                able.retain(|_, factories| !factories.is_empty());
             }
-            able.retain(|_, factories| !factories.is_empty());
             (slots, able)
         } else {
             (Vec::new(), std::collections::HashMap::new())

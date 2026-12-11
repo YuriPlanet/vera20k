@@ -586,7 +586,7 @@ fn any_idle_factory(
     })
 }
 
-/// The lowest-id factory of `available` in `scope` (any of them when empty)
+/// The lowest-id factory of `available` in `scope` (sorted; empty is ALL)
 /// whose `category` slot holds nothing: where [`pull`] starts an order.
 pub fn next_taker_from_available(
     production: &super::ProductionState,
@@ -594,6 +594,7 @@ pub fn next_taker_from_available(
     scope: &[u64],
     category: ProductionCategory,
 ) -> Option<u64> {
+    debug_assert!(scope.is_sorted(), "per-factory scope must be sorted");
     available
         .iter()
         .copied()

@@ -2747,10 +2747,20 @@ mod tests {
             )
         };
 
-        // Both war factories idle: hover marker picks lowest-id idle taker in scope.
+        // Both war factories idle: hover marker picks lowest-id idle taker in scope,
+        // even when available IDs are unsorted.
         let m = eval(&mut host, &mut cache, &[], Some("MTNK"));
         assert_eq!(m.next_taker, Some(wf1));
         assert_eq!(m.next_free, None);
+        assert_eq!(
+            production::next_taker_from_available(
+                host.presentation().unwrap().simulation.production(),
+                &[wf2, wf1],
+                &[],
+                ProductionCategory::Vehicle,
+            ),
+            Some(wf1)
+        );
         let m = eval(&mut host, &mut cache, &[wf2], Some("MTNK"));
         assert_eq!(m.next_taker, Some(wf2));
 
@@ -2772,12 +2782,14 @@ mod tests {
                 .expect("queue tank");
             }
         }
-        let m = eval(&mut host, &mut cache, &[wf1, wf2], Some("MTNK"));
+        // Even with empty SidebarTypes, waiting demands are captured so NEXT FREE resolves.
+        let mut demand_only_cache = PresentationFrameCache::default();
+        let m = eval(&mut host, &mut demand_only_cache, &[wf1, wf2], Some("MTNK"));
         assert_eq!(m.next_taker, None, "both factories are busy");
         assert_eq!(m.group_types.len(), 1, "third order waits in group demand queue");
         assert!(
             m.next_free == Some(wf1) || m.next_free == Some(wf2),
-            "uniform group shows NEXT FREE on a presentation copy"
+            "uniform group shows NEXT FREE on a presentation copy even without SidebarTypes"
         );
 
         // Taking wf2 offline removes it from factories_able_to_take, so NEXT FREE clears.
