@@ -63,7 +63,7 @@ pub struct ProbeRulesParts {
     pub files: Vec<ProbeRulesFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub mod_check: Option<Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -98,7 +98,7 @@ pub struct ProbeMapInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effective_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_start_waypoints: Option<u32>,
+    pub max_start_waypoints: Option<i32>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

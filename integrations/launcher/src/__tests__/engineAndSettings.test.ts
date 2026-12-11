@@ -2,14 +2,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { EngineExitEvent, ProbeResult } from '../backend/tauriBridge';
 import { buildDiscordRoomInviteText, buildDiscordSeedInviteText, buildDiscordWatchInviteText, computeDiscordPresence, parseDeepLinkUrl } from '../features/invites';
 import {
-  assertNoDuplicateIds, flushAsync, mockEarthCtrl, mocks, mountFreshDom, resetLauncherState,
+  assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState,
   type LauncherTestApp,
 } from './helpers/launcherHarness';
 
-vi.mock('../backend/tauriBridge', () => mocks);
-vi.mock('../earth/spinningEarth', () => ({
-  initSpinningEarth: vi.fn(() => mockEarthCtrl),
-}));
+vi.mock('../backend/tauriBridge', async () => (await import('./helpers/launcherHarness')).mocks);
+vi.mock('../earth/spinningEarth', async () => {
+  const { mockEarthCtrl } = await import('./helpers/launcherHarness');
+  return { initSpinningEarth: vi.fn(() => mockEarthCtrl) };
+});
 
 let app: LauncherTestApp;
 

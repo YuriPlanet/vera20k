@@ -3,14 +3,15 @@ import type { HdMapPreview, LocalMapEntry, ProbeResult } from '../backend/tauriB
 import { installCustomSelects } from '../features/customSelect';
 import { detectRoomEdition, getAvailableOnlineModesForEdition, isSafeBareLogicalMapName, normalizeUpgradeCrateLimit, resolveOnlineGameModeForEdition } from '../features/onlineCompat';
 import {
-  assertNoDuplicateIds, flushAsync, mockEarthCtrl, mocks, mountFreshDom, resetLauncherState, sampleProbe,
+  assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
   type LauncherTestApp,
 } from './helpers/launcherHarness';
 
-vi.mock('../backend/tauriBridge', () => mocks);
-vi.mock('../earth/spinningEarth', () => ({
-  initSpinningEarth: vi.fn(() => mockEarthCtrl),
-}));
+vi.mock('../backend/tauriBridge', async () => (await import('./helpers/launcherHarness')).mocks);
+vi.mock('../earth/spinningEarth', async () => {
+  const { mockEarthCtrl } = await import('./helpers/launcherHarness');
+  return { initSpinningEarth: vi.fn(() => mockEarthCtrl) };
+});
 
 let app: LauncherTestApp;
 

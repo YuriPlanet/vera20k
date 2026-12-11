@@ -2,14 +2,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { HdMapPreview, LocalMapEntry, ProbeResult } from '../backend/tauriBridge';
 import { LOBBY_COLORS, OBSERVER_COLOR_INDEX, buildVeraChangesJson, classifyLobbyError, getAvailableOnlineModes, hasNewReleasePhrase, parseLobbyChatCommand, pickQuickMatchMapIndex, quickMatchSeatDraw, resolveOnlineGameMode, resolvePageRecipient, resolveQuickMatchPicks } from '../features/onlineCompat';
 import {
-  assertNoDuplicateIds, flushAsync, mockEarthCtrl, mocks, mountFreshDom, resetLauncherState, sampleProbe,
+  assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
   type LauncherTestApp,
 } from './helpers/launcherHarness';
 
-vi.mock('../backend/tauriBridge', () => mocks);
-vi.mock('../earth/spinningEarth', () => ({
-  initSpinningEarth: vi.fn(() => mockEarthCtrl),
-}));
+vi.mock('../backend/tauriBridge', async () => (await import('./helpers/launcherHarness')).mocks);
+vi.mock('../earth/spinningEarth', async () => {
+  const { mockEarthCtrl } = await import('./helpers/launcherHarness');
+  return { initSpinningEarth: vi.fn(() => mockEarthCtrl) };
+});
 
 let app: LauncherTestApp;
 

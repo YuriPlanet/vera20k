@@ -224,6 +224,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.menuMusicController.setPaused('booting', false);
   app.closeModal();
   app.state.lang = 'en';
+  document.documentElement.lang = 'en';
   app.state.topSection = 'multiplayer';
   app.state.subTab = 'lobbies';
   app.state.showSpawnOverlay = true;

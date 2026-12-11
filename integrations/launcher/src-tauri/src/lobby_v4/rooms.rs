@@ -294,8 +294,8 @@ fn native_trim(s: &str) -> &str {
 pub(super) fn probed_max_start_waypoints(probe: &ProbeReport) -> u32 {
     probe
         .max_start_waypoints
-        .and_then(|n| u32::try_from(n).ok())
         .or_else(|| probe.map.as_ref().and_then(|m| m.max_start_waypoints))
+        .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(8)
 }
 

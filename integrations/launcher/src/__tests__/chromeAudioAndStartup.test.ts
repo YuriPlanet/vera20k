@@ -9,10 +9,11 @@ import {
   type LauncherTestApp,
 } from './helpers/launcherHarness';
 
-vi.mock('../backend/tauriBridge', () => mocks);
-vi.mock('../earth/spinningEarth', () => ({
-  initSpinningEarth: vi.fn(() => mockEarthCtrl),
-}));
+vi.mock('../backend/tauriBridge', async () => (await import('./helpers/launcherHarness')).mocks);
+vi.mock('../earth/spinningEarth', async () => {
+  const { mockEarthCtrl } = await import('./helpers/launcherHarness');
+  return { initSpinningEarth: vi.fn(() => mockEarthCtrl) };
+});
 
 let app: LauncherTestApp;
 let initialModuleLang = '';
@@ -1796,11 +1797,11 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
   it('keeps top navigation, segmented tabs, and filter toggle button metrics stable on click', async () => {
     // 1. Button variants (.btn-amber, .btn-cobalt, .btn-steel) share identical computed letter-spacing
     const rawCss = fs.readFileSync(path.join(repoRoot, 'src/styles.css'), 'utf8');
-    const jsdomCss = rawCss
+    const inlineCss = rawCss
       .replace(/^@import\b[^;]*;\s*/gm, '')
       .replace(/@theme\s*\{[\s\S]*?\n\}/g, '');
     const styleEl = document.createElement('style');
-    styleEl.textContent = jsdomCss;
+    styleEl.textContent = inlineCss;
     document.head.appendChild(styleEl);
     const probeWrap = document.createElement('div');
     probeWrap.innerHTML =
@@ -1812,6 +1813,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
       const steelLs = window.getComputedStyle(probeWrap.querySelector('.btn-steel')!).letterSpacing;
       expect(amberLs).toBeTruthy();
       expect(amberLs).not.toBe('normal');
+      expect(amberLs).not.toBe('0px');
       expect(cobaltLs).toBe(amberLs);
       expect(steelLs).toBe(amberLs);
     } finally {

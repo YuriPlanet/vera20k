@@ -356,9 +356,12 @@ fn parse_match_resume_response_validates_match_id_and_advances_cursor() {
     let resp = json!({
         "match_id": "m-42",
         "cursor": 150,
+        "extra_top": "kept",
         "relay": {
             "address": "198.51.100.9:5000",
-            "ticket": "new-ticket"
+            "ticket": "new-ticket",
+            "federation": null,
+            "extra_relay": 7
         }
     });
     let (resume, ev) = parse_match_resume_response(&resp, "m-42", 120).unwrap();
@@ -366,6 +369,10 @@ fn parse_match_resume_response_validates_match_id_and_advances_cursor() {
     assert_eq!(resume.cursor, 150);
     assert_eq!(resume.relay.address.as_deref(), Some("198.51.100.9:5000"));
     assert_eq!(resume.relay.ticket.as_deref(), Some("new-ticket"));
+    assert_eq!(resume.relay.federation, None);
+    let resume_back = serde_json::to_value(&resume).unwrap();
+    assert_eq!(resume_back["extra_top"], "kept");
+    assert_eq!(resume_back["relay"]["extra_relay"], 7);
     assert_eq!(ev["kind"], "relay_renewed");
     assert_eq!(ev["payload"]["match_id"], "m-42");
     assert_eq!(ev["payload"]["relay"]["ticket"], "new-ticket");

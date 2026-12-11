@@ -404,7 +404,7 @@ fn build_relay_spawn_ini_inner(
     ini.kv("PlayerCount", sorted_users.len());
     ini.kv("Seed", seed);
     SpawnMatchOptions {
-        game_mode: mode_id as i32,
+        game_mode: i32::try_from(mode_id).unwrap_or(1),
         game_speed: opts.get("game_speed").and_then(|v| v.as_i64()).unwrap_or(0),
         credits: opts
             .get("starting_credits")

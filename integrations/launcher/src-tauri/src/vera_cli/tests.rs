@@ -915,7 +915,25 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
 
     let probe_json = serde_json::json!({
         "version": "0.4.9:deadbeef",
+        "build_identity": {
+            "package_version": "0.4.9",
+            "network_build": "deadbeef",
+            "phobos": false,
+            "npatch": false,
+            "verax": false,
+            "target": "aarch64-apple-darwin",
+            "commit": null
+        },
         "rules_digest": "a".repeat(64),
+        "rules_parts": {
+            "v": 2,
+            "digest": "a".repeat(64),
+            "files": [],
+            "settings": {},
+            "mod_check": null
+        },
+        "map": null,
+        "max_start_waypoints": null,
         "game_modes": [{ "id": 1, "rules_digest": "b".repeat(64) }],
         "countries": [{ "index": 0, "name": "Americans", "label": "America", "side": null, "selectable": true }],
         "quick_match_maps": [{ "file": "XMP29U2.MAP", "name": "Heck Freezes Over" }],
@@ -934,6 +952,9 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
     assert_eq!(probe.countries.as_ref().unwrap()[0].side, None);
     assert_eq!(probe.quick_match_maps.as_ref().unwrap()[0].file, "XMP29U2.MAP");
     assert_eq!(probe.room.as_ref().unwrap().official_rules_version, "2026.12.1");
+    let probe_back = serde_json::to_value(&probe).unwrap();
+    assert!(probe_back["rules_parts"].as_object().unwrap().contains_key("mod_check"));
+    assert!(probe_back["rules_parts"]["mod_check"].is_null());
 
     let mut gen: GeneratedMapResult = serde_json::from_value(serde_json::json!({
         "code": "VR1-ABC",
