@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Copy the attested stable-release installers to immutable R2 keys, with a
-# manifest signed for the game's updater (src/app/updater).
+# Copy the attested stable-release installers (the game's five and, when
+# present, the desktop launcher's three) to immutable R2 keys, with a manifest
+# signed for the game's and launcher's updaters (src/app/updater,
+# integrations/launcher/src-tauri/src/updater.rs).
 # --roll-back lets latest.json move back to this release, which GitHub must
 # already mark Latest: how a bad release is stopped (downloads.md).
 # Credentials and the signing key come only from the environment; never enable
@@ -136,12 +138,26 @@ if jq -e --arg name "$arm" 'any(.assets[]; .name == $name)' "$work/release.json"
   types+=(application/octet-stream)
 fi
 # The desktop launcher's three installers, from the first release built with
-# them, all or none. They stay on GitHub: the game's updater never installs
-# them, so they are not mirrored and the manifest does not list them.
+# them, all or none. They are attested, mirrored to immutable R2 keys beside the
+# game's and listed under `launcher_files` so the game's `files` table stays
+# unchanged for every older game client and website route.
 expected=("${names[@]}")
+launcher_names=()
+launcher_platforms=()
+launcher_types=()
 if jq -e 'any(.assets[]; .name | startswith("vera20k-launcher-"))' "$work/release.json" >/dev/null; then
-  expected+=("vera20k-launcher-$version-windows-x64-setup.exe" "vera20k-launcher-$version-macos-universal.dmg"
-    "vera20k-launcher-$version-linux-x64.deb")
+  launcher_names=(
+    "vera20k-launcher-$version-windows-x64-setup.exe"
+    "vera20k-launcher-$version-macos-universal.dmg"
+    "vera20k-launcher-$version-linux-x64.deb"
+  )
+  launcher_platforms=(windows macos linux)
+  launcher_types=(
+    application/vnd.microsoft.portable-executable
+    application/x-apple-diskimage
+    application/vnd.debian.binary-package
+  )
+  expected+=("${launcher_names[@]}")
 fi
 jq -e --arg tag "$tag" '
   .tag_name == $tag and .draft == false and .prerelease == false
@@ -162,9 +178,14 @@ commit=$(tag_commit)
 # manifest is written once, so a retry keeps the fields it was first published
 # with, none for a release mirrored before them, whatever the page,
 # update-key.pub and RELEASE_BUILD say now.
+include_launcher_manifest=0
+if (( ${#launcher_names[@]} > 0 )); then include_launcher_manifest=1; fi
 if fetch_optional "releases/$tag/manifest.json" "$work/stored-manifest.json"; then
   fields=$(jq -c 'with_entries(select(.key | IN("notes", "updater", "update_key", "build")))' \
     "$work/stored-manifest.json") || die 'existing release manifest is malformed'
+  if ! jq -e 'has("launcher_files")' "$work/stored-manifest.json" >/dev/null; then
+    include_launcher_manifest=0
+  fi
 else
   result=$?
   [[ $result == 4 ]] || die 'cannot inspect release manifest'
@@ -215,6 +236,29 @@ for index in "${!names[@]}"; do
     "$work/manifest.json" > "$work/next-manifest.json"
   mv "$work/next-manifest.json" "$work/manifest.json"
 done
+if (( ${#launcher_names[@]} > 0 )); then
+  for index in "${!launcher_names[@]}"; do
+    name=${launcher_names[$index]}
+    file="$work/assets/$name"
+    gh release download "$tag" --repo "$repo" --dir "$work/assets" --pattern "$name"
+    [[ -f $file && ! -L $file ]] || die "missing regular installer: $name"
+    size=$(byte_count "$file")
+    digest=$(sha256 "$file")
+    jq -e --arg name "$name" --arg digest "sha256:$digest" --argjson size "$size" \
+      '.assets[] | select(.name == $name) | .size == $size and .digest == $digest' \
+      "$work/release.json" >/dev/null || die "GitHub installer size or digest differs: $name"
+    gh attestation verify "$file" --repo "$repo" --source-digest "$commit" \
+      --signer-workflow "$repo/.github/workflows/release.yml" \
+      --deny-self-hosted-runners >/dev/null
+    if (( include_launcher_manifest == 1 )); then
+      jq -S --arg platform "${launcher_platforms[$index]}" --arg name "$name" \
+        --arg key "releases/$tag/$name" --arg sha256 "$digest" --argjson size "$size" \
+        '.launcher_files = ((.launcher_files // {}) + {($platform): {key:$key,name:$name,sha256:$sha256,size:$size}})' \
+        "$work/manifest.json" > "$work/next-manifest.json"
+      mv "$work/next-manifest.json" "$work/manifest.json"
+    fi
+  done
+fi
 gh api "repos/$repo/releases/tags/$tag" > "$work/release-final.json"
 [[ "$(release_snapshot "$work/release.json")" == "$(release_snapshot "$work/release-final.json")" \
   && $commit == "$(tag_commit)" ]] || die 'GitHub release changed during verification'
@@ -264,6 +308,11 @@ publish_immutable() {
 for index in "${!names[@]}"; do
   publish_immutable "releases/$tag/${names[$index]}" "$work/assets/${names[$index]}" "${types[$index]}" "${names[$index]}"
 done
+if (( ${#launcher_names[@]} > 0 )); then
+  for index in "${!launcher_names[@]}"; do
+    publish_immutable "releases/$tag/${launcher_names[$index]}" "$work/assets/${launcher_names[$index]}" "${launcher_types[$index]}" "${launcher_names[$index]}"
+  done
+fi
 publish_immutable "releases/$tag/manifest.json" "$work/manifest.json" application/json
 publish_immutable "releases/$tag/manifest.json.sig" "$work/manifest.json.sig" text/plain
 
@@ -282,6 +331,7 @@ if fetch_optional latest.json "$work/prior-latest.json"; then
     and (.version | test("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"))
     and .tag == ("v" + .version) and (.commit | test("^[0-9a-f]{40}$"))
     and (.files | type == "object") and (.files | keys - ["macos-x64","linux-arm64"] == ["linux","macos","windows"])
+    and (.launcher_files == null or ((.launcher_files | type == "object") and (.launcher_files | keys == ["linux","macos","windows"])))
   ' "$work/prior-latest.json" >/dev/null || die 'existing latest manifest is malformed'
   if jq -e --arg version "$version" \
       '(.version | split(".") | map(tonumber)) > ($version | split(".") | map(tonumber))' \
@@ -319,4 +369,4 @@ s3 put-object --bucket "$bucket" --key latest.json --body "$work/manifest.json" 
   > "$work/latest-put.json" 2> "$work/latest-put.error" || die 'latest pointer update failed; prior/concurrent pointer was preserved'
 fetch_optional latest.json "$work/final-latest.json" || die 'latest manifest is absent after publication'
 verify_copy "$work/manifest.json" "$work/final-latest.json" latest.json
-printf '%s\n' "Published and verified the ${#names[@]} $tag downloads."
+printf '%s\n' "Published and verified the $(( ${#names[@]} + ${#launcher_names[@]} )) $tag downloads."

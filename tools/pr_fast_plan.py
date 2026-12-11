@@ -76,6 +76,10 @@ PYTHON_TOOL_EXACT_PATHS = frozenset({
     'Cargo.toml',
     'Cargo.lock',
     'src/Cargo.toml',
+    'android/lib_main/Cargo.toml',
+    'android/lib_mappic/Cargo.toml',
+    'integrations/launcher/src-tauri/Cargo.toml',
+    'integrations/launcher/src-tauri/Cargo.lock',
     '.github/workflows/pr-fast.yml',
 })
 

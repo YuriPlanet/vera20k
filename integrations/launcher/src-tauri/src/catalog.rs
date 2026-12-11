@@ -555,7 +555,7 @@ pub fn scan_local_mods_in_dir(mods_dir: &Path) -> LocalModCatalog {
         mods.push(parse_mod_ini(&path, &folder));
     }
 
-    mods.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    mods.sort_by_key(|a| a.title.to_lowercase());
     LocalModCatalog {
         mods_dir: mods_dir_str,
         available: true,
@@ -714,7 +714,7 @@ pub fn scan_local_replays(vera_bin: Option<&str>) -> LocalReplayCatalog {
         }
     }
 
-    replays.sort_by(|a, b| b.modified_epoch_ms.cmp(&a.modified_epoch_ms));
+    replays.sort_by_key(|a| std::cmp::Reverse(a.modified_epoch_ms));
 
     LocalReplayCatalog {
         replays_dir: primary_dir.to_string_lossy().to_string(),

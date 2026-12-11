@@ -29,7 +29,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
-use updater::{DownloadState, InstallerDownloadResult, UpdateCheckResult};
+use updater::{DownloadState, InstallApplyResult, InstallerDownloadResult, UpdateCheckResult};
 use vera_cli::{
     build_campaign_spawn_ini, build_skirmish_spawn_ini, query_version, run_generate_map,
     run_probe_with_lang, spawn_engine_managed, stop_running_process, CampaignLaunchRequest,
@@ -561,6 +561,7 @@ async fn lobby_watch_match(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn lobby_create_room(
     app: AppHandle,
     lobby: State<'_, LobbyManager>,
@@ -932,9 +933,40 @@ async fn download_engine_installer(
 }
 
 #[tauri::command]
+async fn download_launcher_installer(
+    app: AppHandle,
+    dl_state: State<'_, DownloadState>,
+) -> Result<InstallerDownloadResult, String> {
+    updater::download_verified_launcher_installer(&app, dl_state.inner()).await
+}
+
+#[tauri::command]
 fn cancel_engine_download(dl_state: State<'_, DownloadState>) -> Result<(), String> {
     dl_state.request_cancel();
     Ok(())
+}
+
+#[tauri::command]
+async fn install_engine_installer(
+    path: String,
+    vera_bin: Option<String>,
+    ra2_dir: Option<String>,
+) -> Result<InstallApplyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::install_downloaded_engine(&path, vera_bin.as_deref(), ra2_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("install_engine_installer worker failed: {e}"))?
+}
+
+#[tauri::command]
+async fn install_launcher_installer(
+    app: AppHandle,
+    path: String,
+) -> Result<InstallApplyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || updater::install_downloaded_launcher(&app, &path))
+        .await
+        .map_err(|e| format!("install_launcher_installer worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1054,8 +1086,22 @@ fn set_macos_dock_icon() {
     }
 }
 
+fn cli_version_output<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .any(|arg| matches!(arg.as_ref(), "--version" | "-V"))
+        .then(|| format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(banner) = cli_version_output(std::env::args().skip(1)) {
+        println!("{banner}");
+        return;
+    }
     let initial_cfg = config::load_config();
     vera_cli::recover_orphaned_bundle_config(initial_cfg.vera_bin.as_deref());
     let initial_bounds = initial_cfg.window_bounds.clone();
@@ -1169,7 +1215,10 @@ pub fn run() {
             delete_replay,
             check_updates,
             download_engine_installer,
+            download_launcher_installer,
             cancel_engine_download,
+            install_engine_installer,
+            install_launcher_installer,
             open_downloaded_installer,
             open_external_url,
             configure_discord_rpc,
@@ -1242,6 +1291,25 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_version_flag_prints_package_name_and_version() {
+        assert_eq!(
+            cli_version_output(["--version"]),
+            Some(format!(
+                "vera20k-desktop-launcher {}",
+                env!("CARGO_PKG_VERSION")
+            ))
+        );
+        assert_eq!(
+            cli_version_output(["-V"]),
+            Some(format!(
+                "vera20k-desktop-launcher {}",
+                env!("CARGO_PKG_VERSION")
+            ))
+        );
+        assert_eq!(cli_version_output(["vera20k://join/room1"]), None);
+    }
 
     #[test]
     fn main_window_reveal_is_claimed_only_once() {
@@ -1431,6 +1499,28 @@ mod tests {
         for icon_rel in &cfg.bundle.icon {
             let abs = manifest_dir.join(icon_rel);
             assert!(abs.is_file(), "bundled icon missing on disk: {}", abs.display());
+        }
+
+        let nsis = cfg
+            .bundle
+            .windows
+            .nsis
+            .as_ref()
+            .expect("Windows NSIS localization and installMode must be configured");
+        assert_eq!(
+            nsis.install_mode,
+            tauri::utils::config::NSISInstallerMode::CurrentUser,
+            "Windows NSIS installer must default to per-user install without UAC prompt"
+        );
+        let langs = nsis
+            .languages
+            .as_ref()
+            .expect("Windows NSIS languages must be configured");
+        for expected_lang in ["English", "SimpChinese", "German"] {
+            assert!(
+                langs.iter().any(|l| l == expected_lang),
+                "NSIS languages missing {expected_lang}: {langs:?}"
+            );
         }
     }
 }

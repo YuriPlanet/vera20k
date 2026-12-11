@@ -781,9 +781,11 @@ pub fn detect_install(
             candidates.push(PathBuf::from(r"C:\Program Files\VERA20k\vera20k.exe"));
             candidates.push(PathBuf::from(r"C:\VERA20k\vera20k.exe"));
         } else if cfg!(target_os = "macos") {
+            candidates.push(PathBuf::from("/Applications/VERA20K.app/Contents/MacOS/VERA20K"));
             candidates.push(PathBuf::from("/Applications/VERA20k.app/Contents/MacOS/VERA20K"));
             candidates.push(PathBuf::from("/Applications/VERA20k.app/Contents/MacOS/vera20k"));
             if let Some(home) = dirs::home_dir() {
+                candidates.push(home.join("Applications/VERA20K.app/Contents/MacOS/VERA20K"));
                 candidates.push(home.join("Applications/VERA20k.app/Contents/MacOS/VERA20K"));
                 candidates.push(home.join("Applications/VERA20k.app/Contents/MacOS/vera20k"));
             }
@@ -797,13 +799,35 @@ pub fn detect_install(
             if let Ok(cur) = std::env::current_exe() {
                 if let Some(parent) = cur.parent() {
                     candidates.push(parent.join("vera20k"));
+                    candidates.push(parent.join("VERA20K.AppImage"));
+                }
+            }
+            if let Some(home) = dirs::home_dir() {
+                candidates.push(home.join("Applications/VERA20K.AppImage"));
+                candidates.push(home.join("Applications/VERA20k.AppImage"));
+                candidates.push(home.join(".local/bin/VERA20K.AppImage"));
+                candidates.push(home.join(".local/bin/vera20k"));
+                for folder in [home.join("Applications"), home.join("Downloads")] {
+                    if let Ok(entries) = fs::read_dir(&folder) {
+                        let mut appimages: Vec<PathBuf> = entries
+                            .flatten()
+                            .map(|e| e.path())
+                            .filter(|p| {
+                                p.is_file()
+                                    && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                                        let lower = n.to_ascii_lowercase();
+                                        lower.starts_with("vera20k") && lower.ends_with(".appimage")
+                                    })
+                            })
+                            .collect();
+                        appimages.sort();
+                        appimages.reverse();
+                        candidates.extend(appimages);
+                    }
                 }
             }
             if let Some(p) = find_in_path("vera20k") {
                 candidates.push(p);
-            }
-            if let Some(home) = dirs::home_dir() {
-                candidates.push(home.join(".local/bin/vera20k"));
             }
             candidates.push(PathBuf::from("/usr/local/bin/vera20k"));
         }
