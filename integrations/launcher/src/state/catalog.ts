@@ -263,7 +263,7 @@ export interface RoomSummary {
   maxWatchers?: number;
   delaySeconds?: number;
   elapsed?: string;
-  ping: number;
+  ping: number | null;
   region: string;
   locked: boolean;
   ranked: boolean;

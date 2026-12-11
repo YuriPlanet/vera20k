@@ -2542,6 +2542,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
         if (isLiveOnline()) {
           resetLiveUserLadderStats();
+          state.qm.pool = null;
         }
       }
       if (status.account) {
@@ -2572,6 +2573,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         state.user.isGuest = false;
         resetLiveUserLadderStats();
         state.online.qm.inQueue = false;
+        state.qm.pool = null;
         clearLiveRoomState();
         stopQuickMatchSearchTimer();
       }

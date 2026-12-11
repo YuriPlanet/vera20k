@@ -81,9 +81,11 @@ export function patchOpenLobbiesTelemetryDom(stage: HTMLElement): boolean {
     const roomId = pingEl.dataset.lobbyPing;
     const room = roomId ? rowsById.get(roomId) : undefined;
     if (!room) return;
-    pingEl.textContent = `${room.ping}ms`;
-    pingEl.classList.toggle('text-[#5ef0a2]', room.ping < 30);
-    pingEl.classList.toggle('text-[#f6c453]', room.ping >= 30);
+    const hasPing = room.ping != null && room.ping > 0;
+    pingEl.textContent = hasPing ? `${room.ping}ms` : '—';
+    pingEl.classList.toggle('text-[#5ef0a2]', hasPing && room.ping! < 30);
+    pingEl.classList.toggle('text-[#f6c453]', hasPing && room.ping! >= 30);
+    pingEl.classList.toggle('text-[#6c8bb0]', !hasPing);
     patched = true;
   });
   return patched;
@@ -435,7 +437,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                         })()}
                         <span class="truncate">${esc(localizeGenericRosterLabel(r.host))}</span>
                       </div>
-                      <div data-lobby-ping="${esc(r.id)}" class="col-span-1 text-right font-mono tabular-nums ${r.ping < 30 ? 'text-[#5ef0a2]' : 'text-[#f6c453]'}">${r.ping}ms</div>
+                      <div data-lobby-ping="${esc(r.id)}" class="col-span-1 text-right font-mono tabular-nums ${r.ping != null && r.ping > 0 ? (r.ping < 30 ? 'text-[#5ef0a2]' : 'text-[#f6c453]') : 'text-[#6c8bb0]'}">${r.ping != null && r.ping > 0 ? `${r.ping}ms` : '—'}</div>
                     </div>
                   `;
                   })

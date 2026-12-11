@@ -95,13 +95,40 @@ export function getQuickMatchShowcasePool(): {
   });
 }
 
+function formatQmSearchingHeading(pool: number | null): string {
+  const t = tr().quickMatch;
+  const activeSeason =
+    isLiveOnline() && state.online.selectedSeason == null ? state.online.leaderboard?.season : null;
+  if (activeSeason != null) {
+    return pool != null
+      ? L(
+          `Searching Season ${activeSeason} Pool (${pool} waiting)…`,
+          `正在第 ${activeSeason} 赛季匹配池中搜索对手（当前 ${pool} 人排队）…`,
+          `Suche im Saison-${activeSeason}-Pool (${pool} wartend)…`,
+          `กำลังค้นหาในซีซัน ${activeSeason} (${pool} คนรอคิว)…`,
+          `Đang tìm đối thủ Mùa ${activeSeason} (${pool} người đang chờ)…`
+        )
+      : L(
+          `Searching Season ${activeSeason} Pool…`,
+          `正在第 ${activeSeason} 赛季匹配池中搜索对手…`,
+          `Suche im Saison-${activeSeason}-Pool…`,
+          `กำลังค้นหาในซีซัน ${activeSeason}…`,
+          `Đang tìm đối thủ Mùa ${activeSeason}…`
+        );
+  }
+  return t.searching(pool);
+}
+
+function formatQmQueueCountText(pool: number | null): string {
+  return pool != null ? tr().quickMatch.searchingCount(pool) : '—';
+}
+
 /**
  * Targeted in-place DOM patch for live Quick Match search ticks (`elapsed` 1 Hz timer,
  * `matchbot` `Pool <N>`, `Working`, and `Info ...` WebSocket status lines).
  * Returns `true` when the Quick Match view is mounted and patched without replacing `#main-stage`.
  */
 export function patchQuickMatchLiveDom(): boolean {
-  const t = tr().quickMatch;
   const elapsedEl = document.getElementById('qm-elapsed-timer');
   if (elapsedEl) {
     elapsedEl.textContent = formatElapsedMmSs(state.qm.elapsed);
@@ -117,11 +144,11 @@ export function patchQuickMatchLiveDom(): boolean {
   }
   const searchingHeadingEl = document.getElementById('qm-searching-heading');
   if (searchingHeadingEl) {
-    searchingHeadingEl.textContent = t.searching(state.qm.pool);
+    searchingHeadingEl.textContent = formatQmSearchingHeading(state.qm.pool);
   }
   const queueCountEl = document.getElementById('qm-in-queue-count');
   if (queueCountEl) {
-    queueCountEl.textContent = t.searchingCount(state.qm.pool);
+    queueCountEl.textContent = formatQmQueueCountText(state.qm.pool);
   }
   const statusHost = document.getElementById('qm-status-lines-host');
   if (statusHost) {
@@ -404,7 +431,8 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
   const timerStr = formatElapsedMmSs(qm.elapsed);
   const phaseStr = formatQmSearchWindowLabel(qm.elapsed, state.lang);
   const pct = Math.min(100, 26 + qm.elapsed * 1.2);
-  const activeSeason = state.online.leaderboard?.season;
+  const activeSeason =
+    state.online.selectedSeason == null ? state.online.leaderboard?.season : null;
   const seasonBadgeText = isLiveOnline()
     ? activeSeason != null
       ? L(
@@ -416,6 +444,20 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
         )
       : L('OFF-SEASON · UNRANKED 1v1', '休赛期 · 非排位 1v1', 'NEBENSAISON · UNGEWERTET 1v1', 'นอกซีซัน · ไม่จัดอันดับ 1v1', 'NGOÀI MÙA GIẢI · ĐẤU THƯỜNG 1v1')
     : t.seasonBadge;
+  const inTauri = isTauriRuntime();
+  const installCheckReady = inTauri
+    ? Boolean(state.engine.veraBin && state.engine.ra2Dir && state.engine.ra2Valid)
+    : true;
+  const installCheckText = inTauri
+    ? installCheckReady
+      ? shortVersionLabel()
+      : state.engine.veraBin
+        ? L('RA2 folder needed', '缺少原版目录', 'RA2-Ordner fehlt', 'ต้องระบุโฟลเดอร์ RA2', 'Thiếu thư mục RA2')
+        : L('Engine not configured', '未配置引擎', 'Engine nicht konfiguriert', 'ยังไม่ได้ตั้งค่าเอนจิน', 'Chưa cấu hình engine')
+    : state.engine.veraBin
+      ? shortVersionLabel()
+      : 'YR 1.001 PIN ✓';
+  const installCheckClass = installCheckReady ? 'text-[#5ef0a2]' : 'text-[#fbbf24]';
   const showcaseInit = prepareQmPoolShowcaseRender();
 
   setHtmlPreservingImages(
@@ -494,7 +536,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
               </div>
               <div class="flex-1 min-w-0 space-y-1.5">
                 <div class="flex items-baseline justify-between gap-2">
-                  <span id="qm-searching-heading" class="text-sm font-bold text-white truncate">${esc(t.searching(qm.pool))}</span>
+                  <span id="qm-searching-heading" class="text-sm font-bold text-white truncate">${esc(formatQmSearchingHeading(qm.pool))}</span>
                   <span id="qm-elapsed-timer" class="font-mono text-lg font-bold text-[#84ceff] tabular-nums shrink-0">${esc(timerStr)}</span>
                 </div>
                 <div id="qm-window-phase" class="text-[11px] font-mono text-[#8ec2f0] truncate">${esc(phaseStr)}</div>
@@ -525,8 +567,8 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
       <div class="lg:col-span-5 floating-glass rounded-[4px] p-4 space-y-3.5">
         <div id="qm-pool-showcase" class="space-y-2.5">${showcaseInit.html}</div>
         <div class="recessed-panel rounded-[2px] p-3.5 space-y-2 text-xs text-[#a4c6ec]">
-          <div class="flex justify-between"><span>${esc(t.installCheck)}</span><span class="text-[#5ef0a2] font-mono">${esc(state.engine.veraBin ? shortVersionLabel() : 'YR 1.001 PIN ✓')}</span></div>
-          <div class="flex justify-between"><span>${esc(t.inQueue)}</span><span id="qm-in-queue-count" class="text-white font-mono">${esc(t.searchingCount(qm.pool))}</span></div>
+          <div class="flex justify-between"><span>${esc(t.installCheck)}</span><span id="qm-install-check" class="${installCheckClass} font-mono">${esc(installCheckText)}</span></div>
+          <div class="flex justify-between"><span>${esc(t.inQueue)}</span><span id="qm-in-queue-count" class="text-white font-mono">${esc(formatQmQueueCountText(qm.pool))}</span></div>
           <div class="flex justify-between"><span>${esc(t.streamDelay)}</span><span class="text-white font-mono">${esc(t.delayRanked)}</span></div>
         </div>
       </div>
@@ -600,7 +642,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
         ctx.openLaunchMatchModal({
           title: L(
             'QUICK MATCH FOUND — RANKED 1v1',
-            '匹配成功 — 第 4 赛季排位 1v1',
+            '匹配成功 — 排位 1v1',
             'SCHNELLSPIEL GEFUNDEN — RANGLISTE 1v1',
             'พบคู่ต่อสู้จับคู่ด่วน — จัดอันดับ 1v1',
             'ĐÃ TÌM THẤY TRẬN — XẾP HẠNG 1v1'
