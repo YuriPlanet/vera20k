@@ -407,7 +407,7 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
         return;
     };
     let result = decode::<wire::Options>(accepted)
-        .and_then(|options| options.into_setup_events(&state.frontend.wol_account.nickname))
+        .and_then(|options| options.into_setup_events(state.frontend.wol_account.nickname()))
         .and_then(|events| {
             events
                 .into_iter()

@@ -47,11 +47,11 @@ impl WolCapture {
                     )? =>
             {
                 if self.target == WolTarget::BuddyFromMyInfo {
-                    state.frontend.wol_test_credentials = vec![WolCredential {
+                    state.frontend.wol_test.set_credentials(vec![WolCredential {
                         slot: 1,
                         nickname: NICKNAME.into(),
                         password: PASSWORD.into(),
-                    }];
+                    }]);
                 }
                 if !self.target.online_login() {
                     write_wolinfo(state.config.game_config(), self.target)?;
@@ -386,7 +386,7 @@ impl WolCapture {
                             );
                             let dialog = message.dialog;
                             let then = WolBoxThen::Login;
-                            (state.frontend.wol.as_mut()).context("visit")?.page =
+                            *(state.frontend.wol.as_mut()).context("visit")?.page_mut() =
                                 WolPage::Message { message, then };
                             state.dialogs.reset_to(dialog);
                             self.event(frame, "a box over the online backdrop");
@@ -2796,7 +2796,8 @@ impl WolCapture {
                 let listed = |name: &str| {
                     state
                         .frontend
-                        .wol_test_buddies
+                        .wol_test
+                        .buddies()
                         .iter()
                         .any(|known| known == name)
                 };
@@ -2807,7 +2808,7 @@ impl WolCapture {
                 };
                 if done {
                     let rows = Self::buddy_rows(&state.frontend)?;
-                    self.event(frame, json!({"service buddy list": state.frontend.wol_test_buddies, "rows": rows}));
+                    self.event(frame, json!({"service buddy list": state.frontend.wol_test.buddies(), "rows": rows}));
                     self.hover_settle(state);
                 }
             }

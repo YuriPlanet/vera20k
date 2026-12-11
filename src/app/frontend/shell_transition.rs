@@ -629,7 +629,7 @@ pub(crate) fn current_shell_slide_target<R>(
     use crate::app::shell_route::ShellRoute;
     use crate::app::shell_wol::WolPage;
     let shell = &frontend.skirmish_shell_state;
-    let wol_page = frontend.wol.as_ref().map(|visit| &visit.page);
+    let wol_page = frontend.wol.as_ref().map(|visit| visit.page());
     Some(match frontend.chrome.shell_route() {
         ShellRoute::Skirmish => skirmish_slide_target(shell)?,
         ShellRoute::LanLobby => ShellSlideKind::LanLobby,

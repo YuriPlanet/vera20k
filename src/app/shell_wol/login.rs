@@ -85,7 +85,7 @@ pub(super) fn open(
     let ui = &mut *dialogs;
     let cx = &mut LoginCx {
         ui,
-        globals: &mut frontend.wol_account,
+        globals: frontend.wol_account.globals_mut(),
         credentials: &visit.credentials,
     };
     let online = visit.provider == super::WolProvider::Online;
@@ -117,7 +117,7 @@ fn with_login<R>(
     let ui = dialogs;
     let cx = &mut LoginCx {
         ui,
-        globals: &mut frontend.wol_account,
+        globals: frontend.wol_account.globals_mut(),
         credentials: &visit.credentials,
     };
     let result = f(login, cx);
@@ -525,7 +525,7 @@ pub(super) fn commit_close(state: &mut AppState, result: u16) {
         }
         return;
     }
-    if state.frontend.wol_account.generated_guest {
+    if state.frontend.wol_account.generated_guest() {
         crate::util::android_autofill::cancel();
         crate::util::android_credentials::clear_loaded();
     }

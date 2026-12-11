@@ -395,7 +395,7 @@ fn connect(
         .wol
         .as_ref()
         .is_some_and(|visit| visit.provider == WolProvider::Online);
-    let globals = &frontend.wol_account;
+    let globals = frontend.wol_account.globals();
     let (nickname, password, changed, remember) = (
         globals.nickname.clone(),
         globals.password.clone(),
@@ -443,7 +443,7 @@ fn after_server_list(state: &mut AppState) {
             &state.frontend.launcher_sign_in,
         ) {
             super::live_service::LauncherOffer::Auto(name) => {
-                let globals = &mut state.frontend.wol_account;
+                let globals = state.frontend.wol_account.globals_mut();
                 globals.nickname = name;
                 globals.password.clear();
                 globals.remember = false;
@@ -507,7 +507,7 @@ fn after_server_list(state: &mut AppState) {
             .as_ref()
             .and_then(|visit| crate::ui::wol_login::lookup(&visit.credentials, &auto_name))
             .cloned();
-        let globals = &mut state.frontend.wol_account;
+        let globals = state.frontend.wol_account.globals_mut();
         globals.password.clear();
         match stored {
             None => globals.nickname.clear(),
@@ -559,8 +559,8 @@ fn prepare_login_dialog(frontend: &mut FrontendState, game_config: Option<&GameC
     let Some(file) = super::persona::info_file(frontend.wol.as_ref(), game_config) else {
         return;
     };
-    if frontend.wol_account.nickname.is_empty() {
-        frontend.wol_account.nickname = file.last_valid();
+    if frontend.wol_account.nickname().is_empty() {
+        frontend.wol_account.set_nickname(file.last_valid());
     }
     file.set_auto_login("");
 }
@@ -592,7 +592,7 @@ fn auto_login_failed(state: &mut AppState) {
 /// Start the connect after `0x10F` closed with Login (`0x007874E2..`):
 /// the persona's preferred server picks the record.
 pub(super) fn begin_connect(state: &mut AppState) {
-    let nickname = state.frontend.wol_account.nickname.clone();
+    let nickname = state.frontend.wol_account.nickname().to_owned();
     let online = state
         .frontend
         .wol
@@ -1159,7 +1159,7 @@ fn connect_succeeded(state: &mut AppState) {
     ) {
         return;
     }
-    let nickname = state.frontend.wol_account.nickname.clone();
+    let nickname = state.frontend.wol_account.nickname().to_owned();
     let visit = state.frontend.wol.as_ref().expect("WOL visit");
     let online = visit.provider == WolProvider::Online;
     let server = visit
@@ -1231,7 +1231,7 @@ fn connect_succeeded(state: &mut AppState) {
 /// as unknown) against the persona's decides what is sent; with neither,
 /// `0xFE` asks.
 fn locale_decided(state: &mut AppState) {
-    let nickname = state.frontend.wol_account.nickname.clone();
+    let nickname = state.frontend.wol_account.nickname().to_owned();
     let Some(visit) = state.frontend.wol.as_mut() else {
         return;
     };
@@ -1277,7 +1277,7 @@ fn locale_decided(state: &mut AppState) {
 /// 0, `0x00786C10`): the persona takes it with priority 3 and is saved, and
 /// a nonzero one is sent (`0x00786CEF..0x00786D5E`).
 pub(super) fn locale_chosen(state: &mut AppState, locale: i32) {
-    let nickname = state.frontend.wol_account.nickname.clone();
+    let nickname = state.frontend.wol_account.nickname().to_owned();
     let mut persona = state
         .frontend
         .wol
@@ -1302,7 +1302,7 @@ pub(super) fn locale_chosen(state: &mut AppState, locale: i32) {
 /// API+0xB8, the locale request again, and the table entry: `0x007AE1F0`
 /// removes it and only a removed one is inserted again (`0x007ACBE0`).
 pub(super) fn send_locale(frontend: &mut FrontendState, locale: i32) {
-    let nickname = frontend.wol_account.nickname.clone();
+    let nickname = frontend.wol_account.nickname().to_owned();
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
@@ -1331,7 +1331,7 @@ fn connect_returned(state: &mut AppState) {
     if !flow.auto {
         // Remember with registry bit 1 clear: 0x00789500 stores the account
         // and the settings are written again (0x00787621..0x0078766A).
-        let globals = state.frontend.wol_account.clone();
+        let globals = state.frontend.wol_account.clone_globals();
         if globals.remember {
             request(
                 state.frontend.wol.as_mut(),

@@ -8,7 +8,7 @@ impl WolCapture {
     pub(super) fn options_page(
         wol: &Option<WolVisit>,
     ) -> Result<&crate::app::shell_wol::options::WolOptionsPage> {
-        match &wol.as_ref().context("WOL visit")?.page {
+        match wol.as_ref().context("WOL visit")?.page() {
             crate::app::shell_wol::WolPage::Options(page) => Ok(page),
             _ => bail!("0x2BC is not open"),
         }
@@ -32,7 +32,7 @@ impl WolCapture {
         use crate::ui::wol_options::{
             BUDDIES, CANCEL, CHECKBOXES, MUSIC, OK, PAGES, SOUND_OPTIONS,
         };
-        let live = state.frontend.wol_preferences;
+        let live = state.frontend.wol_preferences.get();
         let checks =
             shown(&state.frontend, &state.dialogs).map(|(preferences, _)| preferences.checks());
         ensure!(
@@ -114,7 +114,7 @@ impl WolCapture {
                     "the preview did not queue -3"
                 );
                 ensure!(
-                    state.frontend.wol_preferences == live
+                    state.frontend.wol_preferences.get() == live
                         && read_settings(state.config.game_config())?
                             == self.options_before.clone().context("before")?.0,
                     "the preview changed a preference"
@@ -167,7 +167,7 @@ impl WolCapture {
         use crate::ui::wol_options::{CANCEL, MUSIC, OK, SOUND_OPTIONS};
         self.options_before = Some((
             read_settings(state.config.game_config())?,
-            state.frontend.wol_preferences,
+            state.frontend.wol_preferences.get(),
         ));
         let layout = options::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
         ensure!(
@@ -176,7 +176,7 @@ impl WolCapture {
         );
         options_checkbox(state, MUSIC)?;
         ensure!(
-            state.frontend.wol_preferences.lobby_music == 0
+            state.frontend.wol_preferences.get().lobby_music == 0
                 && state.settings.wol_preferences().lobby_music == 0
                 && state.audio.theme.saved_slots()[1] == crate::audio::theme::THEME_HOLD,
             "Play Music did not apply in place"
@@ -359,18 +359,18 @@ impl WolCapture {
         ensure!(
             lobby.shown
                 && matches!(
-                    state.frontend.wol.as_ref().map(|visit| &visit.page),
+                    state.frontend.wol.as_ref().map(|visit| visit.page()),
                     Some(crate::app::shell_wol::WolPage::Lobby)
                 ),
             "0x113 did not come back"
         );
         let requests = self.requests(&mut state.frontend.wol, frame)?;
         ensure!(
-            requests == Self::applied(&state.frontend.wol_preferences),
+            requests == Self::applied(state.frontend.wol_preferences.as_ref()),
             "0x0077E110 did not send the preferences: {requests:?}"
         );
         let (bytes, before) = self.options_before.clone().context("before")?;
-        let live = state.frontend.wol_preferences;
+        let live = state.frontend.wol_preferences.get();
         if self.target == WolTarget::OptionsCancel {
             ensure!(
                 live == before

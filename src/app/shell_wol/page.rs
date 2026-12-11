@@ -187,7 +187,7 @@ pub(crate) fn open_page_dialog(
         page.address(
             dialogs,
             name,
-            &mut frontend.wol_lobby_globals.page_last_control,
+            frontend.wol_lobby_globals.page_last_control_mut(),
         )
     });
     if let Some(visit) = frontend.wol.as_mut() {
@@ -409,7 +409,7 @@ fn open_received(
     renderer: &RendererState,
     modal: bool,
 ) {
-    let fallback = frontend.wol_buddies.selected.clone();
+    let fallback = frontend.wol_buddies.selected().to_owned();
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
@@ -492,7 +492,7 @@ fn send_page(
     text: Vec<u16>,
     color: u32,
 ) {
-    let mut echo: Vec<u16> = format!("[{}] ", frontend.wol_account.nickname)
+    let mut echo: Vec<u16> = format!("[{}] ", frontend.wol_account.nickname())
         .encode_utf16()
         .collect();
     echo.extend_from_slice(&text);
@@ -609,7 +609,7 @@ fn with_last<R>(
     Some(f(
         page,
         dialogs,
-        &mut frontend.wol_lobby_globals.page_last_control,
+        frontend.wol_lobby_globals.page_last_control_mut(),
     ))
 }
 

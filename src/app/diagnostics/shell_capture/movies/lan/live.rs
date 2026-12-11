@@ -1014,8 +1014,8 @@ impl LiveLanCapture {
                 "live LAN admission stalled: phase={:?}, pending={:?}, modal={:?}, lobby={:?}",
                 self.phase,
                 lobby.and_then(|lobby| lobby.pending_game()),
-                lobby.and_then(|lobby| lobby.modal),
-                lobby.map(|lobby| &lobby.lobby)
+                lobby.and_then(|lobby| lobby.modal()),
+                lobby.map(|lobby| lobby.lobby())
             );
         }
         match self.phase {
@@ -1118,7 +1118,7 @@ impl LiveLanCapture {
                     .lan
                     .as_ref()
                     .context("BB")?
-                    .lobby
+                    .lobby()
                     .games
                     .iter()
                     .position(|game| game.name == HOST_NAME && game.open);
@@ -1126,7 +1126,7 @@ impl LiveLanCapture {
                     // Index0 is BB's synthetic no-game row. Drive its normal
                     // selection handler, which emits the real query packet.
                     let layout = lobby::layout(&state.renderer.gpu, state.shell_layout.wide());
-                    let lobby_state = &state.frontend.lan.as_ref().context("BB")?.lobby;
+                    let lobby_state = state.frontend.lan.as_ref().context("BB")?.lobby();
                     let top = lobby::list_top(&state.dialogs, crate::ui::lan_shell::GAMES);
                     let geometry = vera20k_gui::shell::list::ShellListGeometry::new(
                         layout.rect(crate::ui::lan_shell::GAMES).unwrap_or_default(),

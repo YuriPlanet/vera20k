@@ -47,40 +47,25 @@ pub(crate) struct FrontendState {
     pub(crate) launcher_sign_in: crate::app::shell_wol::LauncherSignIn,
     /// The login chain's process globals (nickname, password, Remember,
     /// changed byte); they outlive every WOL visit.
-    pub(crate) wol_account: crate::ui::wol_login::WolAccountGlobals,
-    /// The offline WOL test service's credential store.
-    pub(crate) wol_test_credentials: Vec<crate::ui::wol_login::WolCredential>,
-    /// A shell capture's WOL provider, which its Internet visit opens with.
-    pub(crate) wol_capture_provider: Option<crate::app::shell_wol::WolProvider>,
+    pub(crate) wol_account: crate::app::frontend::online_owners::WolAccountOwner,
+    /// Offline capture and WOL test-service harness state.
+    pub(crate) wol_test: crate::app::shell_wol_driver::WolTestHarnessOwner,
     /// LAN lobby interaction/discovery; admitted participants belong to MatchSession.
     pub(crate) lan: Option<crate::app::shell_lan::LanShellRuntime>,
     pub(crate) network_setup_protocol:
         Option<crate::app::shell_network_setup::NetworkSetupProtocol>,
     /// Network setup control interaction; values are projected from MatchSession.
-    pub(crate) multiplayer_setup: Option<crate::ui::multiplayer_setup::MultiplayerSetupState>,
-    /// The host's last Create Game choices, which its next VERA room takes.
-    pub(crate) room_limits: crate::ui::room_limits::RoomLimits,
-    /// The host's last Room name in VERA's online lobby.
-    pub(crate) wol_room_name: Option<String>,
-    /// The host unticked Ranked game at its last Create Game in VERA's online lobby.
-    pub(crate) wol_room_unranked: bool,
-    /// The host's Watching at its last Create Game in VERA's online lobby.
-    pub(crate) wol_room_watching: crate::ui::wol_lobby::RoomWatching,
+    pub(crate) multiplayer_setup: crate::app::frontend::online_owners::MultiplayerSetupOwner,
+    /// Host's remembered Create Game choices across LAN and online rooms.
+    pub(crate) room_prefs: crate::app::frontend::online_owners::OnlineRoomPrefsOwner,
     /// The WOL pages' loaded art by dialog, each freed with its page.
-    pub(crate) wol_art: Vec<(
-        crate::ui::shell::descriptor::DialogResourceId,
-        crate::render::main_menu_shell_chrome::WolPageArt,
-    )>,
+    pub(crate) wol_art: crate::app::frontend::online_owners::WolArtOwner,
     /// The buddy mirror and its queues.
     pub(crate) wol_buddies: crate::app::shell_wol::buddies::WolBuddies,
-    /// The offline WOL test service's buddy list.
-    pub(crate) wol_test_buddies: Vec<String>,
-    /// The offline WOL test service's stand-in guest of a created game.
-    pub(crate) wol_test_guest: crate::app::shell_wol_driver::WolTestGuest,
     /// The custom lobby's process globals (sorts, lobby number, filters).
     pub(crate) wol_lobby_globals: crate::app::shell_wol::lobby::WolLobbyGlobals,
     /// Live `[WOnline]` preferences.
-    pub(crate) wol_preferences: crate::ui::wol_options::WolPreferences,
+    pub(crate) wol_preferences: crate::app::frontend::online_owners::WolPreferencesOwner,
     pub(crate) replays: crate::app::recent_replays::ReplayPage,
     /// The online login page's lobby counts.
     pub(crate) login_info: crate::app::shell_wol::login_info::LoginInfo,

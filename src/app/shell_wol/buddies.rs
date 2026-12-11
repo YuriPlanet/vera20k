@@ -54,10 +54,21 @@ pub(crate) struct WolBuddies {
     games_at: Option<Instant>,
     /// `[0xB76E24]`: the selected buddy (static Wstring `0x0077CA30`);
     /// `0x116`'s init leaves it, and `0x11E`'s reply-to falls back to it.
-    pub(crate) selected: String,
+    selected: String,
 }
 
 impl WolBuddies {
+    pub(crate) fn selected(&self) -> &str {
+        &self.selected
+    }
+
+    pub(crate) fn set_selected(&mut self, name: String) {
+        self.selected = name;
+    }
+
+    pub(crate) fn clear_selected(&mut self) {
+        self.selected.clear();
+    }
     pub(crate) fn names(&self) -> &[String] {
         &self.names
     }
@@ -293,7 +304,7 @@ pub(super) fn buddy_list_received(
     let Ok(users) = result else {
         return;
     };
-    let local = frontend.wol_account.nickname.clone();
+    let local = frontend.wol_account.nickname().to_owned();
     for user in users {
         if frontend.wol_buddies.valid_new(&user, &local) {
             frontend.wol_buddies.append(user);
@@ -349,7 +360,7 @@ pub(super) fn ladder_received(
     if frontend.wol.as_ref().is_none_or(|visit| visit.in_game) || records.is_empty() {
         return;
     }
-    let ladder = &mut frontend.wol_lobby_globals.ladder;
+    let ladder = frontend.wol_lobby_globals.ladder_mut();
     if ladder.len() > LADDER_TABLE_LIMIT {
         ladder.clear();
     }
@@ -360,7 +371,7 @@ pub(super) fn ladder_received(
         let name = record.name.clone();
         frontend
             .wol_lobby_globals
-            .ladder
+            .ladder_mut()
             .insert(name.to_ascii_lowercase(), record);
         super::lobby::rank_changed(frontend, &name);
     }

@@ -1484,7 +1484,7 @@ impl App {
                     .frontend
                     .lan
                     .as_ref()
-                    .is_some_and(|lan| lan.creating || lan.modal.is_some());
+                    .is_some_and(|lan| lan.creating() || lan.modal().is_some());
                 if boxed {
                     crate::app::shell_lan::key_press(state, Some(KeyCode::Escape), None);
                     return;
@@ -3839,7 +3839,7 @@ impl ApplicationHandler for App {
                     // The login page's own buttons let go; an account
                     // popup over it keeps its press.
                     if let Some(crate::app::shell_wol::WolPage::Login(_)) =
-                        state.frontend.wol.as_ref().map(|visit| &visit.page)
+                        state.frontend.wol.as_ref().map(|visit| visit.page())
                     {
                         let dialog = crate::ui::wol_login::DIALOG;
                         state.dialogs.drop_pointer_in(dialog);

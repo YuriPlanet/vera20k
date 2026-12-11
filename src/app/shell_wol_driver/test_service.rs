@@ -44,7 +44,6 @@ use crate::ui::wol_chat::WolChatLine;
 use crate::ui::wol_lobby::{
     EX_INFO_VERSION, GAME_CHANNEL, MEMBER_OPERATOR, MEMBER_VOICE, WolChannel, WolMember,
 };
-use crate::ui::wol_login::WolAccountGlobals;
 use crate::ui::wol_login::WolCredential;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
@@ -184,7 +183,7 @@ pub(crate) enum WolTestGuest {
 /// kick echo.
 fn guest_answer(state: &mut AppState, request: &NetworkSetupRequest) {
     let local = nickname(&state.frontend.wol_account);
-    match (state.frontend.wol_test_guest, request) {
+    match (state.frontend.wol_test.guest(), request) {
         (WolTestGuest::Expected, NetworkSetupRequest::PublishOptions) => guest_joins(state, true),
         (WolTestGuest::Joined, NetworkSetupRequest::PublishOptions) => {
             guest_map_status(state);
@@ -220,7 +219,7 @@ fn guest_answer(state: &mut AppState, request: &NetworkSetupRequest) {
             }
         }
         (WolTestGuest::Joined, NetworkSetupRequest::Kick { name, .. }) if name == GUEST => {
-            state.frontend.wol_test_guest = WolTestGuest::Kicked;
+            state.frontend.wol_test.set_guest(WolTestGuest::Kicked);
             let Some(channel) = lobby::current_channel(state.frontend.wol.as_ref()) else {
                 return;
             };
@@ -241,7 +240,7 @@ fn guest_answer(state: &mut AppState, request: &NetworkSetupRequest) {
 /// colour 3) and `K1`; after C2's first options it also accepts, while a
 /// Quick Match guest accepts on the host's options that its join brings.
 fn guest_joins(state: &mut AppState, accept: bool) {
-    state.frontend.wol_test_guest = WolTestGuest::Joined;
+    state.frontend.wol_test.set_guest(WolTestGuest::Joined);
     service_event(state, WolServiceEvent::UserJoined(member(GUEST, 0)));
     let slot = crate::skirmish_launch::SkirmishLocalSlot {
         country: crate::skirmish_launch::LaunchCountry::Korea,
@@ -377,20 +376,17 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
     let event = match request {
         WolServiceRequest::EnsureApi => WolServiceEvent::Api(WolApiStatus::Available),
         WolServiceRequest::ListCredentials => {
-            WolServiceEvent::Credentials(state.frontend.wol_test_credentials.clone())
+            WolServiceEvent::Credentials(state.frontend.wol_test.credentials().to_vec())
         }
         WolServiceRequest::StoreCredential {
             nickname, password, ..
         } => {
-            store_credential(&mut state.frontend.wol_test_credentials, nickname, password);
+            state.frontend.wol_test.store_credential(nickname, password);
             return;
         }
         WolServiceRequest::ForgetSignIn => return,
         WolServiceRequest::ForgetCredential { slot } => {
-            state
-                .frontend
-                .wol_test_credentials
-                .retain(|stored| stored.slot != slot);
+            state.frontend.wol_test.forget_credential(slot);
             return;
         }
         WolServiceRequest::FetchServers { .. } => {
@@ -484,18 +480,15 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
             squad: Err(NO_SQUAD),
         },
         WolServiceRequest::ListBuddies => {
-            WolServiceEvent::Buddies(Ok(state.frontend.wol_test_buddies.clone()))
+            WolServiceEvent::Buddies(Ok(state.frontend.wol_test.buddies().to_vec()))
         }
         // The add/delete result sinks (+0x98/+0x9C) ignore the answer.
         WolServiceRequest::AddBuddy(name) => {
-            let buddies = &mut state.frontend.wol_test_buddies;
-            if !buddies.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
-                buddies.push(name);
-            }
+            state.frontend.wol_test.add_buddy(name);
             return;
         }
         WolServiceRequest::RemoveBuddy(name) => {
-            state.frontend.wol_test_buddies.retain(|known| *known != name);
+            state.frontend.wol_test.remove_buddy(&name);
             return;
         }
         WolServiceRequest::LadderRecords(names) => WolServiceEvent::Ladder(
@@ -528,7 +521,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
             WolServiceEvent::ChannelLeft
         }
         WolServiceRequest::CreateChannel { .. } => {
-            state.frontend.wol_test_guest = WolTestGuest::Expected;
+            state.frontend.wol_test.set_guest(WolTestGuest::Expected);
             let local = nickname(&state.frontend.wol_account);
             service_event(
                 state,
@@ -745,8 +738,8 @@ fn locate(name: &str, hash: i32, map: &str) -> Result<WolChannel, u32> {
     }
 }
 
-fn nickname(account: &WolAccountGlobals) -> String {
-    account.nickname.clone()
+fn nickname(account: &crate::app::frontend::online_owners::WolAccountOwner) -> String {
+    account.nickname().to_owned()
 }
 
 fn member(name: &str, flags: u32) -> WolMember {
@@ -973,7 +966,11 @@ fn host_of(channel: &str) -> &str {
 /// Remember after a login: the same nickname keeps its slot with the new
 /// password, a new one takes the first free slot of 1..32; with none free
 /// it is dropped. The stores' real slot policy is WOLAPI's and unknown.
-fn store_credential(stored: &mut Vec<WolCredential>, nickname: String, password: String) {
+pub(super) fn store_credential(
+    stored: &mut Vec<WolCredential>,
+    nickname: String,
+    password: String,
+) {
     if let Some(existing) = stored
         .iter_mut()
         .find(|stored| stored.nickname.eq_ignore_ascii_case(&nickname))

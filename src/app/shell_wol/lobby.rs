@@ -148,31 +148,61 @@ const BAD_CHANNEL_KEY: u32 = 0x8004_01F8;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WolLobbyGlobals {
     /// `[0xB77DD4]`: the chat lobby number the picker rejoins.
-    pub(crate) lobby_number: i32,
+    lobby_number: i32,
     /// `[0xB77E44]` and `[0xB77E48]`.
-    pub(crate) game_sort: GameSort,
-    pub(crate) player_sort: PlayerSort,
+    game_sort: GameSort,
+    player_sort: PlayerSort,
     /// `[0xA8B540]`: Create's Limit Screen Resolution.
-    pub(crate) limit_resolution: bool,
+    limit_resolution: bool,
     /// `[0xB77E8C]`: the `0xCF` control that last notified, never reset.
-    pub(crate) page_last_control: u16,
+    page_last_control: u16,
     /// The ladder table `0xB77D80` (`[0xB77E0C]` outside mode 3; `0x00780110`
     /// clears only the clan and mode-3 tables) and the high-score table
     /// `0xB76640`, keyed by the ASCII-lowered name the lookups use
     /// (`0x007B5B30`).
     /// RESIDUAL: Quick Match's mode-3 ladder table `0xB73AF8`, which the
     /// WOL reset clears, shares this table.
-    pub(crate) ladder: std::collections::HashMap<String, service::WolLadderRecord>,
-    pub(crate) high_scores: std::collections::HashMap<String, service::WolHighScoreRecord>,
+    ladder: std::collections::HashMap<String, service::WolLadderRecord>,
+    high_scores: std::collections::HashMap<String, service::WolHighScoreRecord>,
     /// VERA: the VERA20K Online season the tables were filled in, `None`
     /// before its first `ladder` event ([`Self::ladder_season`]).
-    pub(crate) ladder_season: Option<Option<u32>>,
+    ladder_season: Option<Option<u32>>,
     /// VERA: what the online page's games hide, as the player last ticked it
     /// (Hide Full, Hide Locked).
-    pub(crate) room_filter: RoomFilter,
+    room_filter: RoomFilter,
 }
 
 impl WolLobbyGlobals {
+    pub(crate) fn lobby_number(&self) -> i32 {
+        self.lobby_number
+    }
+
+    pub(crate) fn set_lobby_number(&mut self, number: i32) {
+        self.lobby_number = number;
+    }
+
+    pub(crate) fn game_sort(&self) -> GameSort {
+        self.game_sort
+    }
+
+    pub(crate) fn player_sort(&self) -> PlayerSort {
+        self.player_sort
+    }
+
+    pub(crate) fn page_last_control_mut(&mut self) -> &mut u16 {
+        &mut self.page_last_control
+    }
+
+    pub(crate) fn ladder(&self) -> &std::collections::HashMap<String, service::WolLadderRecord> {
+        &self.ladder
+    }
+
+    pub(crate) fn ladder_mut(
+        &mut self,
+    ) -> &mut std::collections::HashMap<String, service::WolLadderRecord> {
+        &mut self.ladder
+    }
+
     /// VERA: a `ladder` event from VERA20K Online's `season` (`None` when
     /// none runs). A season other than the one the tables were filled in
     /// empties both, so the season before's ranks and badges go; true then,
@@ -857,8 +887,8 @@ fn room_line(
 }
 
 /// The login nickname `[0xB73E40]` (the MultiPlayer handle).
-fn nickname(account: &WolAccountGlobals) -> String {
-    account.nickname.clone()
+fn nickname(account: &crate::app::frontend::online_owners::WolAccountOwner) -> String {
+    account.nickname().to_owned()
 }
 
 fn admission_context(wol: Option<&WolVisit>, process_assets: &ProcessAssets) -> AdmissionContext {
@@ -1333,7 +1363,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     visit.page = WolPage::Lobby;
     // Disjoint from the visit's borrow.
     let login = crate::ui::wol_login::DIALOG;
-    state.frontend.wol_art.retain(|(id, _)| *id != login);
+    state.frontend.wol_art.free(login);
     state.frontend.chrome.set_shell_route(ShellRoute::WolLobby);
     state.dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     let now = Instant::now();
@@ -3450,19 +3480,19 @@ fn popup_action(
             watching,
         } => {
             if let Some(room) = room {
-                frontend.room_limits = room;
+                frontend.room_prefs.set_room_limits(room);
             }
             if let Some(ranked) = ranked {
-                frontend.wol_room_unranked = !ranked;
+                frontend.room_prefs.set_wol_room_unranked(!ranked);
             }
             // The room takes it when its setup opens.
             if let Some(watching) = watching {
-                frontend.wol_room_watching = watching;
+                frontend.room_prefs.set_wol_room_watching(watching);
             }
             // An untouched Room name keeps gamemd's "%s's_game".
             let default = default_room_name(&nickname(&frontend.wol_account));
             let name = name.filter(|name| *name != default);
-            frontend.wol_room_name = name.clone();
+            frontend.room_prefs.set_wol_room_name(name.clone());
             let ranked = ranked.unwrap_or(true);
             create_confirmed(
                 frontend,
@@ -3608,14 +3638,8 @@ fn send_chat(
             // bytes without saving; the next WOL entry re-reads VERA.INI.
             let live = &mut frontend.wol_preferences;
             let on = match filter {
-                WolChatFilter::Buddy => {
-                    live.display_buddies = !live.display_buddies;
-                    live.display_buddies
-                }
-                WolChatFilter::Clan => {
-                    live.display_clan = !live.display_clan;
-                    live.display_clan
-                }
+                WolChatFilter::Buddy => live.toggle_display_buddies(),
+                WolChatFilter::Clan => live.toggle_display_clan(),
             };
             let notice = units(strings, filter.notice(on));
             echo(
@@ -3822,12 +3846,13 @@ pub(super) fn begin_create(
     }
     let limit = globals.limit_resolution;
     let squad = squad_id(frontend.wol.as_ref());
-    let room = frontend.room_limits;
-    let ranked = !frontend.wol_room_unranked;
-    let watching = frontend.wol_room_watching;
+    let room = frontend.room_prefs.room_limits();
+    let ranked = !frontend.room_prefs.wol_room_unranked();
+    let watching = frontend.room_prefs.wol_room_watching();
     let name = frontend
-        .wol_room_name
-        .clone()
+        .room_prefs
+        .wol_room_name()
+        .map(str::to_owned)
         .unwrap_or_else(|| default_room_name(&nickname(&frontend.wol_account)));
     let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
         return;

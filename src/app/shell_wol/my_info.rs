@@ -110,7 +110,7 @@ pub(super) fn open(
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
-    let nickname = frontend.wol_account.nickname.clone();
+    let nickname = frontend.wol_account.nickname().to_owned();
     let persona = super::persona::load(frontend.wol.as_ref(), game_config, strings, &nickname);
     let texts = super::persona::profile_texts(strings, &nickname, &persona);
     let auto_login = auto_login_names(frontend, game_config);
@@ -172,7 +172,7 @@ pub(super) fn locale_count(
     renderer: &RendererState,
     count: i32,
 ) {
-    let nickname = frontend.wol_account.nickname.clone();
+    let nickname = frontend.wol_account.nickname().to_owned();
     let persona = super::persona::load(frontend.wol.as_ref(), game_config, strings, &nickname);
     let rows = crate::ui::wol_persona::locale_rows(
         (0..count.max(0)).map(|locale| (locale, strings.text(&format!("WOL:Locale{locale:02}")))),
@@ -252,7 +252,7 @@ fn apply(
     renderer: &RendererState,
     action: MyInfoAction,
 ) -> Option<ClientStep> {
-    let nickname = frontend.wol_account.nickname.clone();
+    let nickname = frontend.wol_account.nickname().to_owned();
     // LoadRecord, the setter, then SaveProfileToINI (dirty only).
     let write = |wol: Option<&WolVisit>, set: &dyn Fn(&mut WolPersona)| {
         let mut record = super::persona::load(wol, game_config, strings, &nickname);
@@ -277,8 +277,8 @@ fn apply(
             // 0x00799222: the clear frees the buffer; a stored slot's
             // nickname allocates it again (0x007B48D0).
             let account = &mut frontend.wol_account;
-            account.nickname = name.clone();
-            account.nickname_allocated = slot != -1 && !name.is_empty();
+            account.set_nickname(name.clone());
+            account.set_nickname_allocated(slot != -1 && !name.is_empty());
             let persona = super::persona::load(frontend.wol.as_ref(), game_config, strings, &name);
             let texts = super::persona::profile_texts(strings, &name, &persona);
             let auto_login = auto_login_names(frontend, game_config);

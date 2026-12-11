@@ -337,7 +337,7 @@ impl LiveRoundFlow {
         self.last_heartbeat = Instant::now();
         let (page, pending) = frontend.wol.as_ref().map_or(("none", 0), |visit| {
             use crate::app::shell_wol::WolPage;
-            let page = match &visit.page {
+            let page = match visit.page() {
                 WolPage::Welcome => "welcome",
                 WolPage::Backdrop { .. } => "backdrop",
                 WolPage::Login(_) => "login",
@@ -451,7 +451,7 @@ impl LiveRoundFlow {
                 let layout = persona::layout(state.frontend.wol.as_ref(), &state.renderer.gpu)
                     .context("online location dialog")?;
                 let Some(WolPage::Locale(page)) =
-                    state.frontend.wol.as_ref().map(|visit| &visit.page)
+                    state.frontend.wol.as_ref().map(|visit| visit.page())
                 else {
                     bail!("online location dialog lost its model");
                 };
@@ -689,7 +689,7 @@ impl LiveRoundFlow {
                     state.frontend.shell_exit.is_some(),
                     "Play as Guest did not start the login slide-out"
                 );
-                let identity = &mut state.frontend.wol_account;
+                let identity = state.frontend.wol_account.globals_mut();
                 identity.nickname.clone_from(&self.online_config().account);
                 identity.generated_guest = false;
                 self.record(
@@ -726,10 +726,13 @@ impl LiveRoundFlow {
                 }
                 if core.host() {
                     if self.online_config().replay_opponent.is_some() {
-                        state.frontend.room_limits.players = 2;
-                        state.frontend.room_limits.spectators = false;
-                        state.frontend.wol_room_unranked = true;
-                        state.frontend.wol_room_watching = wol_lobby::RoomWatching::Off;
+                        state.frontend.room_prefs.set_room_players(2);
+                        state.frontend.room_prefs.set_room_spectators(false);
+                        state.frontend.room_prefs.set_wol_room_unranked(true);
+                        state
+                            .frontend
+                            .room_prefs
+                            .set_wol_room_watching(wol_lobby::RoomWatching::Off);
                     }
                     let layout = crate::app::shell_wol::lobby::layout(
                         state.frontend.wol.as_ref(),

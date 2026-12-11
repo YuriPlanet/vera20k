@@ -138,7 +138,7 @@ pub(crate) fn read_wol_settings(
     frontend: &mut FrontendState,
     options_profile: &RetailOptionsProfile,
 ) {
-    frontend.wol_preferences = options_profile.wol_preferences();
+    frontend.wol_preferences.set(options_profile.wol_preferences());
     frontend.multiplayer_shell_runtime.reload_observer_mode();
 }
 
@@ -150,7 +150,7 @@ pub(crate) fn read_wol_settings(
 pub(crate) fn apply_wol_preferences(frontend: &mut FrontendState, audio: &mut AppAudioRuntime) {
     send_wol_preferences(frontend);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    let lobby_music = frontend.wol_preferences.lobby_music != 0;
+    let lobby_music = frontend.wol_preferences.get().lobby_music != 0;
     audio.apply_wol_lobby_music_rule(lobby_music, now_ms);
 }
 
@@ -158,7 +158,7 @@ pub(crate) fn apply_wol_preferences(frontend: &mut FrontendState, audio: &mut Ap
 /// filter (API+0x7C) and then find/page (API+0x68), whose results are
 /// ignored.
 fn send_wol_preferences(frontend: &mut FrontendState) {
-    let live = frontend.wol_preferences;
+    let live = frontend.wol_preferences.get();
     if frontend.wol.as_ref().is_some_and(|visit| visit.api) {
         service::request(
             frontend.wol.as_mut(),
@@ -263,7 +263,7 @@ pub(crate) struct WolVisit {
     /// `[0xAC116C]`: the WOLAPI object exists. Created by `0x00786390`
     /// and released only when the visit ends (`0x0077B532` -> `0x00786080`).
     api: bool,
-    pub(crate) page: WolPage,
+    page: WolPage,
     /// Server records of the last list (`0xB778D8` count, `0xF8` records)
     /// and the selected record `[0xB76468]` (-1 for none).
     servers: Vec<WolServer>,
@@ -275,7 +275,7 @@ pub(crate) struct WolVisit {
     /// Full retail controls belong to explicit native UI captures only.
     legacy_ui: bool,
     /// [`ShellLayout::wide`], for the layouts that see the visit alone.
-    pub(crate) wide_menus: bool,
+    wide_menus: bool,
     live_service: Option<live_service::LiveService>,
     requests: Vec<WolServiceRequest>,
     /// Latest account form submission, including one still queued for the next poll.
@@ -402,6 +402,18 @@ impl WolVisit {
     /// Whether the visit's pages go wide: the normal online visit's.
     pub(crate) fn wide_pages(&self) -> bool {
         self.wide_menus && self.modern_ui()
+    }
+
+    pub(crate) fn set_wide_menus(&mut self, wide: bool) {
+        self.wide_menus = wide;
+    }
+
+    pub(crate) fn page(&self) -> &WolPage {
+        &self.page
+    }
+
+    pub(crate) fn page_mut(&mut self) -> &mut WolPage {
+        &mut self.page
     }
 
     pub(crate) fn modern_ui(&self) -> bool {
@@ -884,7 +896,7 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
     persona::enter_wol_main(&mut state.frontend, state.config.game_config());
     read_wol_settings(&mut state.frontend, &state.settings);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    let lobby_music = state.frontend.wol_preferences.lobby_music != 0;
+    let lobby_music = state.frontend.wol_preferences.get().lobby_music != 0;
     let saved_shuffle =
         state
             .audio
@@ -912,6 +924,7 @@ impl App {
         renderer: &RendererState,
         settings: &mut RetailOptionsProfile,
         audio: &mut AppAudioRuntime,
+        capture_provider: Option<WolProvider>,
     ) -> ClientStep {
         crate::app::shell_main_menu::clear_typed_codes_for_network_session(
             frontend.main_menu.main_menu_shell_state_mut(),
@@ -926,10 +939,10 @@ impl App {
         let _ = super::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         read_wol_settings(frontend, settings);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-        let lobby_music = frontend.wol_preferences.lobby_music != 0;
+        let lobby_music = frontend.wol_preferences.get().lobby_music != 0;
         let saved_shuffle = audio.enter_wol_lobby_music(lobby_music, now_ms);
         let mut visit = WolVisit::open(saved_shuffle);
-        visit.provider = frontend.wol_capture_provider.unwrap_or(WolProvider::Online);
+        visit.provider = capture_provider.unwrap_or(WolProvider::Online);
         visit.set_legacy_ui(shell_layout.native_controls());
         visit.wide_menus = shell_layout.wide();
         frontend.wol = Some(visit);

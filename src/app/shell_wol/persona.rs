@@ -105,11 +105,11 @@ pub(super) fn save(
 /// `WOL_Main` entry (`0x0077B322..0x0077B399`): an empty nickname
 /// `[0xB73E40]` becomes AutoLogin, then LastValid.
 pub(super) fn enter_wol_main(frontend: &mut FrontendState, game_config: Option<&GameConfig>) {
-    if !frontend.wol_account.nickname.is_empty() {
+    if !frontend.wol_account.nickname().is_empty() {
         return;
     }
     // The assignment allocates the buffer even for an empty AutoLogin.
-    frontend.wol_account.nickname_allocated = true;
+    frontend.wol_account.set_nickname_allocated(true);
     let Some(file) = info_file(frontend.wol.as_ref(), game_config) else {
         return;
     };
@@ -117,7 +117,7 @@ pub(super) fn enter_wol_main(frontend: &mut FrontendState, game_config: Option<&
     if nickname.is_empty() {
         nickname = file.last_valid();
     }
-    frontend.wol_account.nickname = nickname;
+    frontend.wol_account.set_nickname(nickname);
 }
 
 /// `0x10E`'s init (`0x007989AA`): with a nickname, the persona (loading it
@@ -127,7 +127,7 @@ pub(super) fn welcome_texts(
     game_config: Option<&GameConfig>,
     strings: &Strings,
 ) -> Vec<(u16, String)> {
-    let nickname = &frontend.wol_account.nickname;
+    let nickname = frontend.wol_account.nickname();
     if nickname.is_empty() {
         return Vec::new();
     }
@@ -198,7 +198,7 @@ pub(super) fn user_locales(
             return false;
         }
     };
-    let nickname = frontend.wol_account.nickname.clone();
+    let nickname = frontend.wol_account.nickname().to_owned();
     let mut local = None;
     if let Some(visit) = frontend.wol.as_mut() {
         for (name, locale) in users {
@@ -300,7 +300,7 @@ pub(crate) fn commit_auto_login(
     super::leaf::free_art(&mut frontend.wol_art, AUTO_LOGIN_DIALOG);
     if let Some(file) = info_file(frontend.wol.as_ref(), game_config) {
         match answer {
-            AutoLoginAnswer::Yes => file.set_auto_login(&frontend.wol_account.nickname),
+            AutoLoginAnswer::Yes => file.set_auto_login(frontend.wol_account.nickname()),
             AutoLoginAnswer::No { ask_again } => file.set_ask_auto_login(ask_again),
         }
     }

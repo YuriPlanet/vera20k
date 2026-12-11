@@ -424,8 +424,8 @@ fn csf_name_line(
     );
 }
 
-fn nickname(account: &WolAccountGlobals) -> String {
-    account.nickname.clone()
+fn nickname(account: &crate::app::frontend::online_owners::WolAccountOwner) -> String {
+    account.nickname().to_owned()
 }
 
 /// The runner `0x0079FC40`'s entry after the login (`0x0077B439`): the

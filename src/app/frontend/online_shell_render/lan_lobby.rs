@@ -92,8 +92,11 @@ fn lan_notice(
 ) -> Option<crate::ui::shell::modal::ShellBox> {
     use crate::app::shell_lan::{MODAL, OK};
     let runtime = lan.as_ref()?;
-    let key = runtime.modal?;
-    let body = (runtime.modal_body.clone()).unwrap_or_else(|| strings.label(key, key));
+    let key = runtime.modal()?;
+    let body = runtime
+        .modal_body()
+        .map(str::to_owned)
+        .unwrap_or_else(|| strings.label(key, key));
     let ok = strings.label("TXT_OK", "OK");
     Some(crate::ui::shell::modal::ShellBox::new(MODAL, body).button(OK, ok))
 }
@@ -187,7 +190,7 @@ pub(crate) fn render_lan_lobby(
         )
     };
     let runtime = frontend.lan.as_ref().expect("active BB");
-    let lobby = &runtime.lobby;
+    let lobby = runtime.lobby();
     let atlas = shell_art.skirmish_chrome().expect("BB control art");
     // BB's native background is precisely the ordinary MNSCRN shell family.
     let wide_panel = (layout.page.is_wide())
@@ -365,7 +368,7 @@ pub(crate) fn render_lan_lobby(
             );
         }
     }
-    if runtime.creating {
+    if runtime.creating() {
         paint_create_box(
             &platform.ime,
             renderer,

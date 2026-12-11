@@ -80,8 +80,8 @@ pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolPlayerCardL
     )
 }
 
-fn own(account: &WolAccountGlobals, name: &str) -> bool {
-    name.eq_ignore_ascii_case(&account.nickname)
+fn own(account: &crate::app::frontend::online_owners::WolAccountOwner, name: &str) -> bool {
+    name.eq_ignore_ascii_case(account.nickname())
 }
 
 /// Message, or Change Country on your own card, and Add or Remove Buddy,
@@ -187,7 +187,7 @@ fn buddy(buddies: &WolBuddies, name: &str) -> Option<String> {
 }
 
 fn enabled(frontend: &FrontendState, name: &str, control: u16) -> bool {
-    let local = &frontend.wol_account.nickname;
+    let local = frontend.wol_account.nickname();
     match control {
         CARD_COUNTRY => frontend.wol.as_ref().is_some_and(|visit| visit.api),
         CARD_BUDDY => {
@@ -222,7 +222,7 @@ fn country_value(wol: Option<&WolVisit>, gpu: &GpuContext) -> Option<RectPx> {
 
 /// The country the lobby holds for you, 0 when it has none.
 fn own_locale(frontend: &FrontendState) -> i32 {
-    let nickname = frontend.wol_account.nickname.to_ascii_lowercase();
+    let nickname = frontend.wol_account.nickname().to_ascii_lowercase();
     frontend
         .wol
         .as_ref()
@@ -437,7 +437,7 @@ fn rows(frontend: &FrontendState, strings: &Strings, name: &str) -> Vec<CardRow>
     rows.extend(country.map(|country| row("VERA:Country", country)));
     let ladder = frontend
         .wol_lobby_globals
-        .ladder
+        .ladder()
         .get(&name.to_ascii_lowercase());
     let season = match ladder {
         Some(record) => crate::i18n::fill(

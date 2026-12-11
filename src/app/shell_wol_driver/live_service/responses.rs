@@ -112,7 +112,7 @@ pub(super) fn apply_response(
             // The wait may have ended before its queued CancelWait reaches the worker.
             // Only a still-awaited session can set the current name or saved credentials.
             service.set_signing_in_launcher(false);
-            let password = std::mem::take(&mut state.frontend.wol_account.password);
+            let password = state.frontend.wol_account.take_password();
             if !generated_guest {
                 if !password.is_empty() {
                     crate::util::android_credentials::save(&nickname, &password);
@@ -129,7 +129,7 @@ pub(super) fn apply_response(
                 remember_online_name(state.config.game_config(), &mut state.settings, &nickname);
             }
             service.set_player_id(player_id);
-            state.frontend.wol_account.nickname = nickname;
+            state.frontend.wol_account.set_nickname(nickname);
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
                 .filter(|motd| !motd.trim().is_empty())
@@ -145,7 +145,7 @@ pub(super) fn apply_response(
             );
         }
         http::Response::LoginFailed { attempt, code } if attempt == service.auth_attempt() => {
-            state.frontend.wol_account.password.clear();
+            state.frontend.wol_account.clear_password();
             // No answer to the launcher's sign-in; the form offers it again.
             let launcher = service.take_signing_in_launcher();
             if launcher {
@@ -175,7 +175,7 @@ pub(super) fn apply_response(
                 state.frontend.launcher_sign_in.forget();
             }
             let message = launcher_sign_in::note(launcher, &message);
-            state.frontend.wol_account.password.clear();
+            state.frontend.wol_account.clear_password();
             service_event(state, WolServiceEvent::Login(Err(0)));
             if !wol_service::replace_open_box_body(
                 state.frontend.wol.as_mut(),
@@ -209,7 +209,7 @@ pub(super) fn apply_response(
             if attempt == service.auth_attempt() =>
         {
             service.set_signing_in_launcher(false);
-            state.frontend.wol_account.password.clear();
+            state.frontend.wol_account.clear_password();
             service_event(state, WolServiceEvent::Login(Err(0x8000_4005)));
             // The login has no lobby yet, so a chat line would be lost: the
             // failure's own box says why.

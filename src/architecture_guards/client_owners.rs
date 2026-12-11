@@ -781,6 +781,11 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/frontend/frontend_owners.rs", "SkirmishAuxOwner"),
     ("app/frontend/fullscreen_movie.rs", "MoviePlayer"),
     ("app/frontend/movies_page.rs", "MoviesPage"),
+    ("app/frontend/online_owners.rs", "MultiplayerSetupOwner"),
+    ("app/frontend/online_owners.rs", "OnlineRoomPrefsOwner"),
+    ("app/frontend/online_owners.rs", "WolAccountOwner"),
+    ("app/frontend/online_owners.rs", "WolArtOwner"),
+    ("app/frontend/online_owners.rs", "WolPreferencesOwner"),
     ("app/frontend/shell_art.rs", "ShellArt"),
     ("app/frontend/shell_chrome.rs", "ShellChromeOwner"),
     ("app/frontend/shell_layout.rs", "ShellLayout"),
@@ -816,7 +821,12 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/renderer_state.rs", "RendererState"),
     ("app/saved_games_page.rs", "SavedGamesPage"),
     ("app/scenario_catalog.rs", "ScenarioCatalog"),
+    ("app/shell_lan.rs", "LanShellRuntime"),
     ("app/shell_rules.rs", "ShellRules"),
+    ("app/shell_wol.rs", "WolVisit"),
+    ("app/shell_wol/buddies.rs", "WolBuddies"),
+    ("app/shell_wol/lobby.rs", "WolLobbyGlobals"),
+    ("app/shell_wol_driver/mod.rs", "WolTestHarnessOwner"),
     ("app/startup.rs", "Startup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
@@ -908,24 +918,7 @@ fn client_owner_slots_are_owner_types_or_pinned_open() {
 /// Non-private slots of the client's owner structs whose type is not an
 /// owner: (struct, field), sorted.
 #[rustfmt::skip]
-const OPEN_SLOTS: &[(&str, &str)] = &[
-    ("FrontendState", "lan"),
-    ("FrontendState", "multiplayer_setup"),
-    ("FrontendState", "room_limits"),
-    ("FrontendState", "wol"),
-    ("FrontendState", "wol_account"),
-    ("FrontendState", "wol_art"),
-    ("FrontendState", "wol_buddies"),
-    ("FrontendState", "wol_capture_provider"),
-    ("FrontendState", "wol_lobby_globals"),
-    ("FrontendState", "wol_preferences"),
-    ("FrontendState", "wol_room_name"),
-    ("FrontendState", "wol_room_unranked"),
-    ("FrontendState", "wol_room_watching"),
-    ("FrontendState", "wol_test_buddies"),
-    ("FrontendState", "wol_test_credentials"),
-    ("FrontendState", "wol_test_guest"),
-];
+const OPEN_SLOTS: &[(&str, &str)] = &[];
 
 /// The non-private slots in `fields` whose type is not an owner, with why.
 fn open_slots(

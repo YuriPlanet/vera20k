@@ -59,7 +59,7 @@ const BOX_DEPTHS: shell_paint::ModalDepths = shell_paint::ModalDepths {
 
 /// Which shell the capture driver saw for the visit's current page.
 pub(crate) fn presented_wol_page(wol: &Option<WolVisit>) -> PresentedShell {
-    match wol.as_ref().map(|visit| &visit.page) {
+    match wol.as_ref().map(|visit| visit.page()) {
         Some(WolPage::Login(_)) => PresentedShell::WolLogin,
         Some(WolPage::Lobby) => PresentedShell::WolLobby,
         Some(WolPage::Options(page)) if page.sound.is_some() => PresentedShell::WolSoundOptions,
@@ -237,7 +237,7 @@ fn painted(
     if received.is_some_and(|received| !received.modal) {
         return None;
     }
-    let dialog = match &frontend.wol.as_ref()?.page {
+    let dialog = match frontend.wol.as_ref()?.page() {
         WolPage::Welcome => WOL_WELCOME_DIALOG,
         WolPage::Login(_) => wol_login::DIALOG,
         WolPage::Lobby => wol_lobby::DIALOG,

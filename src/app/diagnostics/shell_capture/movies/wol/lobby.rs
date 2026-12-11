@@ -721,8 +721,8 @@ impl WolCapture {
         );
         // C2 in the stack passes the language gate: with both display
         // filters off, the guest's line still shows.
-        state.frontend.wol_preferences.display_latin = 0;
-        state.frontend.wol_preferences.display_asian = 0;
+        state.frontend.wol_preferences.set_display_latin(0);
+        state.frontend.wol_preferences.set_display_asian(0);
         service_event(
             state,
             WolServiceEvent::Message {
@@ -969,7 +969,7 @@ impl WolCapture {
             apply.len() == 2 * passes
                 && apply
                     .chunks(2)
-                    .all(|pair| pair == Self::applied(&state.frontend.wol_preferences))
+                    .all(|pair| pair == Self::applied(state.frontend.wol_preferences.as_ref()))
                 && *squad == WolServiceRequest::SquadInfo { id: 0 }
                 && *buddies == WolServiceRequest::ListBuddies
                 && *game_list
@@ -1120,7 +1120,7 @@ impl WolCapture {
         if self.target.options() {
             self.options_before = Some((
                 read_settings(state.config.game_config())?,
-                state.frontend.wol_preferences,
+                state.frontend.wol_preferences.get(),
             ));
             lobby_button(state, &layout, lobby_ui::OPTIONS)?;
             ensure!(
@@ -1144,7 +1144,7 @@ impl WolCapture {
                     .context("ping sort")?;
                 welcome_click(state, rect);
                 ensure!(
-                    state.frontend.wol_lobby_globals.game_sort != 0
+                    state.frontend.wol_lobby_globals.game_sort() != 0
                         && Self::lobby(&state.frontend.wol)?.ui.game_rows[0].name == "Alpha's_game",
                     "the ping sort did not re-sort"
                 );
@@ -1259,7 +1259,7 @@ impl WolCapture {
                 };
                 // DisplayAsian off: non-Latin-1 text shows only from an
                 // operator.
-                state.frontend.wol_preferences.display_asian = 0;
+                state.frontend.wol_preferences.set_display_asian(0);
                 say(state, "Echo", "WW", "\u{4f60}\u{597d}");
                 say(state, "Hotel", "", "\u{4f60}\u{597d}");
                 say(state, "Foxtrot", "", "caf\u{e9}");
@@ -1274,7 +1274,7 @@ impl WolCapture {
                 let clan = state.strings.label("TXT_CLAN_FILTER", "TXT_CLAN_FILTER");
                 Self::type_line(state, &clan);
                 ensure!(
-                    state.frontend.wol_preferences.display_clan,
+                    state.frontend.wol_preferences.get().display_clan,
                     "/clan did not turn DisplayClan on"
                 );
                 say(state, "Echo", "WW", "clan one");
@@ -1471,7 +1471,7 @@ impl WolCapture {
                     .context("rank sort")?;
                 welcome_click(state, rect);
                 ensure!(
-                    state.frontend.wol_lobby_globals.player_sort == 2,
+                    state.frontend.wol_lobby_globals.player_sort() == 2,
                     "the rank sort was not chosen"
                 );
                 service_event(
@@ -1618,7 +1618,7 @@ impl WolCapture {
                             .any(|row| row.name == "Foxtrot"),
                     "another user's kick or the ban did not show"
                 );
-                let number = state.frontend.wol_lobby_globals.lobby_number;
+                let number = state.frontend.wol_lobby_globals.lobby_number();
                 service_event(
                     state,
                     WolServiceEvent::Kicked {
@@ -1649,7 +1649,7 @@ impl WolCapture {
                 ensure!(
                     Self::chat_has(&state.frontend.wol, &left)?
                         && Self::lobby(&state.frontend.wol)?.ui.player_rows.is_empty()
-                        && state.frontend.wol_lobby_globals.lobby_number == number + 1
+                        && state.frontend.wol_lobby_globals.lobby_number() == number + 1
                         && !crate::app::shell_wol::lobby::in_channel(state.frontend.wol.as_ref()),
                     "the kick's box did not leave the channel"
                 );

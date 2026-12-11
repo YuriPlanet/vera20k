@@ -4,6 +4,7 @@
 
 pub(crate) use vera20k_app_services::app::frontend::cncnet_spawn;
 pub mod launch;
+pub(crate) mod online_owners;
 pub(crate) mod online_shell_render;
 pub(crate) mod quit_cascade;
 pub(crate) mod shell_transition;

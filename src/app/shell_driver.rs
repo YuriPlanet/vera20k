@@ -164,7 +164,7 @@ pub(crate) fn refresh_string_key_labels(
         strings,
     );
     if let Some(visit) = frontend.wol.as_mut()
-        && let crate::app::shell_wol::WolPage::Login(login) = &mut visit.page
+        && let crate::app::shell_wol::WolPage::Login(login) = visit.page_mut()
     {
         for form in login.form.iter_mut().chain(login.account.iter_mut()) {
             form.refresh_text();
@@ -2084,6 +2084,7 @@ impl App {
                         );
                     }
                     _ => {
+                        let capture_provider = state.frontend.wol_test.capture_provider();
                         let step = Self::open_wol_welcome_page(
                             &mut state.shell_art,
                             &mut state.frontend,
@@ -2094,6 +2095,7 @@ impl App {
                             &state.renderer,
                             &mut state.settings,
                             &mut state.audio,
+                            capture_provider,
                         );
                         Self::apply_step(state, step);
                     }
@@ -2673,7 +2675,7 @@ impl App {
         }
         let my_info = screen == ScreenPage::Wol
             && matches!(
-                frontend.wol.as_ref().map(|visit| &visit.page),
+                frontend.wol.as_ref().map(|visit| visit.page()),
                 Some(super::shell_wol::WolPage::MyInformation(_))
             );
         let escape =

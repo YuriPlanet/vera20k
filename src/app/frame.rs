@@ -2295,7 +2295,7 @@ impl App {
         );
         state.shell_layout.latch(&state.settings);
         if let Some(visit) = state.frontend.wol.as_mut() {
-            visit.wide_menus = state.shell_layout.wide();
+            visit.set_wide_menus(state.shell_layout.wide());
         }
         super::shell_main_menu::sync_campaign_score_art(
             &state.renderer,

@@ -30,7 +30,7 @@ pub(super) fn apply_event(
     if service.spawned_watch().is_some() && kind != "watch_renewed" {
         return Ok(());
     }
-    let local = state.frontend.wol_account.nickname.clone();
+    let local = state.frontend.wol_account.nickname().to_owned();
     match kind {
         "relay_renewed" => {
             #[derive(Deserialize)]

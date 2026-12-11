@@ -75,7 +75,7 @@ impl WolCapture {
             }
             WolTarget::LocaleChosen => {
                 let Some(WolPage::Locale(page)) =
-                    state.frontend.wol.as_ref().map(|visit| &visit.page)
+                    state.frontend.wol.as_ref().map(|visit| visit.page())
                 else {
                     bail!("0xFE is not open");
                 };

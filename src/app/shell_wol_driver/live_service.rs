@@ -52,13 +52,13 @@ pub(super) fn forget_deleted_account(
         lobby_url,
         name,
     );
-    let globals = &mut frontend.wol_account;
+    let globals = frontend.wol_account.globals_mut();
     if globals.nickname.eq_ignore_ascii_case(name) {
         globals.nickname.clear();
         globals.password.clear();
         globals.remember = false;
     }
-    if let Some(WolPage::Login(login)) = frontend.wol.as_mut().map(|visit| &mut visit.page) {
+    if let Some(WolPage::Login(login)) = frontend.wol.as_mut().map(|visit| visit.page_mut()) {
         login.account_deleted(dialogs, name);
     }
 }
@@ -701,7 +701,7 @@ pub(crate) fn leave_visit(
         &match_state.session,
         &fallback_name,
     );
-    frontend.wol_account.password.clear();
+    frontend.wol_account.clear_password();
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]

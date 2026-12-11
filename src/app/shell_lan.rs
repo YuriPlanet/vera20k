@@ -89,21 +89,36 @@ struct PendingJoin {
 }
 
 pub(crate) struct LanShellRuntime {
-    pub(crate) lobby: LanLobbyState,
+    lobby: LanLobbyState,
     /// The single-OK box's label, a CSF or `VERA:` one ([`crate::i18n::label`]).
-    pub(crate) modal: Option<&'static str>,
+    modal: Option<&'static str>,
     /// VERA: the box's text when it says more than its label: why the host
     /// refused a join whose rules differ ([`agreement::rules_differ_text`]).
     ///
     /// [`agreement::rules_differ_text`]: crate::app::shell_network_setup::agreement::rules_differ_text
-    pub(crate) modal_body: Option<String>,
+    modal_body: Option<String>,
     /// VERA's Create Game box is up; its widgets hold the room's limits.
-    pub(crate) creating: bool,
+    creating: bool,
     pending_join: Option<PendingJoin>,
     requests: Vec<LanServiceRequest>,
 }
 
 impl LanShellRuntime {
+    pub(crate) fn lobby(&self) -> &LanLobbyState {
+        &self.lobby
+    }
+
+    pub(crate) fn modal(&self) -> Option<&'static str> {
+        self.modal
+    }
+
+    pub(crate) fn modal_body(&self) -> Option<&str> {
+        self.modal_body.as_deref()
+    }
+
+    pub(crate) fn creating(&self) -> bool {
+        self.creating
+    }
     fn new(name: &str) -> Self {
         Self {
             lobby: LanLobbyState::new(name),
@@ -985,7 +1000,7 @@ pub(crate) fn dispatch(
         // VERA's room limits are modal within BB (0x005DDBD0). Stock BB's
         // Create command goes straight to room setup.
         LanLobbyAction::Create { observe: _ } if !shell_layout.native_controls() => {
-            let limits = frontend.room_limits;
+            let limits = frontend.room_prefs.room_limits();
             frontend.lan.as_mut().expect("active BB").creating = true;
             let choices = crate::ui::room_limits::widgets(limits, ROOM_PLAYERS, ROOM_SPECTATORS);
             let align = crate::ui::shell::geom::ShellAlign::H_RIGHT
@@ -1484,7 +1499,7 @@ fn close_create_box(
     let limits = room_limits(frontend, dialogs);
     dialogs.pop();
     if confirmed {
-        frontend.room_limits = limits;
+        frontend.room_prefs.set_room_limits(limits);
         let name = frontend.multiplayer_shell_runtime.local_participant().name;
         return create(renderer, frontend, dialogs, shell_layout, session, &name);
     }
@@ -1722,7 +1737,7 @@ pub(crate) fn sync_gui(
 pub(crate) fn room_limits(frontend: &FrontendState, dialogs: &DialogController) -> RoomLimits {
     let controller = dialogs;
     let (gui, root) = (controller.gui(), controller.root_in(MODAL));
-    root.map_or(frontend.room_limits, |root| RoomLimits {
+    root.map_or(frontend.room_prefs.room_limits(), |root| RoomLimits {
         players: page::int(gui, root, ROOM_PLAYERS, Prop::Pos).unwrap_or_default() as u8,
         spectators: page::checked(gui, root, ROOM_SPECTATORS),
     })

@@ -96,7 +96,10 @@ pub(crate) fn commit_open(
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
-    let shown = (frontend.wol_preferences, options_profile.chat_translation());
+    let shown = (
+        frontend.wol_preferences.get(),
+        options_profile.chat_translation(),
+    );
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
@@ -148,7 +151,7 @@ pub(crate) fn commit_close(
     }
     dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     if let Some((staged, translate)) = staged {
-        frontend.wol_preferences = staged;
+        frontend.wol_preferences.set(staged);
         let translate_changed = settings.accept_wol_options(staged, translate);
         if let Some(config) = game_config {
             let dir = config.paths.settings_dir();
@@ -288,9 +291,9 @@ fn dispatch(
         }
         WolOptionsAction::MusicPreview(checked) => apply_lobby_music(audio, checked),
         WolOptionsAction::LobbyMusic(checked) => {
-            let preferences = &mut frontend.wol_preferences;
-            preferences.lobby_music = i32::from(checked);
-            settings.choose_lobby_music(preferences.lobby_music);
+            let lobby_music = i32::from(checked);
+            frontend.wol_preferences.set_lobby_music(lobby_music);
+            settings.choose_lobby_music(lobby_music);
             apply_lobby_music(audio, checked);
             if let Some(config) = game_config
                 && let Err(error) = settings.commit_wol_preferences(config.paths.settings_dir())

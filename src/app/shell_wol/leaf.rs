@@ -111,27 +111,26 @@ pub(crate) fn open_art(
         wide,
     );
     let loaded = art.is_some();
-    frontend.wol_art.extend(art.map(|art| (dialog, art)));
+    if let Some(art) = art {
+        frontend.wol_art.insert(dialog, art);
+    }
     loaded
 }
 
 /// `dialog`'s loaded art.
 pub(crate) fn art(
-    wol_art: &[(DialogResourceId, WolPageArt)],
+    wol_art: &crate::app::frontend::online_owners::WolArtOwner,
     dialog: DialogResourceId,
 ) -> Option<&crate::render::main_menu_shell_chrome::WolPageArt> {
-    wol_art
-        .iter()
-        .find(|(id, _)| *id == dialog)
-        .map(|(_, art)| art)
+    wol_art.get(dialog)
 }
 
 /// Frees `dialog`'s art (its page's teardown).
 pub(crate) fn free_art(
-    wol_art: &mut Vec<(DialogResourceId, WolPageArt)>,
+    wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
     dialog: DialogResourceId,
 ) {
-    wol_art.retain(|(id, _)| *id != dialog);
+    wol_art.free(dialog);
 }
 
 /// `dialog`'s root while it takes the input: the screen's top dialog, or the top overlay over it.

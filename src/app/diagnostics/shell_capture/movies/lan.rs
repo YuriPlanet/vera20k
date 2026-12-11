@@ -1297,7 +1297,7 @@ impl LanCapture {
                                 .lan
                                 .as_ref()
                                 .context("BB")?
-                                .lobby
+                                .lobby()
                                 .chat
                                 .lines
                                 .iter()
@@ -1384,7 +1384,7 @@ impl LanCapture {
                                 .frontend
                                 .lan
                                 .as_ref()
-                                .and_then(|r| r.lobby.selected_game())
+                                .and_then(|r| r.lobby().selected_game())
                                 .is_some_and(|g| g.id == 1),
                             "real game row selection failed"
                         );
@@ -1399,7 +1399,7 @@ impl LanCapture {
                     LanTarget::ModernCreate => {
                         lobby_button(state, crate::ui::lan_shell::CREATE)?;
                         ensure!(
-                            (state.frontend.lan.as_ref()).is_some_and(|lan| lan.creating),
+                            (state.frontend.lan.as_ref()).is_some_and(|lan| lan.creating()),
                             "New did not open Create Game"
                         );
                         self.settle(state);
@@ -1495,9 +1495,9 @@ impl LanCapture {
                 let runtime = state.frontend.lan.as_ref().context("denied BB")?;
                 ensure!(
                     runtime.pending_game().is_none()
-                        && runtime.modal == Some("TXT_GAME_FULL")
-                        && runtime.lobby.enabled
-                        && runtime.lobby.selection_enabled,
+                        && runtime.modal() == Some("TXT_GAME_FULL")
+                        && runtime.lobby().enabled
+                        && runtime.lobby().selection_enabled,
                     "native join denial did not release pending request and open CE"
                 );
                 if self.target == LanTarget::JoinDenied {
@@ -1518,7 +1518,7 @@ impl LanCapture {
                         elapsed >= Duration::from_millis(600 * 16),
                         "join timer returned before its native interval"
                     );
-                    ensure!(runtime.modal.is_none(), "join timeout invented a modal");
+                    ensure!(runtime.modal().is_none(), "join timeout invented a modal");
                     self.route.push(json!({"frame":frame,"action":"actual join timeout elapsed","elapsed_ms":elapsed.as_millis()}));
                     self.phase = LanPhase::JoinRecovered;
                 }
@@ -1529,12 +1529,12 @@ impl LanCapture {
                 let runtime = state.frontend.lan.as_mut().context("recovered BB")?;
                 ensure!(
                     runtime.pending_game().is_none()
-                        && runtime.modal.is_none()
-                        && runtime.lobby.enabled
-                        && runtime.lobby.selection_enabled
-                        && !runtime.lobby.chat.lines.is_empty()
+                        && runtime.modal().is_none()
+                        && runtime.lobby().enabled
+                        && runtime.lobby().selection_enabled
+                        && !runtime.lobby().chat.lines.is_empty()
                         && runtime
-                            .lobby
+                            .lobby()
                             .selected_game()
                             .is_some_and(|game| game.id == 1),
                     "join return failed to restore the same active lobby"
@@ -2822,7 +2822,7 @@ impl LanCapture {
                         && state.match_state.session.network_setup().is_none(),
                     "setup owner survived return"
                 );
-                let bb = &state.frontend.lan.as_ref().context("returned BB")?.lobby;
+                let bb = state.frontend.lan.as_ref().context("returned BB")?.lobby();
                 ensure!(bb.games.is_empty(), "returned BB retained old games");
                 if self.target == LanTarget::ModernHostLeft {
                     let key = "VERA:HostLeftRoomClosed";
@@ -4724,7 +4724,7 @@ fn create_lan_game(state: &mut AppState) -> Result<()> {
         .frontend
         .lan
         .as_ref()
-        .is_some_and(|runtime| runtime.creating)
+        .is_some_and(|runtime| runtime.creating())
     {
         let ok = lobby::create_box_layout(&state.renderer.gpu).ok;
         lobby_click(state, ok);

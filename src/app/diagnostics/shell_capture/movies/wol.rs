@@ -1169,7 +1169,7 @@ impl WolCapture {
         let backdrop = !quick_match_page
             && frontend.wol.as_ref().is_some_and(|visit| {
                 matches!(
-                    visit.page,
+                    visit.page(),
                     crate::app::shell_wol::WolPage::Backdrop { .. }
                         | crate::app::shell_wol::WolPage::Message { .. }
                 ) || visit
@@ -1608,7 +1608,7 @@ fn login_mut<'a>(
     &'a mut crate::ui::wol_login::WolLoginState,
     &'a mut crate::ui::shell::controller::DialogController,
 )> {
-    match frontend.wol.as_mut().map(|visit| &mut visit.page) {
+    match frontend.wol.as_mut().map(|visit| visit.page_mut()) {
         Some(crate::app::shell_wol::WolPage::Login(login)) => Ok((login, dialogs)),
         _ => bail!("0x10F is not open"),
     }
@@ -1708,7 +1708,10 @@ fn setup_requests(
         .unwrap_or_default()
 }
 
-fn setup_chat_has(multiplayer_setup: &Option<MultiplayerSetupState>, text: &str) -> Result<bool> {
+fn setup_chat_has(
+    multiplayer_setup: &crate::app::frontend::online_owners::MultiplayerSetupOwner,
+    text: &str,
+) -> Result<bool> {
     Ok(multiplayer_setup
         .as_ref()
         .context("C2/C9")?

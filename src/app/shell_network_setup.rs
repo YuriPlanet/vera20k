@@ -1018,7 +1018,7 @@ fn install_setup(
         // opens its spectator row if spectators may join, but for Quick
         // Match's matchbot game.
         if dialog.modern && !quick_match {
-            let limits = frontend.room_limits;
+            let limits = frontend.room_prefs.room_limits();
             let session = &mut match_state.session;
             session.set_network_people_limit(limits.players)?;
             session.set_network_spectators(limits.spectators)?;
@@ -1046,7 +1046,7 @@ fn install_setup(
     {
         setup_ui.show_row(usize::from(row), dialog.rows_per_page());
     }
-    frontend.multiplayer_setup = Some(setup_ui);
+    frontend.multiplayer_setup.set(Some(setup_ui));
     let mut protocol = NetworkSetupProtocol::new(dialog, quick_match);
     if dialog.modern && !quick_match {
         protocol.campaign_catalog = campaign_room::discover(config.game_config());
@@ -1054,7 +1054,7 @@ fn install_setup(
     // VERA's online room publishes its host's Watching from Create Game,
     // also when it comes back after a match; Quick Match's lobby decides.
     if dialog.host && dialog.modern && dialog.wol() && !quick_match {
-        protocol.watching = frontend.wol_room_watching;
+        protocol.watching = frontend.room_prefs.wol_room_watching();
     }
     frontend.network_setup_protocol = Some(protocol);
     if !quick_match && match_state.session.host() {
@@ -1371,7 +1371,7 @@ fn leave_setup(
         // assignment. Never replace Random markers with resolved launch data.
         persist_setup_preferences(frontend, shell_layout, match_state);
     }
-    frontend.multiplayer_setup = None;
+    frontend.multiplayer_setup.set(None);
     frontend.network_setup_protocol = None;
     shell_art.clear_map_preview();
     frontend.skirmish_shell_state.set_choose_map_modal(None);
@@ -1417,7 +1417,7 @@ pub(crate) fn offer_missing_map(
 /// The offer's map arrived, changed, or its transfer ended.
 pub(crate) fn close_missing_map_offer(
     window: &crate::app::state::PlatformWindow,
-    multiplayer_setup: &mut Option<MultiplayerSetupState>,
+    multiplayer_setup: &mut crate::app::frontend::online_owners::MultiplayerSetupOwner,
 ) {
     if let Some(ui) = multiplayer_setup.as_mut()
         && ui.map_offer.take().is_some()

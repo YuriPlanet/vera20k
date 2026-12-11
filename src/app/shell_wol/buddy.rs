@@ -366,7 +366,7 @@ fn join_selected(
     let rules_source =
         crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     let buddies = &frontend.wol_buddies;
-    let name = buddies.selected.clone();
+    let name = buddies.selected().to_owned();
     let status = buddies.status(&name);
     let Some(channel) = buddies.channel(&name).cloned().filter(|_| !name.is_empty()) else {
         open_dialog(
@@ -392,11 +392,13 @@ fn join_selected(
                     crate::util::native_string::crt_strcmpi(&lobby.name, &channel.name).is_eq()
                 });
             if listed {
-                frontend.wol_lobby_globals.lobby_number = channel
-                    .name
-                    .get(crate::ui::wol_lobby::LOBBY_PREFIX.len()..)
-                    .map(crate::rules::ini_value::crt_atoi)
-                    .unwrap_or_default();
+                frontend.wol_lobby_globals.set_lobby_number(
+                    channel
+                        .name
+                        .get(crate::ui::wol_lobby::LOBBY_PREFIX.len()..)
+                        .map(crate::rules::ini_value::crt_atoi)
+                        .unwrap_or_default(),
+                );
             }
             if let Some(visit) = frontend.wol.as_mut() {
                 visit.return_mode = Some(WolMode::CustomMatch);
@@ -566,7 +568,7 @@ fn rows(frontend: &mut FrontendState, strings: &Strings) {
             )
         })
         .collect();
-    let selected = buddies.selected.clone();
+    let selected = buddies.selected().to_owned();
     if let Some(dialog) = page_mut(frontend.wol.as_mut()) {
         dialog.ui.update_rows(rows, &selected);
     }
@@ -578,7 +580,7 @@ fn enables(frontend: &mut FrontendState, strings: &Strings) {
     let observer = frontend.multiplayer_shell_runtime.lan_observer();
     let games = super::lobby::games(frontend.wol.as_ref());
     let buddies = &frontend.wol_buddies;
-    let selected = buddies.selected.as_str();
+    let selected = buddies.selected();
     let status = buddies.status(selected);
     let join = join_enabled(
         selected,
@@ -616,7 +618,7 @@ pub(super) fn stats_changed(
 /// (by lowered name) gives the five values, or `GUI:UnknownStats`.
 fn stats(frontend: &mut FrontendState, strings: &Strings) {
     use crate::assets::csf_file::{CsfArg, format_csf};
-    let selected = frontend.wol_buddies.selected.clone();
+    let selected = frontend.wol_buddies.selected().to_owned();
     let texts = if selected.is_empty() {
         [HEADING]
             .into_iter()
@@ -630,7 +632,7 @@ fn stats(frontend: &mut FrontendState, strings: &Strings) {
         );
         let record = frontend
             .wol_lobby_globals
-            .ladder
+            .ladder()
             .get(&selected.to_ascii_lowercase());
         let values = match record {
             Some(record) => [
@@ -652,8 +654,8 @@ fn stats(frontend: &mut FrontendState, strings: &Strings) {
     }
 }
 
-fn local_nickname(account: &WolAccountGlobals) -> String {
-    account.nickname.clone()
+fn local_nickname(account: &crate::app::frontend::online_owners::WolAccountOwner) -> String {
+    account.nickname().to_owned()
 }
 
 fn apply(state: &mut AppState, action: WolBuddyAction) {
@@ -686,7 +688,7 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
             );
         }
         WolBuddyAction::Select(name) => {
-            state.frontend.wol_buddies.selected = name;
+            state.frontend.wol_buddies.set_selected(name);
             enables(&mut state.frontend, &state.strings);
         }
         WolBuddyAction::Page => super::page::open_received_modal(
@@ -722,7 +724,7 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
         }
         WolBuddyAction::Remove(name) => {
             super::buddies::remove(&mut state.frontend, &name);
-            state.frontend.wol_buddies.selected.clear();
+            state.frontend.wol_buddies.clear_selected();
             if let Some(dialog) = page_mut(state.frontend.wol.as_mut()) {
                 dialog.ui.delete_row(&name);
             }

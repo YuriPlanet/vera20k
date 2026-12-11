@@ -741,7 +741,9 @@ fn trackbar(
             return Ok(());
         }
         session.set_network_people_limit(people)?;
-        frontend.room_limits.players = session.network_people_limit().unwrap_or(people);
+        frontend
+            .room_prefs
+            .set_room_players(session.network_people_limit().unwrap_or(people));
         if super::dialog(frontend, shell_layout, match_state).wol() {
             queue(
                 &mut frontend.network_setup_protocol,
@@ -1498,7 +1500,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
     if state.match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Wol {
         crate::app::shell_wol::match_started(&mut state.frontend);
     }
-    state.frontend.multiplayer_setup = None;
+    state.frontend.multiplayer_setup.set(None);
     state.frontend.network_setup_protocol = None;
     state.shell_art.clear_map_preview();
     crate::app::loading::pump::begin_loading(

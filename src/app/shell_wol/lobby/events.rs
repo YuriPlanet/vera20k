@@ -343,7 +343,7 @@ fn sender(member: &WolMember) -> wol_chat::WolSender<'_> {
 fn sender_passes(frontend: &FrontendState, from: &WolMember, text: &[u16], room: bool) -> bool {
     let visit = frontend.wol.as_ref();
     let filters = wol_chat::WolDisplayFilters::new(
-        &frontend.wol_preferences,
+        frontend.wol_preferences.as_ref(),
         visit.is_some_and(|visit| visit.modern_ui()),
     );
     let sender = sender(from);
