@@ -238,3 +238,337 @@ fn factory_flip_determinism_over_scripted_commands() {
         "the authority flip preserves lockstep determinism across the bump"
     );
 }
+
+/// Full-world save/reload continuation test with two factories competing for
+/// the house's last credits:
+/// - Both a Vehicle factory and an Infantry factory build equal-cost units
+///   (530 credits = 10 credits per paid step over 53 paid steps, 0 on step 54).
+/// - Both advance to progress 52 (10 credits remaining each), then the house
+///   wallet is narrowed to exactly 10 credits right before the next due step.
+/// - We save via `GameSnapshot::save`, reload via `GameSnapshot::load` +
+///   `restore_player_world`, and resume both the reloaded and unsaved worlds
+///   through real frames so lifecycle places the winning unit onto the map.
+/// - Both enqueue orderings (Vehicle-first and Infantry-first) are verified so
+///   winner selection proves persisted construction order rather than enum order.
+#[test]
+fn two_competing_factories_save_reload_continuation_for_last_credits() {
+    use crate::sim::production::{PRODUCTION_STEPS, enqueue_by_type};
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    use crate::sim::world::{FrameEffects, SnapshotProcessState, TickLane, intern_rule_type_ids};
+
+    crate::test_fixture::on_game_stack(|| {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\n\
+             BuildSpeed=0.5\n\
+             MultipleFactory=0.8\n\
+             MaximumQueuedObjects=10\n\
+             [Countries]\n0=Americans\n\
+             [Americans]\nName=Americans\nSide=GDI\n\
+             [Sides]\nGDI=Americans\n\
+             [BuildingTypes]\n0=GAPOWR\n1=GAWEAP\n2=GAPILE\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [InfantryTypes]\n0=E1\n\
+             [GAPOWR]\nName=PowerPlant\nOwner=Americans\nCost=800\nStrength=750\nTechLevel=1\nPower=500\n\
+             [GAWEAP]\nName=WarFactory\nOwner=Americans\nFactory=UnitType\nWeaponsFactory=yes\nCost=2000\nStrength=1000\nTechLevel=1\n\
+             [GAPILE]\nName=Barracks\nOwner=Americans\nFactory=InfantryType\nCost=500\nStrength=500\nTechLevel=1\n\
+             [MTNK]\nName=Grizzly\nOwner=Americans\nCost=530\nStrength=300\nTechLevel=1\nPrerequisite=GAWEAP\nSpeed=6\n\
+             [E1]\nName=GI\nOwner=Americans\nCost=530\nStrength=125\nTechLevel=1\nPrerequisite=GAPILE\nSpeed=4\n\
+             [Clear]\nBuildable=yes\nFloat=0%\n",
+        ))
+        .expect("competing factory rules parse");
+
+        let step_one_frame = |sim: &mut Simulation, rules: &RuleSet, owner: InternedId| {
+            let visits = sim.production().factories().strip_visits_for_test(owner);
+            sim.advance_app_frame(
+                &[],
+                rules,
+                67,
+                TickLane::Ordinary,
+                &mut FrameEffects::default().with_production_strip(&visits),
+            )
+            .expect("advance_app_frame");
+        };
+
+        for (first_type, first_cat, second_type, second_cat) in [
+            (
+                "MTNK",
+                ProductionCategory::Vehicle,
+                "E1",
+                ProductionCategory::Infantry,
+            ),
+            (
+                "E1",
+                ProductionCategory::Infantry,
+                "MTNK",
+                ProductionCategory::Vehicle,
+            ),
+        ] {
+            let mut sim = Simulation::with_seed(0x5052_4F44);
+            intern_rule_type_ids(sim.test_parts_mut().interner, &rules);
+            sim.resolve_type_handles(&rules);
+            let owner = {
+                let parts = sim.test_parts_mut();
+                let owner = parts.interner.intern("Americans");
+                parts
+                    .houses
+                    .register(HouseState::new(owner, 0, Some(owner), true, 10_000, 10));
+                parts.session.set_current_house_for_test(Some(owner));
+                owner
+            };
+            crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+            *sim.test_parts_mut().map.overlay_grid =
+                Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+
+            // Place power plant and both producer buildings on clear ground with
+            // generous room for unit exit cells.
+            sim.spawn_object("GAPOWR", "Americans", 5, 5, 0, &rules)
+                .expect("spawn GAPOWR");
+            sim.spawn_object("GAWEAP", "Americans", 10, 10, 0, &rules)
+                .expect("spawn GAWEAP");
+            sim.spawn_object("GAPILE", "Americans", 20, 10, 0, &rules)
+                .expect("spawn GAPILE");
+
+            // Advance one tick so power totals and factory tracking settle cleanly.
+            step_one_frame(&mut sim, &rules, owner);
+
+            enqueue_by_type(
+                &mut sim,
+                &rules,
+                "Americans",
+                first_type,
+                &mut FrameEffects::default(),
+                false,
+            )
+            .expect("enqueue first factory build");
+            enqueue_by_type(
+                &mut sim,
+                &rules,
+                "Americans",
+                second_type,
+                &mut FrameEffects::default(),
+                false,
+            )
+            .expect("enqueue second factory build");
+
+            let (first_entity, first_seq) = {
+                let f = sim
+                    .production()
+                    .factories()
+                    .view(owner, first_cat)
+                    .expect("first factory exists");
+                assert!(f.is_running(), "{first_type} factory must be running");
+                (
+                    f.object.expect("first held object").entity_id.expect("id"),
+                    f.construction_order(),
+                )
+            };
+            let (second_entity, second_seq) = {
+                let f = sim
+                    .production()
+                    .factories()
+                    .view(owner, second_cat)
+                    .expect("second factory exists");
+                assert!(f.is_running(), "{second_type} factory must be running");
+                (
+                    f.object.expect("second held object").entity_id.expect("id"),
+                    f.construction_order(),
+                )
+            };
+            assert!(
+                first_seq < second_seq,
+                "first enqueued factory ({first_type}) must precede second ({second_type}) in sweep order"
+            );
+
+            // Advance real frames until both factories reach progress 52 (one
+            // 10-credit paid step left before stage 53, then free completion at 54).
+            for _ in 0..500 {
+                let p1 = sim
+                    .production()
+                    .factories()
+                    .view(owner, first_cat)
+                    .unwrap()
+                    .progress;
+                let p2 = sim
+                    .production()
+                    .factories()
+                    .view(owner, second_cat)
+                    .unwrap()
+                    .progress;
+                if p1 == 52 && p2 == 52 {
+                    break;
+                }
+                step_one_frame(&mut sim, &rules, owner);
+            }
+            assert_eq!(
+                sim.production()
+                    .factories()
+                    .view(owner, first_cat)
+                    .unwrap()
+                    .progress,
+                52,
+                "{first_type} must reach progress 52 before save"
+            );
+            assert_eq!(
+                sim.production()
+                    .factories()
+                    .view(owner, second_cat)
+                    .unwrap()
+                    .progress,
+                52,
+                "{second_type} must reach progress 52 before save"
+            );
+            assert!(sim.entities().get(first_entity).unwrap().lifecycle.in_limbo());
+            assert!(sim.entities().get(second_entity).unwrap().lifecycle.in_limbo());
+
+            // Narrow the house wallet to the exact remaining cost of ONE final
+            // paid step (10 credits), right before both factories advance.
+            let last_step_cost = sim
+                .production()
+                .factories()
+                .factory(crate::sim::production::FactoryHolder::House(
+                    owner, first_cat,
+                ))
+                .unwrap()
+                .balance();
+            assert_eq!(last_step_cost, 10);
+            assert_eq!(
+                sim.production()
+                    .factories()
+                    .factory(crate::sim::production::FactoryHolder::House(
+                        owner, second_cat,
+                    ))
+                    .unwrap()
+                    .balance(),
+                10
+            );
+            let spent_before = {
+                let econ = sim
+                    .houses_mut_for_test()
+                    .get_mut(&owner)
+                    .unwrap()
+                    .economy_mut_for_test();
+                econ.set_credits_for_test(last_step_cost);
+                econ.spent_credits()
+            };
+
+            // Save right before the two factories compete for the last 10 credits.
+            let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap().clone();
+            let saved_bytes = GameSnapshot::save(
+                &sim,
+                0,
+                rules.simulation_config_hash(),
+                "last_credits_competition",
+                0,
+            );
+
+            // Reload into a fresh Simulation via the real player save restore path.
+            let (mut reloaded, _) = GameSnapshot::load(&saved_bytes)
+                .expect("load snapshot")
+                .restore_player_world(
+                    SnapshotProcessState::Live(&sim),
+                    &rules,
+                    terrain,
+                    Default::default(),
+                    PlayerSaveCells::FixtureBaseline,
+                )
+                .expect("restore player world");
+            // Keep an unsaved reference world from the exact same pre-step state.
+            let mut live_continue = sim;
+
+            // Advance enough real frames for the winning factory to pay its
+            // final 10 credits, reach stage 54, publish mobile PLACE, and have
+            // lifecycle exit/place the winning unit onto the map.
+            for _ in 0..80 {
+                step_one_frame(&mut live_continue, &rules, owner);
+                step_one_frame(&mut reloaded, &rules, owner);
+                if !reloaded
+                    .entities()
+                    .get(first_entity)
+                    .unwrap()
+                    .lifecycle
+                    .in_limbo()
+                {
+                    break;
+                }
+            }
+
+            // 1. Verify which unit appeared on the map and which stayed in limbo.
+            let winner_reloaded = reloaded.entities().get(first_entity).unwrap();
+            let loser_reloaded = reloaded.entities().get(second_entity).unwrap();
+            assert!(
+                !winner_reloaded.lifecycle.in_limbo() && winner_reloaded.lifecycle.object_alive(),
+                "order ({first_type} before {second_type}): winning unit {first_type} must appear on map after reload"
+            );
+            assert!(
+                loser_reloaded.lifecycle.in_limbo(),
+                "order ({first_type} before {second_type}): competing unit {second_type} must stay in limbo"
+            );
+
+            // 2. Verify what the house spent (exactly the last 10 credits).
+            let reloaded_econ = reloaded.houses()[&owner].economy();
+            assert_eq!(
+                reloaded_econ.credits(),
+                0,
+                "order ({first_type} before {second_type}): house must spend its last credits"
+            );
+            assert_eq!(
+                reloaded_econ.spent_credits(),
+                spent_before + last_step_cost,
+                "order ({first_type} before {second_type}): house must spend exactly one step"
+            );
+
+            // 3. Verify which factory progressed vs stalled on hold.
+            assert!(
+                reloaded
+                    .production()
+                    .factories()
+                    .view(owner, first_cat)
+                    .is_none_or(|f| f.object.is_none() || f.progress == PRODUCTION_STEPS),
+                "order ({first_type} before {second_type}): winning factory must have completed and delivered"
+            );
+            let loser_factory = reloaded
+                .production()
+                .factories()
+                .view(owner, second_cat)
+                .expect("competing factory remains active and stalled");
+            assert_eq!(
+                loser_factory.progress, 52,
+                "order ({first_type} before {second_type}): competing factory must not advance past 52"
+            );
+            assert!(
+                loser_factory.on_hold,
+                "order ({first_type} before {second_type}): competing factory must be on hold for funds"
+            );
+            assert_eq!(
+                reloaded
+                    .production()
+                    .factories()
+                    .factory(crate::sim::production::FactoryHolder::House(
+                        owner, second_cat,
+                    ))
+                    .unwrap()
+                    .balance(),
+                last_step_cost
+            );
+
+            // 4. Verify reloaded continuation matches the unsaved live run.
+            let live_econ = live_continue.houses()[&owner].economy();
+            assert_eq!(reloaded_econ.credits(), live_econ.credits());
+            assert_eq!(reloaded_econ.spent_credits(), live_econ.spent_credits());
+            let winner_live = live_continue.entities().get(first_entity).unwrap();
+            assert_eq!(
+                winner_reloaded.lifecycle.in_limbo(),
+                winner_live.lifecycle.in_limbo()
+            );
+            assert_eq!(
+                (winner_reloaded.position.rx(), winner_reloaded.position.ry()),
+                (winner_live.position.rx(), winner_live.position.ry())
+            );
+            assert_eq!(
+                reloaded.production().factories(),
+                live_continue.production().factories(),
+                "order ({first_type} before {second_type}): reloaded factory state must match unsaved continuation"
+            );
+        }
+    });
+}
