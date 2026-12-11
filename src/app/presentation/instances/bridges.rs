@@ -25,6 +25,7 @@ use crate::render::batch::SpriteInstance;
 use crate::render::bridge_atlas::{BridgeAtlasLookup, is_high_bridge_body_identity};
 use crate::render::cell_window::{AnchorBounds, ArtExtent, CellWindow};
 use crate::render::overlay_atlas::OverlaySpriteEntry;
+use crate::render::palette_light::PaletteLight;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 
@@ -173,7 +174,9 @@ pub(crate) fn build_bridge_body_instances_inner(
             crate::render::native_z::SHP_DRAW_Z_ADJUST_PX,
         );
         let depth = compute_sprite_depth_params(origin_y, world_height, body_y, base_level);
-        let tint: [f32; 3] = lighting_grid.bridge_body_tint_at((rx, ry));
+        // The tint uses the common scalar, but the high bridge uses bottom brightness.
+        let (tint, palette_light) =
+            PaletteLight::cell_with_tint(lighting_grid, (rx, ry), |light| light.bottom_scalar);
         out.push(CellBody {
             cell: (rx, ry),
             draw: HIGH_BRIDGE_BODY_DRAW,
@@ -184,17 +187,7 @@ pub(crate) fn build_bridge_body_instances_inner(
                 uv_size: spr.uv_size,
                 depth,
                 tint,
-                // Active high-bridge body 0047F7DA uses cell Convert/bottom10E.
-                palette_light: crate::render::palette_light::PaletteLight::cell(
-                    lighting_grid,
-                    (rx, ry),
-                    false,
-                )
-                .with_brightness(
-                    lighting_grid
-                        .cell_light_at((rx, ry))
-                        .map_or(1000, |l| l.bottom_scalar),
-                ),
+                palette_light,
                 alpha: 1.0,
                 z_adjust: z_adjust as f32,
                 z_gradient: crate::render::native_z::ZGradient::Flat as u32,
@@ -957,13 +950,18 @@ mod tests {
         });
         let names = BTreeMap::from([(0x18, "BRIDGE1".into()), (0x19, "BRIDGE2".into())]);
         let [cam_x, cam_y, sw, sh] = [0.0, 0.0, 600.0, 400.0];
+        let mut lights = CellLightGrid::new();
+        lights.insert_profiled_light(lifted, [1.; 3], 0.5);
+        let mut light = lights.cell_light_at(lifted).unwrap().clone();
+        light.bottom_scalar = 725;
+        lights.insert_light(lifted, light);
         let mut bodies = Vec::new();
         build_bridge_body_instances_inner(
             &terrain,
             Some(&live),
             &atlas,
             &names,
-            &CellLightGrid::new(),
+            &lights,
             0.0,
             5000.0,
             cam_x,
@@ -977,6 +975,9 @@ mod tests {
             [(3, 10), (26, 16)]
         );
         let body = &bodies[1].instance;
+        assert_eq!(body.tint, [0.5; 3]);
+        assert_eq!(body.palette_light.brightness(), 725);
+        assert_eq!(bodies[0].instance.palette_light.brightness(), 1000);
         assert_eq!(body.position, [240.0, 359.0]);
         assert_eq!(body.z_adjust, -182.0);
         assert_eq!(

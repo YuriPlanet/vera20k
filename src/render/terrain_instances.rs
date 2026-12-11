@@ -11,6 +11,7 @@ use crate::map::terrain::{
 use crate::render::batch::SpriteInstance;
 use crate::render::draw_state::DrawState;
 use crate::render::native_z;
+use crate::render::palette_light::PaletteLight;
 
 /// Cull margin in screen pixels beyond the viewport on every side.
 const CULL_MARGIN: f32 = 120.0;
@@ -145,16 +146,9 @@ pub fn build_visible_instances(
         // feather could not darken — hard south-facing shroud edges wherever
         // the feather extended past the last drawn tile.
 
-        // Native480350 draws the cell's current tile at its current level.
-        // Bridge publication (56EB80 floods and the ramp helpers under
-        // 576BA0/571490) and cliff collapse rewrite tiles and levels after
-        // load, so the live terrain wins over the load-time grid. The file
-        // choice checks the current TMP family (resident file count before
-        // the pristine damaged-data gate), then the process-owned coordinate
-        // selector. LAT may have replaced the source family after its cached
-        // Recalc variant was chosen. A
-        // live tile missing from the atlas keeps the grid tile and level.
-        // Culling still uses the grid position; CULL_MARGIN covers 8 levels.
+        // Bridges and collapsing cliffs can change both tile and elevation.
+        // If live art is missing, keep the original pair. Culling still uses
+        // the grid position, with a margin of eight levels.
         let place = |tile_id: u16, sub_tile: u8, variant: u8| match &uv_fn {
             Some(f) => f(tile_id, sub_tile, variant),
             None => Some(TilePlacement {
@@ -165,12 +159,8 @@ pub fn build_visible_instances(
             }),
         };
         let live = live_terrain.and_then(|terrain| {
-            let live = terrain.cell(cell.rx, cell.ry)?;
-            let (tile_id, sub_tile) = terrain.presentation_tile(live);
-            let variant = terrain
-                .tactical_draw_variant(cell.rx, cell.ry)
-                .unwrap_or(live.variant);
-            Some((place(tile_id, sub_tile, variant)?, live.level))
+            let (key, level) = terrain.tactical_draw_tile(cell.rx, cell.ry)?;
+            Some((place(key.tile_id, key.sub_tile, key.variant)?, level))
         });
         let Some((p, level)) =
             live.or_else(|| Some((place(cell.tile_id, cell.sub_tile, cell.variant)?, cell.z)))
@@ -193,9 +183,11 @@ pub fn build_visible_instances(
             - (native_z::TILE_HEIGHT_ROWS as f32)
             - ((native_z::TILE_HEIGHT_ROWS * level) / 2) as f32;
 
-        let tint = lighting_grid
-            .map(|lights| lights.terrain_tile_tint_at((cell.rx, cell.ry)))
-            .unwrap_or(cell.tint);
+        let (tint, palette_light) = if let Some(lights) = lighting_grid {
+            PaletteLight::cell_with_tint(lights, (cell.rx, cell.ry), |light| light.common_scalar)
+        } else {
+            (cell.tint, PaletteLight::default())
+        };
         let draw_state = DrawState::default();
         let inst = SpriteInstance {
             position: [
@@ -207,15 +199,7 @@ pub fn build_visible_instances(
             uv_size: p.uv_size,
             depth,
             tint,
-            palette_light: lighting_grid
-                .map(|lights| {
-                    crate::render::palette_light::PaletteLight::cell(
-                        lights,
-                        (cell.rx, cell.ry),
-                        false,
-                    )
-                })
-                .unwrap_or_default(),
+            palette_light,
             alpha: 1.0,
             draw_state,
             z_adjust,
@@ -284,6 +268,42 @@ mod tests {
         assert_eq!(
             bytemuck::cast_slice::<_, u8>(&again.normal),
             bytemuck::cast_slice::<_, u8>(&fresh.normal)
+        );
+    }
+
+    #[test]
+    fn reused_tiles_read_the_current_light_and_distinguish_a_missing_grid_from_a_missing_cell() {
+        let mut tile = cell(1, 1, 0);
+        tile.tint = [0.25; 3];
+        let terrain = grid(vec![tile]);
+        let draw = |lights: Option<&CellLightGrid>, buffer| {
+            build_visible_instances(&terrain, lights, 0., 0., 600., 600., None, None, buffer)
+        };
+        let tiles = draw(None, Default::default());
+        assert_eq!(tiles.normal[0].tint, [0.25; 3]);
+        assert_eq!(tiles.normal[0].palette_light, PaletteLight::default());
+
+        let mut lights = CellLightGrid::new();
+        let tiles = draw(Some(&lights), tiles);
+        assert_eq!(tiles.normal[0].tint, [1.; 3]);
+        assert_eq!(
+            tiles.normal[0].palette_light,
+            PaletteLight::new([1000; 3], 53, 1000, false)
+        );
+
+        lights.insert_profiled_light((1, 1), [0.5, 0.25, 0.75], 0.5);
+        let tiles = draw(Some(&lights), tiles);
+        assert_eq!(tiles.normal[0].tint, [0.25, 0.125, 0.375]);
+        assert_eq!(
+            tiles.normal[0].palette_light,
+            PaletteLight::new([500, 250, 750], 27, 500, false)
+        );
+        lights.retint_normal_rgb([1000; 3]);
+        let tiles = draw(Some(&lights), tiles);
+        assert_eq!(tiles.normal[0].tint, [0.5; 3]);
+        assert_eq!(
+            tiles.normal[0].palette_light,
+            PaletteLight::new([1000; 3], 27, 500, false)
         );
     }
 
