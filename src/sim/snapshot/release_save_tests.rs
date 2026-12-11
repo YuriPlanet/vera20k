@@ -103,6 +103,7 @@ released_saves! {
     phobos_heal_base_no_scatter: "phobos-heal-base-no-scatter", 0xE73C_0D54, Skirmish;
     phobos_alternate_flh_and_heal_base: "phobos-alternate-flh-and-heal-base", 0x84E5_8A65, Skirmish;
     phobos_airburst_splits: "phobos-airburst-splits", 0xFD8B_B179, Skirmish;
+    phobos_missing_cameo: "phobos-missing-cameo", 0xF238_D1CA, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -632,7 +633,8 @@ fn resume_player_file(
             // as the ice timer, cracks, sinking flag, pending dent, limpets and
             // debris sounds read as none. The AutoDeath and PassengerDeletion
             // clocks convert unstarted, so their start frame, -1, inserts 0xFF
-            // bytes, and no other new field does.
+            // bytes. The stock `MissingCameo` name is the only non-zero string
+            // fill.
             // Every original body byte survives in order, including any
             // animation-listener flag already present in the eb05f451e layout.
             // The manager-store writer drops the six entity caches and appends
@@ -660,15 +662,18 @@ fn resume_player_file(
             let unstarted: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
             let vehicle_cap_fifty: &[u8] = &[50, 0, 0, 0];
             let credits_threshold_1500: &[u8] = &[0xDC, 0x05, 0, 0];
+            let missing_cameo_stock: &[u8] = b"\x0a\x00\x00\x00\x00\x00\x00\x00XXICON.SHP";
             // Each new field reads as zeros, except the audited non-zero
-            // constructor fills: an unstarted clock or a Phobos `[CrateRules]`
-            // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`).
+            // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
+            // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`)
+            // or the stock `MissingCameo=XXICON.SHP` name.
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
                 assert!(
                     fill == unstarted
                         || fill == vehicle_cap_fifty
                         || fill == credits_threshold_1500
+                        || fill == missing_cameo_stock
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );

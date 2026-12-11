@@ -53,14 +53,14 @@ mod lookup;
 pub mod sections;
 pub mod sound_names;
 
+pub use general::DEFAULT_MISSING_CAMEO;
 pub use general::GeneralRules;
+pub(crate) use general::default_missing_cameo;
 pub use general::{
     DEFAULT_AMBIENT_CHANGE_RATE, DEFAULT_AMBIENT_CHANGE_STEP, DEFAULT_MAXIMUM_CHEER_RATE,
     DEFAULT_SURVIVOR_DIVISORS, ambient_change_terms, default_fog_rate, default_shroud_rate,
     read_cliff_back_impassability,
 };
-#[cfg(feature = "phobos")]
-pub use general::{DEFAULT_MISSING_CAMEO, default_missing_cameo};
 pub use sections::{
     BridgeRules, DetailRules, DifficultyRules, ElevationModel, GarrisonRules, GeneralBuildingTypes,
     ParadropList, PrismSupportRules, ProductionRules, RadiationRules,

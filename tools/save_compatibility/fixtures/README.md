@@ -76,6 +76,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-crate-improvements-b4bac9ef9.sav` | `b4bac9ef9` (Phobos crate improvements without `HealBaseNoScatter`) | `skirmish` |
 | `phobos-heal-base-no-scatter.sav` | `524eb5206f` (Phobos crate improvements with `HealBaseNoScatter`) | `skirmish` |
 | `phobos-alternate-flh-and-heal-base.sav` | merged writer (Phobos AlternateFLHs and `HealBaseNoScatter`) | `skirmish` |
+| `phobos-missing-cameo.sav` | `601c371f9b` (Phobos `MissingCameo` runtime switch) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -221,6 +222,11 @@ firer's captured FirepowerMult in every build, layout `0xFD8BB179`. Earlier
 writers compiled both fields out, so their worlds convert with no type gravity
 (the live Rules value) and an unscaled payload. The `phobos-airburst-splits`
 fixture was converted from the merged world through this writer.
+
+The `phobos-missing-cameo` writer adds Phobos' retained
+`[AudioVisual] MissingCameo=` name, layout `0xF238D1CA`. Saves from the
+airburst writer and every older writer fill the field with `XXICON.SHP`; an
+empty string would clear the name instead of restoring the stock placeholder.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
