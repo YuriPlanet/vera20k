@@ -35,8 +35,6 @@ compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths online-layer modules expect.
 use vera20k_audio::audio;
-#[cfg(any(test, feature = "test-support"))]
-use vera20k_headless::headless_scenario;
 use vera20k_i18n::i18n;
 use vera20k_map::{map, rules, skirmish_modes};
 use vera20k_net::net;

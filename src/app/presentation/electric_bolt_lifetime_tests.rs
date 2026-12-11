@@ -420,7 +420,7 @@ fn a_unit_owns_one_bolt_whose_source_follows_it() {
     let owners: Vec<_> = bolts.live.iter().map(|bolt| bolt.birth.owner).collect();
     assert_eq!(owners, [Some(owner), None]);
 
-    let host = SimHost::new(vera20k_headless::headless_scenario::sim_drivers());
+    let host = SimHost::without_drivers_for_test();
     bolts.live[0].owner_source = Some(ProjectileCoord::new(99, 1, 2));
     bolts.follow_owners(&host);
     let sources: Vec<_> = bolts.live.iter().map(|bolt| bolt.birth.from.x).collect();
@@ -473,7 +473,7 @@ fn an_owned_bolt_follows_the_committed_muzzle_beside_a_lent_tick() {
     let mut bolts = ElectricBolts::default();
     bolts.create(birth);
 
-    let mut host = SimHost::new(vera20k_headless::headless_scenario::sim_drivers());
+    let mut host = SimHost::without_drivers_for_test();
     host.install(Some(SimRuntime {
         simulation: sim,
         resources: SimResources::new(rules).into(),

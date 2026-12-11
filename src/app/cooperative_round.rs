@@ -921,7 +921,7 @@ mod tests {
         session.enter_network(NetworkReturnContext::Wol);
         session
             .accept_network_setup(
-                crate::headless_scenario::battle_session("test.map", &[]),
+                crate::skirmish_launch::battle_session("test.map", &[]),
                 false,
                 None,
                 false,
@@ -953,7 +953,7 @@ mod tests {
                 .unwrap();
             shared_house_partner(&session)
         };
-        let mut launch = crate::headless_scenario::battle_session("test.map", &[]);
+        let mut launch = crate::skirmish_launch::battle_session("test.map", &[]);
         launch.humans[0].slot.start_position = Position(0);
         let mut second = launch.humans[0].clone();
         second.name = "Partner".into();

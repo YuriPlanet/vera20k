@@ -276,7 +276,11 @@ fn read_file(path: &Path) -> Result<IniFile, String> {
     IniFile::from_bytes(&bytes).map_err(|error| error.to_string())
 }
 
-#[cfg(all(test, tests_app_leaf))]
+#[cfg(all(
+    test,
+    tests_app_leaf,
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
 mod tests {
     use super::*;
     use crate::assets::asset_manager::test_support::audio_test_install;

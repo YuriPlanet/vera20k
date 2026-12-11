@@ -35,7 +35,7 @@ compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths presentation-layer modules expect.
 use vera20k_audio::audio;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use vera20k_headless::headless_scenario;
 use vera20k_i18n::i18n;
 use vera20k_map::{map, rules};
