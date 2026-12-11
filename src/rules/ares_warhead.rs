@@ -92,6 +92,13 @@ impl AresWarheadRules {
     pub(crate) fn combat_mut(&mut self) -> &mut WarheadCombatRules {
         &mut self.combat
     }
+    /// Phobos `[CombatDamage] Warhead.PreventScatter=` is the global default
+    /// behind the nullable per-type key: a warhead whose own section names no
+    /// `PreventScatter=` inherits it (`AresPreventScatter_Override`,
+    /// `src/Misc/Hooks.Ares.cpp:417`).
+    pub(crate) fn seed_prevent_scatter(&mut self, prevent_scatter: bool) {
+        self.combat.prevent_scatter = prevent_scatter;
+    }
     pub fn read_pass(
         &mut self,
         section: &IniSection,

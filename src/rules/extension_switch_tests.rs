@@ -102,6 +102,29 @@ fn team_member_considered_as_is_a_phobos_key() {
     );
 }
 
+/// The three global-default keys are Phobos' own: a mod that sets only one of
+/// them plays Phobos and its defaults. The per-type keys they back up belong
+/// to gamemd/Ares and turn neither extension on.
+#[test]
+fn the_global_default_keys_select_phobos() {
+    for ini in [
+        "[AudioVisual]\nLeptonMindControlOffset=90\n",
+        "[AudioVisual]\nMindControlRingOffset=150\n",
+        "[CombatDamage]\nWarhead.PreventScatter=yes\n",
+    ] {
+        let rules = rules_with(ini);
+        assert!(rules.phobos(), "{ini} is a Phobos key");
+    }
+    let per_type = rules_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\n\
+         LeptonMindControlOffset=90\nMindControlRingOffset=150\n",
+    );
+    assert!(
+        !per_type.phobos(),
+        "the per-type keys are Ares'/gamemd's, not Phobos'"
+    );
+}
+
 /// The launch setting is the outer answer: an Off setting keeps Phobos off
 /// even when the mod sets `MissingCameo`, so the renderer draws the stock
 /// placeholder rather than the configured file.
