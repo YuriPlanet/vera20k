@@ -15,7 +15,13 @@ import {
 import { renderRankBadgeSvg } from '../features/rankBadges';
 import { COUNTRIES, MAPS, PLAYER_COLORS, type MapEntry } from '../state/catalog';
 import { L, esc, isLiveOnline, mapText, state, tr } from '../state/store';
-import { formatBytes, setStageDelegation, shortVersionLabel, wireOncePerElement } from '../ui/dom';
+import {
+  formatBytes,
+  resolveEventElement,
+  setStageDelegation,
+  shortVersionLabel,
+  wireOncePerElement,
+} from '../ui/dom';
 import {
   ensureHdPreview,
   getFeaturedMapPreview,
@@ -135,7 +141,36 @@ export function patchQuickMatchLiveDom(): boolean {
       }
     }
   }
-  return Boolean(elapsedEl || queueCountEl);
+
+  const heroBadgeHost = document.querySelector<HTMLElement>('[data-qm-hero-badge]');
+  if (heroBadgeHost) {
+    const showBadge =
+      !state.user.isGuest && (!isLiveOnline() || (state.online.connected && Boolean(state.user.badge)));
+    const nextBadgeKey = showBadge ? `${state.user.badge}|${state.lang}` : '';
+    if (heroBadgeHost.dataset.badgeKey !== nextBadgeKey) {
+      heroBadgeHost.dataset.badgeKey = nextBadgeKey;
+      heroBadgeHost.innerHTML = showBadge
+        ? renderRankBadgeSvg(state.user.badge, 38, { lang: state.lang, className: 'rank-badge-hero' })
+        : '';
+    }
+  }
+  const heroOsEl = document.querySelector<HTMLElement>('[data-qm-hero-os]');
+  if (heroOsEl) {
+    heroOsEl.textContent =
+      state.user.isGuest ||
+      (isLiveOnline() && (!state.online.connected || (state.user.os <= 0 && state.user.rank <= 0)))
+        ? '—'
+        : state.user.os.toFixed(1);
+  }
+  const heroRankEl = document.querySelector<HTMLElement>('[data-qm-hero-rank]');
+  if (heroRankEl) {
+    heroRankEl.textContent =
+      !state.user.isGuest && (!isLiveOnline() || state.online.connected) && state.user.rank > 0
+        ? `#${state.user.rank}`
+        : '—';
+  }
+
+  return Boolean(elapsedEl || queueCountEl || heroOsEl);
 }
 
 function openQmPoolItemLightbox(item: QuickMatchPoolItem): void {
@@ -303,7 +338,7 @@ function ensureQmPoolShowcaseDelegation(host: HTMLElement): void {
       qmShowcaseHovered = false;
     });
     el.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement | null;
+      const target = resolveEventElement(e.target);
       if (!target) return;
       const poolData = getQuickMatchShowcasePool();
       if (poolData.items.length === 0) return;
@@ -398,19 +433,19 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
             <p class="text-xs text-[#98c0e8] mt-1">${esc(t.osDesc)}</p>
           </div>
           <div class="flex items-center gap-3 shrink-0">
-            ${
+            <span data-qm-hero-badge data-badge-key="${esc(!state.user.isGuest && (!isLiveOnline() || (state.online.connected && Boolean(state.user.badge))) ? `${state.user.badge}|${state.lang}` : '')}" class="inline-flex items-center">${
               !state.user.isGuest && (!isLiveOnline() || (state.online.connected && Boolean(state.user.badge)))
                 ? renderRankBadgeSvg(state.user.badge, 38, { lang: state.lang, className: 'rank-badge-hero' })
                 : ''
-            }
+            }</span>
             <div class="text-right">
               <div class="text-xs text-[#8cb4de]">${esc(t.yourOs)}</div>
-              <div class="text-2xl font-bold font-mono text-white">${
+              <div data-qm-hero-os class="text-2xl font-bold font-mono text-white">${
                 state.user.isGuest || (isLiveOnline() && (!state.online.connected || (state.user.os <= 0 && state.user.rank <= 0)))
                   ? '—'
                   : state.user.os.toFixed(1)
               }</div>
-              <div class="text-xs text-[#70c0ff] font-mono">${
+              <div data-qm-hero-rank class="text-xs text-[#70c0ff] font-mono">${
                 !state.user.isGuest && (!isLiveOnline() || state.online.connected) && state.user.rank > 0
                   ? `#${state.user.rank}`
                   : '—'

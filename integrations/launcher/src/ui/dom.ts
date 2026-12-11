@@ -20,6 +20,18 @@ export interface StageDelegatedHandlers {
 const stageDelegationMap = new WeakMap<HTMLElement, StageDelegatedHandlers>();
 
 /**
+ * Normalizes a DOM `EventTarget` (`Element`, `SVGElement`, or WebKit `Text` node)
+ * into its nearest `HTMLElement` / `Element` so `.closest(...)` is always safe.
+ */
+export function resolveEventElement(raw: EventTarget | null): HTMLElement | null {
+  if (raw instanceof Element) return raw as HTMLElement;
+  if (raw && typeof (raw as Node).parentElement === 'object') {
+    return (raw as Node).parentElement;
+  }
+  return null;
+}
+
+/**
  * Installs a single set of delegated event listeners (`click`, capture-phase `change`
  * and `input`, plus `contextmenu`) on a stage/container element and swaps the active
  * view's handler table in O(1) without accumulating listeners across tab switches or re-renders.
@@ -35,13 +47,13 @@ export function setStageDelegation(
   container.addEventListener('click', (e) => {
     const h = stageDelegationMap.get(container)?.onClick;
     if (!h) return;
-    const t = e.target as HTMLElement | null;
+    const t = resolveEventElement(e.target);
     if (t) h(e, t);
   });
   container.addEventListener('dblclick', (e) => {
     const h = stageDelegationMap.get(container)?.onDblClick;
     if (!h) return;
-    const t = e.target as HTMLElement | null;
+    const t = resolveEventElement(e.target);
     if (t) h(e, t);
   });
   container.addEventListener(
@@ -49,7 +61,7 @@ export function setStageDelegation(
     (e) => {
       const h = stageDelegationMap.get(container)?.onChange;
       if (!h) return;
-      const t = e.target as HTMLElement | null;
+      const t = resolveEventElement(e.target);
       if (t) h(e, t);
     },
     true
@@ -59,7 +71,7 @@ export function setStageDelegation(
     (e) => {
       const h = stageDelegationMap.get(container)?.onInput;
       if (!h) return;
-      const t = e.target as HTMLElement | null;
+      const t = resolveEventElement(e.target);
       if (t) h(e, t);
     },
     true
@@ -67,7 +79,7 @@ export function setStageDelegation(
   container.addEventListener('contextmenu', (e) => {
     const h = stageDelegationMap.get(container)?.onContextMenu;
     if (!h) return;
-    const t = e.target as HTMLElement | null;
+    const t = resolveEventElement(e.target);
     if (t) h(e, t);
   });
 }

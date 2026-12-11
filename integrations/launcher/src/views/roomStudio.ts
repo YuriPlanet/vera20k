@@ -116,12 +116,15 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
     return false;
   }
 
-  // Verify seat roster IDs match current rendered rows 1-to-1.
+  // Verify seat roster IDs match current rendered rows 1-to-1 and index them directly (no CSS.escape querySelector needed).
   const seatRows = stage.querySelectorAll<HTMLElement>('[data-room-seat-row]');
   if (seatRows.length !== r.seats.length) return false;
   const seatsById = new Map(r.seats.map((s) => [s.id, s]));
+  const rowsBySeatId = new Map<string, HTMLElement>();
   for (const row of Array.from(seatRows)) {
-    if (!seatsById.has(row.dataset.roomSeatRow || '')) return false;
+    const rowId = row.dataset.roomSeatRow || '';
+    if (!seatsById.has(rowId)) return false;
+    rowsBySeatId.set(rowId, row);
   }
 
   // 1. Upload / download status pills
@@ -176,7 +179,7 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
 
   // 5. Per-seat ready dots, rank badges, and OS ratings
   for (const seat of r.seats) {
-    const row = stage.querySelector<HTMLElement>(`[data-room-seat-row="${CSS.escape(seat.id)}"]`);
+    const row = rowsBySeatId.get(seat.id);
     if (!row) continue;
     const isReady = !liveRoom || seat.isAi || seat.isHost || Boolean(rm.readyMap[seat.name]);
     const dotEl = row.querySelector<HTMLElement>('[data-room-seat-ready]');
@@ -210,6 +213,32 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
       }
     }
   }
+
+  // 5b. Spectator & queue rank badges (`ladder` updates)
+  const specsByLower = new Map(r.spectators.map((sp) => [sp.name.toLowerCase(), sp]));
+  stage.querySelectorAll<HTMLElement>('[data-room-spec-badge]').forEach((badgeHost) => {
+    const specName = badgeHost.dataset.roomSpecBadge || '';
+    const sp = specsByLower.get(specName.toLowerCase());
+    if (!sp) return;
+    const spBadge = resolvePlayerBadgeForDisplay(sp.name, null, liveRoom ? null : sp.os);
+    const nextKey = spBadge ? `${spBadge}|${state.lang}` : '';
+    if (badgeHost.dataset.badgeKey !== nextKey) {
+      badgeHost.dataset.badgeKey = nextKey;
+      badgeHost.innerHTML = spBadge ? renderRankBadgeSvg(spBadge, 15, { lang: state.lang }) : '';
+    }
+  });
+  const queueByLower = new Map(r.queue.map((q) => [q.name.toLowerCase(), q]));
+  stage.querySelectorAll<HTMLElement>('[data-room-queue-badge]').forEach((badgeHost) => {
+    const qName = badgeHost.dataset.roomQueueBadge || '';
+    const qItem = queueByLower.get(qName.toLowerCase());
+    if (!qItem) return;
+    const qb = resolvePlayerBadgeForDisplay(qItem.name, null, liveRoom ? null : qItem.os);
+    const nextKey = qb ? `${qb}|${state.lang}` : '';
+    if (badgeHost.dataset.badgeKey !== nextKey) {
+      badgeHost.dataset.badgeKey = nextKey;
+      badgeHost.innerHTML = qb ? renderRankBadgeSvg(qb, 14, { lang: state.lang }) : '';
+    }
+  });
 
   // 6. Team average OS headers
   const groups =
@@ -589,7 +618,8 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                   : r.spectators
                       .map((sp) => {
                         const spBadge = resolvePlayerBadgeForDisplay(sp.name, null, liveRoom ? null : sp.os);
-                        const badgeHtml = spBadge ? renderRankBadgeSvg(spBadge, 15, { lang: state.lang }) : '';
+                        const badgeKey = spBadge ? `${spBadge}|${state.lang}` : '';
+                        const badgeHtml = `<span data-room-spec-badge="${esc(sp.name)}" data-badge-key="${esc(badgeKey)}" class="inline-flex items-center">${spBadge ? renderRankBadgeSvg(spBadge, 15, { lang: state.lang }) : ''}</span>`;
                         return isHost && roomOpenSeats > 0
                           ? `<span class="inline-flex items-center gap-1 text-[#c6dff6]">${badgeHtml}<button type="button" data-room-player-card="${esc(sp.name)}" class="hover:text-white cursor-pointer">${esc(sp.name)}</button><button type="button" data-seat-spec="${esc(sp.id)}" class="text-[10px] text-[#7ec6ff] hover:text-white cursor-pointer" title="${esc(L('Give seat', '安排入座', 'Platz geben', 'จัดให้นั่ง', 'Xếp vào ghế'))}">+</button></span>`
                           : `<span class="inline-flex items-center gap-1 text-[#c6dff6]">${badgeHtml}<button type="button" data-room-player-card="${esc(sp.name)}" class="hover:text-white cursor-pointer">${esc(sp.name)}</button></span>`;
@@ -604,7 +634,8 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                     ${r.queue
                       .map((q, idx) => {
                         const qb = resolvePlayerBadgeForDisplay(q.name, null, liveRoom ? null : q.os);
-                        return `<span class="inline-flex items-center gap-1 font-mono text-[11px] text-[#bfe0ff]">#${idx + 1} ${qb ? renderRankBadgeSvg(qb, 14, { lang: state.lang }) : ''}${esc(q.name)}</span>`;
+                        const qbKey = qb ? `${qb}|${state.lang}` : '';
+                        return `<span class="inline-flex items-center gap-1 font-mono text-[11px] text-[#bfe0ff]">#${idx + 1} <span data-room-queue-badge="${esc(q.name)}" data-badge-key="${esc(qbKey)}" class="inline-flex items-center">${qb ? renderRankBadgeSvg(qb, 14, { lang: state.lang }) : ''}</span>${esc(q.name)}</span>`;
                       })
                       .join('<span class="text-[#4a6c94]">·</span>')}
                   </div>`
@@ -639,7 +670,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
               ${(() => {
                 const animateFade = roomPreview.isLiveHd && roomPreview.src !== previewRuntime.lastRoomMapImgSrc;
                 previewRuntime.lastRoomMapImgSrc = roomPreview.src;
-                return `<img src="${roomPreview.src}" alt="${esc(mText.name)}" decoding="sync" class="block max-w-[100cqw] max-h-[100cqh] w-auto h-auto ${animateFade ? 'map-fade' : ''} ${roomPreview.isLoading ? 'opacity-65' : ''}" />`;
+                return `<img src="${esc(roomPreview.src)}" alt="${esc(mText.name)}" decoding="sync" class="block max-w-[100cqw] max-h-[100cqh] w-auto h-auto ${animateFade ? 'map-fade' : ''} ${roomPreview.isLoading ? 'opacity-65' : ''}" />`;
               })()}
               ${roomPreview.spawns
                 .map((sp) => {

@@ -527,4 +527,152 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     colorBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     expect(Boolean(app.state.activeRoom.seats[0].colorRandom)).toBe(!wasRandom);
   });
+
+  it('covers critic review invariants: Quick Match live OS/rank/badge, late chat sender badges & 250-cap group eviction, cross-tab delegation reset, Text-node targets, special-char seat IDs, and Leaderboard host escaping', () => {
+    // 1. Quick Match hero card updates OS, rank, and badge SVG in-place when `ladder` arrives without replacing `#qm-country-sel`
+    app.state.user.os = 0;
+    app.state.user.rank = 0;
+    app.state.user.badge = '';
+    app.setTopSection('multiplayer', 'quickmatch');
+    const qmCountryBefore = document.getElementById('qm-country-sel')!;
+    expect(qmCountryBefore).not.toBeNull();
+    expect(document.querySelector('[data-qm-hero-os]')?.textContent?.trim()).toBe('—');
+    expect(document.querySelector('[data-qm-hero-rank]')?.textContent?.trim()).toBe('—');
+    expect(document.querySelector('[data-qm-hero-badge] svg')).toBeNull();
+
+    app.applyLobbyEvents({
+      cursor: 100,
+      events: [
+        {
+          sequence: 100,
+          kind: 'ladder',
+          payload: {
+            records: [{ name: 'Halvor', os: 39.4, rank: 3, wins: 28, losses: 4 }],
+          },
+        },
+      ],
+    });
+
+    expect(document.getElementById('qm-country-sel')).toBe(qmCountryBefore);
+    expect(document.querySelector('[data-qm-hero-os]')?.textContent?.trim()).toBe('39.4');
+    expect(document.querySelector('[data-qm-hero-rank]')?.textContent?.trim()).toBe('#3');
+    expect(document.querySelector('[data-qm-hero-badge] svg')).not.toBeNull();
+
+    // 2. Chat Drawer patches late-arriving `ladder` sender badges in-place & updates group header timestamp on 250-cap eviction
+    app.toggleChatDrawer(true);
+    const chatBox = document.getElementById('chat-messages')!;
+    app.applyLobbyEvents({
+      cursor: 101,
+      events: [
+        {
+          sequence: 101,
+          kind: 'chat',
+          payload: { from: { name: 'LateRankedCmdr' }, text: 'First line at 10:00', sent_at: 1_700_000_000 },
+        },
+        {
+          sequence: 102,
+          kind: 'chat',
+          payload: { from: { name: 'LateRankedCmdr' }, text: 'Second line at 10:05', sent_at: 1_700_000_300 },
+        },
+      ],
+    });
+    const groupBefore = chatBox.querySelector<HTMLElement>('[data-chat-block="group"]')!;
+    const badgeHost = groupBefore.querySelector<HTMLElement>('[data-chat-group-badge="LateRankedCmdr"]')!;
+    const initialTimeText = groupBefore.querySelector('[data-chat-group-time]')?.textContent;
+    const secondMsgTime = groupBefore.querySelectorAll<HTMLElement>('[data-chat-msg-id]')[1]?.dataset.chatMsgTime;
+    expect(badgeHost.querySelector('svg')).toBeNull();
+    expect(initialTimeText).not.toBe(secondMsgTime);
+
+    // Late ladder record arrives -> sender rank badge SVG appears on existing group node without rebuilding `#chat-messages`
+    app.applyLobbyEvents({
+      cursor: 103,
+      events: [
+        {
+          sequence: 103,
+          kind: 'ladder',
+          payload: {
+            records: [{ name: 'LateRankedCmdr', os: 44.0, rank: 1, wins: 50, losses: 2 }],
+          },
+        },
+      ],
+    });
+    expect(chatBox.querySelector('[data-chat-block="group"]')).toBe(groupBefore);
+    expect(badgeHost.querySelector('svg')).not.toBeNull();
+
+    // Push 249 more messages from another user so total hits 251 -> evicts line 1 of `LateRankedCmdr`, keeping line 2 and updating group timestamp!
+    const bulkEvents = Array.from({ length: 249 }, (_, idx) => ({
+      sequence: 200 + idx,
+      kind: 'chat' as const,
+      payload: { from: { name: 'Chatter2' }, text: `Msg ${idx}`, sent_at: 1_700_001_000 + idx },
+    }));
+    app.applyLobbyEvents({ cursor: 350, events: bulkEvents });
+    expect(chatBox.querySelector('[data-chat-block="group"]')).toBe(groupBefore);
+    expect(groupBefore.querySelectorAll('[data-chat-msg-id]').length).toBe(1);
+    expect(groupBefore.querySelector('[data-chat-group-time]')?.textContent).toBe(secondMsgTime);
+
+    // 3. Switching from delegated `room` into `profile`, `maps`, `badges`, and `skirmish` clears prior delegation & handles Text-node targets safely
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isHost = true;
+    app.state.online.room.hostName = 'Halvor';
+    app.state.activeRoom.joined = true;
+    app.state.activeRoom.spectators = [{ id: 'sp-unseen', name: 'UnseenSpec', os: 0, isMe: false }];
+    app.state.activeRoom.seats = [
+      {
+        id: 'human-a"b\\c',
+        name: 'a"b\\c',
+        isHost: false,
+        isMe: false,
+        isAi: false,
+        os: null,
+        badge: '',
+        team: 0,
+        country: 'America',
+        colorIdx: 2,
+        start: 1,
+        ready: false,
+      },
+    ];
+    app.openActiveRoom();
+    const stage = document.getElementById('main-stage')!;
+    // Special-character seat ID + spectator badge live patch work without CSS.escape issues
+    app.applyLobbyEvents({
+      cursor: 500,
+      events: [
+        { sequence: 500, kind: 'ready', payload: { from: 'a"b\\c', ready: true, revision: app.state.online.room.revision } },
+        {
+          sequence: 501,
+          kind: 'ladder',
+          payload: {
+            records: [{ name: 'UnseenSpec', os: 36.5, rank: 5, wins: 20, losses: 4 }],
+          },
+        },
+      ],
+    });
+    expect(stage.querySelector('[data-room-seat-ready]')?.classList.contains('bg-[#36e388]')).toBe(true);
+    expect(stage.querySelector('[data-room-spec-badge="UnseenSpec"] svg')).not.toBeNull();
+
+    // Switch into non-delegated tabs (`profile` -> `skirmish`) and dispatch click/contextmenu directly on a Text node
+    app.setTopSection('multiplayer', 'profile');
+    const textNode = Array.from(stage.querySelectorAll('h1, span, div'))
+      .map((el) => Array.from(el.childNodes).find((n) => n.nodeType === Node.TEXT_NODE))
+      .find(Boolean)!;
+    expect(textNode).toBeTruthy();
+    expect(() => {
+      textNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      textNode.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    }).not.toThrow();
+
+    // 4. Leaderboard escapes `lobbyHostLabel()` when `lobbyUrl` contains HTML metacharacters and `stats === null`
+    const prevUrl = app.state.online.lobbyUrl;
+    try {
+      app.state.online.lobbyUrl = 'https://evil.example/<img id="xss-probe" src=x>';
+      app.state.online.stats = null;
+      app.state.user.rank = 0;
+      app.setTopSection('multiplayer', 'leaderboard');
+      expect(document.getElementById('xss-probe')).toBeNull();
+      expect(stage.textContent).toContain('evil.example/<img id="xss-probe" src=x>');
+    } finally {
+      app.state.online.lobbyUrl = prevUrl;
+    }
+  });
 });

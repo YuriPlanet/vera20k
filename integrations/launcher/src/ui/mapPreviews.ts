@@ -13,7 +13,7 @@ import {
 } from '../features/mapPreviewLookup';
 import { ART, type MapEntry } from '../state/catalog';
 import { L, state } from '../state/store';
-import { esc, isLightHexColor, pickLongestLabel, showToast } from './dom';
+import { esc, isLightHexColor, pickLongestLabel, resolveEventElement, showToast } from './dom';
 
 interface HdPreviewJob {
   path: string;
@@ -787,6 +787,11 @@ export function cleanupActiveTeamDrag(): void {
   activeTeamDragCleanup = null;
 }
 
+export function clearTeamDragOnContainer(root: HTMLElement): void {
+  cleanupActiveTeamDrag();
+  teamDragConfigs.delete(root);
+}
+
 /**
  * Delegated pointer drag-and-drop for team rosters (`Room Studio` and `Skirmish`).
  * Binds a single `pointerdown` listener per container element instead of attaching
@@ -807,7 +812,7 @@ export function wireTeamDragAndDrop(
     if (downEvent.button !== 0) return;
     const cfg = teamDragConfigs.get(root);
     if (!cfg) return;
-    const targetEl = downEvent.target as HTMLElement | null;
+    const targetEl = resolveEventElement(downEvent.target);
     if (targetEl?.closest('select, button, input, option, a')) return;
     const row = targetEl?.closest<HTMLElement>(`[${cfg.rowAttr}]`);
     if (!row || !root.contains(row)) return;

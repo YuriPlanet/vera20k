@@ -94,7 +94,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
                     ? `OS ${state.user.os.toFixed(2)} · ${state.user.wins}–${state.user.losses}`
                     : state.online.stats
                       ? `${ou.games24h(state.online.stats.games24h)} · ${state.online.stats.gamesTotal.toLocaleString()} ${L('total', '总计', 'gesamt', 'รวม', 'tổng')}`
-                      : lobbyHostLabel()
+                      : esc(lobbyHostLabel())
                 }
               </div>
             </div>

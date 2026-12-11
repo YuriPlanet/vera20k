@@ -15,7 +15,7 @@ import {
 import { MAPS } from '../state/catalog';
 import { currentAvatarUrl, persistConfig } from '../state/persistence';
 import { L, esc, hasActiveRoom, isLiveOnline, mapText, state, tr } from '../state/store';
-import { pickLongestLabel, showToast, wireOncePerElement } from '../ui/dom';
+import { pickLongestLabel, resolveEventElement, showToast, wireOncePerElement } from '../ui/dom';
 import { getActiveRoomMapPreview } from '../ui/mapPreviews';
 import { localizeRoomTitle } from '../ui/rosterAndLobbyFormat';
 import { renderChatHeaderIndicators } from './chatDrawers';
@@ -185,7 +185,7 @@ export function toggleLangMenu(ctx: ChromeViewContext): void {
   }).join('');
   const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[data-lang-choice]'));
   menu.addEventListener('click', (ev) => {
-    const btnEl = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-lang-choice]');
+    const btnEl = resolveEventElement(ev.target)?.closest<HTMLButtonElement>('[data-lang-choice]');
     if (!btnEl) return;
     ev.stopPropagation();
     const choice = btnEl.dataset.langChoice as UiLang | undefined;
@@ -275,7 +275,7 @@ export function renderLiveActivityHud(ctx: ChromeViewContext): void {
 
   wireOncePerElement(hud, wiredHudPills, (el) => {
     el.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement | null;
+      const target = resolveEventElement(e.target);
       if (!target || !activeChromeCtx) return;
       if (target.closest('#hud-pill-cancel-qm')) {
         activeChromeCtx.toggleQuickMatch();
@@ -463,13 +463,50 @@ function patchTopCommanderAndPlayersTelemetry(): void {
   if (pToggle) pToggle.title = `${t.chat.onlineCommanders} (${pCount})`;
 }
 
+function patchSubNavDom(ctx: ChromeViewContext): void {
+  activeChromeCtx = ctx;
+  const subs = getSubTabsFor(state.topSection, ctx.getEvaluatedAchievements);
+  const subBar = document.getElementById('sub-bar');
+  if (subBar) {
+    subBar.classList.toggle('hidden', subs.length <= 1);
+  }
+  const sNav = document.getElementById('sub-nav');
+  if (!sNav) return;
+  wireOncePerElement(sNav, wiredSubNavs, (el) => {
+    el.addEventListener('click', (e) => {
+      const btn = resolveEventElement(e.target)?.closest<HTMLButtonElement>('[data-sub]');
+      if (btn?.dataset.sub && activeChromeCtx) {
+        activeChromeCtx.setSubTab(btn.dataset.sub);
+      }
+    });
+  });
+  const sNavSig = subs.map((s) => `${s.id}:${s.label}`).join('|');
+  if (sNav.dataset.navSig !== sNavSig) {
+    sNav.dataset.navSig = sNavSig;
+    sNav.innerHTML = subs
+      .map(
+        (s) => `
+      <button data-sub="${s.id}" class="sub-nav-tab ${state.subTab === s.id ? 'active' : ''} h-full flex items-center text-[0.8125rem] font-semibold uppercase whitespace-nowrap shrink-0 cursor-pointer">
+        ${esc(s.label)}
+      </button>
+    `
+      )
+      .join('');
+  } else {
+    sNav.querySelectorAll<HTMLButtonElement>('[data-sub]').forEach((b) => {
+      b.classList.toggle('active', state.subTab === b.dataset.sub);
+    });
+  }
+}
+
 /**
  * Targeted in-place chrome telemetry patch for high-frequency ticks (30s `fetchLobbyStats`,
  * `ready` / `map_status` HUD transitions, and `ladder` rank/badge updates), avoiding rebuilding
- * `#primary-nav`, `#sub-nav`, or `#main-stage`.
+ * `#primary-nav` or `#main-stage` while refreshing `#sub-nav` only if a sub-tab count changed.
  */
 export function patchChromeTelemetryDom(ctx: ChromeViewContext): void {
   patchTopCommanderAndPlayersTelemetry();
+  patchSubNavDom(ctx);
   renderLiveActivityHud(ctx);
 }
 
@@ -595,7 +632,7 @@ export function renderChrome(ctx: ChromeViewContext): void {
   if (pNav) {
     wireOncePerElement(pNav, wiredPrimaryNavs, (el) => {
       el.addEventListener('click', (e) => {
-        const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-top]');
+        const btn = resolveEventElement(e.target)?.closest<HTMLButtonElement>('[data-top]');
         if (btn?.dataset.top && activeChromeCtx) {
           activeChromeCtx.setTopSection(btn.dataset.top);
         }
@@ -620,39 +657,7 @@ export function renderChrome(ctx: ChromeViewContext): void {
     }
   }
 
-  const subs = getSubTabsFor(state.topSection, ctx.getEvaluatedAchievements);
-  const subBar = document.getElementById('sub-bar');
-  if (subBar) {
-    subBar.classList.toggle('hidden', subs.length <= 1);
-  }
-  const sNav = document.getElementById('sub-nav');
-  if (sNav) {
-    wireOncePerElement(sNav, wiredSubNavs, (el) => {
-      el.addEventListener('click', (e) => {
-        const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-sub]');
-        if (btn?.dataset.sub && activeChromeCtx) {
-          activeChromeCtx.setSubTab(btn.dataset.sub);
-        }
-      });
-    });
-    const sNavSig = subs.map((s) => `${s.id}:${s.label}`).join('|');
-    if (sNav.dataset.navSig !== sNavSig) {
-      sNav.dataset.navSig = sNavSig;
-      sNav.innerHTML = subs
-        .map(
-          (s) => `
-        <button data-sub="${s.id}" class="sub-nav-tab ${state.subTab === s.id ? 'active' : ''} h-full flex items-center text-[0.8125rem] font-semibold uppercase whitespace-nowrap shrink-0 cursor-pointer">
-          ${esc(s.label)}
-        </button>
-      `
-        )
-        .join('');
-    } else {
-      sNav.querySelectorAll<HTMLButtonElement>('[data-sub]').forEach((b) => {
-        b.classList.toggle('active', state.subTab === b.dataset.sub);
-      });
-    }
-  }
+  patchSubNavDom(ctx);
 
   const ou = t.onlineUi;
   const topAuthBtn = document.getElementById('top-auth-btn');

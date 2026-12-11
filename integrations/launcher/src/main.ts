@@ -67,11 +67,13 @@ import {
   normalizeBackdropMode,
   normalizePathForCompare,
   preserveFocusedInputSelection,
+  setStageDelegation,
   showToast,
 } from './ui/dom';
 import {
   cleanupActiveTeamDrag,
   cleanupMapLibraryObservers,
+  clearTeamDragOnContainer,
   ensureHdPreview,
   registerMapPreviewHooks,
   resetPreviewStabilityState,
@@ -83,6 +85,7 @@ import { renderCampaignPreview } from './views/campaign';
 import {
   appendLocalChatNotice as appendLocalChatNoticeWithCtx,
   patchChatMessageTranslationDom,
+  patchChatSenderBadgesDom,
   patchSocialListRatingsDom,
   renderChatDrawer as renderChatDrawerWithCtx,
   renderChatHeaderIndicators,
@@ -833,11 +836,18 @@ function applyLiveTickDomPatches(flags: LiveTickDirtyFlags): void {
 
   if (flags.ladderRatingsDirty) {
     patchChromeTelemetryDom(chromeCtx);
+    if (state.chatOpen) {
+      patchChatSenderBadgesDom();
+    }
     if (!patchSocialListRatingsDom() && state.playersOpen) {
       renderSocialList((document.getElementById('social-filter') as HTMLInputElement | null)?.value || '');
     }
     if (state.subTab === 'room') {
       if (!stage || !patchRoomStudioLiveDom(stage)) {
+        needsFullRender = true;
+      }
+    } else if (state.subTab === 'quickmatch') {
+      if (!patchQuickMatchLiveDom()) {
         needsFullRender = true;
       }
     } else if (
@@ -885,6 +895,8 @@ function renderAll(): void {
     renderChrome();
     const stage = document.getElementById('main-stage');
     if (stage) {
+      setStageDelegation(stage, {});
+      clearTeamDragOnContainer(stage);
       if (state.subTab === 'lobbies') {
         renderOpenLobbies(stage, {
           renderAll,

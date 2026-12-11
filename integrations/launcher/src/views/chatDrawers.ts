@@ -1,7 +1,7 @@
 import { renderRankBadgeSvg } from '../features/rankBadges';
 import type { ChatMessage } from '../state/catalog';
 import { L, esc, isLiveOnline, state, tr } from '../state/store';
-import { rankChevronSvg, wireOncePerElement } from '../ui/dom';
+import { rankChevronSvg, resolveEventElement, wireOncePerElement } from '../ui/dom';
 import { lookupLadderEntry, resolvePlayerBadgeForDisplay } from '../ui/rosterAndLobbyFormat';
 import type { OnlineAuthTab, SignInInput } from './modals/authAndPlayerModals';
 
@@ -38,7 +38,7 @@ function getChatMsgDomId(msg: ChatMessage): string {
 function renderSingleChatLineHtml(item: ChatMessage): string {
   const domId = getChatMsgDomId(item);
   return `
-    <div data-chat-msg-id="${domId}">
+    <div data-chat-msg-id="${domId}" data-chat-msg-time="${esc(item.time)}">
       <div class="text-[13px] leading-snug text-[#ebf4ff] break-words">${esc(item.text)}</div>
       <div data-chat-msg-trans="${domId}">${
         item.translated && state.translateLang !== 'Off'
@@ -63,6 +63,7 @@ function renderPlayerChatGroupHtml(group: readonly ChatMessage[], myNickLower: s
   const senderLower = m.from.toLowerCase();
   const isMe = senderLower === myNickLower;
   const senderBadge = resolvePlayerBadgeForDisplay(m.from);
+  const senderBadgeKey = senderBadge ? `${senderBadge}|${state.lang}` : '';
   const linesHtml = group
     .map((item, idx) => `${idx > 0 ? '<div class="h-1"></div>' : ''}${renderSingleChatLineHtml(item)}`)
     .join('');
@@ -70,9 +71,9 @@ function renderPlayerChatGroupHtml(group: readonly ChatMessage[], myNickLower: s
   return `
     <div data-chat-block="group" data-chat-group-sender="${esc(senderLower)}" class="px-2 py-1 -mx-2 rounded-[4px] hover:bg-[#52a0f2]/8 transition-colors">
       <div class="flex items-center gap-1.5 mb-0.5">
-        ${senderBadge ? renderRankBadgeSvg(senderBadge, 16, { lang: state.lang }) : ''}
+        <span data-chat-group-badge="${esc(m.from)}" data-badge-key="${esc(senderBadgeKey)}" class="inline-flex items-center">${senderBadge ? renderRankBadgeSvg(senderBadge, 16, { lang: state.lang }) : ''}</span>
         <button data-chat-player="${esc(m.from)}" class="font-semibold text-[12.5px] ${isMe ? 'text-[#5ef0a2]' : 'text-[#7cc8ff]'} hover:underline cursor-pointer shrink-0">${esc(m.from)}</button>
-        <span class="font-mono text-[10px] text-[#5679a0] shrink-0">${esc(m.time)}</span>
+        <span data-chat-group-time class="font-mono text-[10px] text-[#5679a0] shrink-0">${esc(m.time)}</span>
       </div>
       <div data-chat-group-lines>${linesHtml}</div>
     </div>`;
@@ -81,7 +82,7 @@ function renderPlayerChatGroupHtml(group: readonly ChatMessage[], myNickLower: s
 function ensureChatMessagesDelegation(box: HTMLElement): void {
   wireOncePerElement(box, wiredChatBoxes, (el) => {
     el.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement | null;
+      const target = resolveEventElement(e.target);
       if (!target || !activeChatCtx) return;
       if (target.closest('#chat-signin-btn')) {
         activeChatCtx.openOnlineAuthModal();
@@ -108,7 +109,7 @@ function ensureChatMessagesDelegation(box: HTMLElement): void {
 function ensureSocialListDelegation(box: HTMLElement): void {
   wireOncePerElement(box, wiredSocialBoxes, (el) => {
     el.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement | null;
+      const target = resolveEventElement(e.target);
       if (!target || !activeChatCtx) return;
       if (target.closest('#social-signin-btn')) {
         activeChatCtx.openOnlineAuthModal();
@@ -228,6 +229,28 @@ export function patchChatMessageTranslationDom(msg: ChatMessage, ctx: ChatDrawer
   }
 }
 
+/**
+ * Patches sender rank badges on already-rendered `[data-chat-block="group"]` headers
+ * when async `ladder` records arrive after a chat message was already appended.
+ */
+export function patchChatSenderBadgesDom(): boolean {
+  const box = document.getElementById('chat-messages');
+  if (!box) return false;
+  const badgeHosts = box.querySelectorAll<HTMLElement>('[data-chat-group-badge]');
+  if (badgeHosts.length === 0) return false;
+  badgeHosts.forEach((badgeHost) => {
+    const sender = badgeHost.dataset.chatGroupBadge;
+    if (!sender) return;
+    const badge = resolvePlayerBadgeForDisplay(sender);
+    const nextKey = badge ? `${badge}|${state.lang}` : '';
+    if (badgeHost.dataset.badgeKey !== nextKey) {
+      badgeHost.dataset.badgeKey = nextKey;
+      badgeHost.innerHTML = badge ? renderRankBadgeSvg(badge, 16, { lang: state.lang }) : '';
+    }
+  });
+  return true;
+}
+
 export function renderChatDrawer(ctx: ChatDrawersContext): void {
   activeChatCtx = ctx;
   const drawer = document.getElementById('chat-drawer');
@@ -305,13 +328,14 @@ export function renderChatDrawer(ctx: ChatDrawersContext): void {
   const sig = `${isLiveOnline() ? '1' : '0'}|${state.chatChannel}|${state.lang}|${state.translateLang}|${myNick}`;
   const prevSnap = chatBoxSnapshots.get(box);
 
-  // Fast path 1: Exact same message array snapshot -> zero DOM churn, keep scroll position intact!
+  // Fast path 1: Exact same message array snapshot -> patch any late-arriving sender badges, keep scroll position intact!
   if (
     prevSnap &&
     prevSnap.sig === sig &&
     prevSnap.messages.length === msgs.length &&
     prevSnap.messages.every((m, idx) => m === msgs[idx])
   ) {
+    patchChatSenderBadgesDom();
     return;
   }
 
@@ -345,8 +369,17 @@ export function renderChatDrawer(ctx: ChatDrawersContext): void {
           if (nextSpacer && !nextSpacer.hasAttribute('data-chat-msg-id')) {
             nextSpacer.remove();
           }
-          if (groupLines && groupLines.querySelectorAll('[data-chat-msg-id]').length === 0) {
-            groupLines.closest('[data-chat-block="group"]')?.remove();
+          if (groupLines) {
+            const surviving = groupLines.querySelectorAll<HTMLElement>('[data-chat-msg-id]');
+            const groupEl = groupLines.closest<HTMLElement>('[data-chat-block="group"]');
+            if (surviving.length === 0) {
+              groupEl?.remove();
+            } else {
+              const timeEl = groupEl?.querySelector<HTMLElement>('[data-chat-group-time]');
+              if (timeEl && surviving[0].dataset.chatMsgTime) {
+                timeEl.textContent = surviving[0].dataset.chatMsgTime;
+              }
+            }
           }
         }
       }
