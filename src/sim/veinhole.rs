@@ -59,8 +59,10 @@ pub(crate) struct VeinWorld<'a> {
 }
 
 /// Planned `IsVeins=` animation attack step, returning any eligible victims
-/// for the caller to damage through the combat receiver.
+/// for the caller to damage through the combat receiver before detaching on
+/// `!keep_alive`.
 pub(crate) struct VeinAnimAttackPlan {
+    pub(crate) cell: (u16, u16),
     pub(crate) keep_alive: bool,
     pub(crate) warhead: Option<InternedId>,
     pub(crate) damage: i32,
@@ -1448,7 +1450,6 @@ pub(crate) fn plan_anim_attack(
     substrate: &ObjectSubstrate,
     interner: &mut StringInterner,
     session: &ScenarioSession,
-    terrain_objects: &mut TerrainObjectStore,
     rules: &RuleSet,
     location: crate::sim::anim_class::AnimWorldCoord,
 ) -> VeinAnimAttackPlan {
@@ -1460,8 +1461,8 @@ pub(crate) fn plan_anim_attack(
         let overlay = grid.cell(cell.0, cell.1);
         (overlay.overlay_id, overlay.overlay_data)
     }) else {
-        terrain_objects.detach_vein_anim(cell);
         return VeinAnimAttackPlan {
+            cell,
             keep_alive: false,
             warhead: None,
             damage: 0,
@@ -1549,12 +1550,8 @@ pub(crate) fn plan_anim_attack(
             damage = vein_damage;
         }
     }
-    if invalid {
-        // `AnimClass::Limbo` clears the cell flag when the vein attack stops
-        // being valid; VERA retires it on the following visit.
-        terrain_objects.detach_vein_anim(cell);
-    }
     VeinAnimAttackPlan {
+        cell,
         keep_alive: !invalid,
         warhead,
         damage,

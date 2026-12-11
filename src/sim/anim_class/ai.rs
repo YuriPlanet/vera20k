@@ -490,7 +490,6 @@ impl Simulation {
                 &self.substrate,
                 &mut self.interner,
                 &self.session,
-                &mut self.terrain_objects,
                 rules,
                 location,
             );
@@ -518,6 +517,9 @@ impl Simulation {
                 }
             }
             if !plan.keep_alive {
+                // `AnimClass::Limbo` clears the cell flag when the vein attack
+                // stops being valid, after this frame's damage loop.
+                self.terrain_objects.detach_vein_anim(plan.cell);
                 if let Some(anim) = self.substrate.anims.get_mut(id) {
                     anim.runtime.inactive = true;
                 }

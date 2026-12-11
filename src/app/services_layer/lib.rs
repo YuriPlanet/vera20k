@@ -32,12 +32,12 @@
 compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths services-layer modules expect.
-use vera20k_core::{assets, map, net, rules, sim, skirmish_launch, skirmish_modes, util};
+use vera20k_core::{map, net, rules, sim, skirmish_launch, skirmish_modes, util};
 use vera20k_i18n::i18n;
 use vera20k_ui::ui;
 
 #[cfg(any(test, feature = "test-support"))]
-use vera20k_core::test_fixture;
+use vera20k_core::{assets, test_fixture};
 
 #[path = ".."]
 pub mod app {
