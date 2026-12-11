@@ -1157,8 +1157,8 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
     test_str = format_compact_loc(s["test_sloc"])
     font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
 
-    # Single full-width chart: Lines of Rust over the last 150 calendar days (x: 62..846, y: 56..182)
-    x0, x1, y0, y1 = 62.0, 846.0, 56.0, 182.0
+    # Single full-width chart: Lines of Rust over the last 150 calendar days (x: 62..846, y: 56..266)
+    x0, x1, y0, y1 = 62.0, 846.0, 56.0, 266.0
     pw, ph = x1 - x0, y1 - y0
 
     dated_pts: list[tuple[date, dict[str, Any]]] = []
@@ -1268,52 +1268,60 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
         else f"{s.get('test_share_pct', 0.0):.0f}% of codebase ({test_str} lines)"
     )
 
+    div1_y = y1 + 34.0
+    row1_hdr_y = div1_y + 22.0
+    row1_val_y = row1_hdr_y + 27.0
+    div2_y = row1_val_y + 51.0
+    row2_hdr_y = div2_y + 22.0
+    row2_val_y = row2_hdr_y + 27.0
+    total_h = int(row2_val_y + 53.0)
+
     cells_svg = "".join(
         [
             # Row 1: Engine & Verification (3 spacious columns)
-            '<text x="32" y="238" fill="#6b7280" font-size="11" font-weight="600" letter-spacing="0.05em">ENGINE &amp; VERIFICATION</text>',
+            f'<text x="32" y="{row1_hdr_y:.0f}" fill="#6b7280" font-size="11" font-weight="600" letter-spacing="0.05em">ENGINE &amp; VERIFICATION</text>',
             _stat_cell_svg(
                 32.0,
-                265.0,
+                row1_val_y,
                 f"{s.get('test_fns', 0):,}",
                 "Automated Rust tests",
                 tests_detail,
             ),
             _stat_cell_svg(
                 314.0,
-                265.0,
+                row1_val_y,
                 crates_val,
                 "Workspace architecture",
                 f"{s['files']:,} Rust files{layer_suffix}",
             ),
             _stat_cell_svg(
                 596.0,
-                265.0,
+                row1_val_y,
                 f"{s.get('safe_files_pct', 0.0):.1f}%",
                 "Safe Rust files",
                 f"{s['unsafe_blocks']:,} unsafe blocks in {prod_str} engine lines",
             ),
-            '<line x1="32" y1="316" x2="848" y2="316" stroke="#f1f5f9" stroke-width="1"/>',
+            f'<line x1="32" y1="{div2_y:.0f}" x2="848" y2="{div2_y:.0f}" stroke="#f1f5f9" stroke-width="1"/>',
             # Row 2: Technical Debt (3 spacious columns, all CI-tracked toward 0)
-            '<text x="32" y="338" fill="#6b7280" font-size="11" font-weight="600" letter-spacing="0.05em">TECHNICAL DEBT</text>',
-            '<text x="848" y="338" text-anchor="end" fill="#6b7280" font-size="11">CI-tracked toward 0</text>',
+            f'<text x="32" y="{row2_hdr_y:.0f}" fill="#6b7280" font-size="11" font-weight="600" letter-spacing="0.05em">TECHNICAL DEBT</text>',
+            f'<text x="848" y="{row2_hdr_y:.0f}" text-anchor="end" fill="#6b7280" font-size="11">CI-tracked toward 0</text>',
             _stat_cell_svg(
                 32.0,
-                365.0,
+                row2_val_y,
                 f"{s['large_files_3000']:,}",
                 "Oversized files",
                 f"≥ 3,000 lines ({s['large_files_1500']:,} ≥ 1,500 lines)",
             ),
             _stat_cell_svg(
                 314.0,
-                365.0,
+                row2_val_y,
                 knots_val,
                 "Coupled sim functions",
                 "Take whole simulation state (target 0)",
             ),
             _stat_cell_svg(
                 596.0,
-                365.0,
+                row2_val_y,
                 panic_val,
                 "Input-parser panic pins",
                 "INI, map & net readers (target 0)",
@@ -1324,9 +1332,9 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
     title_attr = html.escape(
         f"VERA20K repository statistics: {total_str} lines of Rust, {s.get('test_fns', 0):,} tests, {s.get('safe_files_pct', 0.0):.1f}% safe files, {s['large_files_3000']} files over 3,000 lines"
     )
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="880" height="418" viewBox="0 0 880 418" role="img" aria-label="{title_attr}">
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="880" height="{total_h}" viewBox="0 0 880 {total_h}" role="img" aria-label="{title_attr}">
   <title>{title_attr}</title>
-  <rect x="0.5" y="0.5" width="879" height="417" rx="8" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
+  <rect x="0.5" y="0.5" width="879" height="{total_h - 1}" rx="8" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
   <g font-family="{font}">
     <!-- Header & single Lines-of-Rust chart -->
     <text x="32" y="36" fill="#111827" font-size="18" font-weight="700">{html.escape(total_str)}</text>
@@ -1339,7 +1347,7 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
 
     {"".join(chart_elems)}
 
-    <line x1="32" y1="216" x2="848" y2="216" stroke="#e5e7eb" stroke-width="1"/>
+    <line x1="32" y1="{div1_y:.0f}" x2="848" y2="{div1_y:.0f}" stroke="#e5e7eb" stroke-width="1"/>
     {cells_svg}
   </g>
 </svg>
