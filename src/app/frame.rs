@@ -1511,6 +1511,84 @@ impl App {
         )
     }
 
+    /// Poll random-map generation and paint the Skirmish shell (or its
+    /// Choose Map / Random Map / Setups overlay).
+    fn render_skirmish_page(
+        state: &mut AppState,
+        encoder: &mut wgpu::CommandEncoder,
+        destination: &wgpu::Texture,
+    ) -> Result<()> {
+        let (changed, step) = Self::poll_random_map_generation(
+            &mut state.frontend,
+            &mut state.match_state.sim_runtime,
+            &mut state.process_assets,
+            &state.random,
+        );
+        if let Some(step) = step {
+            Self::apply_step(state, step);
+        }
+        if changed || state.frontend.skirmish_aux.random_map_generation().is_some() {
+            state.platform.window.request_redraw();
+        }
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        );
+        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+            &state.platform,
+            &state.renderer,
+            &state.shell_art,
+            &state.frontend,
+            &state.movie_player,
+            &state.movies,
+            &state.shell_layout,
+            &state.match_state,
+            rules,
+            &state.settings,
+            &state.saved_games,
+        );
+        let exit_wave = crate::app::frontend::shell_transition::skirmish_slide_target(
+            &state.frontend.skirmish_shell_state,
+        )
+        .and_then(|kind| {
+            crate::app::frontend::shell_transition::shell_exit_wave(
+                &state.frontend.shell_exit,
+                kind,
+            )
+        })
+        .cloned();
+        crate::app::frontend::skirmish_shell_render::render_skirmish_shell(
+            &mut state.platform,
+            &state.config,
+            &state.renderer,
+            &mut state.shell_art,
+            &mut state.frontend.chrome,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.skirmish_aux,
+            &mut state.frontend.multiplayer_shell_runtime,
+            &state.frontend.mods,
+            exit_wave,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.maps,
+            &mut state.match_state.input,
+            &state.match_state.match_presentation,
+            cursor_ctx,
+            rules,
+            &state.process_assets,
+            &state.strings,
+            &state.settings,
+            encoder,
+            destination,
+        )?;
+        Ok(())
+    }
+
     /// The active-game shell `page` into `destination`.
     fn render_in_game_shell(
         platform: &mut PlatformState,
@@ -1534,6 +1612,24 @@ impl App {
     ) -> Result<()> {
         use crate::app::frontend::skirmish_shell_render as shell;
         use crate::ui::pause_menu::InGameMenuState;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+            platform,
+            renderer,
+            shell_art,
+            frontend,
+            movie_player,
+            movies,
+            shell_layout,
+            match_state,
+            rules,
+            settings,
+            saved_games,
+        );
         match page {
             ScreenPage::InGameShell(InGameMenuState::Menu) => {
                 let buttons = crate::app::input::pause_menu::button_states(
@@ -1546,17 +1642,18 @@ impl App {
                     platform,
                     renderer,
                     shell_art,
-                    frontend,
-                    movie_player,
-                    movies,
+                    frontend.chrome.screen(),
                     dialogs,
                     shell_layout,
-                    match_state,
-                    rules_source,
-                    shell_rules,
+                    &match_state.sim_runtime,
+                    &mut match_state.input,
+                    &mut match_state.match_presentation,
+                    match_state.live_network.as_ref(),
+                    &mut match_state.menus,
+                    rules,
                     strings,
                     settings,
-                    saved_games,
+                    cursor_ctx,
                     encoder,
                     destination,
                     buttons,
@@ -1566,17 +1663,17 @@ impl App {
                 platform,
                 renderer,
                 shell_art,
-                frontend,
-                movie_player,
-                movies,
+                frontend.chrome.screen(),
                 dialogs,
                 shell_layout,
-                match_state,
-                rules_source,
-                shell_rules,
+                &match_state.sim_runtime,
+                &mut match_state.input,
+                &mut match_state.match_presentation,
+                &mut match_state.menus,
+                rules,
                 strings,
                 settings,
-                saved_games,
+                cursor_ctx,
                 encoder,
                 destination,
             ),
@@ -1584,17 +1681,17 @@ impl App {
                 platform,
                 renderer,
                 shell_art,
-                frontend,
-                movie_player,
-                movies,
+                frontend.chrome.screen(),
                 dialogs,
                 shell_layout,
-                match_state,
-                rules_source,
-                shell_rules,
+                &match_state.sim_runtime,
+                &mut match_state.input,
+                &mut match_state.match_presentation,
+                &mut match_state.menus,
+                rules,
                 strings,
                 settings,
-                saved_games,
+                cursor_ctx,
                 encoder,
                 destination,
             ),
@@ -1602,18 +1699,22 @@ impl App {
                 platform,
                 renderer,
                 shell_art,
-                frontend,
+                frontend.chrome.screen(),
+                &frontend.multiplayer_shell_runtime,
+                &frontend.skirmish_shell_state,
                 dialogs,
                 shell_layout,
                 maps,
-                movie_player,
-                movies,
-                match_state,
-                rules_source,
-                shell_rules,
+                &match_state.session,
+                &match_state.sim_runtime,
+                &mut match_state.input,
+                &match_state.messages,
+                &mut match_state.match_presentation,
+                &mut match_state.menus,
+                rules,
                 strings,
                 settings,
-                saved_games,
+                cursor_ctx,
                 encoder,
                 destination,
             ),
@@ -1622,17 +1723,17 @@ impl App {
                     platform,
                     renderer,
                     shell_art,
-                    frontend,
-                    movie_player,
-                    movies,
+                    frontend.chrome.screen(),
                     dialogs,
                     shell_layout,
-                    match_state,
-                    rules_source,
-                    shell_rules,
+                    &match_state.sim_runtime,
+                    &mut match_state.input,
+                    &mut match_state.match_presentation,
+                    &mut match_state.menus,
+                    rules,
                     strings,
                     settings,
-                    saved_games,
+                    cursor_ctx,
                     encoder,
                     destination,
                 )
@@ -1642,17 +1743,17 @@ impl App {
                     platform,
                     renderer,
                     shell_art,
-                    frontend,
-                    movie_player,
-                    movies,
+                    frontend.chrome.screen(),
                     dialogs,
                     shell_layout,
-                    match_state,
-                    rules_source,
-                    shell_rules,
+                    &match_state.sim_runtime,
+                    &mut match_state.input,
+                    &match_state.match_presentation,
+                    &match_state.menus,
+                    rules,
                     strings,
                     settings,
-                    saved_games,
+                    cursor_ctx,
                     encoder,
                     destination,
                 )
@@ -1713,7 +1814,7 @@ impl App {
                 }
             },
         );
-        let menu_cursor_scale = crate::app::frontend::shell_cursor::menu_cursor_scale(
+        let menu_cursor_scale = crate::app::shell_cursor_context::menu_cursor_scale(
             platform,
             renderer,
             shell_art,
@@ -2400,7 +2501,7 @@ impl App {
         {
             crate::app::frontend::preview_zoom::close(
                 &state.platform.window,
-                &mut state.frontend,
+                &mut state.frontend.skirmish_aux,
                 &mut state.dialogs,
             );
         }
@@ -2423,23 +2524,46 @@ impl App {
                     state.frontend.chrome.shell_route(),
                     state.frontend.chrome.screen(),
                 );
+                let rules = crate::app::shell_rules::active_rules(
+                    rules_source,
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+                    &state.platform,
+                    &state.renderer,
+                    &state.shell_art,
+                    &state.frontend,
+                    &state.movie_player,
+                    &state.movies,
+                    &state.shell_layout,
+                    &state.match_state,
+                    rules,
+                    &state.settings,
+                    &state.saved_games,
+                );
+                let session_mode = state.match_state.session_mode();
+                let frame_stopped = state.match_state.control.frame_stopped();
                 crate::app::frontend::skirmish_shell_render::render_network_failure(
                     &mut state.platform,
                     &mut state.renderer,
                     &state.shell_art,
-                    &mut state.frontend,
-                    &state.movie_player,
-                    &state.movies,
+                    state.frontend.chrome.screen(),
+                    &state.frontend.mods,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                    session_mode,
+                    frame_stopped,
+                    &mut state.match_state.input,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
-                    &state.saved_games,
                     state.external_launch.is_external(),
+                    cursor_ctx,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -2449,8 +2573,11 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &state.shell_art,
-                    &state.frontend,
-                    &state.match_state,
+                    state.frontend.chrome.screen(),
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.network_wait,
+                    &state.match_state.menus,
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
                             state.frontend.chrome.shell_route(),
@@ -2467,21 +2594,40 @@ impl App {
                     state.frontend.chrome.shell_route(),
                     state.frontend.chrome.screen(),
                 );
-                crate::app::frontend::skirmish_shell_render::render_connection_shell(
-                    &mut state.platform,
-                    &mut state.renderer,
+                let rules = crate::app::shell_rules::active_rules(
+                    rules_source,
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+                    &state.platform,
+                    &state.renderer,
                     &state.shell_art,
                     &state.frontend,
                     &state.movie_player,
                     &state.movies,
-                    &state.dialogs,
                     &state.shell_layout,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.strings,
+                    &state.match_state,
+                    rules,
                     &state.settings,
                     &state.saved_games,
+                );
+                crate::app::frontend::skirmish_shell_render::render_connection_shell(
+                    &mut state.platform,
+                    &mut state.renderer,
+                    &state.shell_art,
+                    state.frontend.chrome.screen(),
+                    &state.dialogs,
+                    &state.shell_layout,
+                    &state.match_state.sim_runtime,
+                    &mut state.match_state.input,
+                    &state.match_state.match_presentation,
+                    &mut state.match_state.network_wait,
+                    &mut state.match_state.menus,
+                    rules,
+                    &state.strings,
+                    &state.settings,
+                    cursor_ctx,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -2509,21 +2655,46 @@ impl App {
                     state.frontend.chrome.shell_route(),
                     state.frontend.chrome.screen(),
                 );
+                let rules = crate::app::shell_rules::active_rules(
+                    rules_source,
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+                    &state.platform,
+                    &state.renderer,
+                    &state.shell_art,
+                    &state.frontend,
+                    &state.movie_player,
+                    &state.movies,
+                    &state.shell_layout,
+                    &state.match_state,
+                    rules,
+                    &state.settings,
+                    &state.saved_games,
+                );
+                let exit_wave = crate::app::frontend::shell_transition::shell_exit_wave(
+                    &state.frontend.shell_exit,
+                    crate::app::frontend::shell_chrome::ShellSlideKind::Keyboard,
+                )
+                .cloned();
                 let painted = crate::app::frontend::skirmish_shell_render::render_keyboard_shell(
                     &mut state.platform,
                     &mut state.renderer,
                     &state.shell_art,
-                    &mut state.frontend,
-                    &state.movie_player,
-                    &state.movies,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    exit_wave,
                     &state.dialogs,
                     &state.shell_layout,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                    &mut state.match_state.input,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
+                    rules,
                     &state.strings,
                     &state.settings,
-                    &state.saved_games,
+                    cursor_ctx,
                     &mut encoder,
                     &output.texture,
                 );
@@ -2596,100 +2767,129 @@ impl App {
                 use crate::app::frontend::{
                     campaign_shell_render, load_saved_game_render, main_menu_shell_render,
                     menu_page_render, mods_render, movies_credits_render,
+                    shell_chrome::ShellSlideKind, shell_transition,
                     skirmish_shell_render as skirmish, wol_welcome_render,
                 };
                 let (encoder, texture) = (&mut encoder, &output.texture);
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                let rules = crate::app::shell_rules::active_rules(
+                    rules_source,
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+                    &state.platform,
+                    &state.renderer,
+                    &state.shell_art,
+                    &state.frontend,
+                    &state.movie_player,
+                    &state.movies,
+                    &state.shell_layout,
+                    &state.match_state,
+                    rules,
+                    &state.settings,
+                    &state.saved_games,
+                );
+                let smooth_online_box = state
+                    .settings
+                    .draws_smooth_online_menus(state.shell_layout.native_controls())
+                    && matches!(screen_page, ScreenPage::Wol | ScreenPage::NetworkSetup);
                 // The page that painted, or `None` for the error card.
                 let shown = match screen_page {
                     ScreenPage::MovieList | ScreenPage::Replays => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
+                        let slide_kind = if screen_page == ScreenPage::Replays {
+                            ShellSlideKind::Replays
+                        } else {
+                            ShellSlideKind::MovieList
+                        };
+                        let exit_wave =
+                            shell_transition::shell_exit_wave(&state.frontend.shell_exit, slide_kind)
+                                .cloned();
                         movies_credits_render::render_playback_list(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
+                            &mut state.frontend.chrome,
+                            &state.frontend.replays,
+                            exit_wave.as_ref(),
                             &state.movies,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             encoder,
                             texture,
                         )?
-                        .then_some(
-                            if screen_page == ScreenPage::Replays {
-                                PresentedShell::Replays
-                            } else {
-                                PresentedShell::MovieList
-                            },
-                        )
+                        .then_some(if screen_page == ScreenPage::Replays {
+                            PresentedShell::Replays
+                        } else {
+                            PresentedShell::MovieList
+                        })
                     }
                     ScreenPage::Mods => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
+                        let exit_wave = shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            ShellSlideKind::Mods,
+                        )
+                        .cloned();
                         mods_render::render_mods_page(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
+                            &mut state.frontend.chrome,
+                            &state.frontend.mods,
+                            exit_wave.as_ref(),
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             encoder,
                             texture,
                         )?
                         .then_some(PresentedShell::Mods)
                     }
                     ScreenPage::Campaign => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
+                        let exit_wave = shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            ShellSlideKind::Campaign,
+                        )
+                        .cloned();
                         campaign_shell_render::render_campaign_page(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
+                            &mut state.frontend.chrome,
+                            state.frontend.main_menu.single_player_shell_state(),
+                            &mut state.frontend.campaign_shell,
+                            exit_wave.as_ref(),
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             encoder,
                             texture,
                         )?
                         .then_some(PresentedShell::Campaign)
                     }
                     ScreenPage::LanLobby => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
                         skirmish::render_lan_lobby(
                             &mut state.platform,
                             &mut state.renderer,
@@ -2705,6 +2905,7 @@ impl App {
                             &state.strings,
                             &state.settings,
                             &state.saved_games,
+                            cursor_ctx,
                             encoder,
                             texture,
                         )?;
@@ -2717,12 +2918,8 @@ impl App {
                             .choose_map_modal()
                             .is_some()
                         {
-                            skirmish::render_skirmish_shell(state, encoder, texture)?;
+                            Self::render_skirmish_page(state, encoder, texture)?;
                         } else {
-                            let rules_source = crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            );
                             skirmish::render_multiplayer_setup(
                                 &mut state.platform,
                                 &state.config,
@@ -2741,6 +2938,7 @@ impl App {
                                 &state.strings,
                                 &state.settings,
                                 &state.saved_games,
+                                cursor_ctx,
                                 encoder,
                                 texture,
                             )?;
@@ -2748,10 +2946,8 @@ impl App {
                         Some(PresentedShell::NetworkSetup)
                     }
                     ScreenPage::Wol => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
+                        let slide_running =
+                            shell_transition::shell_slide_running(&state.frontend);
                         wol_welcome_render::render_wol_page(
                             &mut state.platform,
                             &state.renderer,
@@ -2770,28 +2966,31 @@ impl App {
                             &state.settings,
                             &state.saved_games,
                             &state.audio,
+                            cursor_ctx,
+                            slide_running,
                             encoder,
                             texture,
                         )?
                         .then(|| wol_welcome_render::presented_wol_page(&state.frontend.wol))
                     }
                     ScreenPage::LoadSavedGame => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
+                        let exit_wave = shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            ShellSlideKind::LoadSavedGame,
+                        )
+                        .cloned();
                         load_saved_game_render::render_load_saved_game_page(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
+                            &mut state.frontend.chrome,
+                            exit_wave.as_ref(),
                             &state.dialogs,
                             &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
@@ -2802,32 +3001,35 @@ impl App {
                         .then_some(PresentedShell::LoadSavedGame)
                     }
                     ScreenPage::LauncherOptions => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
+                        let exit_wave = shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            ShellSlideKind::Options,
+                        )
+                        .cloned();
                         skirmish::render_launcher_options(
                             &mut state.platform,
                             &mut state.renderer,
                             &state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.main_menu,
+                            exit_wave,
                             &state.dialogs,
                             &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            &state.match_state.menus,
+                            rules,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
+                            cursor_ctx,
                             encoder,
                             texture,
                         )?;
                         Some(PresentedShell::Options)
                     }
                     ScreenPage::Skirmish => {
-                        skirmish::render_skirmish_shell(state, encoder, texture)?;
+                        Self::render_skirmish_page(state, encoder, texture)?;
                         Some(if state.shell_art.skirmish_chrome().is_some() {
                             PresentedShell::Skirmish
                         } else {
@@ -2835,26 +3037,32 @@ impl App {
                         })
                     }
                     ScreenPage::SinglePlayer | ScreenPage::MoviesAndCredits => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
+                        let slide_kind = if screen_page == ScreenPage::SinglePlayer {
+                            ShellSlideKind::SinglePlayer
+                        } else {
+                            ShellSlideKind::MoviesAndCredits
+                        };
+                        let exit_wave =
+                            shell_transition::shell_exit_wave(&state.frontend.shell_exit, slide_kind)
+                                .cloned();
                         match menu_page_render::render_active_menu_page(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.main_menu,
+                            &state.frontend.campaign_shell,
+                            exit_wave.as_ref(),
+                            state.movie_player.is_playing(),
+                            state.movies.credits_rolling(),
                             &mut state.dialogs,
-                            &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             encoder,
                             &output.texture,
                         )? {
@@ -2869,27 +3077,39 @@ impl App {
                         }
                     }
                     _ => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
+                        let exit_wave = shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            ShellSlideKind::MainMenu,
+                        )
+                        .cloned();
+                        let update_check_holds =
+                            shell_transition::update_check_holds_main_menu(&state.frontend);
+                        let external_wait = shell_transition::external_menu_wait(
+                            &state.frontend,
+                            &state.external_launch,
                         );
                         match main_menu_shell_render::render_main_menu_shell(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.main_menu,
+                            &state.frontend.campaign_shell,
+                            &state.frontend.mods,
+                            state.frontend.quit_cascade.is_some(),
+                            update_check_holds,
+                            external_wait,
+                            crate::app::BUILD_STAMP,
+                            exit_wave.as_ref(),
                             &mut state.dialogs,
-                            &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            smooth_online_box,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
-                            &state.external_launch,
                             encoder,
                             texture,
                         )? {
@@ -2917,25 +3137,40 @@ impl App {
                     )?,
                 }
                 if page == Some(ModalPage::ShellMessageBox) {
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    );
+                    let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+                        &state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.shell_layout,
+                        &state.match_state,
+                        rules,
+                        &state.settings,
+                        &state.saved_games,
                     );
                     main_menu_shell_render::render_shell_message_box_over_page(
                         &mut state.platform,
                         &state.renderer,
                         &state.shell_art,
-                        &mut state.frontend,
-                        &state.movie_player,
-                        &state.movies,
+                        state.frontend.chrome.screen(),
+                        &mut state.frontend.main_menu,
                         &mut state.dialogs,
-                        &state.shell_layout,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
+                        &mut state.match_state.input,
+                        &state.match_state.match_presentation,
+                        cursor_ctx,
+                        smooth_online_box,
+                        rules,
                         &state.strings,
-                        &state.settings,
-                        &state.saved_games,
                         encoder,
                         texture,
                     );
@@ -3278,6 +3513,24 @@ impl App {
                             state.frontend.chrome.shell_route(),
                             state.frontend.chrome.screen(),
                         );
+                        let rules = crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        );
+                        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+                            &state.platform,
+                            &state.renderer,
+                            &state.shell_art,
+                            &state.frontend,
+                            &state.movie_player,
+                            &state.movies,
+                            &state.shell_layout,
+                            &state.match_state,
+                            rules,
+                            &state.settings,
+                            &state.saved_games,
+                        );
                         crate::app::frontend::skirmish_shell_render::render_coop_score(
                             &mut state.platform,
                             &state.config,
@@ -3296,6 +3549,7 @@ impl App {
                             &state.strings,
                             &state.settings,
                             &state.saved_games,
+                            cursor_ctx,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -3305,22 +3559,53 @@ impl App {
                             state.frontend.chrome.shell_route(),
                             state.frontend.chrome.screen(),
                         );
+                        let rules = crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        );
+                        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+                            &state.platform,
+                            &state.renderer,
+                            &state.shell_art,
+                            &state.frontend,
+                            &state.movie_player,
+                            &state.movies,
+                            &state.shell_layout,
+                            &state.match_state,
+                            rules,
+                            &state.settings,
+                            &state.saved_games,
+                        );
+                        let exit_wave = state
+                            .frontend
+                            .scores
+                            .campaign_score_page()
+                            .and_then(|page| {
+                                crate::app::frontend::shell_transition::shell_exit_wave(
+                                    &state.frontend.shell_exit,
+                                    crate::app::frontend::shell_chrome::ShellSlideKind::campaign_score(
+                                        page.dialog,
+                                    ),
+                                )
+                            })
+                            .cloned();
                         crate::app::frontend::campaign_score_shell_render::render_campaign_score_page(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.scores,
+                            exit_wave,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -3330,22 +3615,47 @@ impl App {
                             state.frontend.chrome.shell_route(),
                             state.frontend.chrome.screen(),
                         );
+                        let rules = crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        );
+                        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
+                            &state.platform,
+                            &state.renderer,
+                            &state.shell_art,
+                            &state.frontend,
+                            &state.movie_player,
+                            &state.movies,
+                            &state.shell_layout,
+                            &state.match_state,
+                            rules,
+                            &state.settings,
+                            &state.saved_games,
+                        );
+                        let exit_wave = crate::app::frontend::shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            crate::app::frontend::shell_chrome::ShellSlideKind::Score,
+                        )
+                        .cloned();
+                        let has_replay = state.frontend.replays.result().is_some();
                         crate::app::frontend::score_shell_render::render_score_page(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.scores,
+                            has_replay,
+                            exit_wave.as_ref(),
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             &mut encoder,
                             &output.texture,
                         )?

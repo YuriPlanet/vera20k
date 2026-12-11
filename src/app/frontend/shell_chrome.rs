@@ -17,6 +17,16 @@ use crate::ui::shell::static_reveal::{
 };
 use crate::ui::shell::warning_monitor::WarningMonitor;
 
+/// Why an external network launch (docs/en/spawn.md) is at the main menu. It
+/// shows the empty menu backdrop there and takes no shell input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExternalMenuWait {
+    /// Admission, before the match first reaches the screen.
+    Joining,
+    /// The match ran; the launch is reporting it.
+    Reporting,
+}
+
 /// Which shell dialog a first-paint slide belongs to. Every allow-listed shell
 /// dialog slides on its own first paint; this identifies the one currently
 /// showing so the trigger can detect entry edges and look up its slide column.

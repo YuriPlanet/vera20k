@@ -1355,7 +1355,13 @@ impl App {
             &match_state.input,
             crate::ui::skirmish_shell::choose_map_page::DIALOG,
         );
-        if preview_zoom::press_on_box(shell_art, frontend, dialogs, &match_state.input, over) {
+        if preview_zoom::press_on_box(
+            shell_art,
+            &mut frontend.skirmish_aux,
+            dialogs,
+            &match_state.input,
+            over,
+        ) {
             return (true, None);
         }
         let step = Self::choose_map_pointer(
@@ -2294,24 +2300,23 @@ impl App {
     /// showing the session; their root.
     pub(crate) fn sync_skirmish_page(
         renderer: &RendererState,
-        frontend: &FrontendState,
+        screen: &GameScreen,
+        skirmish_shell_state: &crate::ui::skirmish_shell::SkirmishShellState,
         dialogs: &mut DialogController,
         maps: &Maps,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         strings: &Strings,
     ) -> Option<vera20k_gui::NodeId> {
-        let layout = skirmish_layout(
-            renderer,
-            frontend.chrome.screen(),
-            &frontend.skirmish_shell_state,
-            maps,
-        );
+        let layout = skirmish_layout(renderer, screen, skirmish_shell_state, maps);
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
-            frontend, maps, rules, strings,
+            skirmish_shell_state,
+            maps,
+            rules,
+            strings,
         );
         crate::ui::skirmish_shell::page::sync_page(
             dialogs,
-            &frontend.skirmish_shell_state,
+            skirmish_shell_state,
             &layout,
             maps.catalog().shell_maps(),
             &labels,
@@ -2345,7 +2350,10 @@ impl App {
             maps,
         );
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
-            frontend, maps, rules, strings,
+            &frontend.skirmish_shell_state,
+            maps,
+            rules,
+            strings,
         );
         let (x, y) = match_state.input.cursor_px();
         let (cues, action) = crate::ui::skirmish_shell::page::pointer(
@@ -2895,7 +2903,7 @@ impl App {
         if zoom {
             crate::app::frontend::preview_zoom::press_on_box(
                 &state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.skirmish_aux,
                 &mut state.dialogs,
                 &state.match_state.input,
                 true,
@@ -3088,7 +3096,10 @@ impl App {
             maps,
         );
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
-            frontend, maps, rules, strings,
+            &frontend.skirmish_shell_state,
+            maps,
+            rules,
+            strings,
         );
         crate::ui::skirmish_shell::page::wheel(
             dialogs,

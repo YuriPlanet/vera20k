@@ -630,7 +630,7 @@ impl App {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 crate::app::updater::notes::cursor_moved(
                     &state.renderer.gpu,
-                    &state.frontend,
+                    &state.frontend.main_menu,
                     &mut state.dialogs,
                     &state.match_state.input,
                 );
@@ -785,7 +785,7 @@ impl App {
                 if zoom_page
                     && preview_zoom::pointer(
                         &state.platform.window,
-                        &mut state.frontend,
+                        &mut state.frontend.skirmish_aux,
                         &mut state.dialogs,
                         &state.match_state.input,
                         None,
@@ -897,7 +897,7 @@ impl App {
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         crate::app::updater::notes::cursor_moved(
                             &state.renderer.gpu,
-                            &state.frontend,
+                            &state.frontend.main_menu,
                             &mut state.dialogs,
                             &state.match_state.input,
                         );
@@ -948,7 +948,7 @@ impl App {
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         crate::app::updater::notes::wheel(
                             &state.renderer.gpu,
-                            &state.frontend,
+                            &state.frontend.main_menu,
                             &mut state.dialogs,
                             _lines,
                         );
@@ -977,7 +977,7 @@ impl App {
                 if zoom_page
                     && preview_zoom::pointer(
                         &state.platform.window,
-                        &mut state.frontend,
+                        &mut state.frontend.skirmish_aux,
                         &mut state.dialogs,
                         &state.match_state.input,
                         Some(edge.is_pressed()),
@@ -1663,7 +1663,7 @@ impl App {
         if (zoom_page
             && crate::app::frontend::preview_zoom::key(
                 &state.platform.window,
-                &mut state.frontend,
+                &mut state.frontend.skirmish_aux,
                 &mut state.dialogs,
                 event,
             ))
@@ -2185,7 +2185,7 @@ impl App {
             ScreenPage::MainMenu => {
                 crate::app::updater::notes::wheel(
                     &state.renderer.gpu,
-                    &state.frontend,
+                    &state.frontend.main_menu,
                     &mut state.dialogs,
                     lines,
                 );
@@ -2194,7 +2194,7 @@ impl App {
             ScreenPage::NetworkSetup | ScreenPage::Skirmish
                 if crate::app::frontend::preview_zoom::wheel(
                     &state.platform.window,
-                    &mut state.frontend,
+                    &mut state.frontend.skirmish_aux,
                     &mut state.dialogs,
                 ) => {}
             ScreenPage::NetworkSetup if !chooser_open => {
@@ -2284,7 +2284,8 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         state.frontend.chrome.screen(),
-                        &state.match_state,
+                        &state.match_state.input,
+                        &state.match_state.match_presentation,
                         &state.settings,
                     );
                     if let Some(page) = state.match_state.menus.options_page_mut() {

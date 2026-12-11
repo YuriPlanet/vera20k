@@ -24,7 +24,6 @@ use super::{
     COMBODROPWIN_TEXT_TRUNCATION_SCROLLBAR_RESERVE_PX, SHELL_CONTROL_TEXT_DEPTH,
     SHELL_DISABLED_TEXT_RGB_FROM_PACKED_0000009F, SHELL_LABEL_TEXT_RGB,
 };
-use crate::app::frontend::state::FrontendState;
 use crate::app::types::ImeState;
 use crate::app::maps::Maps;
 use crate::app::strings::Strings;
@@ -231,36 +230,28 @@ pub(in crate::app::frontend) fn text_covered_by_overlay(rect: RectPx, overlays: 
 /// (`0x006AEC86`, `0x006AEC8D`; again after Use Map, `0x006ADA99`); its SHOW
 /// completion hands them to [`crate::ui::skirmish_shell::SkirmishStatics`].
 pub(crate) fn skirmish_right_panel_label_strings(
-    frontend: &FrontendState,
+    shell: &SkirmishShellState,
     maps: &Maps,
     strings: &Strings,
 ) -> (String, String, String) {
-    let shell = &frontend.skirmish_shell_state;
     let title = strings.label("GUI:SkirmishGame", "Skirmish Game");
     let game_type = shell
         .selected_mode()
         .resolve(maps.modes())
         .map(|mode| strings.label(&mode.ui_name_key, &mode.ui_name_key))
         .unwrap_or_else(|| strings.label("GUI:Battle", "Battle"));
-    // VERA: with no map files the list is empty and no map is selected. The
-    // online setup dialogs' map name static `0x5A8` has the template caption
-    // `GUI:None` (`tools/storage_oracle/wol_shell.json`), which the LAN and
-    // online setup also show with no map.
-    let map_label = skirmish_selected_map_name(frontend, maps)
+    let map_label = skirmish_selected_map_name(shell, maps)
         .map_or_else(|| strings.label("GUI:None", "None"), str::to_owned);
     (title, game_type, map_label)
 }
 
-/// The Skirmish selection's scenario description, Session+0xEA
-/// (`0x00A8B322`): `MPGameOptions__SelectScenario` copies it from the chosen
-/// list entry (`0x005E7D2C`) and `MPDialog__SetMapNameStatic` shows it.
 pub(crate) fn skirmish_selected_map_name<'a>(
-    frontend: &FrontendState,
+    shell: &SkirmishShellState,
     maps: &'a Maps,
 ) -> Option<&'a str> {
     maps.catalog()
         .shell_maps()
-        .get(frontend.skirmish_shell_state.selected_map_idx())
+        .get(shell.selected_map_idx())
         .map(|map| map.display_name.as_str())
 }
 
@@ -402,12 +393,11 @@ fn bot_label(shell: &crate::ui::skirmish_shell::SkirmishShellState, n: u8) -> St
 
 /// The words `0x102`'s widgets show ([`crate::ui::skirmish_shell::page::sync`]).
 pub(crate) fn skirmish_labels(
-    frontend: &FrontendState,
+    shell: &SkirmishShellState,
     maps: &Maps,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> crate::ui::skirmish_shell::page::SkirmishLabels {
-    let shell = &frontend.skirmish_shell_state;
     let entries = maps.catalog().shell_maps();
     let items = label_items(shell, entries)
         .into_iter()
@@ -474,7 +464,7 @@ pub(super) fn random_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
+    shell: &mut SkirmishShellState,
     dialogs: &mut DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -493,9 +483,7 @@ pub(super) fn random_map_paint(
             Some(hsv_to_rgb(scheme_hsv_by_entry(schemes, index)?).map(|v| f32::from(v) / 255.0))
         })
     };
-    let modal = frontend
-        .skirmish_shell_state
-        .random_map_setup_modal_mut()?;
+    let modal = shell.random_map_setup_modal_mut()?;
     // The heading and status line, revealed from the entry slide's end.
     let statics = dialog_statics_labels(
         &mut modal.statics,
@@ -510,9 +498,7 @@ pub(super) fn random_map_paint(
     random_map_page::show_texts(controller, modal, sliding, &|key, fallback| {
         crate::i18n::label(csf, key, fallback)
     });
-    let modal = frontend
-        .skirmish_shell_state
-        .random_map_setup_modal()?;
+    let modal = shell.random_map_setup_modal()?;
     let combo = |id: i32| {
         let control = match id {
             0x405 => C::MapType0x405,
@@ -634,7 +620,7 @@ pub(super) fn choose_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
+    shell: &mut SkirmishShellState,
     dialogs: &mut DialogController,
     maps: &Maps,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -644,7 +630,7 @@ pub(super) fn choose_map_paint(
     sliding: bool,
 ) -> Option<HudPaint> {
     use crate::ui::skirmish_shell::choose_map_page;
-    let modal = frontend.skirmish_shell_state.choose_map_modal_mut()?;
+    let modal = shell.choose_map_modal_mut()?;
     // The heading and status line, revealed from the entry slide's end; a
     // hidden chooser shows neither.
     let statics = match modal.is_hidden() {
@@ -662,8 +648,8 @@ pub(super) fn choose_map_paint(
     let csf = strings.table();
     let label = |key: &str, fallback: &str| crate::i18n::label(csf, key, fallback);
     choose_map_page::show_texts(controller, modal, maps.catalog().records(), sliding, &label);
-    let frontend = &*frontend;
-    let modal = frontend.skirmish_shell_state.choose_map_modal()?;
+    let shell = &*shell;
+    let modal = shell.choose_map_modal()?;
     let rows_of = |id| Some(choose_map_rows(maps, strings, modal, layout, id == 0x6EB));
     // VERA's search line over the map list shows the search with its
     // composition, or names itself while empty; an empty list says why.

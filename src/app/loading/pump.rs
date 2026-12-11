@@ -10,8 +10,14 @@
 //! attempt between steps ([`LoadingScreen`]). Request/phase regressions live
 //! in the private `tests` child.
 
-mod render;
 mod screen;
+use super::render;
+pub(crate) use super::progress_state::{
+    EarlyCountryLoading, FALLBACK_BACKING_RGB, FALLBACK_PROGRESS_RAMP, FTOL_EPSILON,
+    LoadingProgressState, NativeLoadingArt, NativeLoadingProgressCadence, NativeLoadingScreenState,
+    PERCENT_DISPLAY_SCALE, PROGRESS_PERCENT_SCALE, STANDARD_SKIRMISH_PROGRESS_MAX,
+    gamemd_ftol_positive_domain, loading_art_variant_from_launch_country, normalize_rgb,
+};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
@@ -66,74 +72,6 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::geom::ShellScale;
 use std::path::{Path, PathBuf};
 
-const STANDARD_SKIRMISH_PROGRESS_MAX: f64 = 100.0;
-const PROGRESS_PERCENT_SCALE: f64 = 0.01;
-const PERCENT_DISPLAY_SCALE: f64 = 100.0;
-const FTOL_EPSILON: f64 = 0.000_001;
-/// Static loading colors used only when rules `[Colors]` are unavailable
-/// (missing assets / headless); replaced by `resolve_player_colors` once rules
-/// load.
-pub(super) const FALLBACK_BACKING_RGB: [f32; 3] = [0.22, 0.22, 0.22];
-pub(super) const FALLBACK_PROGRESS_RAMP: [Color; 16] = [Color::rgb(180, 180, 180); 16];
-#[derive(Debug, Clone, PartialEq)]
-pub struct LoadingProgressState {
-    max_value: f64,
-    current_value: f64,
-}
-
-impl LoadingProgressState {
-    pub fn standard_skirmish() -> Self {
-        Self {
-            max_value: STANDARD_SKIRMISH_PROGRESS_MAX,
-            current_value: 0.0,
-        }
-    }
-
-    pub fn current_value(&self) -> f64 {
-        self.current_value
-    }
-
-    pub fn current_percent(&self) -> f64 {
-        self.current_value / self.max_value * PERCENT_DISPLAY_SCALE
-    }
-
-    /// Apply gamemd's loading milestone callback gate plus ProgressClass setter.
-    ///
-    /// Only strictly advancing callback percentages reach the setter. The setter
-    /// stores `max * 0.01 * percent`, clamps only above max, and returns `false`
-    /// when the stored value did not change.
-    pub fn advance_progress(&mut self, percent: u32) -> bool {
-        let requested = f64::from(percent);
-        if self.current_percent() >= requested {
-            return false;
-        }
-
-        self.set_percent(requested)
-    }
-
-    pub(super) fn set_percent(&mut self, percent: f64) -> bool {
-        let mut new_value = self.max_value * PROGRESS_PERCENT_SCALE * percent;
-        if new_value > self.max_value {
-            new_value = self.max_value;
-        }
-        if self.current_value == new_value {
-            return false;
-        }
-        self.current_value = new_value;
-        true
-    }
-
-    pub fn fill_width_gamemd_ftol_positive_domain(&self, frame0_width: u32) -> u32 {
-        // Malformed signed peer progress remains state-visible, but cannot
-        // request a negative GPU fill width.
-        if self.current_value <= 0.0 {
-            return 0;
-        }
-        gamemd_ftol_positive_domain(f64::from(frame0_width) * self.current_value / self.max_value)
-            .max(0) as u32
-    }
-}
-
 /// Receives a raw native loading milestone at a real load-phase boundary.
 ///
 /// Implementors apply the monotonic gate (via [`LoadingProgressState::advance_progress`])
@@ -143,51 +81,6 @@ impl LoadingProgressState {
 /// values and finish at raw 200.
 pub(crate) trait LoadingProgressSink {
     fn milestone(&mut self, percent: u32) -> anyhow::Result<()>;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NativeLoadingProgressCadence {
-    SelectedMap,
-    RandomMapHalved,
-}
-
-impl NativeLoadingProgressCadence {
-    fn for_selected_map_file(selected_map_file: &str) -> Self {
-        if crate::map::rmg::is_seed_selection(selected_map_file) {
-            Self::RandomMapHalved
-        } else {
-            Self::SelectedMap
-        }
-    }
-
-    fn effective_percent(self, raw_percent: u32) -> u32 {
-        match self {
-            Self::SelectedMap => raw_percent,
-            // Native integer division truncates raw random-map milestones.
-            Self::RandomMapHalved => raw_percent / 2,
-        }
-    }
-
-    fn terminal_raw_percent(self) -> u32 {
-        match self {
-            Self::SelectedMap => 100,
-            Self::RandomMapHalved => 200,
-        }
-    }
-
-    /// Whether native has resolved Scenario inputs before the first loading frame.
-    ///
-    /// Selected maps also need their parsed preview. Random maps take pixels
-    /// from `RandMap.img`; both branches swallow the loader's raw 8 here and
-    /// hand it to the first post-frame pump. Native generates a random map
-    /// after its first loading frame (Full_Init inside Generate, the
-    /// generation reported as 50–99%), which VERA20k does before it — a
-    /// recorded residual of the random-map chain.
-    fn prepares_scenario_before_first_frame(self) -> bool {
-        match self {
-            Self::SelectedMap | Self::RandomMapHalved => true,
-        }
-    }
 }
 
 /// A sink that only advances the gated progress state, with no repaint. Used at
@@ -876,157 +769,6 @@ impl NetworkLoadWait {
             NetworkLoadPoll::ReportProgress
         } else {
             NetworkLoadPoll::Pending
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NativeLoadingArt {
-    StockOffline(Option<LoadingArtVariant>),
-    Campaign,
-}
-
-pub(crate) struct NativeLoadingScreenState {
-    pub variant: NativeLoadingArt,
-    local_side_index: i32,
-    /// Both bound only when the Rules are read the Ares way; `None` keeps the stock screen.
-    early_country_loading: Option<EarlyCountryLoading>,
-    late_country_loading: Option<crate::rules::country_loading::AresCountryLoading>,
-    /// Local player's MP color scheme — source of the progress outline and bar
-    /// remap. Derived from the launch session, not the country variant.
-    pub color_index: HouseColorIndex,
-    /// Player `[Colors]` base color (normalized RGB) from that scheme's HSV, resolved
-    /// through native `HSV_To_RGB`. Draws the meter's `+0x71` outline and the row
-    /// label. Falls back to a static shade when `[Colors]` is unavailable.
-    pub backing_rgb: [f32; 3],
-    /// GAME.FNT loading-copy color from the named AlliedLoad/SovietLoad scheme.
-    pub text_rgb: [f32; 3],
-    /// Full `[Colors]` band copied into PROGBARM palette indices 16..31 when
-    /// the session-local loading atlas is decoded.
-    pub progress_ramp: [Color; 16],
-    pub progress: LoadingProgressState,
-    pub progress_row: LoadingProgressRowSnapshot,
-    pub atlas: Option<LoadingScreenAtlas>,
-    pub composition: Option<LoadingCompositionSnapshot>,
-    pub campaign_presentation: Option<super::campaign_presentation::CampaignLoadingPresentation>,
-    campaign_names: Option<crate::rules::campaign_loading::CampaignScenarioNames>,
-    /// Native constructs two runtime ColorScheme objects per current `[Colors]`
-    /// entry. Capture that pre-load count before the later rules reset.
-    runtime_color_scheme_count: usize,
-    progress_cadence: NativeLoadingProgressCadence,
-}
-
-/// Two immutable observations, not a second Country owner: Color/PAL are
-/// resolved before Full_Init; the later file/labels are read after E_multi.
-struct EarlyCountryLoading {
-    country: crate::rules::ruleset::CountryIdx,
-    palette_name: String,
-    palette: Option<crate::assets::pal_file::Palette>,
-    /// `None` keeps the stock AlliedLoad/SovietLoad text color.
-    text_rgb: Option<[f32; 3]>,
-}
-
-impl NativeLoadingScreenState {
-    fn standard_skirmish(
-        variant: Option<LoadingArtVariant>,
-        local_side_index: i32,
-        color_index: HouseColorIndex,
-        progress_row: LoadingProgressRowSnapshot,
-        progress_cadence: NativeLoadingProgressCadence,
-    ) -> Self {
-        Self {
-            variant: NativeLoadingArt::StockOffline(variant),
-            local_side_index,
-            early_country_loading: None,
-            late_country_loading: None,
-            color_index,
-            // Static placeholders; replaced by `resolve_player_colors` once rules load.
-            backing_rgb: FALLBACK_BACKING_RGB,
-            text_rgb: [1.0, 1.0, 1.0],
-            progress_ramp: FALLBACK_PROGRESS_RAMP,
-            progress: LoadingProgressState::standard_skirmish(),
-            progress_row,
-            atlas: None,
-            composition: None,
-            campaign_presentation: None,
-            campaign_names: None,
-            runtime_color_scheme_count: 0,
-            progress_cadence,
-        }
-    }
-
-    fn campaign(cd: i32) -> Self {
-        Self {
-            variant: NativeLoadingArt::Campaign,
-            // BeginProgress684620 passes Campaign.CD; color resolver642B30
-            // distinguishes exactly zero from all nonzero values.
-            local_side_index: cd,
-            early_country_loading: None,
-            late_country_loading: None,
-            color_index: HouseColorIndex(0),
-            backing_rgb: FALLBACK_BACKING_RGB,
-            text_rgb: [1.0; 3],
-            progress_ramp: FALLBACK_PROGRESS_RAMP,
-            progress: LoadingProgressState::standard_skirmish(),
-            // Campaign meter has no participant label, remap or country icon.
-            progress_row: LoadingProgressRowSnapshot::default(),
-            atlas: None,
-            composition: None,
-            campaign_presentation: None,
-            campaign_names: None,
-            runtime_color_scheme_count: 0,
-            progress_cadence: NativeLoadingProgressCadence::SelectedMap,
-        }
-    }
-
-    fn suppresses_chrome(&self) -> bool {
-        self.campaign_presentation
-            .as_ref()
-            .is_some_and(|presentation| presentation.background_name.is_empty())
-    }
-
-    /// Resolve the backing fill + progress ramp from the rules `[Colors]` data. The
-    /// player's `color_index` is a `[Colors]` entry index: the backing is that
-    /// entry's HSV→RGB, and PROGBARM uses all 16 shades of that entry's ramp. Leaves the static
-    /// fallbacks in place when the color list is empty/unmatched.
-    fn resolve_player_colors(&mut self, schemes: &[ColorSchemeEntry], ramps: &HouseColorRamps) {
-        self.runtime_color_scheme_count = schemes.len() * 2;
-        let entry = self.color_index.0 as usize;
-        if let Some(hsv) = scheme_hsv_by_entry(schemes, entry) {
-            self.backing_rgb = normalize_rgb(hsv_to_rgb(hsv));
-        }
-        let text_scheme =
-            if self.variant == NativeLoadingArt::StockOffline(Some(LoadingArtVariant::Observer)) {
-                "LightGrey"
-            } else if self.local_side_index == 0 {
-                "AlliedLoad"
-            } else {
-                "SovietLoad"
-            };
-        if let Some(entry) = scheme_entry_by_name(schemes, text_scheme)
-            && let Some(hsv) = scheme_hsv_by_entry(schemes, entry)
-        {
-            self.text_rgb = normalize_rgb(hsv_to_rgb(hsv));
-        } else {
-            log::warn!("Missing loading text color scheme {text_scheme}; using white");
-        }
-        // Ares1002F8F0 publishes this signed index once for the loading
-        // attempt; negative resumes the stock side-color branch above.
-        // GetSideColor642B60's hook (0x642B91, 1002F870) follows its
-        // observer LightGrey test, and an observer publishes no Country here.
-        if let Some(text_rgb) = self
-            .early_country_loading
-            .as_ref()
-            .and_then(|early| early.text_rgb)
-        {
-            self.text_rgb = text_rgb;
-        }
-        self.progress_ramp = *ramps.ramp(self.color_index);
-        for row in &mut self.progress_row.participants {
-            if let Some(hsv) = scheme_hsv_by_entry(schemes, usize::from(row.color_index.0)) {
-                row.backing_rgb = normalize_rgb(hsv_to_rgb(hsv));
-            }
-            row.ramp = *ramps.ramp(row.color_index);
         }
     }
 }
@@ -3727,18 +3469,23 @@ pub(crate) fn present_saved_game_loading(
                 label: Some("Saved Game Loading"),
             });
     renderer.window_ui.begin_frame();
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     crate::app::frontend::skirmish_shell_render::render_saved_game_loading(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        frontend.chrome.screen(),
         dialogs,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &match_state.sim_runtime,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        &match_state.menus,
+        rules,
         strings,
         settings,
         saved_games,
@@ -3804,32 +3551,6 @@ fn selected_loading_art_variant(
         })
 }
 
-pub(super) fn loading_art_variant_from_launch_country(
-    country: LaunchCountry,
-) -> Option<LoadingArtVariant> {
-    // DrawLoading553412..5534CE and insignia4E3560 define only this stock
-    // presentation domain. Preserve the wider HouseType registry identity.
-    Some(match country.raw_index() {
-        0 => LoadingArtVariant::Americans,
-        1 => LoadingArtVariant::Alliance,
-        2 => LoadingArtVariant::French,
-        3 => LoadingArtVariant::Germans,
-        4 => LoadingArtVariant::British,
-        5 => LoadingArtVariant::Africans,
-        6 => LoadingArtVariant::Arabs,
-        7 => LoadingArtVariant::Confederation,
-        8 => LoadingArtVariant::Russians,
-        9 => LoadingArtVariant::Yuri,
-        _ => return None,
-    })
-}
-
-/// `Game_GetFlagSurface @ 0x1001DCE0` (Ares patch site `0x4E3562`, 5 bytes)
-/// answers each loading row's insignia from that row's own HouseType index, so
-/// an added Country draws its `File.Flag` where the stock chain at `0x4E3579`
-/// has no entry. An observer row is not a Country index and keeps the stock
-/// `-3` insignia; a game without Ares (`RuleSet::ares`) answers `None` and
-/// keeps the table.
 fn loading_row_insignia(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     variant: Option<LoadingArtVariant>,
@@ -3839,15 +3560,6 @@ fn loading_row_insignia(
         return None;
     }
     rules?.country_insignia_pcx(country_index)
-}
-
-/// Normalize an 8-bit RGB triple to 0..1.
-fn normalize_rgb(rgb: [u8; 3]) -> [f32; 3] {
-    [
-        rgb[0] as f32 / 255.0,
-        rgb[1] as f32 / 255.0,
-        rgb[2] as f32 / 255.0,
-    ]
 }
 
 /// VERA: the wide picture for the loading screen that draws `art`, in a window
@@ -4024,15 +3736,4 @@ impl LoadingProgressSink for RenderingProgressSink<'_> {
         }
         self.gate.service()
     }
-}
-
-fn gamemd_ftol_positive_domain(value: f64) -> i32 {
-    debug_assert!(value >= 0.0);
-    let nearest = value.round();
-    if (value - nearest).abs() <= FTOL_EPSILON {
-        return nearest as i32;
-    }
-
-    // Exact fractional x87 control-word behavior remains a narrow follow-up.
-    value as i32
 }

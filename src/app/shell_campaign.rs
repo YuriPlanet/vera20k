@@ -111,11 +111,11 @@ impl App {
     /// Load the dialog's art (`0x0072D9A0`) for the current screen width.
     pub(crate) fn ensure_campaign_art(
         renderer: &RendererState,
-        frontend: &mut FrontendState,
+        campaign_shell: &mut crate::app::frontend::frontend_owners::CampaignShellOwner,
         shell_layout: &ShellLayout,
         process_assets: &ProcessAssets,
     ) -> bool {
-        if frontend.campaign_shell.art().is_some() {
+        if campaign_shell.art().is_some() {
             return true;
         }
         let Some(assets) = process_assets.manager() else {
@@ -127,7 +127,7 @@ impl App {
         // trackbar frame of that control size.
         let small = shell_layout::art_key_screen_width(&renderer.gpu) == 640;
         let layout = shell_layout::campaign_layout(&renderer.gpu, shell_layout.wide());
-        let menu = frontend.campaign_shell.state().map(CampaignShellState::menu);
+        let menu = campaign_shell.state().map(CampaignShellState::menu);
         let slider = menu.map_or(layout.slider, |menu| layout.slider_rect(menu));
         let base = layout.scale.base_rect(slider);
         let ares = menu
@@ -144,7 +144,7 @@ impl App {
             });
         // Freed by Back and the mission's start, so it never outlives a
         // change of `[VERA] WideMainMenu=`.
-        frontend.campaign_shell.set_art(crate::render::main_menu_shell_chrome::build_campaign_shell_art(
+        campaign_shell.set_art(crate::render::main_menu_shell_chrome::build_campaign_shell_art(
             &renderer.gpu,
             &renderer.batch_renderer,
             assets,
@@ -153,7 +153,7 @@ impl App {
             ares,
             shell_layout.wide(),
         ));
-        let ready = frontend.campaign_shell.art().is_some();
+        let ready = campaign_shell.art().is_some();
         if !ready {
             log::warn!("Could not prepare campaign art from the registered retail archives");
         }

@@ -161,6 +161,7 @@ use vera20k_app_leaf::app::saved_games_page;
 pub(crate) use vera20k_app_leaf::app::scenario_catalog;
 pub(crate) use vera20k_app_services::app::services_protocol;
 mod shell_campaign;
+pub(crate) mod shell_cursor_context;
 pub(crate) mod shell_lan;
 mod shell_load_saved_game;
 mod shell_main_menu;

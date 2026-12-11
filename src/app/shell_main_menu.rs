@@ -967,7 +967,9 @@ impl App {
         // Native destroys dialog 0x100 and its child 0x71A movie handle before
         // constructing 0x102. Drop the hidden Rust session as well so returning
         // to 0x100 cannot continue the pre-Skirmish RA2TS timeline.
-        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(frontend);
+        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(
+            &mut frontend.main_menu,
+        );
         frontend.chrome.set_shell_route(ShellRoute::Skirmish);
         // A fresh `0x102`: its widgets build on the first sync.
         dialogs.reset_to(crate::ui::skirmish_shell::page::DIALOG);
@@ -1860,7 +1862,11 @@ impl App {
             return;
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-        crate::app::updater::notes::sync(&state.renderer.gpu, &state.frontend, &mut state.dialogs);
+        crate::app::updater::notes::sync(
+            &state.renderer.gpu,
+            &state.frontend.main_menu,
+            &mut state.dialogs,
+        );
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
             state.frontend.chrome.screen(),
@@ -1890,7 +1896,11 @@ impl App {
             target_os = "linux",
             target_os = "android"
         ))]
-        super::shell_mod_import::sync(&state.renderer, &mut state.frontend, &mut state.dialogs);
+        super::shell_mod_import::sync(
+            &state.renderer,
+            &mut state.frontend.main_menu,
+            &mut state.dialogs,
+        );
         let parts = shell_layout::shell_box_parts(&state.renderer.gpu, &shell_box);
         let mut sounds = UiSounds::default();
         let id = Self::shell_box_pointer(
@@ -1949,7 +1959,7 @@ impl App {
         ))]
         super::shell_mod_import::follow_list(
             &state.renderer.gpu,
-            &mut state.frontend,
+            &mut state.frontend.main_menu,
             &state.dialogs,
         );
     }
@@ -3165,7 +3175,9 @@ impl App {
             .main_menu.movie_identity()
             .is_some_and(|identity| identity.base() != movie_base)
         {
-            crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(frontend);
+            crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(
+            &mut frontend.main_menu,
+        );
         }
     }
 }

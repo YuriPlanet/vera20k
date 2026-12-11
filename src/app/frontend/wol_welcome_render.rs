@@ -19,7 +19,7 @@ use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::shell_cursor::software_cursor;
+use crate::app::frontend::shell_cursor::{ShellCursorContext, shell_cursor_sprite};
 use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass,
 };
@@ -396,6 +396,8 @@ pub(crate) fn render_wol_page<R>(
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     audio: &AppAudioRuntime,
+    cursor_ctx: ShellCursorContext,
+    slide_running: bool,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
@@ -465,7 +467,11 @@ pub(crate) fn render_wol_page<R>(
             .and_then(|visit| visit.lobby())
             .is_none_or(|lobby| crate::ui::wol_lobby::keeps_top_panel(lobby.ui.page_spec()));
     let monitor_frame = if page_statics && !top_panel {
-        crate::app::frontend::menu_page_render::paint_shell_monitor(shell_art, frontend)
+        crate::app::frontend::menu_page_render::paint_shell_monitor(
+            shell_art,
+            &mut frontend.chrome,
+            slide_running,
+        )
     } else {
         None
     };
@@ -1204,19 +1210,14 @@ pub(crate) fn render_wol_page<R>(
         ShellComposition {
             draws: &draws,
             text: &text,
-            cursor: software_cursor(
+            cursor: shell_cursor_sprite(
                 platform,
                 renderer,
-                shell_art,
-                frontend,
-                movie_player,
-                movies,
-                shell_layout,
-                match_state,
-                rules_source,
-                shell_rules,
-                settings,
-                saved_games,
+                frontend.chrome.screen(),
+                &mut match_state.input,
+                &match_state.match_presentation,
+                cursor_ctx,
+                false,
                 CURSOR_DEPTH,
             ),
             effects: None,

@@ -64,6 +64,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
+    cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -78,7 +79,11 @@ pub(crate) fn render_multiplayer_setup<R>(
         process_assets,
         strings,
     ) else {
-        crate::app::frontend::preview_zoom::close(&platform.window, frontend, dialogs);
+        crate::app::frontend::preview_zoom::close(
+            &platform.window,
+            &mut frontend.skirmish_aux,
+            dialogs,
+        );
         return Ok(());
     };
     crate::app::input::multiplayer_setup::update_geometry(
@@ -141,7 +146,9 @@ pub(crate) fn render_multiplayer_setup<R>(
             config,
             renderer,
             shell_art,
-            frontend,
+            frontend.chrome.screen(),
+            &mut frontend.multiplayer_shell_runtime,
+            &frontend.mods,
             maps,
             process_assets,
             settings,
@@ -149,7 +156,11 @@ pub(crate) fn render_multiplayer_setup<R>(
             layout.map_preview,
         );
     } else if !view.dialog.host {
-        super::preview::ensure_received_preview_texture(renderer, shell_art, frontend);
+        let received = frontend
+            .network_setup_protocol
+            .as_ref()
+            .and_then(|protocol| protocol.received_preview());
+        super::preview::ensure_received_preview_texture(renderer, shell_art, received);
     } else {
         shell_art.clear_map_preview();
     }
@@ -158,7 +169,8 @@ pub(crate) fn render_multiplayer_setup<R>(
         config,
         renderer,
         shell_art,
-        frontend,
+        frontend.chrome.screen(),
+        &mut frontend.skirmish_aux,
         dialogs,
         maps,
         &match_state.input,
@@ -897,19 +909,24 @@ pub(crate) fn render_multiplayer_setup<R>(
     if !leaving && let Some(rect) = layout.chat_send(view.dialog) {
         super::push_chat_send_key(&mut overlay.controls, atlas, scale, rect);
     }
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     in_game_shell::render_shell_frame(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        frontend.chrome.screen(),
+        frontend.scores.campaign_score_art(),
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &match_state.sim_runtime,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        &match_state.menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -925,7 +942,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         },
         ShellFrameArt::Launcher,
         overlay,
-        ShellFrameCursor::Visible,
+        ShellFrameCursor::Visible(cursor_ctx),
     )?;
     platform.window.request_redraw();
     Ok(())

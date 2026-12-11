@@ -345,10 +345,10 @@ fn list_rect(layout: &BoxParts) -> RectPx {
 /// The open preview's box layout and dialog.
 fn preview_box<'a>(
     gpu: &GpuContext,
-    frontend: &'a FrontendState,
+    main_menu: &'a crate::app::frontend::frontend_owners::MainMenuOwner,
 ) -> Option<(&'a Selection, BoxParts, DialogResourceId)> {
-    let selection = preview(frontend.main_menu.shell_message_box())?;
-    let shell_box = &frontend.main_menu.shell_message_box()?.shell_box;
+    let selection = preview(main_menu.shell_message_box())?;
+    let shell_box = &main_menu.shell_message_box()?.shell_box;
     let layout = crate::app::frontend::shell_layout::shell_box_parts(gpu, shell_box);
     Some((selection, layout, shell_box.dialog))
 }
@@ -371,10 +371,10 @@ pub(crate) const LIST_ID: i32 = 0x1_0002;
 /// The open preview's parts list node, if built.
 pub(crate) fn node(
     gpu: &GpuContext,
-    frontend: &FrontendState,
+    main_menu: &crate::app::frontend::frontend_owners::MainMenuOwner,
     dialogs: &DialogController,
 ) -> Option<NodeId> {
-    let (_, _, dialog) = preview_box(gpu, frontend)?;
+    let (_, _, dialog) = preview_box(gpu, main_menu)?;
     list_node(dialogs, dialog)
 }
 
@@ -384,15 +384,15 @@ pub(crate) fn node(
 /// rows' text cut to the row.
 pub(crate) fn sync(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    main_menu: &mut crate::app::frontend::frontend_owners::MainMenuOwner,
     dialogs: &mut DialogController,
 ) -> Option<NodeId> {
-    let (selection, layout, dialog) = preview_box(&renderer.gpu, frontend)?;
+    let (selection, layout, dialog) = preview_box(&renderer.gpu, main_menu)?;
     let rect = list_rect(&layout);
     let (rows, selected, top) = (selection.rows.len(), selection.selected, selection.top);
     let scale = layout.scale;
     let built = list_node(dialogs, dialog);
-    let shell_box = &frontend.main_menu.shell_message_box()?.shell_box;
+    let shell_box = &main_menu.shell_message_box()?.shell_box;
     let controller = &mut *dialogs;
     // The list's metrics follow the box's scale, as its paint does.
     controller.set_scale_in(dialog, scale);
@@ -423,7 +423,7 @@ pub(crate) fn sync(
     let width = row_text_width(gui, node, scale);
     list_rows(
         &renderer.bit_font,
-        frontend,
+        main_menu,
         dialogs,
         node,
         width,
@@ -453,14 +453,14 @@ fn row_text_width(gui: &vera20k_gui::Gui, node: NodeId, scale: ShellScale) -> u3
 /// frame copies no text.
 fn list_rows(
     bit_font: &BitFont,
-    frontend: &mut FrontendState,
+    main_menu: &mut crate::app::frontend::frontend_owners::MainMenuOwner,
     dialogs: &mut DialogController,
     node: NodeId,
     width: u32,
     new: bool,
 ) {
     let font = bit_font;
-    let Some(message) = frontend.main_menu.shell_message_box_mut() else {
+    let Some(message) = main_menu.shell_message_box_mut() else {
         return;
     };
     let ShellMessageBoxPurpose::ModImport(dialog) = &mut message.purpose else {
@@ -484,13 +484,13 @@ fn list_rows(
 /// them and shows the selected row.
 fn push_selection(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    main_menu: &mut crate::app::frontend::frontend_owners::MainMenuOwner,
     dialogs: &mut DialogController,
 ) {
-    let Some(node) = sync(renderer, frontend, dialogs) else {
+    let Some(node) = sync(renderer, main_menu, dialogs) else {
         return;
     };
-    let Some(selection) = preview(frontend.main_menu.shell_message_box()) else {
+    let Some(selection) = preview(main_menu.shell_message_box()) else {
         return;
     };
     let int = |v: usize| Value::Int(i32::try_from(v).unwrap_or(i32::MAX));
@@ -500,7 +500,7 @@ fn push_selection(
     if let Some(row) = selected {
         let _ = gui.ensure_row_visible(node, row);
     }
-    follow_list(&renderer.gpu, frontend, dialogs);
+    follow_list(&renderer.gpu, main_menu, dialogs);
 }
 
 /// After an input on the open preview: the selection keeps the list's
@@ -508,14 +508,14 @@ fn push_selection(
 /// nothing to move.
 pub(crate) fn follow_list(
     gpu: &GpuContext,
-    frontend: &mut FrontendState,
+    main_menu: &mut crate::app::frontend::frontend_owners::MainMenuOwner,
     dialogs: &DialogController,
 ) {
-    let Some((_, _, dialog)) = preview_box(gpu, frontend) else {
+    let Some((_, _, dialog)) = preview_box(gpu, main_menu) else {
         return;
     };
     let view = list_node(dialogs, dialog).and_then(|node| dialogs.gui().list_view(node));
-    let Some(message) = frontend.main_menu.shell_message_box_mut() else {
+    let Some(message) = main_menu.shell_message_box_mut() else {
         return;
     };
     let ShellMessageBoxPurpose::ModImport(dialog) = &mut message.purpose else {
@@ -544,7 +544,7 @@ pub(super) fn pointer_button(
     dialogs: &mut DialogController,
     _pressed: bool,
 ) -> bool {
-    sync(renderer, frontend, dialogs);
+    sync(renderer, &mut frontend.main_menu, dialogs);
     false
 }
 
@@ -555,7 +555,7 @@ pub(super) fn cursor_moved(
     dialogs: &mut DialogController,
     input: &MatchInputState,
 ) {
-    let Some(node) = sync(renderer, frontend, dialogs) else {
+    let Some(node) = sync(renderer, &mut frontend.main_menu, dialogs) else {
         return;
     };
     let controller = &*dialogs;
@@ -570,7 +570,7 @@ pub(super) fn cursor_moved(
     let controller = &mut *dialogs;
     controller.on_pointer_move(x, y);
     controller.drain_events();
-    follow_list(&renderer.gpu, frontend, dialogs);
+    follow_list(&renderer.gpu, &mut frontend.main_menu, dialogs);
 }
 
 /// Three rows a wheel notch.
@@ -581,7 +581,7 @@ pub(super) fn wheel(
     dialogs: &mut DialogController,
     lines: f32,
 ) {
-    let Some(node) = sync(renderer, frontend, dialogs) else {
+    let Some(node) = sync(renderer, &mut frontend.main_menu, dialogs) else {
         return;
     };
     let controller = &mut *dialogs;
@@ -590,7 +590,7 @@ pub(super) fn wheel(
     let _ = gui.set(node, Prop::WheelStep, Value::Int(1));
     gui.wheel_list(node, (lines * 3.0) as i32, now);
     gui.drain_events();
-    follow_list(&renderer.gpu, frontend, dialogs);
+    follow_list(&renderer.gpu, &mut frontend.main_menu, dialogs);
     window.request_redraw();
 }
 
@@ -601,9 +601,9 @@ fn poll_scroll(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
 ) -> Option<Instant> {
-    sync(renderer, frontend, dialogs)?;
+    sync(renderer, &mut frontend.main_menu, dialogs)?;
     let next = dialogs.poll_then(|| window.request_redraw());
-    follow_list(&renderer.gpu, frontend, dialogs);
+    follow_list(&renderer.gpu, &mut frontend.main_menu, dialogs);
     next
 }
 
@@ -741,7 +741,7 @@ impl App {
             Dialog::Select(selection),
         );
         // A new box's list shows the selected row.
-        sync(renderer, frontend, dialogs);
+        sync(renderer, &mut frontend.main_menu, dialogs);
     }
 
     /// `shell_box` for `dialog`, in place of any box already open.
@@ -783,7 +783,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
         path: PathBuf,
     ) {
-        follow_list(&renderer.gpu, frontend, dialogs);
+        follow_list(&renderer.gpu, &mut frontend.main_menu, dialogs);
         let Some(message) = frontend.main_menu.shell_message_box_mut() else {
             return;
         };
@@ -801,7 +801,7 @@ impl App {
         // Other buttons make another box; the same ones keep it, and its list.
         if ids(&shell_box) == ids(&message.shell_box) {
             message.shell_box = shell_box;
-            push_selection(renderer, frontend, dialogs);
+            push_selection(renderer, &mut frontend.main_menu, dialogs);
         } else if let Some(message) = frontend.main_menu.take_shell_message_box() {
             Self::close_shell_message_box_from_controller(frontend, dialogs);
             Self::open_shell_message_box(
@@ -815,7 +815,7 @@ impl App {
                 shell_box,
                 message.purpose,
             );
-            sync(renderer, frontend, dialogs);
+            sync(renderer, &mut frontend.main_menu, dialogs);
         }
         window.request_redraw();
     }
@@ -830,13 +830,13 @@ impl App {
         options_profile: &RetailOptionsProfile,
         id: u16,
     ) {
-        follow_list(&renderer.gpu, frontend, dialogs);
+        follow_list(&renderer.gpu, &mut frontend.main_menu, dialogs);
         let Some(selection) = preview_mut(frontend.main_menu.shell_message_box_mut()) else {
             return;
         };
         if id != ADD_MORE {
             if selection.move_selected(id) {
-                push_selection(renderer, frontend, dialogs);
+                push_selection(renderer, &mut frontend.main_menu, dialogs);
                 platform.window.request_redraw();
             }
             return;

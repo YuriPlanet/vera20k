@@ -1184,11 +1184,11 @@ impl App {
     pub(crate) fn sync_name_dialog(
         gpu: &GpuContext,
         shell_art: &ShellArt,
-        frontend: &mut FrontendState,
+        mods: &crate::app::mods::Mods,
         dialogs: &mut DialogController,
     ) {
         use vera20k_gui::{Prop, Value};
-        let open = frontend.mods.name_dialog().is_some();
+        let open = mods.name_dialog().is_some();
         let parts = Self::name_dialog_parts(gpu, shell_art);
         let controller = dialogs;
         let Some(nodes) = name_dialog_nodes(controller) else {
@@ -1429,20 +1429,17 @@ impl App {
     /// pass as the message boxes, so its panel, buttons and text sit above the
     /// page's own text.
     #[cfg(target_os = "android")]
-    pub(crate) fn draw_name_dialog_over<R>(
+    pub(crate) fn draw_name_dialog_over(
         platform: &mut PlatformState,
         renderer: &RendererState,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
-        movie_player: &crate::app::frontend::fullscreen_movie::MoviePlayer<R>,
-        movies: &MoviesPage,
+        screen: &crate::ui::game_screen::GameScreen,
+        mods: &crate::app::mods::Mods,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
-        match_state: &mut MatchState,
-        rules_source: crate::app::shell_rules::RulesSource,
-        shell_rules: &crate::app::shell_rules::ShellRules,
-        settings: &RetailOptionsProfile,
-        saved_games: &SavedGamesPage,
+        input: &mut crate::app::input::state::MatchInputState,
+        match_presentation: &crate::app::presentation::state::MatchPresentationState,
+        cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
     ) {
@@ -1450,7 +1447,7 @@ impl App {
         use crate::render::shell_paint::{self, ModalButton, ModalDepths};
         use crate::render::shell_text::TextRect;
         use crate::ui::shell::geom::{RectPx, ShellAlign};
-        let Some(dialog) = frontend.mods.name_dialog() else {
+        let Some(dialog) = mods.name_dialog() else {
             return;
         };
         let Some(atlas) = shell_art.skirmish_chrome() else {
@@ -1561,19 +1558,14 @@ impl App {
         }];
         // The dialog's art covers the page, so the cursor it covered is drawn
         // again here, above the art.
-        let cursor = crate::app::frontend::shell_cursor::top_software_cursor(
+        let cursor = crate::app::frontend::shell_cursor::shell_cursor_sprite(
             platform,
             renderer,
-            shell_art,
-            frontend,
-            movie_player,
-            movies,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
-            settings,
-            saved_games,
+            screen,
+            input,
+            match_presentation,
+            cursor_ctx,
+            true,
             shell_paint::CURSOR_DEPTH,
         );
         crate::app::frontend::shell_pass::encode_shell_pass_over_page(

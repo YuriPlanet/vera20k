@@ -239,7 +239,8 @@ pub(crate) fn in_game_pointer(
             let skirmish_map = (!mode.execution_topology().is_lockstep())
                 .then(|| {
                     crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(
-                        frontend, maps,
+                        &frontend.skirmish_shell_state,
+                        maps,
                     )
                 })
                 .flatten();

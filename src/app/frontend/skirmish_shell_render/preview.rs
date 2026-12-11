@@ -5,8 +5,12 @@
 
 use std::path::Path;
 
+use crate::app::frontend::frontend_owners::SkirmishAuxOwner;
 use crate::app::frontend::shell_art::{EmptyMapPreview, ShellArt, SkirmishPreviewTexture};
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
+use crate::app::mods::Mods;
+use crate::ui::game_screen::GameScreen;
+use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::app::input::state::MatchInputState;
 use crate::app::loading::init::MapMenuEntry;
 use crate::app::maps::Maps;
@@ -21,7 +25,6 @@ use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
 use crate::rules::ini_parser::IniFile;
-use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellScale;
 use crate::ui::skirmish_shell::RectPx;
@@ -42,15 +45,11 @@ const ZOOM_DEPTH: f32 = 0.00020;
 
 /// A LAN guest whose map did not verify shows the host's `Preview.bin`, or
 /// nothing until it arrives (`0x005E1D3B` skips a null preview).
-pub(super) fn ensure_received_preview_texture(
+pub(crate) fn ensure_received_preview_texture(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &FrontendState,
+    received: Option<(u32, &crate::map::preview::DecodedPreview)>,
 ) {
-    let received = frontend
-        .network_setup_protocol
-        .as_ref()
-        .and_then(|protocol| protocol.received_preview());
     shell_art.show_received_preview(renderer, received);
 }
 
@@ -319,19 +318,16 @@ pub(super) fn decode_preview_from_ini(ini: &IniFile, source: &str) -> Option<Dec
 pub(super) fn ensure_random_map_setup_preview_texture(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &FrontendState,
+    shell: &SkirmishShellState,
 ) -> bool {
-    let Some(modal) = frontend
-        .skirmish_shell_state
-        .random_map_setup_modal()
-    else {
+    let Some(modal) = shell.random_map_setup_modal() else {
         return false;
     };
     let generated = modal
         .generated_preview
         .as_ref()
         .map(|preview| (modal.preview_generation, preview));
-    let selected_map_idx = frontend.skirmish_shell_state.selected_map_idx();
+    let selected_map_idx = shell.selected_map_idx();
     shell_art.show_generated_preview(renderer, selected_map_idx, generated);
     true
 }
@@ -341,22 +337,19 @@ pub(super) fn ensure_random_map_setup_preview_texture(
 /// chooser's selection when it is up, the setup page's otherwise, both
 /// through the same index ([`preview_map_idx`]).
 pub(super) fn selected_record_file_name<'a>(
-    frontend: &FrontendState,
+    shell: &SkirmishShellState,
     maps: &'a Maps,
 ) -> Option<&'a str> {
-    let index = preview_map_idx(frontend, maps)?;
+    let index = preview_map_idx(shell, maps)?;
     maps.catalog()
         .records()
         .get(index)
         .map(|record| record.file_name.as_str())
 }
 
-/// The map the preview shows: while Choose Map shows, its highlighted map
-/// (the loop callback `0x005E66F0` reloads the preview for every new
-/// highlight and restores the session's map afterwards); otherwise the
-/// committed one.
-pub(super) fn preview_map_idx(frontend: &FrontendState, maps: &Maps) -> Option<usize> {
-    let shell = &frontend.skirmish_shell_state;
+/// The map the preview shows: while Choose Map shows, its highlighted map;
+/// otherwise the committed one.
+pub(super) fn preview_map_idx(shell: &SkirmishShellState, maps: &Maps) -> Option<usize> {
     let chooser = shell
         .choose_map_modal()
         .filter(|_| shell.random_map_setup_modal().is_none() && shell.saved_seed_browser().is_none());
@@ -381,16 +374,19 @@ pub(super) fn ensure_selected_preview_texture(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    shell: &SkirmishShellState,
+    screen: &GameScreen,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    mods: &Mods,
     maps: &mut Maps,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     preview_box: RectPx,
 ) {
-    if ensure_random_map_setup_preview_texture(renderer, shell_art, frontend) {
+    if ensure_random_map_setup_preview_texture(renderer, shell_art, shell) {
         return;
     }
-    let Some(selected_map_idx) = preview_map_idx(frontend, maps) else {
+    let Some(selected_map_idx) = preview_map_idx(shell, maps) else {
         shell_art.clear_map_preview();
         return;
     };
@@ -399,7 +395,9 @@ pub(super) fn ensure_selected_preview_texture(
         config,
         renderer,
         shell_art,
-        frontend,
+        screen,
+        multiplayer_shell_runtime,
+        mods,
         maps,
         process_assets,
         settings,
@@ -410,12 +408,14 @@ pub(super) fn ensure_selected_preview_texture(
 
 /// Shared map preview cache used by offline and network setup/chooser pages,
 /// for a preview drawn in `preview_box`.
-pub(super) fn ensure_map_preview_texture(
+pub(crate) fn ensure_map_preview_texture(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    screen: &GameScreen,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    mods: &Mods,
     maps: &mut Maps,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -423,18 +423,14 @@ pub(super) fn ensure_map_preview_texture(
     preview_box: RectPx,
 ) {
     let selected_entry = maps.catalog().shell_maps().get(selected_map_idx).cloned();
-    // PreviewClass689D30 applies Header reads even when no preview bitmap is
-    // available. The retained Scenario header belongs to the process runtime.
     if let Some(entry) = selected_entry.as_ref() {
-        frontend
-            .multiplayer_shell_runtime
-            .observe_map_preview(entry);
+        multiplayer_shell_runtime.observe_map_preview(entry);
     }
     let selected_is_random_sentinel = selected_entry
         .as_ref()
         .is_some_and(is_random_map_sentinel_entry);
     let hd_setting = settings.shows_hd_map_previews(platform.capture.choices());
-    let menus_draw = crate::app::shell_maps::menus_draw_pictures(frontend);
+    let menus_draw = crate::app::shell_maps::menus_draw_pictures(screen);
     let empty = EmptyMapPreview {
         map: selected_map_idx,
         hd_setting,
@@ -458,17 +454,13 @@ pub(super) fn ensure_map_preview_texture(
     let decoded = selected_entry
         .as_ref()
         .and_then(|entry| decode_preview_for_map_entry(entry, ra2_dir, process_assets.manager()))
-        // A bundled or downloadable row carries preview bytes outside the install folder.
         .or_else(|| crate::app::map_library::catalog_preview(maps, selected_map_idx));
-    // VERA's own picture of the map, once one is kept, shrunk here by area to
-    // the size the box shows it at: it is up to eight times that size, and the
-    // GPU's linear filter, which reads four texels, would alias the shrink.
     if hd_setting
         && selected_entry.is_some()
         && !selected_is_random_sentinel
         && let Some(picture) = maps.picture_for_map(
             config,
-            &frontend.mods,
+            mods,
             process_assets,
             selected_map_idx,
             menus_draw,
@@ -614,12 +606,13 @@ fn briefing_box(picture: RectPx, text: &str, font: &BitFont, scale: f32) -> Opti
 /// Keep the enlarged preview's texture made for the window while it shows,
 /// and close it once the box it enlarges is no longer `shown` or holds no
 /// picture. Where its parts go, while it shows.
-pub(super) fn ensure_zoom_texture(
+pub(crate) fn ensure_zoom_texture(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    screen: &GameScreen,
+    aux: &mut SkirmishAuxOwner,
     dialogs: &mut DialogController,
     maps: &Maps,
     input: &MatchInputState,
@@ -628,7 +621,7 @@ pub(super) fn ensure_zoom_texture(
     scale: ShellScale,
     shown: bool,
 ) -> Option<ZoomLayout> {
-    if !crate::app::frontend::preview_zoom::is_open(frontend.skirmish_aux.preview_zoom()) {
+    if !crate::app::frontend::preview_zoom::is_open(aux.preview_zoom()) {
         shell_art.release_zoom_texture();
         return None;
     }
@@ -636,8 +629,8 @@ pub(super) fn ensure_zoom_texture(
     let area = RectPx::new(
         margin,
         margin,
-        renderer.window_chrome_width(frontend.chrome.screen()) as i32 - 2 * margin,
-        renderer.window_chrome_height(frontend.chrome.screen()) as i32 - 2 * margin,
+        renderer.window_chrome_width(screen) as i32 - 2 * margin,
+        renderer.window_chrome_height(screen) as i32 - 2 * margin,
     );
     // The briefing is read the first time the enlarged preview shows it.
     if shown {
@@ -659,12 +652,12 @@ pub(super) fn ensure_zoom_texture(
         })
         .filter(|layout| layout.picture.w > 0 && layout.picture.h > 0);
     let Some(mut layout) = layout else {
-        crate::app::frontend::preview_zoom::close(&platform.window, frontend, dialogs);
+        crate::app::frontend::preview_zoom::close(&platform.window, aux, dialogs);
         return None;
     };
     if let Some(briefing) = &layout.briefing
         && !crate::app::frontend::preview_zoom::shows_briefing(
-            frontend,
+            aux,
             dialogs,
             input,
             briefing.frame,

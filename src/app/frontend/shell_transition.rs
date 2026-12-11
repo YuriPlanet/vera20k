@@ -415,7 +415,9 @@ fn show_completion(
         ShellSlideKind::Skirmish => {
             let (title, game_type, map_label) =
                 crate::app::frontend::skirmish_shell_render::skirmish_right_panel_label_strings(
-                    frontend, maps, strings,
+                    &frontend.skirmish_shell_state,
+                    maps,
+                    strings,
                 );
             let statics = frontend.skirmish_shell_state.statics_mut();
             return statics.show(&title, &game_type, &map_label, now);
@@ -423,7 +425,17 @@ fn show_completion(
         // Choose Map `0x6B`, whose statics outlive the random-map dialog, and
         // `0x105`, whose statics outlive the seed browser.
         ShellSlideKind::ChooseMap | ShellSlideKind::RandomMap => {
-            let title = active_page_title_text(frontend, saved_games, strings, kind);
+            let wol_policy = frontend
+                .wol
+                .as_ref()
+                .and_then(|visit| visit.login())
+                .map(|login| login.policy);
+            let options_title = frontend
+                .main_menu
+                .options_dialog()
+                .map(|dialog| dialog.shell_title_text());
+            let title =
+                active_page_title_text(wol_policy, options_title, saved_games, strings, kind);
             let shell = &mut frontend.skirmish_shell_state;
             let statics = if kind == ShellSlideKind::ChooseMap {
                 shell
@@ -477,7 +489,18 @@ fn show_completion(
         ShellSlideKind::MainMenu => {
             crate::app::frontend::main_menu_shell_render::main_menu_title_text(strings).into_owned()
         }
-        _ => active_page_title_text(frontend, saved_games, strings, kind),
+        _ => {
+            let wol_policy = frontend
+                .wol
+                .as_ref()
+                .and_then(|visit| visit.login())
+                .map(|login| login.policy);
+            let options_title = frontend
+                .main_menu
+                .options_dialog()
+                .map(|dialog| dialog.shell_title_text());
+            active_page_title_text(wol_policy, options_title, saved_games, strings, kind)
+        }
     };
     // The family pages' heading 0x694 and status line 0x695.
     frontend.chrome.page_title_mut().set_text(&heading, now);
@@ -514,15 +537,7 @@ pub(crate) fn update_check_holds_main_menu(frontend: &FrontendState) -> bool {
         && frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::MainMenu
 }
 
-/// Why an external network launch (docs/en/spawn.md) is at the main menu. It
-/// shows the empty menu backdrop there and takes no shell input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExternalMenuWait {
-    /// Admission, before the match first reaches the screen.
-    Joining,
-    /// The match ran; the launch is reporting it.
-    Reporting,
-}
+pub(crate) use crate::app::frontend::shell_chrome::ExternalMenuWait;
 
 /// An external network launch is at the main menu ([`ExternalMenuWait`]).
 fn external_waits_at_main_menu(frontend: &FrontendState) -> bool {

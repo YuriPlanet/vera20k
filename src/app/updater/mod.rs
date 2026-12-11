@@ -450,7 +450,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
             notes::poll_scroll(
                 &state.platform,
                 &state.renderer.gpu,
-                &state.frontend,
+                &state.frontend.main_menu,
                 &mut state.dialogs,
             )
         }

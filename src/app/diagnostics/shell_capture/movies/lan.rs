@@ -4868,7 +4868,10 @@ fn diplomacy_view_of(
     let mode = match_state.session_mode();
     let taunts_on = frontend.multiplayer_shell_runtime.taunts_on(mode);
     let skirmish_map =
-        crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(frontend, maps);
+        crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(
+            &frontend.skirmish_shell_state,
+            maps,
+        );
     crate::app::input::diplomacy::view(
         &match_state.session,
         &match_state.sim_runtime,

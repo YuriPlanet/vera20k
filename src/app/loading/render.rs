@@ -3,7 +3,7 @@
 //! The parent owns attempt state and progress policy. This child exposes only
 //! complete drawing operations; layout helpers remain private.
 
-use super::{LoadingProgressState, NativeLoadingScreenState};
+use super::progress_state::{LoadingProgressState, NativeLoadingScreenState};
 use crate::app::loading::campaign_presentation::{
     CampaignLoadingLayout, CampaignLoadingPresentation,
 };
@@ -73,7 +73,7 @@ fn encode_blank(
 
 /// The blank between the closed shell and the loading screen, in the frame
 /// loop.
-pub(super) fn encode_blank_loading_frame(
+pub(crate) fn encode_blank_loading_frame(
     renderer: &RendererState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -83,7 +83,7 @@ pub(super) fn encode_blank_loading_frame(
 
 /// Present the blank at once, outside the frame loop. `simulation_cpu` is
 /// for the performance panel (`PerformanceOverlay::encode`).
-pub(super) fn present_blank(
+pub(crate) fn present_blank(
     gpu: &GpuContext,
     presenter: &ShellSurfacePresenter,
     batch: &BatchRenderer,
@@ -121,7 +121,7 @@ pub(super) fn present_blank(
 }
 
 /// Encode the prepared native frame into the caller's existing frame submission.
-pub(super) fn encode_native_loading_frame(
+pub(crate) fn encode_native_loading_frame(
     renderer: &RendererState,
     native: &NativeLoadingScreenState,
     scale: ShellScale,
@@ -426,7 +426,7 @@ fn build_native_loading_text_draw(
 
 /// VERA: whether `scale` fits the authored screen into a window wider than
 /// 4:3, which has room for the player's own picture.
-pub(super) fn is_wide(scale: ShellScale) -> bool {
+pub(crate) fn is_wide(scale: ShellScale) -> bool {
     !scale.is_unscaled() && scale.dialog_rect().x > 0
 }
 
@@ -782,7 +782,7 @@ fn build_native_loading_frame_plan(
 /// acquire/upload failure; the caller treats it as non-fatal.
 /// `simulation_cpu` is for the performance panel
 /// (`PerformanceOverlay::encode`).
-pub(super) fn present_native_loading(
+pub(crate) fn present_native_loading(
     gpu: &GpuContext,
     presenter: &ShellSurfacePresenter,
     depth_view: &wgpu::TextureView,

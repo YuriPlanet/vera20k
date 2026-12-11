@@ -116,6 +116,7 @@ pub(crate) fn render_lan_lobby<R>(
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
+    cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -391,19 +392,24 @@ pub(crate) fn render_lan_lobby<R>(
     if !leaving && layout.touch_send && let Some(rect) = layout.chat_send() {
         super::push_chat_send_key(&mut overlay.controls, atlas, scale, rect);
     }
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     in_game_shell::render_shell_frame(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        frontend.chrome.screen(),
+        frontend.scores.campaign_score_art(),
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &match_state.sim_runtime,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        &match_state.menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -414,7 +420,7 @@ pub(crate) fn render_lan_lobby<R>(
         },
         ShellFrameArt::Launcher,
         overlay,
-        ShellFrameCursor::Visible,
+        ShellFrameCursor::Visible(cursor_ctx),
     )?;
     platform.window.request_redraw();
     Ok(())

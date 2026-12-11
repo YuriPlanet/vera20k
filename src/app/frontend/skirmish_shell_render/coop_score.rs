@@ -52,6 +52,7 @@ pub(crate) fn render_coop_score<R>(
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
+    cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<bool> {
@@ -97,7 +98,9 @@ pub(crate) fn render_coop_score<R>(
                 config,
                 renderer,
                 shell_art,
-                frontend,
+                frontend.chrome.screen(),
+                &mut frontend.multiplayer_shell_runtime,
+                &frontend.mods,
                 maps,
                 process_assets,
                 settings,
@@ -334,19 +337,24 @@ pub(crate) fn render_coop_score<R>(
         art.extend(buttons.lane(Material::Controls).copied());
         texts.extend(buttons.texts);
     }
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     in_game_shell::render_shell_frame(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        frontend.chrome.screen(),
+        frontend.scores.campaign_score_art(),
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &match_state.sim_runtime,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        &match_state.menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -357,7 +365,7 @@ pub(crate) fn render_coop_score<R>(
         },
         ShellFrameArt::Launcher,
         overlay,
-        ShellFrameCursor::Visible,
+        ShellFrameCursor::Visible(cursor_ctx),
     )?;
     platform.window.request_redraw();
     Ok(true)

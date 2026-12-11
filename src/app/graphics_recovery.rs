@@ -337,7 +337,9 @@ impl App {
     fn drop_device_art(state: &mut AppState) {
         state.shell_art.drop_device_art();
         let frontend = &mut state.frontend;
-        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(frontend);
+        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(
+            &mut frontend.main_menu,
+        );
         frontend.campaign_shell.set_art(None);
         frontend.wol_art.clear();
         frontend.scores.set_score_art(None);

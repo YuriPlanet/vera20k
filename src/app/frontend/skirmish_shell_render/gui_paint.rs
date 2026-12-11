@@ -57,6 +57,31 @@ use crate::ui::shell::geom::{
     FAMILY_CAPTION_W, RectPx, SDBTNANM_CELL_W_NARROW, ShellAlign, ShellScale,
 };
 use crate::ui::shell::pause_menu::PauseMenuButtonState;
+/// Modal popup draw depths above covered dialogs and below their controls.
+pub(crate) const POPUP_DEPTHS: ModalDepths = ModalDepths {
+    background: 0.00060,
+    button: 0.00057,
+    text: 0.00038,
+};
+
+/// Draws an icon entry from `art` centred vertically inside `rect`, offset `x` columns in.
+pub(crate) fn push_icon(
+    out: &mut Vec<SpriteInstance>,
+    art: &WolPageArt,
+    file: &str,
+    rect: RectPx,
+    x: i32,
+    scale: ShellScale,
+) {
+    let Some((_, entry)) = art.icons.iter().find(|(name, _)| name == file) else {
+        return;
+    };
+    let (_, h) = entry.native_size();
+    let base = scale.base_rect(rect);
+    let [px, py] = scale.scale_point([base.x + x, base.y + (base.h - h) / 2]);
+    shell_paint::push_entry_grown(out, *entry, px, py, scale, SHELL_CONTROL_DEPTH - 0.00003);
+}
+
 use crate::ui::sidebar::SidebarTheme;
 use vera20k_gui::shell::bar;
 use vera20k_gui::shell::trackbar::value_text_rect;
@@ -2284,7 +2309,7 @@ fn paint_cells(
     if let Some(art) = style.art {
         paint.draw(Material::Icons, |out, _| {
             for (x, file) in cells.icons {
-                super::wol_lobby::push_icon(out, art, file, row, x, scale);
+                push_icon(out, art, file, row, x, scale);
             }
         });
     }

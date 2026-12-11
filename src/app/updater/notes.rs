@@ -6,7 +6,7 @@
 //! and Westwood Online use, left of the button column. gamemd's message box
 //! `0x121` has no list: its placement and caption are VERA's own.
 
-use crate::app::frontend::state::ShellMessageBoxPurpose;
+use crate::app::frontend::frontend_owners::{MainMenuOwner, ShellMessageBoxPurpose};
 use crate::render::bit_font::BitFont;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, SHELL_BASE_H, SHELL_BASE_W};
@@ -128,9 +128,9 @@ fn wrap_width() -> u32 {
 /// The open offer's change list, the box's layout and its dialog.
 fn open_list<'a>(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &'a crate::app::frontend::state::FrontendState,
+    main_menu: &'a MainMenuOwner,
 ) -> Option<(&'a ReleaseNotes, BoxParts, DialogResourceId)> {
-    let message_box = frontend.main_menu.shell_message_box()?;
+    let message_box = main_menu.shell_message_box()?;
     let shell_box = &message_box.shell_box;
     let layout = crate::app::frontend::shell_layout::shell_box_parts(gpu, shell_box);
     match &message_box.purpose {
@@ -149,10 +149,10 @@ pub(crate) const LIST_ID: i32 = 0x1_0001;
 /// The open offer's `List` node and its notes, if built.
 pub(crate) fn node<'a>(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &'a crate::app::frontend::state::FrontendState,
+    main_menu: &'a MainMenuOwner,
     dialogs: &crate::ui::shell::controller::DialogController,
 ) -> Option<(NodeId, &'a ReleaseNotes)> {
-    let (notes, _, dialog) = open_list(gpu, frontend)?;
+    let (notes, _, dialog) = open_list(gpu, main_menu)?;
     Some((list_node(dialogs, dialog)?, notes))
 }
 
@@ -173,10 +173,10 @@ fn list_node(
 /// arrow drawn pushed.
 pub(crate) fn view(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &crate::ui::shell::controller::DialogController,
 ) -> Option<(ShellListGeometry, usize, Option<ListScrollPart>)> {
-    let (notes, layout, dialog) = open_list(gpu, frontend)?;
+    let (notes, layout, dialog) = open_list(gpu, main_menu)?;
     let view = list_node(dialogs, dialog).and_then(|node| dialogs.gui().list_view(node));
     let top = view.map_or(0, |view| view.top);
     Some((
@@ -191,16 +191,16 @@ pub(crate) fn view(
 /// takes the pointer. The box's widgets take the press and release.
 pub(crate) fn sync(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
 ) -> Option<NodeId> {
-    let (geometry, _, _) = view(gpu, frontend, dialogs)?;
-    let (notes, layout, dialog) = open_list(gpu, frontend)?;
+    let (geometry, _, _) = view(gpu, main_menu, dialogs)?;
+    let (notes, layout, dialog) = open_list(gpu, main_menu)?;
     let scale = layout.scale;
     let node = list_node(dialogs, dialog);
     // The rows' text goes into the list once, when it is built.
     let items = node.is_none().then(|| notes.items());
-    let shell_box = &frontend.main_menu.shell_message_box()?.shell_box;
+    let shell_box = &main_menu.shell_message_box()?.shell_box;
     let controller = dialogs;
     // The list's metrics follow the box's scale, as its paint does.
     controller.set_scale_in(dialog, scale);
@@ -232,11 +232,11 @@ pub(crate) fn sync(
 /// The cursor drags a captured thumb and moves on or off a held arrow.
 pub(crate) fn cursor_moved(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     input: &crate::app::input::state::MatchInputState,
 ) {
-    let Some(node) = sync(gpu, frontend, dialogs) else {
+    let Some(node) = sync(gpu, main_menu, dialogs) else {
         return;
     };
     let controller = &*dialogs;
@@ -257,11 +257,11 @@ pub(crate) fn cursor_moved(
 /// takes every wheel turn.
 pub(crate) fn wheel(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     lines: f32,
 ) -> bool {
-    let Some(node) = sync(gpu, frontend, dialogs) else {
+    let Some(node) = sync(gpu, main_menu, dialogs) else {
         return false;
     };
     let controller = dialogs;
@@ -277,10 +277,10 @@ pub(crate) fn wheel(
 pub(super) fn poll_scroll(
     platform: &crate::app::PlatformState,
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
 ) -> Option<Instant> {
-    sync(gpu, frontend, dialogs)?;
+    sync(gpu, main_menu, dialogs)?;
     let window = &platform.window;
     dialogs.poll_then(|| window.request_redraw())
 }

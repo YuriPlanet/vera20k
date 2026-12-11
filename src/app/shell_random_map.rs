@@ -1566,7 +1566,7 @@ impl App {
         if !(resting
             && preview_zoom::press_on_box(
                 shell_art,
-                frontend,
+                &mut frontend.skirmish_aux,
                 dialogs,
                 &match_state.input,
                 preview,

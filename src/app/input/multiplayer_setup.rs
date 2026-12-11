@@ -993,7 +993,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
             )
             && crate::app::frontend::preview_zoom::press_on_box(
                 &state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.skirmish_aux,
                 &mut state.dialogs,
                 &state.match_state.input,
                 over_preview,

@@ -44,7 +44,7 @@ pub(crate) struct LoadingProgressParticipant {
     pub ramp: [crate::assets::pal_file::Color; 16],
     /// Local progress belongs to the synchronous loading cursor. Only remote
     /// slots have an independently service-updated progress value.
-    pub remote_progress: Option<super::pump::LoadingProgressState>,
+    pub remote_progress: Option<super::progress_state::LoadingProgressState>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,16 +74,16 @@ impl LoadingProgressRowSnapshot {
                     variant: if human.is_observer() {
                         Some(crate::render::loading_screen_chrome::LoadingArtVariant::Observer)
                     } else {
-                        super::pump::loading_art_variant_from_launch_country(human.slot.country)
+                        super::progress_state::loading_art_variant_from_launch_country(human.slot.country)
                     },
                     country_index: human.slot.country.raw_index(),
                     color_index: crate::rules::house_colors::HouseColorIndex(
                         skirmish_colors.entry_for_priority(i32::from(human.slot.color_index)) as u8,
                     ),
-                    backing_rgb: super::pump::FALLBACK_BACKING_RGB,
-                    ramp: super::pump::FALLBACK_PROGRESS_RAMP,
+                    backing_rgb: super::progress_state::FALLBACK_BACKING_RGB,
+                    ramp: super::progress_state::FALLBACK_PROGRESS_RAMP,
                     remote_progress: (index != session.local_player_index)
-                        .then(super::pump::LoadingProgressState::standard_skirmish),
+                        .then(super::progress_state::LoadingProgressState::standard_skirmish),
                 })
                 .collect(),
             local_player_index: session.local_player_index,
@@ -115,7 +115,7 @@ impl LoadingProgressRowSnapshot {
             })
     }
     /// Original6433D0 averages every source row, including observers.
-    pub(super) fn total_fraction(&self, local: &super::pump::LoadingProgressState) -> f64 {
+    pub(crate) fn total_fraction(&self, local: &super::progress_state::LoadingProgressState) -> f64 {
         self.participants
             .iter()
             .map(|row| {

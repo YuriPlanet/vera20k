@@ -93,7 +93,9 @@ impl App {
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
     ) {
-        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(frontend);
+        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(
+            &mut frontend.main_menu,
+        );
         crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(
             frontend, dialogs,
         );

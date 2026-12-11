@@ -2,13 +2,13 @@
 //!
 //! Covers Choose Map and validation modal instance construction.
 
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::input::menus_state::MatchMenusState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
@@ -16,6 +16,7 @@ use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::shell_paint;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::LOWER_STRIP_H;
 use crate::ui::skirmish_shell::{ChooseMapModalLayout, RectPx, SkirmishShellLayout};
@@ -40,18 +41,18 @@ const VALIDATION_MODAL_SPRITE_DEPTHS: shell_paint::ModalDepths = shell_paint::Mo
 /// copies its existing AlternateSurface backing, overlays the selected side's
 /// PUDLGBG frame, and paints the plain left/top Static. It neither regenerates a
 /// parent shell nor draws Cancel. Executed controls: saved_game_layout.json.
-pub(crate) fn render_saved_game_loading<R>(
+pub(crate) fn render_saved_game_loading(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    screen: &GameScreen,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &mut SavedGamesPage,
@@ -66,8 +67,8 @@ pub(crate) fn render_saved_game_loading<R>(
     // An in-match load paints over the match frame at its source size and
     // zooms with it; a menu load paints over the menu at the window's size.
     let frame = (
-        renderer.window_chrome_width(frontend.chrome.screen()),
-        renderer.window_chrome_height(frontend.chrome.screen()),
+        renderer.window_chrome_width(screen),
+        renderer.window_chrome_height(screen),
     );
     let restored = renderer
         .shell_surface_presenter
@@ -89,15 +90,12 @@ pub(crate) fn render_saved_game_loading<R>(
     let atlas = shell_art.skirmish_chrome().expect("loading shell chrome");
     // 559D60 shows F0 before 69BB40 clears Session+30D8. An active load thus
     // starts with its current side; a menu load starts with the neutral assets.
-    let in_match = *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame;
+    let in_match = *screen == GameScreen::InGame;
     let side = in_match.then(|| {
-        crate::app::presentation::sidebar_render::current_sidebar_theme(
-            match_state.presentation_view(),
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+        crate::app::presentation::sidebar_render::current_sidebar_theme_parts(
+            sim_runtime,
+            match_presentation,
+            rules,
         )
     });
     let (width, height) = (frame.0 as i32, frame.1 as i32);
@@ -118,8 +116,8 @@ pub(crate) fn render_saved_game_loading<R>(
     let raster = crate::app::presentation::window_ui::shell_raster(
         platform,
         renderer,
-        frontend.chrome.screen(),
-        &match_state.match_presentation,
+        screen,
+        match_presentation,
         settings,
         false,
     )
@@ -135,7 +133,7 @@ pub(crate) fn render_saved_game_loading<R>(
         &renderer.bit_font,
         shell_art,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        rules,
         strings,
         Some(atlas),
         tree,
@@ -148,15 +146,15 @@ pub(crate) fn render_saved_game_loading<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        screen,
+        None,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {

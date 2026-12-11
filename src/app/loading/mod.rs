@@ -8,5 +8,7 @@ pub(crate) mod fresh_scenario;
 pub(crate) mod init;
 pub(crate) mod init_helpers;
 pub(crate) mod progress_row;
+pub(crate) mod progress_state;
 pub(crate) mod pump;
+pub(crate) mod render;
 pub(crate) mod transitions;

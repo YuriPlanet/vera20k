@@ -10,18 +10,19 @@ use crate::app::frontend::menu_page_render::{
 };
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::{ShellChromeOwner, ShellSlideKind};
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::{ShellComposition, TexturedDraw, encode_shell_pass};
-use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{
     GuiStyle, paint_gui_ids_into, paint_gui_styled_into,
 };
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
+use crate::app::recent_replays::ReplayPage;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::movie_backdrop::WidePage;
@@ -33,6 +34,7 @@ use crate::ui::movies_credits_shell::{
 };
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::menu_page;
+use crate::ui::shell::slide::ShellFrameWave;
 use vera20k_gui::ListView;
 use vera20k_gui::shell::list::ShellListGeometry;
 
@@ -74,22 +76,23 @@ fn movie_list_status_key(shell_controller: &DialogController) -> Option<&'static
 }
 
 /// The movie and replay pickers share a list and a playback button.
-pub(crate) fn render_playback_list<R>(
+pub(crate) fn render_playback_list(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
+    chrome: &mut ShellChromeOwner,
+    replays_page: &ReplayPage,
+    exit_wave: Option<&ShellFrameWave>,
     movies: &MoviesPage,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    cursor_ctx: ShellCursorContext,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
@@ -99,7 +102,7 @@ pub(crate) fn render_playback_list<R>(
     use crate::app::frontend::shell_layout;
     use crate::ui::movies_credits_shell::family_list_selected;
     use crate::ui::replays_shell;
-    let replays = frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::Replays;
+    let replays = chrome.shell_route() == crate::app::shell_route::ShellRoute::Replays;
     let (spec, layout, kind, nodes) = if replays {
         (
             &replays_shell::PAGE,
@@ -128,22 +131,24 @@ pub(crate) fn render_playback_list<R>(
         rect_of,
         if replays { &enabled } else { &[] },
     );
-    let status = |_: &FrontendState| {
-        if replays {
-            spec.button(menu_page::hovered_id(dialogs, dialog)?)
-                .map(|button| button.tooltip_key.to_owned())
-        } else {
-            movie_list_status_key(dialogs).map(str::to_owned)
-        }
+    let status = if replays {
+        menu_page::hovered_id(dialogs, dialog)
+            .and_then(|id| spec.button(id))
+            .map(|button| button.tooltip_key)
+    } else {
+        movie_list_status_key(dialogs)
     };
     let panel = page_panel_state(
         shell_art,
-        frontend,
+        chrome,
+        exit_wave,
         strings,
         kind,
         true,
         status,
         page.status_help,
+        None,
+        None,
     );
     // The teardown slide covers every child with the dialog's own repaint
     // (`0x00622C4F`), and nothing repaints them before the dialog is gone:
@@ -170,8 +175,7 @@ pub(crate) fn render_playback_list<R>(
             let rows_of = |id: i32| {
                 (id == FAMILY_LIST_ID).then(|| {
                     if replays {
-                        frontend
-                            .replays
+                        replays_page
                             .entries()
                             .iter()
                             .enumerate()
@@ -215,11 +219,7 @@ pub(crate) fn render_playback_list<R>(
                 &renderer.bit_font,
                 shell_art,
                 dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                rules,
                 strings,
                 gui,
                 node,
@@ -235,7 +235,7 @@ pub(crate) fn render_playback_list<R>(
             frame.list_boxes.push((layout.list, bar));
         }
         if let Some((gui, root)) = frame.buttons
-            && (!replays || frontend.replays.entries().is_empty())
+            && (!replays || replays_page.entries().is_empty())
         {
             let prompt = [MOVIE_LIST_PROMPT];
             let style = GuiStyle::default();
@@ -246,11 +246,7 @@ pub(crate) fn render_playback_list<R>(
                 &renderer.bit_font,
                 shell_art,
                 dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                rules,
                 strings,
                 gui,
                 root,
@@ -260,32 +256,14 @@ pub(crate) fn render_playback_list<R>(
             );
         }
     }
-    let rules = crate::app::shell_rules::active_rules(
-        rules_source,
-        shell_rules,
-        match_state.sim_runtime.rules(),
-    );
-    let cursor_ctx = crate::app::frontend::shell_cursor::cursor_context(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        shell_layout,
-        match_state,
-        rules,
-        settings,
-        saved_games,
-    );
     encode_family_page(
         platform,
         renderer,
         shell_art,
-        &mut frontend.chrome,
+        chrome,
         dialogs,
-        &mut match_state.input,
-        &match_state.match_presentation,
+        input,
+        match_presentation,
         cursor_ctx,
         rules,
         strings,

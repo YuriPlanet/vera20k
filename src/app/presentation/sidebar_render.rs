@@ -1667,17 +1667,29 @@ pub(crate) fn prepare_smooth_sidebar(
 /// the sidebar draws: a side without a retained Side sidebar configuration
 /// draws the stock sidebar. Before a set exists, the game's Ares switch
 /// (`RuleSet::ares`) decides.
-pub fn current_sidebar_theme(
-    match_state: PresentationMatch<'_>,
+pub fn current_sidebar_theme_parts(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> crate::render::sidebar_chrome::SidebarTheme {
-    let ares = match match_state.match_presentation.atlases().sidebar_chrome() {
+    let ares = match presentation.atlases().sidebar_chrome() {
         Some(set) => set.ares(),
         None => rules.is_some_and(|rules| rules.ares()),
     };
     crate::render::sidebar_chrome::sidebar_theme_for_side(
-        current_sidebar_side(&match_state.sim_runtime, rules),
+        current_sidebar_side(sim_runtime, rules),
         ares,
+    )
+}
+
+pub fn current_sidebar_theme(
+    match_state: PresentationMatch<'_>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> crate::render::sidebar_chrome::SidebarTheme {
+    current_sidebar_theme_parts(
+        &match_state.sim_runtime,
+        &match_state.match_presentation,
+        rules,
     )
 }
 

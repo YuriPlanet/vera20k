@@ -1185,7 +1185,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 &state.renderer,
                 &mut state.shell_art,
                 &state.shell_layout,
-                &state.match_state,
+                &state.match_state.sim_runtime,
+                &state.match_state.match_presentation,
                 rules,
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );

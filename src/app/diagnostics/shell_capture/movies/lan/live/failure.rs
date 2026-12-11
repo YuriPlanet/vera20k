@@ -299,8 +299,10 @@ impl FailureCapture {
                     crate::app::frontend::skirmish_shell_render::current_in_game_shell_layout(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
-                        &state.match_state,
+                        state.frontend.chrome.screen(),
+                        &state.match_state.sim_runtime,
+                        &state.match_state.match_presentation,
+                        &state.match_state.menus,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
                                 state.frontend.chrome.shell_route(),
