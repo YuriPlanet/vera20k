@@ -60,7 +60,7 @@ impl FacingClass {
     }
 
     /// A controller at rest on `initial` that turns at `rate_source`'s rate.
-    pub(crate) fn with_rate_of(initial: u16, rate_source: &Self) -> Self {
+    pub fn with_rate_of(initial: u16, rate_source: &Self) -> Self {
         let mut fc = Self::new(initial, 0);
         fc.rot_per_frame = rate_source.rot_per_frame;
         fc
@@ -76,7 +76,7 @@ impl FacingClass {
 
     /// Shared with movement admission, which must not interpret raw negative
     /// ROT as necessarily instant before the controller gets the turn.
-    pub(crate) fn rate_from_rot(rot: i32) -> i16 {
+    pub fn rate_from_rot(rot: i32) -> i16 {
         (u16::from(rot.min(127) as u8) << 8) as i16
     }
 
@@ -94,24 +94,24 @@ impl FacingClass {
     /// Writes the raw rate word as `set_rot` does after its shift: the timer
     /// and the directions stay. The module `ROTMultiplier`
     /// (`ext_modules::modifiers`) scales a body's native word through it.
-    pub(crate) fn set_rate_word(&mut self, rate: u16) {
+    pub fn set_rate_word(&mut self, rate: u16) {
         self.rot_per_frame = rate;
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn timer_start_frame(&self) -> Option<u32> {
+    pub fn timer_start_frame(&self) -> Option<u32> {
         self.start_frame
     }
 
     /// The native start word (`+0x04`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn start_word(&self) -> u16 {
+    pub fn start_word(&self) -> u16 {
         self.prev
     }
 
     /// The native timer's time left (`+0x10`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn timer_duration(&self) -> u16 {
+    pub fn timer_duration(&self) -> u16 {
         self.duration_frames
     }
 
@@ -271,7 +271,7 @@ impl FacingClass {
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

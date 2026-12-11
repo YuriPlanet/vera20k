@@ -180,7 +180,7 @@ pub enum SelectAction {
     BoxSelect(f32, f32, f32, f32),
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

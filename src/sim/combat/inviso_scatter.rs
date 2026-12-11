@@ -18,7 +18,7 @@ const INVISO_ANIM_RADIUS: i32 = 0x20;
 
 /// The final byte argument of the one shared Coord49F420 owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RandomDirectionSnap {
+pub enum RandomDirectionSnap {
     Preserve,
     CellCenter,
 }
@@ -103,7 +103,7 @@ const COSINE_BITS: [u32; 256] = [
 /// Compatibility for cell-packet tests; production calls the raw Coord owner
 /// directly so packing never changes the input to native49F420.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn scatter_inviso_effect_coord(
+pub fn scatter_inviso_effect_coord(
     grid: crate::map::cell_index::CellGrid,
     rng: &mut SimRng,
     rx: u16,
@@ -153,7 +153,7 @@ fn scatter_effect_coord_for_byte(
 /// either native signed cell conversion lands outside the 512-cell domain.
 /// Cell-center snapping runs AFTER this fallback, using low-byte masking (not
 /// signed division); House501AC0 passes snap1 while the impact callers pass0.
-pub(crate) fn random_direction_coord(
+pub fn random_direction_coord(
     grid: crate::map::cell_index::CellGrid,
     rng: &mut SimRng,
     base_x: i32,
@@ -165,7 +165,7 @@ pub(crate) fn random_direction_coord(
     random_direction_coord_for_byte(grid, byte, base_x, base_y, magnitude_leptons, snap)
 }
 
-pub(crate) fn random_direction_coord_for_byte(
+pub fn random_direction_coord_for_byte(
     grid: crate::map::cell_index::CellGrid,
     byte: u8,
     base_x: i32,
@@ -214,7 +214,7 @@ fn split_valid_coord(x: i32, y: i32) -> (u16, u16, SimFixed, SimFixed) {
     (rx, ry, sub_x, sub_y)
 }
 
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

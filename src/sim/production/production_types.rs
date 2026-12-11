@@ -179,7 +179,7 @@ impl ProductionSelection {
     }
 
     /// Completed object WhatAmI, as used by4ABB41 and6A8EB6.
-    pub(crate) fn object_rtti(self) -> i32 {
+    pub fn object_rtti(self) -> i32 {
         match self.rtti {
             7 => 6,
             16 => 15,
@@ -189,7 +189,7 @@ impl ProductionSelection {
         }
     }
 
-    pub(crate) fn object_type(self, rules: &RuleSet) -> Option<&ObjectType> {
+    pub fn object_type(self, rules: &RuleSet) -> Option<&ObjectType> {
         let category = match FactoryType::for_production_rtti(self.rtti)? {
             FactoryType::BuildingType => ObjectCategory::Building,
             FactoryType::InfantryType => ObjectCategory::Infantry,
@@ -199,7 +199,7 @@ impl ProductionSelection {
         rules.type_array_at(category, self.type_index)
     }
 
-    pub(crate) fn category(self, rules: &RuleSet) -> Option<ProductionCategory> {
+    pub fn category(self, rules: &RuleSet) -> Option<ProductionCategory> {
         Some(match FactoryType::for_production_rtti(self.rtti)? {
             FactoryType::BuildingType => {
                 let combat = self.type_index >= 0
@@ -261,7 +261,7 @@ pub enum BuildQueueState {
 impl ProductionCategory {
     /// The type family retained by this Factory slot. Naval and BuildCat
     /// still select independent slots within that family (House4FA350).
-    pub(crate) fn object_category(self) -> ObjectCategory {
+    pub fn object_category(self) -> ObjectCategory {
         match self {
             Self::Building | Self::Defense => ObjectCategory::Building,
             Self::Infantry => ObjectCategory::Infantry,

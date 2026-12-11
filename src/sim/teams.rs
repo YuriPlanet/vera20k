@@ -60,12 +60,12 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 mod arrival;
 mod definitions;
 mod dormant;
-mod house_creation;
+use vera20k_sim_world::sim::teams::house_creation;
 mod membership;
 pub mod orders;
 mod registry_install;
 mod saved;
-mod table;
+use vera20k_sim_world::sim::teams::table;
 
 pub use definitions::{
     TASK_FORCE_SLOTS, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions,

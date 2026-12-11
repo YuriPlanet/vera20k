@@ -30,7 +30,7 @@ pub mod anim_class;
 #[cfg(any(test, feature = "test-support"))]
 pub mod arena_fixture;
 #[cfg(any(test, feature = "test-support"))]
-pub mod bridge_hierarchy_fixture;
+pub use vera20k_sim_world::sim::bridge_hierarchy_fixture;
 pub(crate) mod ares_degrade; // Ares low-power degrading (DamageDelay 100247A0)
 pub(crate) mod ares_firestorm; // Ares firestorm walls (UpdateFirewall 10013280)
 pub(crate) mod ares_garrison; // Ares urban combat and raidable garrisons
@@ -224,7 +224,7 @@ pub(crate) use ext_state as ext_modules;
 // --- AI, replay, selection, debug ---
 pub mod ai_build_need;
 #[cfg(any(test, feature = "test-support"))] // the team scripts' tests above
-pub mod ai_team_oracle_fixture;
+pub use vera20k_sim_world::sim::ai_team_oracle_fixture;
 pub mod ai_unit_choice;
 pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;
@@ -232,7 +232,7 @@ pub mod drivers;
 pub(crate) mod naval_base_placement;
 pub mod replay;
 pub mod runtime;
-pub mod selection;
+pub use vera20k_sim_world::sim::selection;
 pub mod skirmish_cheats;
 
 // --- Snapshot serialization (mid-match save/load) ---

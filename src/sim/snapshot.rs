@@ -19,8 +19,8 @@ pub mod migration;
 mod object_references;
 pub mod player_restore;
 pub mod repository;
-pub(super) mod retired_driver;
-mod saved_ids;
+pub(super) use vera20k_sim_world::sim::snapshot::retired_driver;
+use vera20k_sim_world::sim::snapshot::saved_ids;
 pub use saved_ids::SavedIdError;
 #[path = "snapshot/saved_local_view.rs"]
 pub mod saved_local_view;

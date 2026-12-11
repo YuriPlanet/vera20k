@@ -30,7 +30,7 @@ impl MissionTimer {
 
     /// A fixture's value.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_start_frame_for_test(&mut self, start_frame: u32) {
+    pub fn set_start_frame_for_test(&mut self, start_frame: u32) {
         self.start_frame = start_frame;
     }
 
@@ -157,7 +157,7 @@ impl MissionTimer {
     }
 }
 
-#[cfg(all(test, tests_sim_h_o))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

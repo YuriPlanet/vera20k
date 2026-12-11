@@ -17,7 +17,7 @@ mod can_build;
 mod factory;
 mod factory_ai;
 mod factory_lifecycle;
-mod live_rules;
+use vera20k_sim_world::sim::production::live_rules;
 mod per_factory;
 mod production_placement;
 mod production_queue;
@@ -27,7 +27,7 @@ pub(crate) use production_repair::{AiSellRepair, RepairByte};
 mod production_sell;
 pub(crate) mod production_spawn;
 mod production_tech;
-mod production_types;
+use vera20k_sim_world::sim::production::production_types;
 mod wall_placement;
 
 // Re-export everything so external code can still use `production::X`.

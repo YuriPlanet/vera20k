@@ -29,7 +29,7 @@ pub struct Guard {
 }
 
 impl Guard {
-    pub(crate) fn new(slot: usize) -> Self {
+    pub fn new(slot: usize) -> Self {
         debug_assert!(slot < SLOTS);
         let started = ACTIVE.load(Ordering::Relaxed).then(Instant::now);
         Self { slot, started }
@@ -44,7 +44,7 @@ impl Drop for Guard {
     }
 }
 
-pub(crate) fn set_active(active: bool) {
+pub fn set_active(active: bool) {
     ACTIVE.store(active, Ordering::Relaxed);
 }
 
@@ -56,13 +56,13 @@ pub fn reset() {
     CRUSH_TESTS.store(0, Ordering::Relaxed);
 }
 
-pub(crate) fn count_arrival() {
+pub fn count_arrival() {
     if ACTIVE.load(Ordering::Relaxed) {
         ARRIVALS.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-pub(crate) fn count_crush_test() {
+pub fn count_crush_test() {
     if ACTIVE.load(Ordering::Relaxed) {
         CRUSH_TESTS.fetch_add(1, Ordering::Relaxed);
     }

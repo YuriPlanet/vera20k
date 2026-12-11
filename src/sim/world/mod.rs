@@ -43,13 +43,13 @@ pub use disk_laser::DiskLaserObservation;
 mod disk_laser_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
 pub mod entry_test_fixture;
-mod frame_channel;
+use vera20k_sim_world::sim::world::frame_channel;
 mod frame_effects;
 pub(crate) mod gated;
 #[cfg(feature = "unit-ai-split")]
 pub mod hash_profile;
 #[cfg(feature = "unit-ai-split")]
-pub mod per_cell_profile;
+pub use vera20k_sim_world::sim::world::per_cell_profile;
 #[cfg(feature = "unit-ai-split")]
 pub mod unit_ai_profile;
 pub use gated::DebugTools;
