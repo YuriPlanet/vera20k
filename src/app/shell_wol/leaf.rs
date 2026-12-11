@@ -204,7 +204,7 @@ pub(super) fn focus(controller: &mut DialogController, dialog: DialogResourceId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Pointer {
+pub(crate) enum Pointer {
     Move,
     Down,
     Up,

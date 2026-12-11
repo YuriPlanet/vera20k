@@ -743,10 +743,7 @@ impl App {
                 match request {
                     crate::app::mobile_hud::LeaveRequest::Replay => {
                         if state.frontend.replays.playing() {
-                            Self::apply_step(
-                                state,
-                                crate::app::online_steps::ClientStep::ReturnToReplays,
-                            );
+                            Self::return_to_replays(state);
                         } else {
                             run.exit();
                             return RuntimeServiceResult {
@@ -921,10 +918,7 @@ impl App {
             match request {
                 crate::app::mobile_hud::LeaveRequest::Replay => {
                     if state.frontend.replays.playing() {
-                        Self::apply_step(
-                            state,
-                            crate::app::online_steps::ClientStep::ReturnToReplays,
-                        );
+                        Self::return_to_replays(state);
                     } else {
                         run.exit();
                         return RuntimeServiceResult {

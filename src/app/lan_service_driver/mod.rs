@@ -16,7 +16,6 @@ use crate::app::lan_service::{
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
-use crate::app::online_steps::{ClientStep, ServiceStep};
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
 use crate::net::lan_messages::{
@@ -44,30 +43,23 @@ pub(super) fn local_name(
     )
 }
 
-/// Say why in the dialog's chat; the returned step fails the GO handoff.
-pub(super) fn reject_setup_compatibility(
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    dialogs: &mut crate::ui::shell::controller::DialogController,
-    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
-    match_state: &crate::app::match_runtime::state::MatchState,
-    message: &str,
-) -> ClientStep {
-    let session_mode = match_state.session_mode();
-    let mut targets = frontend.chat_targets();
+/// Say why in the dialog's chat and fail the GO handoff.
+pub(super) fn reject_setup_compatibility(state: &mut AppState, message: &str) {
+    let session_mode = state.match_state.session_mode();
+    let mut targets = state.frontend.chat_targets();
     crate::app::shell_lan::append_chat(
-        renderer,
+        &state.renderer,
         &mut targets,
-        dialogs,
-        shell_layout,
-        &match_state.session,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.match_state.session,
         session_mode,
         crate::ui::lan_shell::LanChatLine {
             text: message.encode_utf16().collect(),
             color: u32::MAX,
         },
     );
-    ClientStep::Now(Box::new(crate::app::online_driver::setup::fail_go_handoff))
+    crate::app::online_driver::setup::fail_go_handoff(state);
 }
 
 /// Recheck after a received map/seed closure is installed, before status1,
@@ -93,15 +85,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
     ) {
         Ok(actual) => actual,
         Err(error) => {
-            let step = reject_setup_compatibility(
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.match_state,
-                &crate::i18n::tr("VERA:LanRulesUnavailable"),
-            );
-            App::apply_step(state, step);
+            reject_setup_compatibility(state, &crate::i18n::tr("VERA:LanRulesUnavailable"));
             return Err(error);
         }
     };
@@ -112,15 +96,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
             &state.frontend.mods,
             &state.process_assets,
         );
-        let step = reject_setup_compatibility(
-            &state.renderer,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.match_state,
-            &message,
-        );
-        App::apply_step(state, step);
+        reject_setup_compatibility(state, &message);
         anyhow::bail!("LAN selected-mode agreement mismatch");
     }
     Ok(())
@@ -349,11 +325,11 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         &mut state.audio.sfx_player,
         sounds,
     );
-    // A departure that holds the pass ends it once its steps have run where
-    // it returned them; only a kick's cleanup can fail.
+    // A departure that holds the pass ends it once its outcome has run; only
+    // a kick's cleanup can fail.
     let departed = move |state: &mut AppState, service_ok: bool| {
         let mut sounds = UiSounds::default();
-        let steps = advance_departure(
+        let outcome = advance_departure(
             &state.renderer,
             &mut state.frontend,
             &mut state.dialogs,
@@ -378,11 +354,20 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             &mut state.audio.sfx_player,
             sounds,
         );
-        let Some(steps) = steps else {
+        let Some(outcome) = outcome else {
             return false;
         };
-        if let Err(error) = App::apply_service_steps(state, steps) {
-            log::error!("LAN kick cleanup failed: {error:#}");
+        match outcome {
+            DepartureOutcome::Hold => {}
+            DepartureOutcome::LeaveSetup(dialog) => App::leave_network_setup_dialog(state, dialog),
+            DepartureOutcome::Kicked => {
+                if let Err(error) = crate::app::online_driver::setup::service_event(
+                    state,
+                    crate::app::shell_network_setup::NetworkSetupEvent::Kicked,
+                ) {
+                    log::error!("LAN kick cleanup failed: {error:#}");
+                }
+            }
         }
         true
     };
@@ -472,14 +457,13 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.flush_setup();
     }
-    let step = online::poll_direct_start(
+    if online::poll_direct_start(
         &mut state.frontend,
         &state.shell_layout,
         state.external_launch.error().is_some(),
         &mut state.match_state,
-    );
-    if let Some(step) = step {
-        App::apply_step(state, step);
+    ) {
+        App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
     }
     setup_room::drain_setup_requests(state, now);
     drain_match_requests(state);
@@ -502,7 +486,7 @@ fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
     {
         // A retired failed send is not proof that its final fragment or GO
         // arrived. Fail through the existing setup owner instead of loading.
-        App::apply_step(state, crate::app::online_driver::setup::fail_go_delivery());
+        crate::app::online_driver::setup::fail_go_delivery(state);
         return;
     }
     let queued = observation.queued;
@@ -546,8 +530,14 @@ fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
     }
 }
 
+enum DepartureOutcome {
+    Hold,
+    LeaveSetup(crate::ui::multiplayer_setup::SetupDialog),
+    Kicked,
+}
+
 /// `None` while no departure holds the pass. Otherwise the poll ends its pass
-/// once it has applied the returned steps: Back's leave or a kick's cleanup;
+/// once it has applied the returned outcome: Back's leave or a kick's cleanup;
 /// a join's cancel takes none.
 #[must_use]
 fn advance_departure(
@@ -561,7 +551,7 @@ fn advance_departure(
     sounds: &mut UiSounds,
     now: u32,
     service_ok: bool,
-) -> Option<Vec<ServiceStep>> {
+) -> Option<DepartureOutcome> {
     let service = match_state.lan_service.as_mut()?;
     let wait_reason = service.departure_reason()?;
     let canceling = matches!(wait_reason, DepartureReason::CancelJoin { .. });
@@ -569,9 +559,9 @@ fn advance_departure(
     let Some(reason) = service.departure_ready(now, service_ok) else {
         // A Back or kick that still waits holds the pass; a join's cancel
         // does not.
-        return if canceling { None } else { Some(Vec::new()) };
+        return (!canceling).then_some(DepartureOutcome::Hold);
     };
-    let step = match reason {
+    let outcome = match reason {
         DepartureReason::CancelJoin { game_id } => {
             service.clear_setup();
             let session_mode = match_state.session_mode();
@@ -598,7 +588,7 @@ fn advance_departure(
                 sounds,
                 crate::app::shell_lan::LanServiceEvent::JoinCanceled { game_id },
             );
-            None
+            DepartureOutcome::Hold
         }
         DepartureReason::Back => {
             let dialog = crate::app::shell_network_setup::dialog(
@@ -607,16 +597,11 @@ fn advance_departure(
                 &match_state.session,
                 match_state.session_mode(),
             );
-            Some(ServiceStep::Client(ClientStep::Leave(
-                crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(dialog),
-                Box::new(crate::app::online_driver::setup::commit_back),
-            )))
+            DepartureOutcome::LeaveSetup(dialog)
         }
-        DepartureReason::Kicked => Some(ServiceStep::Setup(
-            crate::app::shell_network_setup::NetworkSetupEvent::Kicked,
-        )),
+        DepartureReason::Kicked => DepartureOutcome::Kicked,
     };
-    Some(step.into_iter().collect())
+    Some(outcome)
 }
 
 #[derive(Default)]

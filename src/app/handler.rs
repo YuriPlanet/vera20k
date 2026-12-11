@@ -1323,7 +1323,7 @@ impl App {
         if crate::app::shell_network_setup::verify_up(
             state.frontend.network_setup_protocol.as_ref(),
         ) {
-            crate::app::shell_wol::start_aborted(state);
+            crate::app::online_driver::wol::start_aborted(state);
             return;
         }
         if !Self::android_back_consumes(state) {
@@ -1335,10 +1335,7 @@ impl App {
             return;
         }
         if state.frontend.replays.playing() {
-            Self::apply_step(
-                state,
-                crate::app::online_steps::ClientStep::ReturnToReplays,
-            );
+            Self::return_to_replays(state);
             return;
         }
         if *state.frontend.chrome.screen() == GameScreen::InGame {
@@ -1418,9 +1415,7 @@ impl App {
                     )
                 })
             }
-            ScreenPage::Replays => {
-                Self::apply_step(state, crate::app::online_steps::ClientStep::CloseReplays)
-            }
+            ScreenPage::Replays => Self::close_replays(state),
             ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
                 super::shell_mods::close_mods_page(
                     &mut state.frontend.chrome,
@@ -2040,15 +2035,10 @@ impl App {
             ScreenPage::Replays => {
                 if fresh_press {
                     match code {
-                        KeyCode::Escape => Self::apply_step(
+                        KeyCode::Escape => Self::close_replays(state),
+                        KeyCode::Enter | KeyCode::NumpadEnter => Self::watch_replay(
                             state,
-                            crate::app::online_steps::ClientStep::CloseReplays,
-                        ),
-                        KeyCode::Enter | KeyCode::NumpadEnter => Self::apply_step(
-                            state,
-                            crate::app::online_steps::ClientStep::WatchReplay(
-                                crate::app::frontend::shell_transition::ShellSlideKind::Replays,
-                            ),
+                            crate::app::frontend::shell_transition::ShellSlideKind::Replays,
                         ),
                         _ => {}
                     }
@@ -3282,10 +3272,7 @@ impl ApplicationHandler for App {
                             // the viewer's own Esc (RFC 0001 section 10).
                         } else if replay && code == KeyCode::Escape {
                             if pressed && !event.repeat && state.frontend.replays.playing() {
-                                Self::apply_step(
-                                    state,
-                                    crate::app::online_steps::ClientStep::ReturnToReplays,
-                                );
+                                Self::return_to_replays(state);
                             } else if pressed && !state.frontend.replays.playing() {
                                 event_loop.exit();
                             }

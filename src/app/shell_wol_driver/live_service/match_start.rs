@@ -379,7 +379,7 @@ pub(super) fn fail_watch(
         match_state,
         service,
     );
-    lobby::watch_failed(frontend, dialogs, strings, key);
+    lobby::watch_failed(frontend.wol.as_mut(), dialogs, strings, key);
 }
 
 pub(super) fn cancel_watch_start(
@@ -654,7 +654,7 @@ fn enter_restored_start(
     match start {
         Ok(()) => {
             lobby::watch_admitted(
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
                 &mut state.dialogs,
                 &mut state.match_state.session,
             );

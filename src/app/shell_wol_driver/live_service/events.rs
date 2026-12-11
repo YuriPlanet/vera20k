@@ -13,7 +13,8 @@ use crate::app::shell_wol::live_service::responses::{
     decode, decode_relay_grant, decode_watch_grant, relay_uuid,
 };
 use crate::app::shell_wol::live_service::{LiveService, lobby_names, wire};
-use crate::app::shell_wol::{WolServiceEvent, lobby, quick_match, service_event};
+use crate::app::online_driver::wol::service_event;
+use crate::app::shell_wol::{WolServiceEvent, lobby, quick_match};
 use crate::i18n::tr;
 use crate::util::time::Instant;
 use anyhow::{Context, Result, anyhow};
@@ -559,7 +560,8 @@ pub(super) fn apply_event(
                     state.match_state.sim_runtime.rules(),
                 );
                 quick_match::online_start_options(
-                    &mut state.frontend,
+                    &mut state.frontend.wol,
+                    &state.frontend.skirmish_shell_state,
                     &state.maps,
                     state.config.game_config(),
                     rules,
@@ -652,15 +654,24 @@ pub(super) fn apply_event(
         "game_started" => {
             let admitted = service.receive_lobby_start(payload, |service, start| {
                 // The lobby ended a visit to the public lobby for the match.
+                let session_mode = state.match_state.session_mode();
                 lobby::visit_ends(
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &state.frontend.multiplayer_shell_runtime,
+                    state.frontend.wol.as_mut(),
+                    &state.frontend.wol_lobby_globals,
+                    state.frontend.network_setup_protocol.as_ref(),
+                    &mut state.frontend.multiplayer_setup,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &state.maps,
                     &state.platform.window,
-                    &state.match_state,
+                    &state.match_state.session,
+                    session_mode,
                     &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
                     &state.process_assets,
                     &state.strings,
                     &state.renderer,

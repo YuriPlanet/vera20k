@@ -7,6 +7,7 @@
 
 pub(crate) mod lan;
 pub(crate) mod setup;
+pub(crate) mod wol;
 
 use crate::app::cooperative_round::{self, CoopRoundOutcome};
 use crate::app::frontend::shell_transition;

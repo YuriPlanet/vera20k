@@ -3333,10 +3333,7 @@ fn fail_loading_with(
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
     if state.frontend.replays.playing() {
-        crate::app::App::apply_step(
-            state,
-            crate::app::online_steps::ClientStep::ReturnToReplays,
-        );
+        crate::app::App::return_to_replays(state);
         if notify {
             crate::app::shell_movies_credits::replay_error(
                 &state.platform,

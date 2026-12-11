@@ -21,8 +21,9 @@ use crate::app::shell_wol::live_service::sign_in::{
 use crate::app::shell_wol::live_service::{
     LiveService, PendingChoices, RELAY_TIMEOUT, StartPreparation, http, match_report, wire,
 };
+use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
-    WolServiceEvent, WolServiceRequest, WolVisit, lobby, quick_match, service_event,
+    WolServiceEvent, WolServiceRequest, WolVisit, lobby, quick_match,
 };
 use crate::i18n::tr;
 use crate::ui::wol_chat::WolChatLine;
@@ -431,14 +432,17 @@ pub(super) fn poll_start_preparation(
     service: &mut LiveService,
 ) -> Result<()> {
     let official_options = match quick_match::complete_online_pairing(
-        &state.match_state,
-        &mut state.frontend,
+        &state.match_state.session,
+        state.frontend.network_setup_protocol.as_ref(),
+        &mut state.frontend.wol,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.multiplayer_shell_runtime,
         &mut state.process_assets,
         &mut state.shell_rules,
     ) {
         Ok(options) => options,
         Err(error) => {
-            quick_match::start_aborted(state);
+            crate::app::online_driver::wol::quick_match_start_aborted(state);
             return Err(error);
         }
     };
@@ -687,7 +691,8 @@ pub(super) fn request_setup(
         NetworkSetupRequest::Kick { name, .. } => service.command("kick", json!({"name":name})),
         NetworkSetupRequest::Advertise => {
             if let Some(channel) = lobby::republish_channel(
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &state.frontend.multiplayer_shell_runtime,
                 &state.maps,
                 &state.match_state.session,
                 &state.process_assets,

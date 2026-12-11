@@ -1388,10 +1388,7 @@ impl LiveRoundFlow {
                             "final_state_hash":verified.final_state_hash,
                         });
                         self.record(frame, "Results replay verified through its recorded ending");
-                        App::apply_step(
-                            state,
-                            crate::app::online_steps::ClientStep::ReturnToReplays,
-                        );
+                        App::return_to_replays(state);
                         MoviesCapture::restore_neutral_pointer(
                             &state.renderer.gpu,
                             &mut state.match_state.input,
@@ -1405,7 +1402,7 @@ impl LiveRoundFlow {
                     && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::Replays) =>
             {
                 if self.phase == RoundPhase::ReplayReturn {
-                    App::apply_step(state, crate::app::online_steps::ClientStep::CloseReplays);
+                    App::close_replays(state);
                     self.phase = RoundPhase::MainReturn;
                 } else {
                     let path = self.replay_path.as_ref().context("online replay path")?;

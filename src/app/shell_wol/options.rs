@@ -7,24 +7,22 @@
 //! Escape and Tab do nothing. The modern page applies options live and
 //! Escape closes its open translation list.
 
-use super::{WolPage, apply_wol_preferences};
+use super::{WolEffects, WolPage, WolSlide, WolVisit, apply_wol_preferences};
 use crate::app::audio_runtime::AppAudioRuntime;
-use crate::app::frontend::shell_layout;
-use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::online_owners::{WolArtOwner, WolPreferencesOwner};
+use crate::app::frontend::shell_layout::{self, ShellLayout};
+use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::persistence::{options_profile::RetailOptionsProfile, profile_file};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::online_steps::ClientStep;
-use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
-use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
-use crate::app::{App, AppState};
+use crate::app::ui_sound::UiSound;
 use crate::render::gpu::GpuContext;
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::{self, PageCue, PageEvent};
 use crate::ui::shell::sound::{self, SHELL_SOUND_PAGE, ShellSoundLayout};
+use crate::ui::shell::static_reveal::PresentedKind1Static;
 use crate::ui::wol_options::{
     self, DIALOG, TRANSLATE, TRANSLATE_OFF_KEY, WolOptionsAction, WolOptionsLayout, WolPreferences,
 };
@@ -87,7 +85,9 @@ fn page_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolOptionsPage> {
 /// `0x113` has slid out (`0x006071E0`) over the empty backdrop: the art,
 /// then `UI__BeginDialog(0x2BC)` and its init `0x497`.
 pub(crate) fn commit_open(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    wol_art: &mut WolArtOwner,
+    wol_preferences: &WolPreferencesOwner,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
@@ -96,11 +96,8 @@ pub(crate) fn commit_open(
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
-    let shown = (
-        frontend.wol_preferences.get(),
-        options_profile.chat_translation(),
-    );
-    let Some(visit) = frontend.wol.as_mut() else {
+    let shown = (wol_preferences.get(), options_profile.chat_translation());
+    let Some(visit) = wol.as_deref_mut() else {
         return;
     };
     if let Some(lobby) = visit.lobby_mut() {
@@ -109,7 +106,7 @@ pub(crate) fn commit_open(
     }
     visit.page = WolPage::Options(Box::new(WolOptionsPage { shown, sound: None }));
     super::leaf::open_art(
-        &mut frontend.wol_art,
+        wol_art,
         shell_layout,
         process_assets,
         renderer,
@@ -117,7 +114,7 @@ pub(crate) fn commit_open(
     );
     dialogs.reset_to(DIALOG);
     sync_gui(
-        frontend.wol.as_ref(),
+        wol.as_deref(),
         dialogs,
         strings,
         &renderer.gpu,
@@ -132,16 +129,19 @@ pub(crate) fn commit_open(
 /// with ObserverMode (`0x0077DFD0`); both results then apply (`0x0077E110`).
 /// Changed translation settings are saved too.
 pub(crate) fn commit_close(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    wol_art: &mut WolArtOwner,
+    wol_preferences: &mut WolPreferencesOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
     dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
     settings: &mut RetailOptionsProfile,
     audio: &mut AppAudioRuntime,
     staged: Option<(WolPreferences, ChatTranslation)>,
 ) {
-    super::leaf::free_art(&mut frontend.wol_art, crate::ui::wol_options::DIALOG);
-    super::leaf::free_art(&mut frontend.wol_art, SHELL_SOUND_PAGE.dialog);
-    let Some(visit) = frontend.wol.as_mut() else {
+    super::leaf::free_art(wol_art, crate::ui::wol_options::DIALOG);
+    super::leaf::free_art(wol_art, SHELL_SOUND_PAGE.dialog);
+    let Some(visit) = wol.as_deref_mut() else {
         return;
     };
     visit.page = WolPage::Lobby;
@@ -151,7 +151,7 @@ pub(crate) fn commit_close(
     }
     dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     if let Some((staged, translate)) = staged {
-        frontend.wol_preferences.set(staged);
+        wol_preferences.set(staged);
         let translate_changed = settings.accept_wol_options(staged, translate);
         if let Some(config) = game_config {
             let dir = config.paths.settings_dir();
@@ -162,17 +162,18 @@ pub(crate) fn commit_close(
                 log::warn!("Could not save the chat translation settings: {error}");
             }
         }
-        frontend.multiplayer_shell_runtime.persist_observer_mode();
+        multiplayer_shell_runtime.persist_observer_mode();
     }
-    if !modern(frontend.wol.as_ref()) {
-        apply_wol_preferences(frontend, audio);
+    if !modern(wol.as_deref()) {
+        apply_wol_preferences(wol, wol_preferences, audio);
     }
 }
 
 /// `0x2BC` has slid out for Sound Options: the art, then `0x6B6230` runs
 /// `0xD6` because the handler cleared `g_GameActive` (`0x0078EEAD`).
 pub(crate) fn commit_open_sound(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    wol_art: &mut WolArtOwner,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
@@ -183,13 +184,13 @@ pub(crate) fn commit_open_sound(
 ) {
     let positions = crate::app::input::sound::volume_positions(options_profile);
     let sliders_enabled = audio.launcher_audio_available();
-    let Some(page) = page_mut(frontend.wol.as_mut()) else {
+    let Some(page) = page_mut(wol.as_deref_mut()) else {
         return;
     };
     // GameActive 0 skips the track list init (0x006B6485).
     page.sound = Some((positions, sliders_enabled));
     super::leaf::open_art(
-        &mut frontend.wol_art,
+        wol_art,
         shell_layout,
         process_assets,
         renderer,
@@ -197,7 +198,7 @@ pub(crate) fn commit_open_sound(
     );
     dialogs.reset_to(SHELL_SOUND_PAGE.dialog);
     sync_gui(
-        frontend.wol.as_ref(),
+        wol.as_deref(),
         dialogs,
         strings,
         &renderer.gpu,
@@ -209,97 +210,54 @@ pub(crate) fn commit_open_sound(
 /// `0xD6`'s teardown has run: `ShowWindow(0x2BC, 5)` (it slides in again)
 /// and `0x0072B930` frees the Sound Options art.
 pub(crate) fn commit_sound_back(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    wol_art: &mut WolArtOwner,
     dialogs: &mut DialogController,
     strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
-    super::leaf::free_art(&mut frontend.wol_art, SHELL_SOUND_PAGE.dialog);
-    if let Some(page) = page_mut(frontend.wol.as_mut()) {
+    super::leaf::free_art(wol_art, SHELL_SOUND_PAGE.dialog);
+    if let Some(page) = page_mut(wol.as_deref_mut()) {
         page.sound = None;
     }
     dialogs.reset_to(DIALOG);
-    sync_gui(
-        frontend.wol.as_ref(),
-        dialogs,
-        strings,
-        gpu,
-        options_profile,
-        audio,
-    );
+    sync_gui(wol.as_deref(), dialogs, strings, gpu, options_profile, audio);
 }
 
-/// A control's action; a close or Sound Options' slide is the returned
-/// step.
-#[must_use]
+/// A control's action; a close or Sound Options' slide is recorded in
+/// `effects`.
 fn dispatch(
-    frontend: &mut FrontendState,
+    wol: Option<&mut WolVisit>,
+    wol_preferences: &mut WolPreferencesOwner,
     dialogs: &DialogController,
     game_config: Option<&GameConfig>,
     settings: &mut RetailOptionsProfile,
     audio: &mut AppAudioRuntime,
     action: WolOptionsAction,
-) -> Option<ClientStep> {
+    effects: &mut WolEffects,
+) {
     match action {
         WolOptionsAction::Ok(staged, translate) => {
-            return Some(ClientStep::Leave(
-                crate::app::frontend::shell_transition::ShellSlideKind::WolOptions,
-                Box::new(move |state: &mut AppState| {
-                    crate::app::shell_wol::options::commit_close(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        state.config.game_config(),
-                        &mut state.settings,
-                        &mut state.audio,
-                        Some((staged, translate)),
-                    )
-                }),
-            ));
+            effects.slide = Some(WolSlide::OptionsClose(Some((staged, translate))));
         }
         WolOptionsAction::Cancel | WolOptionsAction::Back => {
-            return Some(ClientStep::Leave(
-                crate::app::frontend::shell_transition::ShellSlideKind::WolOptions,
-                Box::new(move |state: &mut AppState| {
-                    crate::app::shell_wol::options::commit_close(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        state.config.game_config(),
-                        &mut state.settings,
-                        &mut state.audio,
-                        None,
-                    )
-                }),
-            ));
+            effects.slide = Some(WolSlide::OptionsClose(None));
         }
         WolOptionsAction::SoundOptions => {
             // 0x2BC only hides under 0xD6: it shows the same states again.
-            if let Some(shown) = shown(frontend.wol.as_ref(), dialogs)
-                && let Some(page) = page_mut(frontend.wol.as_mut())
+            if let Some(shown) = shown(wol.as_deref(), dialogs)
+                && let Some(page) = page_mut(wol)
             {
                 page.shown = shown;
             }
-            return Some(ClientStep::Leave(
-                crate::app::frontend::shell_transition::ShellSlideKind::WolOptions,
-                Box::new(|state: &mut AppState| {
-                    crate::app::shell_wol::options::commit_open_sound(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.process_assets,
-                        &state.strings,
-                        &state.renderer,
-                        &state.settings,
-                        &state.audio,
-                    )
-                }),
-            ));
+            effects.slide = Some(WolSlide::OptionsOpenSound);
         }
         WolOptionsAction::MusicPreview(checked) => apply_lobby_music(audio, checked),
         WolOptionsAction::LobbyMusic(checked) => {
             let lobby_music = i32::from(checked);
-            frontend.wol_preferences.set_lobby_music(lobby_music);
+            wol_preferences.set_lobby_music(lobby_music);
             settings.choose_lobby_music(lobby_music);
             apply_lobby_music(audio, checked);
             if let Some(config) = game_config
@@ -317,7 +275,6 @@ fn dispatch(
             }
         }
     }
-    None
 }
 
 fn apply_lobby_music(audio: &mut AppAudioRuntime, enabled: bool) {
@@ -427,77 +384,43 @@ fn transform_lobby_volumes(input: &[u8], profile: &RetailOptionsProfile) -> Vec<
 /// what it does. `0x6B6300` on `0xD6`: the sliders apply live and Back
 /// re-applies all three (shared with B8). The rail press plays nothing
 /// (`0x006B6382`/`0x006B63EA`/`0x006B6444`).
-fn handle_events(state: &mut AppState) {
-    let raw = state.dialogs.drain_events();
-    let Some((root, on_sound)) = shown_root(state.frontend.wol.as_ref(), &state.dialogs) else {
+fn handle_events(
+    mut wol: Option<&mut WolVisit>,
+    wol_preferences: &mut WolPreferencesOwner,
+    status_line: &mut PresentedKind1Static,
+    dialogs: &mut DialogController,
+    game_config: Option<&GameConfig>,
+    settings: &mut RetailOptionsProfile,
+    audio: &mut AppAudioRuntime,
+    effects: &mut WolEffects,
+) {
+    let raw = dialogs.drain_events();
+    let Some((root, on_sound)) = shown_root(wol.as_deref(), dialogs) else {
         return;
     };
-    let modern = modern(state.frontend.wol.as_ref());
-    for event in page::page_events(state.dialogs.gui(), raw) {
-        let gui = state.dialogs.gui();
+    let modern = modern(wol.as_deref());
+    for event in page::page_events(dialogs.gui(), raw) {
+        let gui = dialogs.gui();
         match event {
             PageEvent::Cue(cue) => {
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
-                    UiSound::from(cue).into(),
-                );
+                effects.sounds.push(UiSound::from(cue));
                 if matches!(cue, PageCue::ComboOpen | PageCue::ComboClose) {
-                    state.frontend.chrome.status_line_mut().repaint();
+                    status_line.repaint();
                 }
             }
             PageEvent::Activated(id) if on_sound && id == SHELL_SOUND_PAGE.back.id => {
                 let positions = sound::shell_sound_positions(gui, root);
-                crate::app::input::sound::apply_back_volumes(
-                    &mut state.audio,
-                    &mut state.settings,
-                    positions,
-                );
-                App::leave_shell_dialog(
-                    state,
-                    crate::app::frontend::shell_transition::ShellSlideKind::WolSoundOptions,
-                    |state| {
-                        crate::app::shell_wol::options::commit_sound_back(
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &state.strings,
-                            &state.renderer.gpu,
-                            &state.settings,
-                            &state.audio,
-                        )
-                    },
-                );
+                crate::app::input::sound::apply_back_volumes(audio, settings, positions);
+                effects.slide = Some(WolSlide::SoundBack);
             }
             _ if on_sound => {
                 if let Some((id, volume)) = sound::shell_sound_volume(&event) {
-                    let mut sounds = UiSounds::default();
                     crate::app::input::sound::apply_slider_volume(
-                        &mut state.audio,
-                        &mut sounds,
-                        &mut state.settings,
+                        audio,
+                        &mut effects.sounds,
+                        settings,
                         id,
                         volume,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
                     );
                 }
             }
@@ -506,47 +429,31 @@ fn handle_events(state: &mut AppState) {
                     event,
                     PageEvent::Picked(TRANSLATE, _) | PageEvent::Scrolled(TRANSLATE)
                 ) {
-                    state.frontend.chrome.status_line_mut().repaint();
+                    status_line.repaint();
                 }
-                if let Some(action) = wol_options::action(state.dialogs.gui(), root, &event, modern)
-                {
-                    let step = dispatch(
-                        &mut state.frontend,
-                        &state.dialogs,
-                        state.config.game_config(),
-                        &mut state.settings,
-                        &mut state.audio,
+                if let Some(action) = wol_options::action(dialogs.gui(), root, &event, modern) {
+                    dispatch(
+                        wol.as_deref_mut(),
+                        wol_preferences,
+                        dialogs,
+                        game_config,
+                        settings,
+                        audio,
                         action,
+                        effects,
                     );
-                    if let Some(step) = step {
-                        App::apply_step(state, step);
-                    }
                 } else if modern && let Some((id, volume)) = sound::shell_sound_volume(&event) {
-                    let mut sounds = UiSounds::default();
                     crate::app::input::sound::apply_slider_volume(
-                        &mut state.audio,
-                        &mut sounds,
-                        &mut state.settings,
+                        audio,
+                        &mut effects.sounds,
+                        settings,
                         id,
                         volume,
                     );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                    if let Some(config) = state.config.game_config()
+                    if let Some(config) = game_config
                         && let Err(error) =
                             profile_file::update(config.paths.settings_dir(), |input| {
-                                transform_lobby_volumes(input, &state.settings)
+                                transform_lobby_volumes(input, settings)
                             })
                     {
                         log::warn!("Could not save the audio volumes: {error}");
@@ -557,54 +464,98 @@ fn handle_events(state: &mut AppState) {
     }
 }
 
-pub(super) fn cursor_moved(state: &mut AppState) {
-    let (x, y) = state.match_state.input.cursor_px();
-    sync_gui(
-        state.frontend.wol.as_ref(),
-        &mut state.dialogs,
-        &state.strings,
-        &state.renderer.gpu,
-        &state.settings,
-        &state.audio,
+pub(super) fn cursor_moved(
+    wol: Option<&mut WolVisit>,
+    wol_preferences: &mut WolPreferencesOwner,
+    status_line: &mut PresentedKind1Static,
+    dialogs: &mut DialogController,
+    game_config: Option<&GameConfig>,
+    strings: &Strings,
+    gpu: &GpuContext,
+    settings: &mut RetailOptionsProfile,
+    audio: &mut AppAudioRuntime,
+    cursor_px: (i32, i32),
+    effects: &mut WolEffects,
+) {
+    let (x, y) = cursor_px;
+    sync_gui(wol.as_deref(), dialogs, strings, gpu, settings, audio);
+    dialogs.on_pointer_move(x, y);
+    handle_events(
+        wol,
+        wol_preferences,
+        status_line,
+        dialogs,
+        game_config,
+        settings,
+        audio,
+        effects,
     );
-    state.dialogs.on_pointer_move(x, y);
-    handle_events(state);
-    state.frontend.chrome.status_line_mut().repaint();
+    status_line.repaint();
 }
 
-pub(super) fn mouse(state: &mut AppState, pressed: bool) {
-    let (x, y) = state.match_state.input.cursor_px();
-    sync_gui(
-        state.frontend.wol.as_ref(),
-        &mut state.dialogs,
-        &state.strings,
-        &state.renderer.gpu,
-        &state.settings,
-        &state.audio,
-    );
-    let controller = &mut state.dialogs;
+pub(super) fn mouse(
+    wol: Option<&mut WolVisit>,
+    wol_preferences: &mut WolPreferencesOwner,
+    status_line: &mut PresentedKind1Static,
+    dialogs: &mut DialogController,
+    game_config: Option<&GameConfig>,
+    strings: &Strings,
+    gpu: &GpuContext,
+    settings: &mut RetailOptionsProfile,
+    audio: &mut AppAudioRuntime,
+    cursor_px: (i32, i32),
+    effects: &mut WolEffects,
+    pressed: bool,
+) {
+    let (x, y) = cursor_px;
+    sync_gui(wol.as_deref(), dialogs, strings, gpu, settings, audio);
     if pressed {
-        controller.on_pointer_down(x, y);
+        dialogs.on_pointer_down(x, y);
     } else {
-        controller.on_pointer_up(x, y);
+        dialogs.on_pointer_up(x, y);
     }
-    handle_events(state);
+    handle_events(
+        wol,
+        wol_preferences,
+        status_line,
+        dialogs,
+        game_config,
+        settings,
+        audio,
+        effects,
+    );
 }
 
 /// Escape dismisses the translation list without changing its selection.
 pub(super) fn key_press(
-    state: &mut AppState,
+    wol: Option<&mut WolVisit>,
+    wol_preferences: &mut WolPreferencesOwner,
+    status_line: &mut PresentedKind1Static,
+    dialogs: &mut DialogController,
+    window: &crate::app::state::PlatformWindow,
+    game_config: Option<&GameConfig>,
+    settings: &mut RetailOptionsProfile,
+    audio: &mut AppAudioRuntime,
+    effects: &mut WolEffects,
     code: Option<winit::keyboard::KeyCode>,
-    _: Option<&str>,
 ) {
     if code == Some(winit::keyboard::KeyCode::Escape)
-        && translate_popup(state.frontend.wol.as_ref(), &state.dialogs).is_some()
+        && translate_popup(wol.as_deref(), dialogs).is_some()
     {
         let event = vera20k_gui::InputEvent::Key(vera20k_gui::Key::Escape);
-        state.dialogs.on_input(event);
-        handle_events(state);
-        state.frontend.chrome.status_line_mut().repaint();
-        state.platform.window.request_redraw();
+        dialogs.on_input(event);
+        handle_events(
+            wol,
+            wol_preferences,
+            status_line,
+            dialogs,
+            game_config,
+            settings,
+            audio,
+            effects,
+        );
+        status_line.repaint();
+        window.request_redraw();
     }
 }
 

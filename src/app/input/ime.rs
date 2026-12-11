@@ -251,13 +251,21 @@ fn edit_target<R>(
         ),
         (
             ImeTarget::WolLobbyEdit,
-            crate::app::shell_wol::lobby::ime_edit_rect(
-                frontend,
-                movies,
-                exit,
-                saved_games,
-                &renderer.gpu,
-            ),
+            {
+                let wol_page_takes_input =
+                    crate::app::input::precedence::route_page(frontend, saved_games, movies)
+                        == crate::app::input::precedence::ScreenPage::Wol
+                        && !crate::app::frontend::shell_transition::blocks_shell_input(
+                            &frontend.slide_context(),
+                            exit,
+                        );
+                crate::app::shell_wol::lobby::ime_edit_rect(
+                    frontend.wol.as_ref(),
+                    frontend.network_setup_protocol.as_ref(),
+                    wol_page_takes_input,
+                    &renderer.gpu,
+                )
+            },
         ),
         (
             ImeTarget::ChooseMapSearch,
@@ -501,7 +509,7 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         InputLayer::Screen(ScreenPage::Skirmish) => Some((GuiScreen::Skirmish, shell.gui())),
         InputLayer::Screen(ScreenPage::Wol) if lobby_shows(state) => Some((
             GuiScreen::WolLobby,
-            crate::app::shell_wol::lobby::ime_gui(state)?,
+            crate::app::shell_wol::lobby::ime_gui(state.frontend.wol.as_ref())?,
         )),
         InputLayer::Screen(ScreenPage::Wol) => Some((GuiScreen::WolPages, shell.gui())),
         InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
@@ -966,7 +974,7 @@ fn commit(state: &mut AppState, text: &str) {
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::WolLobbyEdit) => {
-            crate::app::shell_wol::lobby::key_press(state, None, Some(text))
+            crate::app::online_driver::wol::lobby_key_press(state, None, Some(text))
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {

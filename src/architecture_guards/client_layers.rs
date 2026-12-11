@@ -234,7 +234,6 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/network_goodbye.rs", Layer::Entry),
     ("app/new_mod.rs", Layer::Pages),
     ("app/online_driver/", Layer::Entry),
-    ("app/online_steps.rs", Layer::Pages),
     ("app/persistence/commands.rs", Layer::Entry),
     ("app/persistence/launcher_apply.rs", Layer::Entry),
     ("app/persistence/mod.rs", Layer::Entry),
@@ -305,16 +304,10 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
 /// them. A chain that moves an item out of such a file, or splits it,
 /// deletes its entries ([`client_layer_items_are_defined`]).
 #[rustfmt::skip]
-const LAYER_ITEMS: &[(&str, &str, Layer)] = &[
-    ("app/shell_wol.rs", "reenter_after_match", Layer::Entry),
-    ("app/shell_wol.rs", "return_from_wol", Layer::Entry),
-    ("app/shell_wol/service.rs", "service_event", Layer::Entry),
-];
+const LAYER_ITEMS: &[(&str, &str, Layer)] = &[];
 
-/// Names code of any layer may name, by the file that defines them: the
-/// type the deferred continuations over `AppState` are boxed as, which
-/// `app_state_closures_are_pinned_per_file` counts with those closures.
-const EXEMPT_NAMES: &[(&str, &str)] = &[("app/shell_driver.rs", "ShellExitThen")];
+/// Names code of any layer may name, by the file that defines them.
+const EXEMPT_NAMES: &[(&str, &str)] = &[];
 
 /// Every client file has a layer: a prefix in [`CLIENT_LAYERS`] covers it,
 /// as [`client_files`] fails on a file in no listed root. Every prefix is
@@ -419,29 +412,7 @@ fn client_code_names_only_its_layer_and_below() {
 /// a new name does. A chain lowers the pins of the files it converts and
 /// deletes those it empties, by the lines the failure prints.
 #[rustfmt::skip]
-const LAYER_PINS: &[(&str, Layer, usize)] = &[
-    ("app/shell_wol.rs", Layer::Entry, 7),
-    ("app/shell_wol/buddy.rs", Layer::Entry, 5),
-    ("app/shell_wol/buddy.rs", Layer::Navigation, 2),
-    ("app/shell_wol/lobby.rs", Layer::Entry, 5),
-    ("app/shell_wol/lobby.rs", Layer::Navigation, 1),
-    ("app/shell_wol/lobby/create.rs", Layer::Entry, 3),
-    ("app/shell_wol/lobby/events.rs", Layer::Entry, 5),
-    ("app/shell_wol/lobby/input.rs", Layer::Entry, 5),
-    ("app/shell_wol/lobby/input.rs", Layer::Navigation, 2),
-    ("app/shell_wol/lobby/join.rs", Layer::Entry, 4),
-    ("app/shell_wol/lobby/join.rs", Layer::Navigation, 1),
-    ("app/shell_wol/lobby/runners.rs", Layer::Entry, 4),
-    ("app/shell_wol/lobby/visit.rs", Layer::Entry, 3),
-    ("app/shell_wol/login.rs", Layer::Entry, 5),
-    ("app/shell_wol/login.rs", Layer::Navigation, 1),
-    ("app/shell_wol/my_info.rs", Layer::Entry, 5),
-    ("app/shell_wol/options.rs", Layer::Entry, 5),
-    ("app/shell_wol/persona.rs", Layer::Entry, 5),
-    ("app/shell_wol/quick_match.rs", Layer::Entry, 5),
-    ("app/shell_wol/quick_match.rs", Layer::Navigation, 2),
-    ("app/shell_wol/service.rs", Layer::Entry, 6),
-];
+const LAYER_PINS: &[(&str, Layer, usize)] = &[];
 
 /// The failure [`client_code_names_only_its_layer_and_below`] reports for
 /// the names `found` (by file and layer) against `pins`, if they differ.

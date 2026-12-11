@@ -26,9 +26,10 @@
 
 use crate::app::shell_wol::lobby::WolJoined;
 use crate::app::shell_wol::service::{WolHighScoreRecord, WolLadderRecord};
+use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
     SERVER_STATUS_READY, WolApiStatus, WolLoginAccepted, WolServer, WolServerList, WolServiceEvent,
-    WolProvider, WolServiceRequest, lobby, quick_match, service_event,
+    WolProvider, WolServiceRequest, lobby, quick_match,
 };
 use crate::app::AppState;
 use crate::app::frontend::state::FrontendState;
@@ -141,7 +142,8 @@ fn answer_setup(state: &mut AppState, request: NetworkSetupRequest) {
     // 0x0078F000: the stand-in server keeps the host's new record.
     if request == NetworkSetupRequest::Advertise {
         lobby::republish_channel(
-            &mut state.frontend,
+            state.frontend.wol.as_mut(),
+            &state.frontend.multiplayer_shell_runtime,
             &state.maps,
             &state.match_state.session,
             &state.process_assets,
@@ -883,7 +885,8 @@ pub(crate) fn matchbot_options(
         guest: player(guest, guest_country, 3),
     };
     quick_match::host_options(
-        frontend,
+        frontend.wol.as_ref(),
+        &frontend.skirmish_shell_state,
         maps,
         game_config,
         rules,

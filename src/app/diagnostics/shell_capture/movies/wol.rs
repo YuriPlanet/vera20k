@@ -14,9 +14,10 @@ use crate::app::shell_network_setup::{
 };
 use crate::app::shell_route::ShellRoute;
 use crate::app::shell_wol::lobby::WolJoined;
+use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
     SERVER_STATUS_READY, WolApiStatus, WolLoginAccepted, WolProvider, WolServer, WolServerList,
-    WolServiceEvent, WolServiceRequest, service_event,
+    WolServiceEvent, WolServiceRequest,
 };
 use crate::app::strings::Strings;
 use crate::ui::chat_translation::{ChatLanguage, ChatTranslation};

@@ -66,7 +66,7 @@ impl WolCapture {
             json!({"guest joined": {"row": 1, "country": "Korea", "color": 3, "K": 1, "accepted": true}}),
         );
         let choices = |state: &mut AppState, slot, observer| {
-            crate::app::shell_wol::service_event(
+            crate::app::online_driver::wol::service_event(
                 state,
                 WolServiceEvent::PlayerChoices {
                     from: SERVICE_GUEST.into(),
@@ -775,7 +775,7 @@ impl WolCapture {
         };
         match self.target {
             WolTarget::GuestHostLeft => {
-                crate::app::shell_wol::service_event(
+                crate::app::online_driver::wol::service_event(
                     state,
                     WolServiceEvent::UserLeft("Tanya".into()),
                 );
@@ -785,7 +785,7 @@ impl WolCapture {
                 return Ok(());
             }
             WolTarget::GuestKicked => {
-                crate::app::shell_wol::service_event(
+                crate::app::online_driver::wol::service_event(
                     state,
                     WolServiceEvent::Kicked {
                         channel,
@@ -803,7 +803,7 @@ impl WolCapture {
                 return Ok(());
             }
             WolTarget::GuestUserKicked => {
-                crate::app::shell_wol::service_event(
+                crate::app::online_driver::wol::service_event(
                     state,
                     WolServiceEvent::UserJoined(member("Boris", 0, "")),
                 );
@@ -813,7 +813,7 @@ impl WolCapture {
                     .network_setup()
                     .is_some_and(|launch| launch.humans.iter().any(|human| human.name == "Boris"));
                 ensure!(joined, "Boris's join added no row");
-                crate::app::shell_wol::service_event(
+                crate::app::online_driver::wol::service_event(
                     state,
                     WolServiceEvent::Kicked {
                         channel: channel.clone(),

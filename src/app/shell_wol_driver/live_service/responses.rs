@@ -14,12 +14,13 @@ use crate::app::shell_wol::live_service::sign_in::{
 use crate::app::shell_wol::live_service::{
     CANT_CONNECT_TEXT, LOBBY_LOST_TEXT, LiveService, http, update_required_text, wire,
 };
+use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
     NET_STATUS_LOST, WolLoginAccepted, WolServiceEvent, in_match, lobby, lobby_phrases,
-    quick_match, service as wol_service, service_event, translation,
+    quick_match, service as wol_service, translation,
 };
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-use crate::app::{App, AppState};
+use crate::app::AppState;
 use crate::i18n::tr;
 use crate::ui::wol_account::AccountSuccess;
 use crate::util::time::Instant;
@@ -373,87 +374,30 @@ pub(super) fn apply_response(
                         // Acknowledge cleanup before binding another attempt.
                         service.begin_leave(Instant::now());
                     }
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
-                    let step = lobby::online_request_failed(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        rules,
-                        &state.process_assets,
-                        &state.strings,
-                        &state.renderer,
+                    crate::app::online_driver::wol::online_request_failed(
+                        state,
                         id,
                         failure.wol_code(),
                     );
-                    if let Some(step) = step {
-                        App::apply_step(state, step);
-                    }
                 }
             }
             // VERA: a refused visit leaves the player in their room
             // (docs/en/lobby-protocol.md "Visiting the lobby").
             "visit_lobby" => {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
-                let step = lobby::online_request_failed(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.renderer,
+                crate::app::online_driver::wol::online_request_failed(
+                    state,
                     id,
                     failure.wol_code(),
                 );
-                if let Some(step) = step {
-                    App::apply_step(state, step);
-                }
             }
             // A watch joins no room, so nothing needs leaving; a place it
             // took anyway frees itself once its grant runs out.
             "watch" => {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
-                let step = lobby::online_request_failed(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.renderer,
+                crate::app::online_driver::wol::online_request_failed(
+                    state,
                     id,
                     failure.wol_code(),
                 );
-                if let Some(step) = step {
-                    App::apply_step(state, step);
-                }
             }
             "leave" => service.leave_failed(id, Instant::now()),
             "logout" => service.logout_failed(id, Instant::now()),
@@ -574,19 +518,14 @@ pub(super) fn apply_response(
                     .is_some_and(|finish| finish.request_id == id && finish.failures == 0);
                 if service.finish_failed(id, failure, Instant::now()) {
                     // No room comes back: the waiting runner goes to the lobby.
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    );
+                    let session_mode = state.match_state.session_mode();
+                    let mut targets = state.frontend.chat_targets();
                     lobby::room_refused(
-                        &mut state.frontend,
+                        &mut targets,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.maps,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
-                        &state.process_assets,
+                        &mut state.match_state.session,
+                        session_mode,
                         &state.strings,
                         &state.renderer,
                     );
@@ -784,7 +723,8 @@ pub(super) fn apply_response(
             let text = tr(LOBBY_LOST_TEXT);
             if !lobby::replace_box_body(state.frontend.wol.as_mut(), &text)
                 && !wol_service::show_text_box(
-                    &mut state.frontend,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.wol.as_mut(),
                     &mut state.dialogs,
                     &state.platform.window,
                     &state.strings,

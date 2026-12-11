@@ -7,7 +7,6 @@
 
 use crate::app::frontend::shell_transition::{self, ShellSlideKind};
 use crate::app::input::multiplayer_setup::{self, SetupMouseOutcome, SetupUiEvent};
-use crate::app::online_steps::ClientStep;
 use crate::app::shell_network_setup::{
     self, NetworkSetupEvent, SetupActionOutcome, SetupServiceOutcome,
 };
@@ -39,7 +38,7 @@ fn flush_sounds(state: &mut AppState, sounds: UiSounds) {
 /// LAN BB, or the WOL lobby 0x113 with its channel list re-requested.
 pub(crate) fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
     if dialog.wol() {
-        crate::app::shell_wol::open_lobby(state, false);
+        super::wol::open_lobby(state, false);
     } else {
         super::lan::open_lan_lobby(state);
     }
@@ -166,7 +165,7 @@ pub(crate) fn return_after_match(state: &mut AppState) {
         session_mode,
     );
     if dialog.wol() {
-        crate::app::shell_wol::reenter_after_match(state);
+        super::wol::reenter_after_match(state);
     } else {
         if let Some(report) = crate::app::lan_service::restart_lobby_visit(
             &state.match_state.sim_runtime,
@@ -287,7 +286,7 @@ pub(crate) fn commit_start(state: &mut AppState, agreed_seed: u32) {
         if state.external_launch.is_external() {
             App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
         } else if shell_network_setup::quick_match(state.frontend.network_setup_protocol.as_ref()) {
-            crate::app::shell_wol::start_aborted(state);
+            super::wol::start_aborted(state);
         } else {
             commit_back(state);
         }
@@ -447,7 +446,7 @@ fn apply_service_outcome(
             Ok(())
         }
         SetupServiceOutcome::WolStartAborted => {
-            crate::app::shell_wol::start_aborted(state);
+            super::wol::start_aborted(state);
             Ok(())
         }
     }
@@ -480,16 +479,13 @@ pub(crate) fn fail_go_handoff(state: &mut AppState) {
     fail_go_handoff_with_notice(state, "TXT_UNABLE_PLAY_WAAUGH", "TXT_UNABLE_PLAY_WAAUGH");
 }
 
-/// GO's delivery failed: the step that fails the handoff with the
-/// not-responding notice.
-pub(crate) fn fail_go_delivery() -> ClientStep {
-    ClientStep::Now(Box::new(|state: &mut AppState| {
-        fail_go_handoff_with_notice(
-            state,
-            "TXT_SYSTEM_NOT_RESPONDING",
-            "The other system is not responding.",
-        )
-    }))
+/// GO's delivery failed: fail the handoff with the not-responding notice.
+pub(crate) fn fail_go_delivery(state: &mut AppState) {
+    fail_go_handoff_with_notice(
+        state,
+        "TXT_SYSTEM_NOT_RESPONDING",
+        "The other system is not responding.",
+    );
 }
 
 pub(crate) fn fail_go_handoff_with_notice(state: &mut AppState, label: &str, fallback: &str) {
@@ -523,7 +519,7 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
     );
     flush_sounds(state, sounds);
     if abort {
-        crate::app::shell_wol::start_aborted(state);
+        super::wol::start_aborted(state);
     }
 }
 

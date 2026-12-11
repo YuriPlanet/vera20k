@@ -26,7 +26,6 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::movie_playback::MovieActivity;
-use crate::app::online_steps::{ClientStep, ServiceStep};
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -225,7 +224,7 @@ impl App {
             down,
         ) {
             Some(ScoreShellAction::WatchReplay) => {
-                Self::apply_step(state, ClientStep::WatchReplay(ShellSlideKind::Score))
+                Self::watch_replay(state, ShellSlideKind::Score)
             }
             Some(ScoreShellAction::Continue) => Self::leave_shell_dialog(
                 state,
@@ -515,10 +514,7 @@ impl App {
         match action {
             Action::Quit => event_loop.exit(),
             Action::BackToMenu => Self::leave_mission_result_screen(state),
-            Action::WatchReplay => Self::apply_step(
-                state,
-                crate::app::online_steps::ClientStep::WatchReplay(ShellSlideKind::Score),
-            ),
+            Action::WatchReplay => Self::watch_replay(state, ShellSlideKind::Score),
             Action::Resume => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
@@ -1664,195 +1660,167 @@ impl App {
         Self::begin_leaving_shell_dialog(state, kind, false, Box::new(then));
     }
 
-    pub(super) fn apply_step(state: &mut AppState, step: ClientStep) {
-        enum AfterSlide {
-            CloseReplays,
-            StartReplay(Box<crate::app::loading::pump::ReplayLaunch>),
-            StartNetworkGame(u32),
-        }
-        let (kind, after) = match step {
-            ClientStep::Leave(kind, then) => {
-                return Self::begin_leaving_shell_dialog(state, kind, false, then);
-            }
-            ClientStep::Now(then) => return then(state),
-            ClientStep::LeaveSetup(dialog) => {
-                return Self::leave_shell_dialog(
-                    state,
-                    ShellSlideKind::NetworkSetup(dialog),
-                    crate::app::online_driver::setup::commit_back,
-                );
-            }
-            ClientStep::RoomNotice(key) => {
-                let route = state.frontend.chrome.shell_route();
-                let session_mode = state.match_state.session_mode();
-                super::shell_network_setup::room_notice(
-                    &state.renderer,
-                    route,
-                    &mut state.frontend.multiplayer_setup,
-                    &mut state.frontend.wol,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.match_state.session,
-                    session_mode,
-                    &crate::i18n::tr(key),
-                );
-                state.platform.window.request_redraw();
-                return;
-            }
-            ClientStep::ReturnToReplays => {
-                state.frontend.replays.end_watch();
-                super::loading::pump::clear_loading_state(
-                    &mut state.renderer,
-                    &mut state.loading,
-                    &mut state.process_assets,
-                );
-                Self::return_to_main_menu(state);
-                state.match_state.match_diagnostics.end_playback();
-                if let Some(runtime) = state
-                    .match_state
-                    .sim_runtime
-                    .write_sim(super::match_runtime::sim_host::SimWrite::Presentation)
-                {
-                    runtime.simulation.set_replay_observer(false);
-                }
-                state.match_state.control.set_sandbox_full_visibility(false);
-                state
-                    .match_state
-                    .session
-                    .begin_offline(SessionMode::Campaign, None);
-                state.process_assets.use_own_personal_rules();
-                state.shell_art.release_in_game_pictures();
-                super::shell_movies_credits::open_replays(
-                    &state.renderer,
-                    &state.shell_layout,
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.frontend.replays,
-                    &mut state.dialogs,
-                );
-                return;
-            }
-            ClientStep::CloseReplays => (ShellSlideKind::Replays, AfterSlide::CloseReplays),
-            ClientStep::StartNetworkGame(dialog, seed) => (
-                ShellSlideKind::NetworkSetup(dialog),
-                AfterSlide::StartNetworkGame(seed),
-            ),
-            ClientStep::WatchReplay(from) => {
-                let path = match from {
-                    ShellSlideKind::Replays => {
-                        crate::ui::movies_credits_shell::family_list_selected(
-                            &state.dialogs,
-                            crate::ui::replays_shell::DIALOG,
-                        )
-                        .and_then(|row| state.frontend.replays.entries().get(row))
-                        .map(|entry| entry.path.as_path())
-                    }
-                    ShellSlideKind::Score => state.frontend.replays.result(),
-                    _ => None,
-                };
-                let Some(path) = path else {
-                    return;
-                };
+    pub(super) fn leave_network_setup_dialog(
+        state: &mut AppState,
+        dialog: crate::ui::multiplayer_setup::SetupDialog,
+    ) {
+        Self::leave_shell_dialog(
+            state,
+            ShellSlideKind::NetworkSetup(dialog),
+            crate::app::online_driver::setup::commit_back,
+        );
+    }
 
-                match crate::app::loading::pump::ReplayLaunch::load(path, from) {
-                    Ok(launch) => (from, AfterSlide::StartReplay(Box::new(launch))),
-                    Err(error) => {
-                        return super::shell_movies_credits::replay_error(
-                            &state.platform,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend.main_menu,
-                            &mut state.dialogs,
-                            &state.process_assets,
-                            &state.strings,
-                            &state.settings,
-                            &error,
-                        );
-                    }
-                }
-            }
-        };
+    pub(super) fn show_network_room_notice(state: &mut AppState, key: &'static str) {
+        let route = state.frontend.chrome.shell_route();
+        let session_mode = state.match_state.session_mode();
+        super::shell_network_setup::room_notice(
+            &state.renderer,
+            route,
+            &mut state.frontend.multiplayer_setup,
+            &mut state.frontend.wol,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            &crate::i18n::tr(key),
+        );
+        state.platform.window.request_redraw();
+    }
+
+    pub(crate) fn return_to_replays(state: &mut AppState) {
+        state.frontend.replays.end_watch();
+        super::loading::pump::clear_loading_state(
+            &mut state.renderer,
+            &mut state.loading,
+            &mut state.process_assets,
+        );
+        Self::return_to_main_menu(state);
+        state.match_state.match_diagnostics.end_playback();
+        if let Some(runtime) = state
+            .match_state
+            .sim_runtime
+            .write_sim(super::match_runtime::sim_host::SimWrite::Presentation)
+        {
+            runtime.simulation.set_replay_observer(false);
+        }
+        state.match_state.control.set_sandbox_full_visibility(false);
+        state
+            .match_state
+            .session
+            .begin_offline(SessionMode::Campaign, None);
+        state.process_assets.use_own_personal_rules();
+        state.shell_art.release_in_game_pictures();
+        super::shell_movies_credits::open_replays(
+            &state.renderer,
+            &state.shell_layout,
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
+            &mut state.frontend.replays,
+            &mut state.dialogs,
+        );
+    }
+
+    pub(crate) fn close_replays(state: &mut AppState) {
         Self::begin_leaving_shell_dialog(
             state,
-            kind,
-            matches!(after, AfterSlide::StartNetworkGame(_)),
-            Box::new(move |state| match after {
-                AfterSlide::StartNetworkGame(seed) => {
-                    crate::app::online_driver::setup::commit_start(state, seed)
-                }
-                AfterSlide::CloseReplays => {
-                    super::shell_movies_credits::destroy_current_shell_dialog(
-                        &mut state.frontend.chrome,
-                        &mut state.frontend.main_menu,
-                        &mut state.dialogs,
-                    );
-                    state.frontend.replays.close();
-                    state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
-                }
-                AfterSlide::StartReplay(launch) => {
-                    let crate::app::loading::pump::ReplayLaunch {
-                        from,
-                        replay,
-                        sha256,
-                        loading,
-                    } = *launch;
-
-                    if from == ShellSlideKind::Score {
-                        Self::close_finished_scenario(state);
-                        let session_mode = state.match_state.session_mode();
-                        if super::shell_network_setup::leave_match_for_replay(
-                            &mut state.shell_art,
-                            state.frontend.wol.as_ref(),
-                            &mut state.frontend.multiplayer_shell_runtime,
-                            &mut state.frontend.multiplayer_setup,
-                            &mut state.frontend.network_setup_protocol,
-                            &mut state.frontend.skirmish_shell_state,
-                            &state.shell_layout,
-                            &state.maps,
-                            &mut state.match_state.lan_service,
-                            state.match_state.live_network.as_mut(),
-                            &mut state.match_state.session,
-                            session_mode,
-                        ) {
-                            state.match_state.session.take_network_room_return();
-                            super::shell_wol::match_returned(
-                                &mut state.frontend,
-                                &state.external_launch,
-                                &state.match_state.session,
-                            );
-                            App::return_from_wol(state);
-                        }
-                    }
-                    super::shell_movies_credits::destroy_current_shell_dialog(
-                        &mut state.frontend.chrome,
-                        &mut state.frontend.main_menu,
-                        &mut state.dialogs,
-                    );
-                    state.frontend.chrome.set_shell_route(ShellRoute::Replays);
-                    state.frontend.replays.begin_watch();
-                    state
-                        .match_state
-                        .match_diagnostics
-                        .begin_playback(replay, None, sha256);
-                    super::loading::pump::begin_loading(state, loading);
-                }
+            ShellSlideKind::Replays,
+            false,
+            Box::new(|state| {
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                );
+                state.frontend.replays.close();
+                state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
             }),
         );
     }
 
-    pub(super) fn apply_service_steps(
-        state: &mut AppState,
-        steps: Vec<ServiceStep>,
-    ) -> anyhow::Result<()> {
-        for step in steps {
-            match step {
-                ServiceStep::Setup(event) => {
-                    crate::app::online_driver::setup::service_event(state, event)?
-                }
-                ServiceStep::Client(step) => Self::apply_step(state, step),
+    pub(crate) fn watch_replay(state: &mut AppState, from: ShellSlideKind) {
+        let path = match from {
+            ShellSlideKind::Replays => crate::ui::movies_credits_shell::family_list_selected(
+                &state.dialogs,
+                crate::ui::replays_shell::DIALOG,
+            )
+            .and_then(|row| state.frontend.replays.entries().get(row))
+            .map(|entry| entry.path.as_path()),
+            ShellSlideKind::Score => state.frontend.replays.result(),
+            _ => None,
+        };
+        let Some(path) = path else {
+            return;
+        };
+
+        let launch = match crate::app::loading::pump::ReplayLaunch::load(path, from) {
+            Ok(launch) => launch,
+            Err(error) => {
+                return super::shell_movies_credits::replay_error(
+                    &state.platform,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    &error,
+                );
             }
-        }
-        Ok(())
+        };
+        Self::begin_leaving_shell_dialog(
+            state,
+            from,
+            false,
+            Box::new(move |state| {
+                let crate::app::loading::pump::ReplayLaunch {
+                    from,
+                    replay,
+                    sha256,
+                    loading,
+                } = launch;
+
+                if from == ShellSlideKind::Score {
+                    Self::close_finished_scenario(state);
+                    let session_mode = state.match_state.session_mode();
+                    if super::shell_network_setup::leave_match_for_replay(
+                        &mut state.shell_art,
+                        state.frontend.wol.as_ref(),
+                        &mut state.frontend.multiplayer_shell_runtime,
+                        &mut state.frontend.multiplayer_setup,
+                        &mut state.frontend.network_setup_protocol,
+                        &mut state.frontend.skirmish_shell_state,
+                        &state.shell_layout,
+                        &state.maps,
+                        &mut state.match_state.lan_service,
+                        state.match_state.live_network.as_mut(),
+                        &mut state.match_state.session,
+                        session_mode,
+                    ) {
+                        state.match_state.session.take_network_room_return();
+                        super::shell_wol::match_returned(
+                            state.frontend.wol.as_mut(),
+                            &state.external_launch,
+                            &state.match_state.session,
+                        );
+                        App::return_from_wol(state);
+                    }
+                }
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                );
+                state.frontend.chrome.set_shell_route(ShellRoute::Replays);
+                state.frontend.replays.begin_watch();
+                state
+                    .match_state
+                    .match_diagnostics
+                    .begin_playback(replay, None, sha256);
+                super::loading::pump::begin_loading(state, loading);
+            }),
+        );
     }
 
     pub(super) fn leave_shell_dialog_for_network_start(
@@ -1860,7 +1828,12 @@ impl App {
         dialog: crate::ui::multiplayer_setup::SetupDialog,
         agreed_seed: u32,
     ) {
-        Self::apply_step(state, ClientStep::StartNetworkGame(dialog, agreed_seed));
+        Self::begin_leaving_shell_dialog(
+            state,
+            ShellSlideKind::NetworkSetup(dialog),
+            true,
+            Box::new(move |state| crate::app::online_driver::setup::commit_start(state, agreed_seed)),
+        );
     }
 
     fn begin_leaving_shell_dialog(
@@ -2092,19 +2065,7 @@ impl App {
                     }
                     _ => {
                         let capture_provider = state.frontend.wol_test.capture_provider();
-                        let step = Self::open_wol_welcome_page(
-                            &mut state.shell_art,
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &state.shell_layout,
-                            state.config.game_config(),
-                            &state.process_assets,
-                            &state.renderer,
-                            &mut state.settings,
-                            &mut state.audio,
-                            capture_provider,
-                        );
-                        Self::apply_step(state, step);
+                        Self::open_wol_welcome_page(state, capture_provider);
                     }
                 }
             }
@@ -2620,11 +2581,9 @@ impl App {
             down,
         ) {
             Some(ReplaysAction::WatchReplay) => {
-                Self::apply_step(state, ClientStep::WatchReplay(ShellSlideKind::Replays))
+                Self::watch_replay(state, ShellSlideKind::Replays)
             }
-            Some(ReplaysAction::CloseReplays) => {
-                Self::apply_step(state, ClientStep::CloseReplays)
-            }
+            Some(ReplaysAction::CloseReplays) => Self::close_replays(state),
             None => {}
         }
     }

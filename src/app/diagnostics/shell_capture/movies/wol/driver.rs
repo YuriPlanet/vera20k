@@ -1865,7 +1865,7 @@ impl WolCapture {
                     ensure!(!natasha.is_observer(), "Natasha came in watching");
                     let mut slot = natasha.slot;
                     slot.team = crate::skirmish_launch::LaunchTeam::Team(1);
-                    crate::app::shell_wol::service_event(
+                    crate::app::online_driver::wol::service_event(
                         state,
                         WolServiceEvent::PlayerChoices {
                             from: "Natasha".into(),
@@ -2342,7 +2342,7 @@ impl WolCapture {
                         None,
                     ) }?;
                     for name in ["Boris", "Ivan", "Sofia", "Lena"] {
-                        crate::app::shell_wol::service_event(
+                        crate::app::online_driver::wol::service_event(
                             state,
                             WolServiceEvent::UserJoined(member(name, 0, "")),
                         );
@@ -2369,7 +2369,7 @@ impl WolCapture {
                             slot.color_random = false;
                             slot.color_index = color;
                         }
-                        crate::app::shell_wol::service_event(
+                        crate::app::online_driver::wol::service_event(
                             state,
                             WolServiceEvent::PlayerChoices {
                                 from: name.into(),

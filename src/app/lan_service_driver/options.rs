@@ -309,15 +309,7 @@ pub(super) fn receive_extended(
                 .map_err(anyhow::Error::from)
                 .and_then(|options| receive_host_options(state, scope, options, host));
             if result.is_err() {
-                let step = super::reject_setup_compatibility(
-                    &state.renderer,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.match_state,
-                    &crate::i18n::tr("VERA:LanOptionsInvalid"),
-                );
-                App::apply_step(state, step);
+                super::reject_setup_compatibility(state, &crate::i18n::tr("VERA:LanOptionsInvalid"));
             }
             result
         }

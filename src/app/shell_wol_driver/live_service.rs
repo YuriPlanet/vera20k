@@ -21,9 +21,10 @@ use crate::app::shell_wol::live_service::{
     self as svc, LiveService, POLL_INTERVAL, match_report, problem_chat_open,
     sign_in::forget_deleted_account_storage,
 };
+use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
     WolApiStatus, WolPage, WolProvider, WolServer, WolServerList, WolServiceEvent,
-    WolServiceRequest, WolVisit, lobby, quick_match, service_event,
+    WolServiceRequest, WolVisit, lobby, quick_match,
 };
 use crate::app::strings::Strings;
 use crate::i18n::tr;
@@ -571,7 +572,7 @@ pub(super) fn fail_start(state: &mut AppState, text: &str) {
             NetworkSetupEvent::Negotiated { result: 1 },
         );
     } else {
-        crate::app::shell_wol::start_aborted(state);
+        crate::app::online_driver::wol::start_aborted(state);
     }
 }
 
