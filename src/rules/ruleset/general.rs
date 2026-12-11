@@ -641,6 +641,20 @@ pub struct GeneralRules {
     pub chrono_sparkle1: AnimRef,
     /// Wake animation spawned behind ships moving on water (Wake= in [General]).
     pub wake: AnimRef,
+    /// Phobos `[General] Wake.Grapple=`: the parasite wake used when a type
+    /// sets no `Wake.Grapple`; unset means that type's `Wake`.
+    pub wake_grapple: Option<String>,
+    /// Phobos `[General] Wake.Sinking=`: the sinking wake used when a type
+    /// sets no `Wake.Sinking`; unset means that type's `Wake`.
+    pub wake_sinking: Option<String>,
+    /// Phobos `[AudioVisual] WalkLocomotorMakesWake=`.
+    pub walk_locomotor_makes_wake: bool,
+    /// Phobos `[AudioVisual] HoverLocomotorMakesWake=`.
+    pub hover_locomotor_makes_wake: bool,
+    /// Phobos `[AudioVisual] DriveLocomotorMakesWake=`.
+    pub drive_locomotor_makes_wake: bool,
+    /// Phobos `[AudioVisual] ShipLocomotorMakesWake=`.
+    pub ship_locomotor_makes_wake: bool,
     /// Multiplayer move-command feedback animation (MoveFlash= in [General]).
     pub move_flash: AnimRef,
     /// `[General] Behind=` (`Rules+0xB8`): the indicator Anim a Techno
@@ -2309,6 +2323,12 @@ impl Default for GeneralRules {
             wake: AnimRef {
                 name: String::new(),
             },
+            wake_grapple: None,
+            wake_sinking: None,
+            walk_locomotor_makes_wake: false,
+            hover_locomotor_makes_wake: true,
+            drive_locomotor_makes_wake: true,
+            ship_locomotor_makes_wake: true,
             move_flash: AnimRef {
                 name: String::new(),
             },
@@ -3772,6 +3792,38 @@ impl GeneralRules {
             warp_away: defaults.warp_away.clone(),
             chrono_sparkle1: defaults.chrono_sparkle1.clone(),
             wake: defaults.wake.clone(),
+            wake_grapple: phobos_read(|| {
+                general.read_phobos_nullable_with(
+                    "Wake.Grapple",
+                    defaults.wake_grapple.clone(),
+                    |raw| Some(raw.to_owned()),
+                )
+            }),
+            wake_sinking: phobos_read(|| {
+                general.read_phobos_nullable_with(
+                    "Wake.Sinking",
+                    defaults.wake_sinking.clone(),
+                    |raw| Some(raw.to_owned()),
+                )
+            }),
+            walk_locomotor_makes_wake: phobos_read(|| {
+                audio_visual.read_bool("WalkLocomotorMakesWake", defaults.walk_locomotor_makes_wake)
+            }),
+            hover_locomotor_makes_wake: phobos_read(|| {
+                audio_visual.read_bool(
+                    "HoverLocomotorMakesWake",
+                    defaults.hover_locomotor_makes_wake,
+                )
+            }),
+            drive_locomotor_makes_wake: phobos_read(|| {
+                audio_visual.read_bool(
+                    "DriveLocomotorMakesWake",
+                    defaults.drive_locomotor_makes_wake,
+                )
+            }),
+            ship_locomotor_makes_wake: phobos_read(|| {
+                audio_visual.read_bool("ShipLocomotorMakesWake", defaults.ship_locomotor_makes_wake)
+            }),
             move_flash: defaults.move_flash.clone(),
             behind: defaults.behind,
             infantry_death_anims,

@@ -563,6 +563,30 @@
       "ai": true,
       "human": false
     },
+    "en/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
+      "updated": "2026-12-11T10:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "5ff528ca3b2b20578fad9a53e1998becef5b9b34ccd91cf119fd78acb2569a76",
+      "updated": "2026-12-11T10:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "9fa1347ad3cdbb6a6e63c09d97f0b0d6c8348ca65dd11fb454397e2dc7d3498a",
+      "updated": "2026-12-11T10:10:00Z",
+      "ai": true,
+      "human": false
+    },
     "en/phobos-alternate-flh.md": {
       "status": "ok",
       "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
