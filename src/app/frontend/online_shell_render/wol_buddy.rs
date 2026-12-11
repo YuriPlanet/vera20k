@@ -17,7 +17,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::wol_buddy::*;
 
-pub(crate) fn paint_wol_buddy_children(
+pub fn paint_wol_buddy_children(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,

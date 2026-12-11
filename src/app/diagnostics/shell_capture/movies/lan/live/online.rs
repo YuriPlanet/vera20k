@@ -337,7 +337,7 @@ impl LiveRoundFlow {
         self.last_heartbeat = Instant::now();
         let (page, pending) = frontend.wol.as_ref().map_or(("none", 0), |visit| {
             use crate::app::shell_wol::WolPage;
-            let page = match &visit.page {
+            let page = match visit.page() {
                 WolPage::Welcome => "welcome",
                 WolPage::Backdrop { .. } => "backdrop",
                 WolPage::Login(_) => "login",
@@ -379,13 +379,13 @@ impl LiveRoundFlow {
         let local = setup.and_then(|launch| launch.humans.get(launch.local_player_index));
         let local_row = local.and_then(|human| human.raw_slot_index);
         let local_start = local.map(|human| human.slot.start_position);
+        let ctx = frontend.setup_view_ctx(&match_state.session, match_state.session_mode());
         let accept_enabled = setup::view(
             renderer,
-            frontend,
+            &ctx,
             dialogs,
             shell_layout,
             maps,
-            match_state,
             rules,
             process_assets,
             strings,
@@ -451,7 +451,7 @@ impl LiveRoundFlow {
                 let layout = persona::layout(state.frontend.wol.as_ref(), &state.renderer.gpu)
                     .context("online location dialog")?;
                 let Some(WolPage::Locale(page)) =
-                    state.frontend.wol.as_ref().map(|visit| &visit.page)
+                    state.frontend.wol.as_ref().map(|visit| visit.page())
                 else {
                     bail!("online location dialog lost its model");
                 };
@@ -689,7 +689,7 @@ impl LiveRoundFlow {
                     state.frontend.shell_exit.is_some(),
                     "Play as Guest did not start the login slide-out"
                 );
-                let identity = &mut state.frontend.wol_account;
+                let identity = state.frontend.wol_account.globals_mut();
                 identity.nickname.clone_from(&self.online_config().account);
                 identity.generated_guest = false;
                 self.record(
@@ -726,10 +726,13 @@ impl LiveRoundFlow {
                 }
                 if core.host() {
                     if self.online_config().replay_opponent.is_some() {
-                        state.frontend.room_limits.players = 2;
-                        state.frontend.room_limits.spectators = false;
-                        state.frontend.wol_room_unranked = true;
-                        state.frontend.wol_room_watching = wol_lobby::RoomWatching::Off;
+                        state.frontend.room_prefs.set_room_players(2);
+                        state.frontend.room_prefs.set_room_spectators(false);
+                        state.frontend.room_prefs.set_wol_room_unranked(true);
+                        state
+                            .frontend
+                            .room_prefs
+                            .set_wol_room_watching(wol_lobby::RoomWatching::Off);
                     }
                     let layout = crate::app::shell_wol::lobby::layout(
                         state.frontend.wol.as_ref(),
@@ -847,13 +850,16 @@ impl LiveRoundFlow {
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
+                let ctx = state.frontend.setup_view_ctx(
+                    &state.match_state.session,
+                    state.match_state.session_mode(),
+                );
                 let view = setup::view(
                     &state.renderer,
-                    &state.frontend,
+                    &ctx,
                     &state.dialogs,
                     &state.shell_layout,
                     &state.maps,
-                    &state.match_state,
                     rules,
                     &state.process_assets,
                     &state.strings,
@@ -1382,10 +1388,7 @@ impl LiveRoundFlow {
                             "final_state_hash":verified.final_state_hash,
                         });
                         self.record(frame, "Results replay verified through its recorded ending");
-                        App::apply_step(
-                            state,
-                            crate::app::online_steps::ClientStep::ReturnToReplays,
-                        );
+                        App::return_to_replays(state);
                         MoviesCapture::restore_neutral_pointer(
                             &state.renderer.gpu,
                             &mut state.match_state.input,
@@ -1399,7 +1402,7 @@ impl LiveRoundFlow {
                     && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::Replays) =>
             {
                 if self.phase == RoundPhase::ReplayReturn {
-                    App::apply_step(state, crate::app::online_steps::ClientStep::CloseReplays);
+                    App::close_replays(state);
                     self.phase = RoundPhase::MainReturn;
                 } else {
                     let path = self.replay_path.as_ref().context("online replay path")?;
@@ -1818,7 +1821,7 @@ pub(super) fn online_setup_settled(
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
-            frontend,
+            frontend.wol.as_ref(),
             shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Wol,

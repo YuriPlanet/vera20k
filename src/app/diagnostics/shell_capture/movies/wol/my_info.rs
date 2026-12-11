@@ -176,7 +176,7 @@ impl WolCapture {
                         && page.play_buddy_enabled
                         && !page.auto_login_enabled
                         && file.last_valid().is_empty()
-                        && state.frontend.wol_account.nickname == NICKNAME,
+                        && state.frontend.wol_account.nickname() == NICKNAME,
                     "Forget did not follow 0x799692: {names:?} {requests:?}"
                 );
                 self.event(frame, json!({"0x6EB Forget": names, "LastValid": ""}));
@@ -184,7 +184,7 @@ impl WolCapture {
             WolTarget::MyInfoBack => {
                 self.my_info_pick(state, NICKNAME_COMBO, |row| row.text == PEER)?;
                 ensure!(
-                    state.frontend.wol_account.nickname == PEER,
+                    state.frontend.wol_account.nickname() == PEER,
                     "the nickname combo did not set [0xB73E40]"
                 );
                 let rect = layout_button(&state.renderer.gpu, BACK)?;

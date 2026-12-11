@@ -6,22 +6,19 @@ use vera20k_gui::{Key, NodeKind, NodeSpec, Prop, Value};
 
 use super::leaf::{self, Pointer};
 use super::service::{self, WolServiceRequest};
-use super::{WolPage, WolVisit};
+use super::{WolEffects, WolPage, WolRuntime, WolShellOwners, WolSlide, WolVisit};
+use crate::app::frontend::online_owners::{WolAccountOwner, WolArtOwner};
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
-use crate::app::frontend::{shell_layout, shell_transition};
+use crate::app::frontend::shell_layout::{self, ShellLayout};
 use crate::app::input::state::MatchInputState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::online_steps::ClientStep;
 use crate::app::ui_sound::UiSounds;
-use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::WolAccountFormLayout;
+use crate::ui::shell::static_reveal::PresentedKind1Static;
 use crate::ui::wol_account::{
     AccountSuccess, FieldKind, FormKind, POPUP, VIRTUAL_ID_CONFIRM, VIRTUAL_ID_EMAIL,
     VIRTUAL_ID_PASSWORD, WolAccountForm,
@@ -30,7 +27,7 @@ use crate::ui::wol_login::*;
 use crate::util::config::GameConfig;
 use winit::keyboard::{KeyCode, ModifiersState};
 
-pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLoginLayout {
+pub fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLoginLayout {
     let policy = wol
         .and_then(WolVisit::login)
         .map_or(LoginPolicy::Legacy, |login| login.policy);
@@ -43,7 +40,7 @@ pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLogin
 }
 
 /// The open popup's rects on the login page's shell mapping.
-pub(crate) fn account_form_layout(
+pub fn account_form_layout(
     wol: Option<&WolVisit>,
     gpu: &GpuContext,
 ) -> Option<WolAccountFormLayout> {
@@ -61,7 +58,11 @@ pub(crate) fn account_form_layout(
 /// process global the flow prefilled.
 pub(super) fn open(
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
+    wol_art: &mut WolArtOwner,
+    login_info: &mut super::login_info::LoginInfo,
+    launcher_sign_in: &super::LauncherSignIn,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     game_config: Option<&GameConfig>,
@@ -70,22 +71,20 @@ pub(super) fn open(
     options_profile: &RetailOptionsProfile,
 ) {
     let remembered = super::live_service::remembered_name(
-        frontend
-            .wol
-            .as_ref()
+        wol.as_deref()
             .and_then(|visit| visit.live_service.as_ref()),
-        &frontend.launcher_sign_in,
+        launcher_sign_in,
         game_config,
     );
     let last = options_profile.online_name();
-    let Some(visit) = frontend.wol.as_mut() else {
+    let Some(visit) = wol.as_deref_mut() else {
         return;
     };
     dialogs.reset_to(DIALOG);
     let ui = &mut *dialogs;
     let cx = &mut LoginCx {
         ui,
-        globals: &mut frontend.wol_account,
+        globals: wol_account.globals_mut(),
         credentials: &visit.credentials,
     };
     let online = visit.provider == super::WolProvider::Online;
@@ -96,28 +95,34 @@ pub(super) fn open(
     };
     visit.page = WolPage::Login(Box::new(login));
     if online {
-        super::login_info::refresh(&mut frontend.login_info);
+        super::login_info::refresh(login_info);
     }
-    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
-    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
-    sync(frontend, dialogs, renderer);
+    super::leaf::open_art(wol_art, shell_layout, process_assets, renderer, DIALOG);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(
+        renderer,
+        shell_art,
+        process_assets,
+        options_profile,
+    );
+    sync(wol.as_deref(), dialogs, renderer);
 }
 
 /// The login page and what it works on; what the tree shows from the model
 /// follows.
 fn with_login<R>(
-    frontend: &mut FrontendState,
+    wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
     f: impl FnOnce(&mut WolLoginState, &mut LoginCx<'_>) -> R,
 ) -> Option<R> {
-    let visit: &mut WolVisit = frontend.wol.as_mut()?;
+    let visit: &mut WolVisit = wol?;
     let WolPage::Login(login) = &mut visit.page else {
         return None;
     };
     let ui = dialogs;
     let cx = &mut LoginCx {
         ui,
-        globals: &mut frontend.wol_account,
+        globals: wol_account.globals_mut(),
         credentials: &visit.credentials,
     };
     let result = f(login, cx);
@@ -179,8 +184,8 @@ fn field_autofill_spec(
 }
 
 /// Publish the open account form's fields to Android's virtual Autofill host.
-pub(crate) fn sync_autofill(
-    frontend: &FrontendState,
+pub fn sync_autofill(
+    wol: Option<&WolVisit>,
     dialogs: &DialogController,
     renderer: &RendererState,
 ) {
@@ -190,7 +195,7 @@ pub(crate) fn sync_autofill(
         return;
     }
 
-    let Some(visit) = frontend.wol.as_ref() else {
+    let Some(visit) = wol else {
         crate::util::android_autofill::sync(&EditableSnapshot::empty());
         return;
     };
@@ -206,7 +211,7 @@ pub(crate) fn sync_autofill(
             crate::util::android_autofill::await_authentication();
             return;
         }
-        let Some(layout) = account_form_layout(frontend.wol.as_ref(), &renderer.gpu) else {
+        let Some(layout) = account_form_layout(wol, &renderer.gpu) else {
             return;
         };
         (
@@ -219,7 +224,7 @@ pub(crate) fn sync_autofill(
                 .collect::<Vec<_>>(),
         )
     } else if let Some(form) = login.form.as_ref() {
-        let layout = login_layout(frontend.wol.as_ref(), &renderer.gpu);
+        let layout = login_layout(wol, &renderer.gpu);
         let fields = (0..form.fields.len())
             .filter_map(|index| layout.rect_of(WolAccountForm::field_id(index)))
             .collect::<Vec<_>>();
@@ -272,13 +277,14 @@ pub(crate) fn sync_autofill(
 }
 
 /// The system filled one virtual Autofill field.
-pub(crate) fn autofill_text(
-    frontend: &mut FrontendState,
+pub fn autofill_text(
+    wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
     id: i32,
     text: &str,
 ) {
-    with_login(frontend, dialogs, |login, cx| {
+    with_login(wol, wol_account, dialogs, |login, cx| {
         let form = login.account.as_mut().or(login.form.as_mut());
         let Some(form) = form else {
             return;
@@ -308,8 +314,9 @@ fn filter_autofill_batch(batch: Vec<(i32, String)>) -> Vec<(i32, String)> {
         .collect()
 }
 
-pub(crate) fn poll_autofill(
-    frontend: &mut FrontendState,
+pub fn poll_autofill(
+    mut wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
     renderer: &RendererState,
     window: &crate::app::state::PlatformWindow,
@@ -321,24 +328,25 @@ pub(crate) fn poll_autofill(
     let mut changed = false;
     for batch in batches {
         for (id, text) in filter_autofill_batch(batch) {
-            autofill_text(frontend, dialogs, id, &text);
+            autofill_text(wol.as_deref_mut(), wol_account, dialogs, id, &text);
             changed = true;
         }
     }
     if changed {
-        sync(frontend, dialogs, renderer);
+        sync(wol.as_deref(), dialogs, renderer);
         window.request_redraw();
     }
 }
 
 /// Fill the open sign-in form from a system credential result.
-pub(crate) fn saved_credential(
-    frontend: &mut FrontendState,
+pub fn saved_credential(
+    wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
     name: &str,
     password: &str,
 ) -> bool {
-    with_login(frontend, dialogs, |login, cx| {
+    with_login(wol, wol_account, dialogs, |login, cx| {
         if login.account.is_some() {
             return false;
         }
@@ -353,8 +361,9 @@ pub(crate) fn saved_credential(
 }
 
 /// Drain answers from Android's credential provider.
-pub(crate) fn poll_saved_credentials(
-    frontend: &mut FrontendState,
+pub fn poll_saved_credentials(
+    mut wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
     renderer: &RendererState,
     window: &crate::app::state::PlatformWindow,
@@ -367,18 +376,18 @@ pub(crate) fn poll_saved_credentials(
         return;
     }
     if let (Some(name), Some(password)) = (result.name, result.password)
-        && saved_credential(frontend, dialogs, &name, &password)
+        && saved_credential(wol.as_deref_mut(), wol_account, dialogs, &name, &password)
     {
-        sync(frontend, dialogs, renderer);
+        sync(wol.as_deref(), dialogs, renderer);
         window.request_redraw();
     }
 }
 
 /// Puts the top dialog's widgets, the page's or its popup's, on the layout.
-fn sync(frontend: &FrontendState, dialogs: &mut DialogController, renderer: &RendererState) {
-    let layout = login_layout(frontend.wol.as_ref(), &renderer.gpu);
+fn sync(wol: Option<&WolVisit>, dialogs: &mut DialogController, renderer: &RendererState) {
+    let layout = login_layout(wol, &renderer.gpu);
     let scale = layout.page.scale;
-    if let Some(rects) = account_form_layout(frontend.wol.as_ref(), &renderer.gpu) {
+    if let Some(rects) = account_form_layout(wol, &renderer.gpu) {
         // Its form built the popup's nodes.
         leaf::sync(
             dialogs,
@@ -388,7 +397,7 @@ fn sync(frontend: &FrontendState, dialogs: &mut DialogController, renderer: &Ren
             || NodeSpec::new(NodeKind::Dialog),
             |id| WolAccountForm::rect_of(&rects, id),
         );
-        sync_autofill(frontend, dialogs, renderer);
+        sync_autofill(wol, dialogs, renderer);
         return;
     }
     if leaf::sync(
@@ -416,40 +425,39 @@ fn sync(frontend: &FrontendState, dialogs: &mut DialogController, renderer: &Ren
         Prop::VisibleRows,
         Value::Int(layout.drop_rows()),
     );
-    sync_autofill(frontend, ui, renderer);
+    sync_autofill(wol, ui, renderer);
 }
 
 /// The widgets back on the layout (edits scrolled to their carets), then
-/// what the input asked for; the page's close is the returned step.
-#[must_use]
+/// what the input asked for; the page's close is recorded in `effects`.
 fn finish(
-    frontend: &mut FrontendState,
+    wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     action: Option<WolLoginAction>,
-) -> Option<ClientStep> {
-    sync(frontend, dialogs, renderer);
-    dispatch(frontend, game_config, action?)
+    effects: &mut WolEffects,
+) {
+    sync(wol.as_deref(), dialogs, renderer);
+    if let Some(action) = action {
+        dispatch(wol, game_config, action, effects);
+    }
 }
 
-#[must_use]
 fn dispatch(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
     game_config: Option<&GameConfig>,
     action: WolLoginAction,
-) -> Option<ClientStep> {
+    effects: &mut WolEffects,
+) {
     match action {
         WolLoginAction::Close(result) => {
-            return Some(ClientStep::Leave(
-                shell_transition::ShellSlideKind::WolLogin,
-                Box::new(move |state: &mut AppState| App::commit_wol_login_close(state, result)),
-            ));
+            effects.request_slide(WolSlide::LoginClose(result));
         }
         WolLoginAction::Forget { slot, nickname } => {
             // 0x0079A6F0..0x0079A7B6: a lowered match clears AutoLogin, then
             // LastValid.
-            if let Some(file) = super::persona::info_file(frontend.wol.as_ref(), game_config) {
+            if let Some(file) = super::persona::info_file(wol.as_deref(), game_config) {
                 let name = nickname.to_ascii_lowercase();
                 if file.auto_login().to_ascii_lowercase() == name {
                     file.set_auto_login("");
@@ -458,22 +466,17 @@ fn dispatch(
                     file.set_last_valid("");
                 }
             }
-            if let Some(visit) = frontend.wol.as_mut() {
+            if let Some(visit) = wol.as_deref_mut() {
                 visit.credentials.retain(|stored| stored.slot != slot);
             }
-            service::request(
-                frontend.wol.as_mut(),
-                WolServiceRequest::ForgetCredential { slot },
-            );
+            service::request(wol, WolServiceRequest::ForgetCredential { slot });
         }
         // 0x00773E90 needs the registry URL `Manage` and an HTMLPath; a
         // retail install has neither and it returns.
         WolLoginAction::Manage => {}
-        WolLoginAction::ForgetSignIn => {
-            service::request(frontend.wol.as_mut(), WolServiceRequest::ForgetSignIn)
-        }
+        WolLoginAction::ForgetSignIn => service::request(wol, WolServiceRequest::ForgetSignIn),
         WolLoginAction::Send(request) => {
-            if let Some(visit) = &mut frontend.wol {
+            if let Some(visit) = wol {
                 visit.account_attempt = visit.account_attempt.wrapping_add(1);
                 visit.requests.push(WolServiceRequest::Account {
                     attempt: visit.account_attempt,
@@ -482,76 +485,81 @@ fn dispatch(
             }
         }
     }
-    None
 }
 
 /// The lobby answered the account popup: a refusal shows in it, a sent code
 /// moves it on, a confirmed account or new password signs in, and a deleted
-/// account's popup says so. The page's close is the returned step.
-#[must_use]
+/// account's popup says so.
 pub(super) fn account_answered(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     answer: Result<AccountSuccess, String>,
-) -> Option<ClientStep> {
-    let action = with_login(frontend, dialogs, |login, cx| {
+    effects: &mut WolEffects,
+) {
+    let action = with_login(wol.as_deref_mut(), wol_account, dialogs, |login, cx| {
         let form = login.account.as_mut().filter(|form| form.busy)?;
         let sign_in = form.answered(cx.ui, answer)?;
         Some(login.signed_up(cx, sign_in))
     });
-    finish(frontend, dialogs, renderer, game_config, action.flatten())
+    finish(wol, dialogs, renderer, game_config, action.flatten(), effects);
 }
 
 /// `0x10F`'s teardown has run: Back returns 0 to `WOL_Main` (the welcome
 /// again); Login starts the connect over the empty backdrop. The online
 /// sign-in is the visit's first page, so its Back leaves WOL.
-pub(super) fn commit_close(state: &mut AppState, result: u16) {
+pub(super) fn commit_close(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+    result: u16,
+) {
     crate::util::android_credentials::cancel();
-    super::leaf::free_art(&mut state.frontend.wol_art, DIALOG);
+    super::leaf::free_art(owners.wol_art, DIALOG);
     if result != LOGIN {
         crate::util::android_autofill::cancel();
         crate::util::android_credentials::clear_loaded();
-        if state
-            .frontend
+        if owners
             .wol
             .as_ref()
             .is_some_and(|visit| visit.modern_ui())
         {
-            App::return_from_wol(state);
+            effects.return_from_wol = true;
         } else {
-            App::reopen_wol_welcome(state);
+            super::reopen_wol_welcome(owners, rt, effects);
         }
         return;
     }
-    if state.frontend.wol_account.generated_guest {
+    if owners.wol_account.generated_guest() {
         crate::util::android_autofill::cancel();
         crate::util::android_credentials::clear_loaded();
     }
-    if let Some(visit) = state.frontend.wol.as_mut() {
+    if let Some(visit) = owners.wol.as_mut() {
         visit.page = WolPage::Backdrop { wait: None };
     }
-    service::begin_connect(state);
+    service::begin_connect(owners, rt, effects);
 }
 
-/// A key on `0x10F` or its popup; the page's close is the returned step.
-#[must_use]
+/// A key on `0x10F` or its popup.
 pub(super) fn key_press(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     live_modifiers: ModifiersState,
     code: Option<KeyCode>,
     text: Option<&str>,
-) -> Option<ClientStep> {
+    effects: &mut WolEffects,
+) {
     let shift = live_modifiers.shift_key();
     let key = code.and_then(|code| crate::ui::shell::controller::gui_key(code, shift));
     if matches!(key, Some(Key::Enter | Key::Escape)) {
-        sync(frontend, dialogs, renderer);
+        sync(wol.as_deref(), dialogs, renderer);
     }
-    let action = with_login(frontend, dialogs, |login, cx| match key {
+    let action = with_login(wol.as_deref_mut(), wol_account, dialogs, |login, cx| match key {
         Some(key @ (Key::Enter | Key::Escape)) => login.dialog_key(cx, key),
         Some(key) => {
             login.edit_key(cx, key);
@@ -562,57 +570,54 @@ pub(super) fn key_press(
             None
         }
     });
-    finish(frontend, dialogs, renderer, game_config, action.flatten())
+    finish(wol, dialogs, renderer, game_config, action.flatten(), effects);
 }
 
 pub(super) fn cursor_moved(
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    status_line: &mut PresentedKind1Static,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
-    match_state: &MatchState,
+    cursor_px: (i32, i32),
     renderer: &RendererState,
     sounds: &mut UiSounds,
 ) {
-    sync(frontend, dialogs, renderer);
-    leaf::pointer(
-        frontend,
-        dialogs,
-        window,
-        match_state,
-        sounds,
-        Pointer::Move,
-    );
+    sync(wol, dialogs, renderer);
+    leaf::pointer(status_line, dialogs, window, cursor_px, sounds, Pointer::Move);
 }
 
-/// A button on `0x10F` or its popup; the page's close is the returned step.
-#[must_use]
+/// A button on `0x10F` or its popup.
 pub(super) fn mouse(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    wol_account: &mut WolAccountOwner,
+    status_line: &mut PresentedKind1Static,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
-    match_state: &MatchState,
+    cursor_px: (i32, i32),
     renderer: &RendererState,
-    sounds: &mut UiSounds,
+    effects: &mut WolEffects,
     pressed: bool,
-) -> Option<ClientStep> {
-    sync(frontend, dialogs, renderer);
+) {
+    sync(wol.as_deref(), dialogs, renderer);
     let events = leaf::pointer(
-        frontend,
+        status_line,
         dialogs,
         window,
-        match_state,
-        sounds,
+        cursor_px,
+        &mut effects.sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
-    let action = with_login(frontend, dialogs, |login, cx| login.handle(cx, events));
-    finish(frontend, dialogs, renderer, game_config, action.flatten())
+    let action = with_login(wol.as_deref_mut(), wol_account, dialogs, |login, cx| {
+        login.handle(cx, events)
+    });
+    finish(wol, dialogs, renderer, game_config, action.flatten(), effects);
 }
 
 /// The status help under the pointer (`0x006040B0`). Over the nickname
 /// combo's open list it stays the help of the control under the list: the
 /// page's hit test takes no notice of the list.
-pub(crate) fn status_key<'a>(
+pub fn status_key<'a>(
     controller: &'a DialogController,
     input: &MatchInputState,
 ) -> Option<&'a str> {
@@ -631,7 +636,7 @@ pub(crate) fn status_key<'a>(
     tooltip_key(if id == NICKNAME_DROP { NICKNAME } else { id })
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests {
     use super::*;
 

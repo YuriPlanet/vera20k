@@ -32,9 +32,8 @@ pub(crate) use vera20k_app_menus::app::input::{
     menus_state, pause_menu, restate, sound, surrender,
 };
 
-// Pages-layer input modules
-pub(crate) mod coop_score;
-pub(crate) mod multiplayer_setup;
+// Pages-layer input modules (re-exported from `vera20k-app-online`)
+pub(crate) use vera20k_app_online::app::input::{coop_score, multiplayer_setup};
 
 // Entry-layer input modules
 pub(crate) mod ime;

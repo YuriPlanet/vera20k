@@ -14,9 +14,10 @@ use crate::app::shell_network_setup::{
 };
 use crate::app::shell_route::ShellRoute;
 use crate::app::shell_wol::lobby::WolJoined;
+use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
     SERVER_STATUS_READY, WolApiStatus, WolLoginAccepted, WolProvider, WolServer, WolServerList,
-    WolServiceEvent, WolServiceRequest, service_event,
+    WolServiceEvent, WolServiceRequest,
 };
 use crate::app::strings::Strings;
 use crate::ui::chat_translation::{ChatLanguage, ChatTranslation};
@@ -1042,7 +1043,14 @@ impl WolCapture {
         );
         let message = player_card::layout(state.frontend.wol.as_ref(), &state.renderer.gpu).message;
         let countries = |state: &AppState| {
-            player_card::view(&state.frontend, &state.strings, &state.renderer.gpu)
+            player_card::view(
+                state.frontend.wol.as_ref(),
+                &state.frontend.wol_account,
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.strings,
+                &state.renderer.gpu,
+            )
                 .and_then(|view| view.countries.map(|list| (view.rows, list)))
         };
         // The open list's row for `locale` and the top row it should open at.
@@ -1169,7 +1177,7 @@ impl WolCapture {
         let backdrop = !quick_match_page
             && frontend.wol.as_ref().is_some_and(|visit| {
                 matches!(
-                    visit.page,
+                    visit.page(),
                     crate::app::shell_wol::WolPage::Backdrop { .. }
                         | crate::app::shell_wol::WolPage::Message { .. }
                 ) || visit
@@ -1400,7 +1408,7 @@ fn wol_setup_settled(
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
-            frontend,
+            frontend.wol.as_ref(),
             shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Wol,
@@ -1608,7 +1616,7 @@ fn login_mut<'a>(
     &'a mut crate::ui::wol_login::WolLoginState,
     &'a mut crate::ui::shell::controller::DialogController,
 )> {
-    match frontend.wol.as_mut().map(|visit| &mut visit.page) {
+    match frontend.wol.as_mut().map(|visit| visit.page_mut()) {
         Some(crate::app::shell_wol::WolPage::Login(login)) => Ok((login, dialogs)),
         _ => bail!("0x10F is not open"),
     }
@@ -1641,13 +1649,13 @@ fn setup_view(
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> Result<crate::ui::multiplayer_setup::SetupView> {
+    let ctx = frontend.setup_view_ctx(&match_state.session, match_state.session_mode());
     setup::view(
         renderer,
-        frontend,
+        &ctx,
         dialogs,
         shell_layout,
         maps,
-        match_state,
         rules,
         process_assets,
         strings,
@@ -1708,7 +1716,10 @@ fn setup_requests(
         .unwrap_or_default()
 }
 
-fn setup_chat_has(multiplayer_setup: &Option<MultiplayerSetupState>, text: &str) -> Result<bool> {
+fn setup_chat_has(
+    multiplayer_setup: &crate::app::frontend::online_owners::MultiplayerSetupOwner,
+    text: &str,
+) -> Result<bool> {
     Ok(multiplayer_setup
         .as_ref()
         .context("C2/C9")?
@@ -1755,13 +1766,16 @@ fn press_header(
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
+    let ctx = state.frontend.setup_view_ctx(
+        &state.match_state.session,
+        state.match_state.session_mode(),
+    );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
-        &state.frontend,
+        &ctx,
         &state.dialogs,
         &state.shell_layout,
         &state.maps,
-        &state.match_state,
         rules,
         &state.process_assets,
         &state.strings,
@@ -1781,13 +1795,16 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
+    let ctx = state.frontend.setup_view_ctx(
+        &state.match_state.session,
+        state.match_state.session_mode(),
+    );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
-        &state.frontend,
+        &ctx,
         &state.dialogs,
         &state.shell_layout,
         &state.maps,
-        &state.match_state,
         rules,
         &state.process_assets,
         &state.strings,

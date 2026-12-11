@@ -89,7 +89,7 @@ impl WolCapture {
         .row(row - top);
         welcome_click(state, rect);
         ensure!(
-            state.frontend.wol_buddies.selected == name,
+            state.frontend.wol_buddies.selected() == name,
             "the row click did not select {name}"
         );
         Ok(())
@@ -180,7 +180,7 @@ impl WolCapture {
                 ensure!(
                     rows.len() == 3
                         && !rows.iter().any(|(name, _, _)| name == "Ghost")
-                        && state.frontend.wol_buddies.selected.is_empty(),
+                        && state.frontend.wol_buddies.selected().is_empty(),
                     "Remove did not delete Ghost: {rows:?}"
                 );
                 self.event(frame, json!({"Ghost removed": rows}));
@@ -262,7 +262,7 @@ impl WolCapture {
             return Ok(());
         }
         MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
-        crate::app::input::multiplayer_setup::cursor_moved(state);
+        crate::app::online_driver::setup::cursor_moved(state);
         self.settle();
         Ok(())
     }
@@ -295,7 +295,7 @@ impl WolCapture {
             );
             self.event(
                 frame,
-                json!({"0x113 settled after 0x116": state.frontend.wol_lobby_globals.lobby_number}),
+                json!({"0x113 settled after 0x116": state.frontend.wol_lobby_globals.lobby_number()}),
             );
         }
         self.hover_settle(state);

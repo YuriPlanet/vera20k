@@ -456,6 +456,22 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
 
+    def test_real_repo_online_edit_runs_online_and_bounded_root_groups(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/shell_wol/lobby.rs', 'src/app/frontend/shell_transition.rs'],
+        )
+        self.assertEqual(
+            {run.package: run.groups for run in plan.crate_runs},
+            {
+                'vera20k-app-online': (
+                    'app-online',
+                    'app-online-wol',
+                ),
+            },
+        )
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
     def test_real_repo_rules_change_also_runs_the_rules_tests_that_need_the_engine(self):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])
         self.assertEqual(

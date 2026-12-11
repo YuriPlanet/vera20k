@@ -314,7 +314,10 @@ impl CooperativeRun {
                 }
             }
             CoopPhase::AwaitResult => {
-                if !crate::app::input::coop_score::active(&state.frontend) {
+                if !crate::app::input::coop_score::active(
+                    &state.frontend.chrome,
+                    &state.frontend.scores,
+                ) {
                     return Ok(());
                 }
                 let opened = *self.result_frame.get_or_insert(frame);
@@ -563,10 +566,13 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
     );
     crate::app::input::coop_score::cursor_moved(
         &state.renderer,
-        &state.frontend,
+        &state.frontend.scores,
+        &state.frontend.multiplayer_shell_runtime,
         &mut state.dialogs,
         &state.shell_layout,
-        &state.match_state,
+        &state.match_state.session,
+        &state.match_state.sim_runtime,
+        &state.match_state.input,
         rules,
         &state.strings,
         &mut sounds,
@@ -584,8 +590,8 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
         &mut state.audio.sfx_player,
         sounds,
     );
-    crate::app::input::coop_score::mouse(state, MouseButton::Left, true);
-    crate::app::input::coop_score::mouse(state, MouseButton::Left, false);
+    crate::app::online_driver::coop_score_mouse(state, MouseButton::Left, true);
+    crate::app::online_driver::coop_score_mouse(state, MouseButton::Left, false);
     MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
     Ok(())
 }

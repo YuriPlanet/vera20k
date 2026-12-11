@@ -6,7 +6,7 @@
 //! references and returns typed [`CheatPanelAction`] values for
 //! `app::cheat_panel_runtime` to validate and apply against the simulation.
 
-pub(crate) mod view;
+pub mod view;
 
 use winit::event::MouseButton;
 use winit::keyboard::{Key, NamedKey};
@@ -21,8 +21,8 @@ use crate::sim::cheats::{
 use crate::sim::skirmish_cheats::MAX_SPAWN_COUNT;
 use crate::util::time::{Duration, Instant};
 
-pub(crate) const SPAWN_VISIBLE_ROWS: usize = 7;
-pub(crate) const SUPER_VISIBLE_ROWS: usize = 6;
+pub const SPAWN_VISIBLE_ROWS: usize = 7;
+pub const SUPER_VISIBLE_ROWS: usize = 6;
 
 const PANEL_LOGICAL_W: f32 = 444.0;
 const PANEL_LOGICAL_H: f32 = 426.0;
@@ -32,7 +32,7 @@ const CHIP_LOGICAL_H: f32 = 26.0;
 const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(420);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum CheatPanelTheme {
+pub enum CheatPanelTheme {
     #[default]
     Allied,
     Soviet,
@@ -40,7 +40,7 @@ pub(crate) enum CheatPanelTheme {
 }
 
 impl CheatPanelTheme {
-    pub(crate) const fn title(self) -> &'static str {
+    pub const fn title(self) -> &'static str {
         match self {
             Self::Allied => "ALLIED COMMAND CONSOLE",
             Self::Soviet => "SOVIET COMMAND CONSOLE",
@@ -50,7 +50,7 @@ impl CheatPanelTheme {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) struct PanelRect {
+pub struct PanelRect {
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -58,23 +58,23 @@ pub(crate) struct PanelRect {
 }
 
 impl PanelRect {
-    pub(crate) const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
     }
 
-    pub(crate) fn right(self) -> f32 {
+    pub fn right(self) -> f32 {
         self.x + self.w
     }
 
-    pub(crate) fn bottom(self) -> f32 {
+    pub fn bottom(self) -> f32 {
         self.y + self.h
     }
 
-    pub(crate) fn contains(self, px: f32, py: f32) -> bool {
+    pub fn contains(self, px: f32, py: f32) -> bool {
         px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
     }
 
-    pub(crate) fn inset(self, dx: f32, dy: f32) -> Self {
+    pub fn inset(self, dx: f32, dy: f32) -> Self {
         Self::new(
             self.x + dx,
             self.y + dy,
@@ -85,7 +85,7 @@ impl PanelRect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum CheatTab {
+pub enum CheatTab {
     #[default]
     General,
     Combat,
@@ -94,14 +94,14 @@ pub(crate) enum CheatTab {
 }
 
 impl CheatTab {
-    pub(crate) const ALL: [Self; 4] = [
+    pub const ALL: [Self; 4] = [
         Self::General,
         Self::Combat,
         Self::Superweapons,
         Self::Spawn,
     ];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Combat => "Combat",
@@ -112,7 +112,7 @@ impl CheatTab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum SpawnFilter {
+pub enum SpawnFilter {
     #[default]
     All,
     Infantry,
@@ -122,7 +122,7 @@ pub(crate) enum SpawnFilter {
 }
 
 impl SpawnFilter {
-    pub(crate) const ALL: [Self; 5] = [
+    pub const ALL: [Self; 5] = [
         Self::All,
         Self::Infantry,
         Self::Vehicle,
@@ -130,7 +130,7 @@ impl SpawnFilter {
         Self::Aircraft,
     ];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::All => "All",
             Self::Infantry => "Infantry",
@@ -140,7 +140,7 @@ impl SpawnFilter {
         }
     }
 
-    pub(crate) const fn short_tag(self) -> &'static str {
+    pub const fn short_tag(self) -> &'static str {
         match self {
             Self::All => "ALL",
             Self::Infantry => "INF",
@@ -152,7 +152,7 @@ impl SpawnFilter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextFieldId {
+pub enum TextFieldId {
     MoneyAmount,
     DamageScale,
     SuperSearch,
@@ -161,7 +161,7 @@ pub(crate) enum TextFieldId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CheatToggle {
+pub enum CheatToggle {
     InfiniteMoney,
     InfinitePower,
     InstantBuild,
@@ -174,7 +174,7 @@ pub(crate) enum CheatToggle {
 }
 
 impl CheatToggle {
-    pub(crate) const ALL: [Self; 8] = [
+    pub const ALL: [Self; 8] = [
         Self::InfiniteMoney,
         Self::InfinitePower,
         Self::InstantBuild,
@@ -185,7 +185,7 @@ impl CheatToggle {
         Self::Invincible,
     ];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::InfiniteMoney => "Infinite Money",
             Self::InfinitePower => "Infinite Power",
@@ -199,7 +199,7 @@ impl CheatToggle {
         }
     }
 
-    pub(crate) const fn is_set(self, flags: &CheatFlags) -> bool {
+    pub const fn is_set(self, flags: &CheatFlags) -> bool {
         match self {
             Self::InfiniteMoney => flags.infinite_money,
             Self::InfinitePower => flags.infinite_power,
@@ -213,7 +213,7 @@ impl CheatToggle {
         }
     }
 
-    pub(crate) fn flip(self, flags: &mut CheatFlags, money_target: i32) {
+    pub fn flip(self, flags: &mut CheatFlags, money_target: i32) {
         match self {
             Self::InfiniteMoney => {
                 flags.infinite_money = !flags.infinite_money;
@@ -236,7 +236,7 @@ impl CheatToggle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PanelButton {
+pub enum PanelButton {
     MoneyAdd,
     MoneySet,
     MoneyQuick50k,
@@ -276,7 +276,7 @@ pub(crate) enum PanelButton {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HitTarget {
+pub enum HitTarget {
     CollapsedChip,
     TitleBar,
     CloseButton,
@@ -287,7 +287,7 @@ pub(crate) enum HitTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SpawnCatalogEntry {
+pub struct SpawnCatalogEntry {
     pub id: String,
     pub display_name: String,
     pub category: SpawnFilter,
@@ -295,7 +295,7 @@ pub(crate) struct SpawnCatalogEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SpawnHouseEntry {
+pub struct SpawnHouseEntry {
     /// Canonical house name in `Simulation::houses()`.
     pub house_key: String,
     /// Player-facing label shown in the "Give to:" selector.
@@ -306,14 +306,14 @@ pub(crate) struct SpawnHouseEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SuperweaponCatalogEntry {
+pub struct SuperweaponCatalogEntry {
     pub id: String,
     pub display_name: String,
     search_haystack: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SuperweaponStatusEntry {
+pub struct SuperweaponStatusEntry {
     pub id: String,
     pub active: bool,
     pub ready: bool,
@@ -323,7 +323,7 @@ pub(crate) struct SuperweaponStatusEntry {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct CheatPanelSnapshot {
+pub struct CheatPanelSnapshot {
     pub theme: CheatPanelTheme,
     pub flags: CheatFlags,
     pub credits: i32,
@@ -362,7 +362,7 @@ impl Default for CheatPanelSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CheatPanelAction {
+pub enum CheatPanelAction {
     ToggleFlag {
         toggle: CheatToggle,
         money_target: i32,
@@ -402,7 +402,7 @@ pub(crate) enum CheatPanelAction {
 /// Complete geometry of every interactive control for one frame. Both rendering
 /// (`view.rs`) and pointer hit-testing read this exact layout so visual bounds
 /// and click rects never diverge.
-pub(crate) struct PanelLayout {
+pub struct PanelLayout {
     pub scale: f32,
     pub collapsed_chip: PanelRect,
     pub collapsed_banner: PanelRect,
@@ -481,7 +481,7 @@ pub(crate) struct PanelLayout {
     pub reset_btn: PanelRect,
 }
 
-pub(crate) struct CheatPanelState {
+pub struct CheatPanelState {
     data: CheatPanelData,
     view: view::CheatPanelView,
 }
@@ -544,88 +544,88 @@ fn button_bit(button: MouseButton) -> u8 {
 }
 
 impl CheatPanelState {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             data: CheatPanelData::new(),
             view: view::CheatPanelView::new(),
         }
     }
 
-    pub(crate) fn admitted(&self) -> bool {
+    pub fn admitted(&self) -> bool {
         self.data.admitted
     }
 
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         self.data.is_open()
     }
 
-    pub(crate) fn active_tab(&self) -> CheatTab {
+    pub fn active_tab(&self) -> CheatTab {
         self.data.tab
     }
 
-    pub(crate) fn is_typing(&self) -> bool {
+    pub fn is_typing(&self) -> bool {
         self.data.is_typing()
     }
 
-    pub(crate) fn is_dragging(&self) -> bool {
+    pub fn is_dragging(&self) -> bool {
         self.data.is_dragging()
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.data.revision()
     }
 
-    pub(crate) fn queue_action(&mut self, action: CheatPanelAction) {
+    pub fn queue_action(&mut self, action: CheatPanelAction) {
         self.data.pending_actions.push(action);
         self.data.touch();
     }
 
-    pub(crate) fn has_pending_actions(&self) -> bool {
+    pub fn has_pending_actions(&self) -> bool {
         !self.data.pending_actions.is_empty()
     }
 
-    pub(crate) fn take_pending_actions(&mut self) -> Vec<CheatPanelAction> {
+    pub fn take_pending_actions(&mut self) -> Vec<CheatPanelAction> {
         std::mem::take(&mut self.data.pending_actions)
     }
 
-    pub(crate) fn reset_for_new_match(&mut self) {
+    pub fn reset_for_new_match(&mut self) {
         self.data.reset_for_new_match();
         self.view.clear_cache();
     }
 
-    pub(crate) fn set_admitted(&mut self, admitted: bool) {
+    pub fn set_admitted(&mut self, admitted: bool) {
         if self.data.set_admitted(admitted) {
             self.view.clear_cache();
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_open(&mut self, open: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_open(&mut self, open: bool) {
         self.data.set_open(open);
     }
 
-    pub(crate) fn toggle_open(&mut self) -> bool {
+    pub fn toggle_open(&mut self) -> bool {
         self.data.toggle_open()
     }
 
-    pub(crate) fn cancel_gesture(&mut self) {
+    pub fn cancel_gesture(&mut self) {
         self.data.cancel_gesture();
     }
 
-    pub(crate) fn set_status(&mut self, message: impl Into<String>) {
+    pub fn set_status(&mut self, message: impl Into<String>) {
         self.data.set_status(message);
     }
 
-    pub(crate) fn snapshot(&self) -> &CheatPanelSnapshot {
+    pub fn snapshot(&self) -> &CheatPanelSnapshot {
         &self.data.snapshot
     }
 
-    pub(crate) fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
+    pub fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
         self.data.sync_snapshot(snapshot);
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sync_collapsed_snapshot(
+    pub fn sync_collapsed_snapshot(
         &mut self,
         theme: CheatPanelTheme,
         flags: CheatFlags,
@@ -646,11 +646,11 @@ impl CheatPanelState {
         );
     }
 
-    pub(crate) fn needs_catalog(&self, rules_hash: u64) -> bool {
+    pub fn needs_catalog(&self, rules_hash: u64) -> bool {
         self.data.needs_catalog(rules_hash)
     }
 
-    pub(crate) fn install_catalog(
+    pub fn install_catalog(
         &mut self,
         catalog: Vec<SpawnCatalogEntry>,
         super_catalog: Vec<SuperweaponCatalogEntry>,
@@ -660,38 +660,38 @@ impl CheatPanelState {
     }
 
     #[cfg(test)]
-    pub(crate) fn ensure_catalog(&mut self, rules: &RuleSet, csf: Option<&CsfFile>) {
+    pub fn ensure_catalog(&mut self, rules: &RuleSet, csf: Option<&CsfFile>) {
         self.data.ensure_catalog(rules, csf);
     }
 
-    #[cfg(test)]
-    pub(crate) fn layout(&self) -> PanelLayout {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn layout(&self) -> PanelLayout {
         self.data.layout()
     }
 
-    pub(crate) fn contains_point(&self, px: f32, py: f32) -> bool {
+    pub fn contains_point(&self, px: f32, py: f32) -> bool {
         self.data.contains_point(px, py)
     }
 
-    pub(crate) fn focused_field_rect(&self) -> Option<PanelRect> {
+    pub fn focused_field_rect(&self) -> Option<PanelRect> {
         self.data.focused_field_rect()
     }
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub(crate) fn focused_field_ime_state(&self) -> Option<(&str, usize, bool)> {
+    pub fn focused_field_ime_state(&self) -> Option<(&str, usize, bool)> {
         self.data.focused_field_ime_state()
     }
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub(crate) fn backspace_focused(&mut self) {
+    pub fn backspace_focused(&mut self) {
         self.data.backspace_focused();
     }
 
-    pub(crate) fn pointer_moved(&mut self, px: f32, py: f32) -> bool {
+    pub fn pointer_moved(&mut self, px: f32, py: f32) -> bool {
         self.data.pointer_moved(px, py)
     }
 
-    pub(crate) fn pointer_button(
+    pub fn pointer_button(
         &mut self,
         px: f32,
         py: f32,
@@ -701,15 +701,15 @@ impl CheatPanelState {
         self.data.pointer_button(px, py, button, pressed)
     }
 
-    pub(crate) fn mouse_wheel(&mut self, px: f32, py: f32, lines: f32) -> bool {
+    pub fn mouse_wheel(&mut self, px: f32, py: f32, lines: f32) -> bool {
         self.data.mouse_wheel(px, py, lines)
     }
 
-    pub(crate) fn key_escape(&mut self) -> bool {
+    pub fn key_escape(&mut self) -> bool {
         self.data.key_escape()
     }
 
-    pub(crate) fn key_press(
+    pub fn key_press(
         &mut self,
         logical: &Key,
         text: Option<&str>,
@@ -718,7 +718,7 @@ impl CheatPanelState {
         self.data.key_press(logical, text, ctrl_or_meta)
     }
 
-    pub(crate) fn insert_text(&mut self, text: &str) -> bool {
+    pub fn insert_text(&mut self, text: &str) -> bool {
         self.data.insert_text(text)
     }
 }
@@ -2631,7 +2631,7 @@ fn next_field(tab: CheatTab, current: TextFieldId) -> TextFieldId {
 /// Build the searchable superweapon catalog from the active scenario's rules
 /// and CSF strings in `[SuperWeaponTypes]` list order, excluding internal
 /// second-stage `PostClick` entries (e.g. Chrono Warp) and `NoEffect` entries.
-pub(crate) fn build_superweapon_catalog(
+pub fn build_superweapon_catalog(
     rules: &RuleSet,
     csf: Option<&CsfFile>,
 ) -> Vec<SuperweaponCatalogEntry> {
@@ -2701,7 +2701,7 @@ pub(crate) fn build_superweapon_catalog(
 /// Build the searchable unit catalog from the active scenario's rules and CSF
 /// strings. Lists every infantry, vehicle, ship and aircraft registered in the
 /// active rules (including modded units) that has positive strength.
-pub(crate) fn build_spawn_catalog(
+pub fn build_spawn_catalog(
     rules: &RuleSet,
     csf: Option<&CsfFile>,
 ) -> Vec<SpawnCatalogEntry> {
@@ -2759,7 +2759,7 @@ pub(crate) fn build_spawn_catalog(
     entries
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

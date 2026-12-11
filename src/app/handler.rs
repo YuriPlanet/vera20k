@@ -436,9 +436,9 @@ impl App {
                 .movies
                 .credits_input(crate::app::frontend::credits_roll::CreditsInput::Other),
             ScreenPage::LanLobby => match edge {
-                None => crate::app::shell_lan::cursor_moved(state),
+                None => crate::app::online_driver::lan::cursor_moved(state),
                 Some((button, edge)) => {
-                    crate::app::shell_lan::mouse(state, button, edge.is_pressed())
+                    crate::app::online_driver::lan::mouse(state, button, edge.is_pressed())
                 }
             },
             ScreenPage::NetworkSetup if choose_map => {
@@ -447,9 +447,9 @@ impl App {
                 }
             }
             ScreenPage::NetworkSetup => match edge {
-                None => crate::app::input::multiplayer_setup::cursor_moved(state),
+                None => crate::app::online_driver::setup::cursor_moved(state),
                 Some((button, edge)) => {
-                    crate::app::input::multiplayer_setup::mouse(state, button, edge.is_pressed())
+                    crate::app::online_driver::setup::mouse(state, button, edge.is_pressed())
                 }
             },
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
@@ -548,10 +548,13 @@ impl App {
                     );
                     crate::app::input::coop_score::cursor_moved(
                         &state.renderer,
-                        &state.frontend,
+                        &state.frontend.scores,
+                        &state.frontend.multiplayer_shell_runtime,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.match_state,
+                        &state.match_state.session,
+                        &state.match_state.sim_runtime,
+                        &state.match_state.input,
                         rules,
                         &state.strings,
                         &mut sounds,
@@ -571,7 +574,7 @@ impl App {
                     );
                 }
                 Some((button, edge)) => {
-                    crate::app::input::coop_score::mouse(state, button, edge.is_pressed())
+                    crate::app::online_driver::coop_score_mouse(state, button, edge.is_pressed())
                 }
             },
             ScreenPage::CampaignScore if left => Self::handle_campaign_score_mouse(state, down),
@@ -1177,7 +1180,7 @@ impl App {
                 .as_ref()
                 .map(|ui| ui.game_options_page)
                 .unwrap_or_default();
-            crate::app::shell_network_setup::apply_action(
+            crate::app::online_driver::setup::apply_action(
                 state,
                 match page {
                     RoomBox::MoreOptions => SetupAction::GameOptions(Some(RoomBox::GameOptions)),
@@ -1320,7 +1323,7 @@ impl App {
         if crate::app::shell_network_setup::verify_up(
             state.frontend.network_setup_protocol.as_ref(),
         ) {
-            crate::app::shell_wol::start_aborted(state);
+            crate::app::online_driver::wol::start_aborted(state);
             return;
         }
         if !Self::android_back_consumes(state) {
@@ -1332,10 +1335,7 @@ impl App {
             return;
         }
         if state.frontend.replays.playing() {
-            Self::apply_step(
-                state,
-                crate::app::online_steps::ClientStep::ReturnToReplays,
-            );
+            Self::return_to_replays(state);
             return;
         }
         if *state.frontend.chrome.screen() == GameScreen::InGame {
@@ -1415,9 +1415,7 @@ impl App {
                     )
                 })
             }
-            ScreenPage::Replays => {
-                Self::apply_step(state, crate::app::online_steps::ClientStep::CloseReplays)
-            }
+            ScreenPage::Replays => Self::close_replays(state),
             ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
                 super::shell_mods::close_mods_page(
                     &mut state.frontend.chrome,
@@ -1473,42 +1471,46 @@ impl App {
                 }
             }
             ScreenPage::Skirmish => Self::handle_skirmish_back(state),
-            ScreenPage::NetworkSetup => crate::app::shell_network_setup::apply_action(
+            ScreenPage::NetworkSetup => crate::app::online_driver::setup::apply_action(
                 state,
                 crate::ui::multiplayer_setup::SetupAction::Back,
             ),
             ScreenPage::LanLobby => {
                 // The lobby's Create box and notice take BACK first, as their
                 // Cancel and OK do.
-                let boxed = state
-                    .frontend
-                    .lan
-                    .as_ref()
-                    .is_some_and(|lan| lan.creating || lan.modal.is_some());
+                let boxed = crate::app::shell_lan::modal_or_creating(state.frontend.lan.as_ref());
                 if boxed {
-                    crate::app::shell_lan::key_press(state, Some(KeyCode::Escape), None);
+                    crate::app::online_driver::lan::key_press(state, Some(KeyCode::Escape), None);
                     return;
                 }
                 let mut sounds = UiSounds::default();
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                let step = crate::app::shell_lan::dispatch(
-                    &state.platform,
-                    &state.renderer,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut sounds,
-                    crate::ui::lan_shell::LanLobbyAction::Back,
-                );
+                let session_mode = state.match_state.session_mode();
+                let route = state.frontend.chrome.shell_route();
+                let screen = state.frontend.chrome.screen().clone();
+                let step = {
+                    let mut targets = crate::app::shell_lan::ChatTargets {
+                        route,
+                        lan: Some(&mut state.frontend.lan),
+                        multiplayer_setup: &mut state.frontend.multiplayer_setup,
+                        wol: &mut state.frontend.wol,
+                    };
+                    crate::app::shell_lan::dispatch(
+                        &state.platform,
+                        &state.renderer,
+                        &screen,
+                        &mut targets,
+                        &mut state.frontend.multiplayer_shell_runtime,
+                        &state.frontend.room_prefs,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &mut state.match_state.lan_service,
+                        &mut state.match_state.session,
+                        session_mode,
+                        &state.strings,
+                        &mut sounds,
+                        crate::ui::lan_shell::LanLobbyAction::Back,
+                    )
+                };
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
@@ -1523,7 +1525,7 @@ impl App {
                     sounds,
                 );
                 if let Some(step) = step {
-                    Self::apply_step(state, step);
+                    crate::app::online_driver::lan::apply_step(state, step);
                 }
             }
             ScreenPage::Wol => {
@@ -1565,7 +1567,7 @@ impl App {
             // The co-op result page's sidebar-bottom Quit is what BACK means
             // there: Continue readies the next round, which is a forward
             // action, not a back.
-            ScreenPage::CoopScore => crate::app::cooperative_round::apply_action(
+            ScreenPage::CoopScore => crate::app::online_driver::coop_apply_action(
                 state,
                 crate::ui::coop_score_shell::CoopScoreAction::Quit,
             ),
@@ -1695,7 +1697,7 @@ impl App {
             state.frontend.chrome.screen(),
         );
         match screen {
-            ScreenPage::CoopScore => return crate::app::input::coop_score::key(state, event),
+            ScreenPage::CoopScore => return crate::app::online_driver::coop_score_key(state, event),
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
                 if pressed
                     && let PhysicalKey::Code(code) = event.physical_key
@@ -1707,7 +1709,7 @@ impl App {
                 }
                 return;
             }
-            ScreenPage::LanLobby => return crate::app::shell_lan::key(state, event),
+            ScreenPage::LanLobby => return crate::app::online_driver::lan::key(state, event),
             // VERA: typing in Choose Map fills its search line.
             _ if zoom_page && {
                 let on_choose_map_screen = matches!(
@@ -1747,7 +1749,7 @@ impl App {
                 return;
             }
             ScreenPage::NetworkSetup if !chooser_open => {
-                return crate::app::input::multiplayer_setup::key(state, event);
+                return crate::app::online_driver::setup::key(state, event);
             }
             // ChooseMap's loop has no IsDialogMessage. Only the existing
             // eject prompt consumes its default keys.
@@ -2033,15 +2035,10 @@ impl App {
             ScreenPage::Replays => {
                 if fresh_press {
                     match code {
-                        KeyCode::Escape => Self::apply_step(
+                        KeyCode::Escape => Self::close_replays(state),
+                        KeyCode::Enter | KeyCode::NumpadEnter => Self::watch_replay(
                             state,
-                            crate::app::online_steps::ClientStep::CloseReplays,
-                        ),
-                        KeyCode::Enter | KeyCode::NumpadEnter => Self::apply_step(
-                            state,
-                            crate::app::online_steps::ClientStep::WatchReplay(
-                                crate::app::frontend::shell_transition::ShellSlideKind::Replays,
-                            ),
+                            crate::app::frontend::shell_transition::ShellSlideKind::Replays,
                         ),
                         _ => {}
                     }
@@ -2218,7 +2215,7 @@ impl App {
                     &mut state.dialogs,
                 ) => {}
             ScreenPage::NetworkSetup if !chooser_open => {
-                crate::app::input::multiplayer_setup::wheel(state, lines);
+                crate::app::online_driver::setup::wheel(state, lines);
             }
             // A mission catalog's list. gamemd's list has no wheel case
             // (`0x00618D40`), so Ares's list does not scroll.
@@ -2422,7 +2419,10 @@ impl App {
             }
             ScreenPage::Campaign => {
                 let slide_running =
-                    crate::app::frontend::shell_transition::shell_slide_running(frontend);
+                    crate::app::frontend::shell_transition::shell_slide_running(
+                        &frontend.chrome,
+                        &frontend.shell_exit,
+                    );
                 super::shell_campaign::poll_campaign(
                     &mut frontend.campaign_shell,
                     slide_running,
@@ -3272,10 +3272,7 @@ impl ApplicationHandler for App {
                             // the viewer's own Esc (RFC 0001 section 10).
                         } else if replay && code == KeyCode::Escape {
                             if pressed && !event.repeat && state.frontend.replays.playing() {
-                                Self::apply_step(
-                                    state,
-                                    crate::app::online_steps::ClientStep::ReturnToReplays,
-                                );
+                                Self::return_to_replays(state);
                             } else if pressed && !state.frontend.replays.playing() {
                                 event_loop.exit();
                             }
@@ -3839,7 +3836,7 @@ impl ApplicationHandler for App {
                     // The login page's own buttons let go; an account
                     // popup over it keeps its press.
                     if let Some(crate::app::shell_wol::WolPage::Login(_)) =
-                        state.frontend.wol.as_ref().map(|visit| &visit.page)
+                        state.frontend.wol.as_ref().map(|visit| visit.page())
                     {
                         let dialog = crate::ui::wol_login::DIALOG;
                         state.dialogs.drop_pointer_in(dialog);
@@ -3853,11 +3850,15 @@ impl ApplicationHandler for App {
                         lobby.ui.release_buttons();
                     }
                     if state.frontend.multiplayer_setup.is_some() {
-                        crate::app::input::multiplayer_setup::drop_pointer(
-                            &state.frontend,
-                            &mut state.dialogs,
+                        let dialog = crate::app::shell_network_setup::dialog(
+                            state.frontend.wol.as_ref(),
                             &state.shell_layout,
-                            &state.match_state,
+                            &state.match_state.session,
+                            state.match_state.session_mode(),
+                        );
+                        crate::app::input::multiplayer_setup::drop_pointer(
+                            dialog,
+                            &mut state.dialogs,
                             false,
                         );
                     }
@@ -4264,31 +4265,43 @@ impl ApplicationHandler for App {
                     );
                     None
                 },
-                crate::app::shell_lan::poll,
+                crate::app::online_driver::lan::poll,
                 crate::app::shell_wol_driver::poll,
                 |state| {
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
+                    let route = state.frontend.chrome.shell_route();
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            route,
+                            state.frontend.chrome.screen(),
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
                     );
+                    let session_mode = state.match_state.session_mode();
                     crate::app::shell_network_setup::poll(
                         &state.config,
                         &state.renderer,
-                        &mut state.frontend,
+                        route,
+                        &mut state.frontend.wol,
+                        &state.frontend.wol_lobby_globals,
+                        &mut state.frontend.network_setup_protocol,
+                        &mut state.frontend.multiplayer_setup,
+                        &state.frontend.multiplayer_shell_runtime,
+                        &state.frontend.skirmish_shell_state,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.maps,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
+                        &mut state.match_state.session,
+                        session_mode,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                     )
                 },
-                crate::app::input::multiplayer_setup::poll,
+                crate::app::online_driver::setup::poll,
                 |state| {
                     use crate::app::input::coop_score;
-                    coop_score::active(&state.frontend)
+                    coop_score::active(&state.frontend.chrome, &state.frontend.scores)
                         .then(|| coop_score::poll(&state.platform.window, &mut state.dialogs))
                         .flatten()
                 },
@@ -4453,7 +4466,12 @@ impl ApplicationHandler for App {
                         online,
                     )
                 },
-                |state| crate::app::shell_wol::login_info::poll(&mut state.frontend),
+                |state| {
+                    crate::app::shell_wol::login_info::poll(
+                        state.frontend.wol.as_ref(),
+                        &mut state.frontend.login_info,
+                    )
+                },
                 |state| {
                     crate::app::shell_maps::poll_pictures(
                         &state.platform,

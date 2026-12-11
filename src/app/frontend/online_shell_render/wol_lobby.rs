@@ -8,23 +8,23 @@
 //! paint their caption only; their owner-draw face is not traced.
 
 use super::gui_paint::{ButtonArt, CellRow, ComboArt, GuiStyle, HostRows, Picture};
-use super::{SHELL_CONTROL_DEPTH, SHELL_LABEL_TEXT_RGB};
+use super::SHELL_LABEL_TEXT_RGB;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
+use crate::app::shell_wol::WolVisit;
 use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::main_menu_shell_chrome::WolPageArt;
-use crate::render::shell_paint::{self, ModalDepths};
+use crate::render::shell_paint;
 use crate::render::shell_text::ShellTextDraw;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::ui::wol_lobby::*;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
-pub(super) use super::gui_paint::{POPUP_DEPTHS, push_icon};
+pub(super) use super::gui_paint::POPUP_DEPTHS;
 
 /// VERA's online boxes' art at `dialog`, under their widgets: Red Alert
 /// 2's box, as VERA's updater boxes have, else gamemd's mode-2 box.
@@ -58,10 +58,10 @@ const WATCH_TAG_RGB: [f32; 3] = [0.45, 0.80, 1.0];
 
 /// Sprites on the skirmish atlas, sprites on the lobby art and texts.
 #[derive(Default)]
-pub(crate) struct WolLobbyPaint {
-    pub(crate) controls: Vec<SpriteInstance>,
-    pub(crate) icons: Vec<SpriteInstance>,
-    pub(crate) texts: Vec<ShellTextDraw>,
+pub struct WolLobbyPaint {
+    pub controls: Vec<SpriteInstance>,
+    pub icons: Vec<SpriteInstance>,
+    pub texts: Vec<ShellTextDraw>,
 }
 
 /// LB row colors are packed `00BBGGRR`; -1 is the ordinary yellow.
@@ -72,7 +72,7 @@ pub(super) fn row_rgb(color: u32) -> [f32; 3] {
     [color as u8, (color >> 8) as u8, (color >> 16) as u8].map(|c| f32::from(c) / 255.0)
 }
 
-pub(crate) fn paint_wol_lobby_children(
+pub fn paint_wol_lobby_children(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -359,7 +359,7 @@ fn player_cells(ui: &WolLobbyState) -> Vec<CellRow> {
 /// `scale` is the lobby page's, so the box grows with the page. The box
 /// first, then its widgets: OK and Cancel, the room's limits, the boxes and
 /// the edits, and their captions, titles and values in the order they read.
-pub(crate) fn paint_wol_lobby_popup(
+pub fn paint_wol_lobby_popup(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -479,11 +479,11 @@ pub(crate) fn paint_wol_lobby_popup(
 /// VERA's player card over the modern lobby, on the online Create Game box:
 /// a caption and value per row, the player list's badge beside the name, the
 /// four buttons and the status line.
-pub(crate) fn paint_wol_player_card(
+pub fn paint_wol_player_card(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -496,7 +496,7 @@ pub(crate) fn paint_wol_player_card(
     };
     let layout = &view.layout;
     paint.controls = online_box(atlas, layout.dialog, scale);
-    let Some(lobby) = frontend.wol.as_ref().and_then(|visit| visit.lobby()) else {
+    let Some(lobby) = wol.and_then(|visit| visit.lobby()) else {
         return paint;
     };
     // The name's badge, the rows' captions and values and the status line
@@ -572,17 +572,17 @@ pub(crate) fn paint_wol_player_card(
 
 /// Your own card's open country list, over the card: its combo's drop
 /// list from the lobby's tree.
-pub(crate) fn paint_wol_card_countries(
+pub fn paint_wol_card_countries(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     scale: ShellScale,
 ) -> WolLobbyPaint {
-    let lobby = frontend.wol.as_ref().and_then(|visit| visit.lobby());
+    let lobby = wol.and_then(|visit| visit.lobby());
     let Some((ui, node)) =
         lobby.and_then(|lobby| Some((&lobby.ui, lobby.ui.node(CARD_COUNTRIES)?)))
     else {

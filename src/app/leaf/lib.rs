@@ -49,6 +49,7 @@ use vera20k_core::test_fixture;
 pub mod app {
     pub mod app_bundle;
     pub mod audio_runtime;
+    pub mod cheat_panel;
     pub mod config;
 
     pub mod diagnostics {

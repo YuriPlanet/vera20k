@@ -5,24 +5,29 @@ use super::WolLobby;
 use crate::ui::wol_lobby::*;
 
 use super::{cooperative_campaign, lobby};
+use crate::app::frontend::online_owners::WolAccountOwner;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::maps::Maps;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_wol::WolVisit;
+use crate::app::shell_wol::buddies::WolBuddies;
 use crate::app::shell_wol::lobby::WolLobbyGlobals;
 use crate::app::strings::Strings;
 
 /// The status help of what the pointer is over: the table's key, or a
 /// list's `0x4E9` answer (`0x00780E30` for a game, `0x00781090` for a user).
-pub(crate) fn status_help(
-    frontend: &FrontendState,
+pub fn status_help(
+    wol: Option<&WolVisit>,
+    lobby_globals: &WolLobbyGlobals,
+    buddies: &WolBuddies,
+    account: &WolAccountOwner,
+    runtime: &MultiplayerShellRuntime,
     maps: &Maps,
     input: &MatchInputState,
     strings: &Strings,
 ) -> String {
-    let Some(lobby) = lobby(frontend.wol.as_ref()) else {
+    let Some(lobby) = lobby(wol) else {
         return String::new();
     };
     let ui = &lobby.ui;
@@ -32,7 +37,9 @@ pub(crate) fn status_help(
             .map(|key| strings.text(key))
             .unwrap_or_default();
     }
-    if let Some(help) = super::player_card::status_help(frontend, strings) {
+    if let Some(help) =
+        super::player_card::status_help(wol, lobby_globals, buddies, account, strings)
+    {
         return help;
     }
     // VERA: a list's row under the pointer gives its own help, also as the
@@ -42,21 +49,18 @@ pub(crate) fn status_help(
     match ui.hovered() {
         Some(GAMES) => match row(GAMES).and_then(|row| ui.game_rows.get(row)) {
             Some(row) if ui.is_modern() => {
-                modern_game_help(&frontend.multiplayer_shell_runtime, strings, lobby, row)
-                    .unwrap_or_default()
+                modern_game_help(runtime, strings, lobby, row).unwrap_or_default()
             }
-            Some(row) => game_help(frontend, maps, strings, row),
+            Some(row) => game_help(wol, lobby_globals, maps, strings, row),
             _ => strings.text("STT:LobbyListGames"),
         },
         Some(VIEW) if ui.is_modern() => strings.text(ui.view_help_key()),
         Some(PLAYERS) => match row(PLAYERS).and_then(|row| ui.player_rows.get(row)) {
             None => strings.text("STT:LobbyListUsers"),
-            Some(row) if ui.is_modern() => {
-                modern_user_help(&frontend.wol_lobby_globals, strings, row)
-            }
+            Some(row) if ui.is_modern() => modern_user_help(lobby_globals, strings, row),
             Some(row) => {
                 let member = lobby.members.iter().find(|member| member.name == row.name);
-                user_help(frontend, strings, &row.name, member)
+                user_help(wol, lobby_globals, strings, &row.name, member)
             }
         },
         Some(control) => tooltip_key(control, ui.page_spec())
@@ -156,7 +160,7 @@ fn modern_user_help(
 
 /// VERA: the badge `name`'s high-score record gives, which the modern player
 /// list, the player card and VERA's online room show.
-pub(crate) fn player_badge(lobby_globals: &WolLobbyGlobals, name: &str) -> Option<&'static str> {
+pub fn player_badge(lobby_globals: &WolLobbyGlobals, name: &str) -> Option<&'static str> {
     lobby_globals
         .high_scores
         .get(&name.to_ascii_lowercase())
@@ -166,7 +170,7 @@ pub(crate) fn player_badge(lobby_globals: &WolLobbyGlobals, name: &str) -> Optio
 /// VERA's help for a player with the `badge` PCX, in the modern player list
 /// and VERA's online room: the name, then the badge's name and the season's
 /// rank and OS as the player card shows them, or Unranked.
-pub(crate) fn badge_help(
+pub fn badge_help(
     lobby_globals: &WolLobbyGlobals,
     strings: &Strings,
     name: &str,
@@ -201,17 +205,18 @@ pub(crate) fn badge_help(
 /// and `0x007A6495`) is not ported; only the user's own locale request and
 /// VERA's player card fill the locale table.
 fn user_help(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
+    lobby_globals: &WolLobbyGlobals,
     strings: &Strings,
     name: &str,
     member: Option<&WolMember>,
 ) -> String {
-    if frontend.wol.is_none() {
+    if wol.is_none() {
         return String::new();
     }
     let key = name.to_ascii_lowercase();
     let mut help = format!("{name} : ");
-    match frontend.wol_lobby_globals.ladder.get(&key) {
+    match lobby_globals.ladder.get(&key) {
         Some(record) => {
             help.push_str(&strings.text("TXT_RANK"));
             help.push(' ');
@@ -230,7 +235,7 @@ fn user_help(
             help.push_str(clan);
         }
     }
-    if let Some(locale) = locale_name(frontend.wol.as_ref(), strings, name) {
+    if let Some(locale) = locale_name(wol, strings, name) {
         help.push_str(" : ");
         help.push_str(&locale);
     }
@@ -277,7 +282,13 @@ pub(super) fn scenario_description(
 /// `0x00780E30`: the host (the name up to `'`, at most 10 characters), the
 /// ping, then `", "` and the map when exInfo names a scenario `0x00780D90`
 /// knows. Used by the classic lobby.
-fn game_help(frontend: &FrontendState, maps: &Maps, strings: &Strings, row: &WolGameRow) -> String {
+fn game_help(
+    wol: Option<&WolVisit>,
+    lobby_globals: &WolLobbyGlobals,
+    maps: &Maps,
+    strings: &Strings,
+    row: &WolGameRow,
+) -> String {
     let host: String = row
         .name
         .split('\'')
@@ -294,8 +305,11 @@ fn game_help(frontend: &FrontendState, maps: &Maps, strings: &Strings, row: &Wol
             &[crate::assets::csf_file::CsfArg::Int(i64::from(row.ping))],
         )
     };
-    let mut help = format!("{}, {ping}", user_help(frontend, strings, &host, None));
-    let channel = lobby(frontend.wol.as_ref()).and_then(|lobby| lobby.games.get(row.record));
+    let mut help = format!(
+        "{}, {ping}",
+        user_help(wol, lobby_globals, strings, &host, None)
+    );
+    let channel = lobby(wol).and_then(|lobby| lobby.games.get(row.record));
     let scenario = channel
         .map(|channel| channel.ex_info().scenario)
         .unwrap_or_default();

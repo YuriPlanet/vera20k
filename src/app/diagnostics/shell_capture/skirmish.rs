@@ -2465,10 +2465,7 @@ impl SkirmishCapture {
                         "observer_houses": visible_houses,
                         "observer_scroll_rows": scrolled,
                     }));
-                    App::apply_step(
-                        state,
-                        crate::app::online_steps::ClientStep::ReturnToReplays,
-                    );
+                    App::return_to_replays(state);
                     Self::set_pointer(&mut state.match_state.input, self.rest_point());
                     ensure!(
                         !state.match_state.control.sandbox_full_visibility(),

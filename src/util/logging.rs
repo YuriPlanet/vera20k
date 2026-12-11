@@ -263,6 +263,7 @@ const SPLIT_CRATES: &[(&str, &str)] = &[
     ("vera20k_app_presentation::", "vera20k::"),
     ("vera20k_app_menus::", "vera20k::"),
     ("vera20k_app_frontend::", "vera20k::"),
+    ("vera20k_app_online::", "vera20k::"),
     ("vera20k_asset_tools::", "vera20k::"),
     (
         "vera20k::app::in_game_dispatch::",
@@ -669,6 +670,10 @@ mod tests {
         assert_eq!(
             canonical_target("vera20k_app_frontend::app::shell_skirmish"),
             "vera20k::app::shell_skirmish"
+        );
+        assert_eq!(
+            canonical_target("vera20k_app_online::app::shell_wol::lobby"),
+            "vera20k::app::shell_wol::lobby"
         );
         assert_eq!(
             canonical_target("vera20k::app::in_game_dispatch"),

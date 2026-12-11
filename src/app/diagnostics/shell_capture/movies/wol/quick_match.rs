@@ -612,7 +612,7 @@ impl WolCapture {
         };
         let mut pings = [-1; 8];
         pings[1] = 90;
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::GameStarted {
                 users: vec![user(NICKNAME, 1), user(PEER, 0)],
@@ -636,9 +636,9 @@ impl WolCapture {
             "OnGameStart's terms read Quick Co-op {quick_coop}"
         );
         self.event(frame, "controlled OnGameStart: 0x117 closed, 0x130");
-        setup::service_event(state, NetworkSetupEvent::VerifyStarted { pairs: true })?;
-        setup::service_event(state, NetworkSetupEvent::PeerConnected { node: 1 })?;
-        setup::service_event(state, NetworkSetupEvent::Negotiated { result: 0 })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::VerifyStarted { pairs: true })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::PeerConnected { node: 1 })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::Negotiated { result: 0 })?;
         let requests = self.requests(&mut state.frontend.wol, frame)?;
         ensure!(
             requests.contains(&WolServiceRequest::LeaveChannel)
@@ -764,7 +764,7 @@ impl WolCapture {
             // The native host's C0 reaches the guest before its options
             // (`0x007A7F02`), and those carry the map `+0x20` selected.
             let text = qc_campaign_text(PEER, NICKNAME);
-            setup::service_event(state, NetworkSetupEvent::CooperativeCampaign(text.clone()))?;
+            crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::CooperativeCampaign(text.clone()))?;
             self.event(frame, json!({"host C0": text}));
             options.launch.selected_map_file = Some(QC_HOST_MAP.to_owned());
             options.map_metadata = crate::app::shell_network_setup::local_map_metadata(
@@ -774,7 +774,7 @@ impl WolCapture {
                 QC_HOST_MAP,
             )?;
         }
-        setup::service_event(state, NetworkSetupEvent::HostSetup(options))?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::HostSetup(options))?;
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
         // The parse's map check sends K1, then the Quick Match sink's A1.
         ensure!(
