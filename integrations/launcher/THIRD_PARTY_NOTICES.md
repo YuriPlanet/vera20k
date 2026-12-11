@@ -11,13 +11,13 @@ The high-resolution equirectangular Earth maps in `public/assets/earth/` (`8k_da
 
 The main menu playlist in `public/assets/audio/` loops two default tracks and includes two optional bonus tracks (enabled in Settings → Launcher):
 
-1. **`claimed-by-the-void.mp3` — "Claimed by the Void"** by `vitalezzz`
-   - Source: https://opengameart.org/content/claimed-by-the-void
-   - License: Creative Commons Zero (CC0 1.0 Universal) — https://creativecommons.org/publicdomain/zero/1.0/
-
-2. **`target-position.mp3` — "Target Position"** by Alexandr Zhelanov (https://soundcloud.com/alexandr-zhelanov)
+1. **`target-position.mp3` — "Target Position"** by Alexandr Zhelanov (https://soundcloud.com/alexandr-zhelanov)
    - Source: https://opengameart.org/content/target-position
    - License: Creative Commons Attribution 3.0 Unported (CC BY 3.0) — https://creativecommons.org/licenses/by/3.0/
+
+2. **`claimed-by-the-void.mp3` — "Claimed by the Void"** by `vitalezzz`
+   - Source: https://opengameart.org/content/claimed-by-the-void
+   - License: Creative Commons Zero (CC0 1.0 Universal) — https://creativecommons.org/publicdomain/zero/1.0/
 
 3. **`circuits.mp3` — "Circuits"** by Alexander Nakarada (https://creatorchords.com)
    - Source: https://creatorchords.com/music/circuits/

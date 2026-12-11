@@ -13,17 +13,6 @@ export interface MenuMusicTrack {
 
 export const MENU_MUSIC_PLAYLIST: readonly MenuMusicTrack[] = [
   {
-    id: 'claimed-by-the-void',
-    title: 'Claimed by the Void',
-    src: '/assets/audio/claimed-by-the-void.mp3',
-    durationSec: 195,
-    artist: 'vitalezzz',
-    license: 'CC0 1.0',
-    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-    sourceLabel: 'OpenGameArt',
-    sourceUrl: 'https://opengameart.org/content/claimed-by-the-void',
-  },
-  {
     id: 'target-position',
     title: 'Target Position',
     src: '/assets/audio/target-position.mp3',
@@ -33,6 +22,17 @@ export const MENU_MUSIC_PLAYLIST: readonly MenuMusicTrack[] = [
     licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
     sourceLabel: 'OpenGameArt',
     sourceUrl: 'https://opengameart.org/content/target-position',
+  },
+  {
+    id: 'claimed-by-the-void',
+    title: 'Claimed by the Void',
+    src: '/assets/audio/claimed-by-the-void.mp3',
+    durationSec: 195,
+    artist: 'vitalezzz',
+    license: 'CC0 1.0',
+    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
+    sourceLabel: 'OpenGameArt',
+    sourceUrl: 'https://opengameart.org/content/claimed-by-the-void',
   },
   {
     id: 'circuits',
