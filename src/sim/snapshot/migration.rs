@@ -338,6 +338,17 @@ const PHOBOS_VEINHOLE_WEEDS: u32 = 0xEF6A_D7E4;
 /// as those matches recruited.
 const PHOBOS_TEAM_CONSIDERED_AS: u32 = 0xE803_4946;
 const TEAM_CONSIDERED_AS: (&str, &[&str]) = ("TeamScriptVm", &["member_considered_as"]);
+/// The timer-blink-colour writer stores Phobos'
+/// `[AudioVisual] TimerBlinkColorScheme=` in every build. Earlier writers
+/// compiled the field out, so their saves restore the constructor value 5,
+/// the third `[Colors]` entry the stock game blinks in.
+const PHOBOS_TIMER_BLINK_COLOR: u32 = 0xC63F_75CC;
+const TIMER_BLINK_COLOR_FIELD: (&str, &[&str]) = (
+    "NativeRulesRegistryState",
+    &["rules_timer_blink_color_scheme"],
+);
+/// The Phobos constructor value for `TimerBlinkColorScheme`: scheme 5.
+const TIMER_BLINK_COLOR_FIVE: &[u8] = &[5, 0, 0, 0];
 const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
 const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
     "TerrainObjectStore",
@@ -358,7 +369,7 @@ macro_rules! with_projectile_and_missing_cameo {
     ($($field:expr),* $(,)?) => {
         &[$($field,)* PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER, MISSING_CAMEO_FIELD,
           TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED,
-          TEAM_CONSIDERED_AS]
+          TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD]
     };
 }
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
@@ -426,7 +437,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_TEAM_CONSIDERED_AS
+        && snapshot_layout() == PHOBOS_TIMER_BLINK_COLOR
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2438,7 +2449,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
         | PROJECTILE_PHOBOS_FIELDS
         | PHOBOS_MISSING_CAMEO
-        | PHOBOS_VEINHOLE_WEEDS => &[],
+        | PHOBOS_VEINHOLE_WEEDS
+        | PHOBOS_TEAM_CONSIDERED_AS
+        | PHOBOS_TIMER_BLINK_COLOR => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2447,13 +2460,16 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, none before the harvester-gathering writer
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_MISSING_CAMEO {
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_TEAM_CONSIDERED_AS {
+        &[TIMER_BLINK_COLOR_FIELD]
+    } else if source == PHOBOS_MISSING_CAMEO {
         &[
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
             ANIM_IS_VEINS,
             TERRAIN_VEIN_ATTACHED,
             TEAM_CONSIDERED_AS,
+            TIMER_BLINK_COLOR_FIELD,
         ]
     } else if source == PROJECTILE_PHOBOS_FIELDS {
         &[
@@ -2463,6 +2479,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ANIM_IS_VEINS,
             TERRAIN_VEIN_ATTACHED,
             TEAM_CONSIDERED_AS,
+            TIMER_BLINK_COLOR_FIELD,
         ]
     } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
         with_projectile_and_missing_cameo![]
@@ -2529,7 +2546,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_VEINHOLE_WEEDS {
-        &[TEAM_CONSIDERED_AS]
+        &[TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD]
     } else {
         with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
@@ -2575,6 +2592,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 "rules_missing_cameo",
                 MISSING_CAMEO_DEFAULT,
             ),
+            (
+                "NativeRulesRegistryState",
+                "rules_timer_blink_color_scheme",
+                TIMER_BLINK_COLOR_FIVE,
+            ),
             ("TerrainObjectState", "veinhole", NONE_OPTION),
             ("TerrainObjectStore", "veinhole_cells", EMPTY_MAP),
             ("TerrainObjectStore", "veinhole_centers", EMPTY_MAP),
@@ -2608,7 +2630,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ALTERNATE_FLH_PORTS
             | PROJECTILE_PHOBOS_FIELDS
             | PHOBOS_MISSING_CAMEO
-            | PHOBOS_VEINHOLE_WEEDS => &[],
+            | PHOBOS_VEINHOLE_WEEDS
+            | PHOBOS_TEAM_CONSIDERED_AS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2658,7 +2681,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ALTERNATE_FLH_PORTS
             | PROJECTILE_PHOBOS_FIELDS
             | PHOBOS_MISSING_CAMEO
-            | PHOBOS_VEINHOLE_WEEDS => &[],
+            | PHOBOS_VEINHOLE_WEEDS
+            | PHOBOS_TEAM_CONSIDERED_AS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2689,8 +2713,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_TEAM_CONSIDERED_AS
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_TIMER_BLINK_COLOR
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -2849,7 +2872,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TEAM_CONSIDERED_AS
+            || snapshot_layout() != PHOBOS_TIMER_BLINK_COLOR
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2954,14 +2977,17 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_TEAM_CONSIDERED_AS);
+        assert_eq!(snapshot_layout(), PHOBOS_TIMER_BLINK_COLOR);
     }
 
     #[test]
     fn the_considered_as_writer_converts_the_previous_layout() {
         let previous = previous_layout(PHOBOS_VEINHOLE_WEEDS).expect("the veinhole writer");
         assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[TEAM_CONSIDERED_AS]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD]
+        );
         assert!(previous.removed_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         crate::test_fixture::on_game_stack(|| {
@@ -2972,11 +2998,36 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_TEAM_CONSIDERED_AS
+                PHOBOS_TIMER_BLINK_COLOR
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
         });
+    }
+
+    #[test]
+    fn the_considered_as_writer_converts_the_timer_scheme_to_five() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+
+        let previous =
+            previous_layout(PHOBOS_TEAM_CONSIDERED_AS).expect("the considered-as writer");
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[TIMER_BLINK_COLOR_FIELD]);
+        let processed = RulesLayerStack::new(IniFile::from_str(
+            "[AudioVisual]\nTimerBlinkColorScheme=7\n\
+             [VehicleTypes]\n0=T\n[T]\nImage=A\n",
+        ))
+        .process_with_fixed_art(&IniFile::from_str("[A]\n"))
+        .unwrap();
+        let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1, "only the timer field is absent");
+        assert_eq!(missing[0].1, TIMER_BLINK_COLOR_FIVE);
+        assert_eq!(decoded.timer_blink_color_scheme(), 5);
     }
 
     #[test]
@@ -3029,6 +3080,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
         assert_eq!(
@@ -3133,6 +3186,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
 
@@ -3178,6 +3233,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
 
@@ -3213,6 +3270,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
     }
@@ -3239,6 +3298,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
     }
@@ -3266,6 +3327,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
 
@@ -3302,6 +3365,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
 
@@ -3339,6 +3404,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
 
@@ -3393,6 +3460,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
 
@@ -3447,6 +3516,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
 
@@ -3490,6 +3561,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
 
@@ -3529,6 +3602,8 @@ mod tests {
                 TERRAIN_VEINHOLE_STORE,
                 ANIM_IS_VEINS,
                 TERRAIN_VEIN_ATTACHED,
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
             ]
         );
     }
@@ -4093,7 +4168,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_TEAM_CONSIDERED_AS);
+            assert_eq!(migrated.layout, PHOBOS_TIMER_BLINK_COLOR);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4185,7 +4260,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TEAM_CONSIDERED_AS
+            || snapshot_layout() != PHOBOS_TIMER_BLINK_COLOR
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
