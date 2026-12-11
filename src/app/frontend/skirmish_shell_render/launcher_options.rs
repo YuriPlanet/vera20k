@@ -343,7 +343,7 @@ pub(crate) fn render_launcher_options<R>(
         shell_art,
         frontend,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         [heading, status],
         scale,
@@ -365,7 +365,7 @@ pub(crate) fn render_launcher_options<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             dialog,

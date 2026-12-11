@@ -4,7 +4,7 @@
 #[cfg(feature = "dev-overlays")]
 use crate::app::AppState;
 #[cfg(feature = "dev-overlays")]
-use crate::app::diagnostics::debug_overlays::{DebugOverlay, DebugOverlays};
+use crate::app::diagnostics::state::{DebugOverlay, DebugOverlays};
 #[cfg(feature = "dev-overlays")]
 use crate::app::diagnostics::state::DebugFrameStep;
 #[cfg(feature = "dev-overlays")]
@@ -285,7 +285,10 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
             request_debug_frame_step(&mut state.diag.frame_step, &state.match_state);
         }
         KeyCode::Equal | KeyCode::NumpadAdd | KeyCode::Minus | KeyCode::NumpadSubtract
-            if crate::app::match_runtime::sim_tick::debug_speed_allowed(&state.match_state) =>
+            if crate::app::match_runtime::sim_tick::debug_speed_allowed(
+                state.match_state.session_mode(),
+                state.match_state.live_network.is_some(),
+            ) =>
         {
             let faster = matches!(code, KeyCode::Equal | KeyCode::NumpadAdd);
             let speed = state.platform.frame_pacer.change_debug_speed(faster);

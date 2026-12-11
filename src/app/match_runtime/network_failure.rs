@@ -241,12 +241,11 @@ pub(crate) fn pending(
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &crate::app::match_runtime::state::MatchState,
 ) -> bool {
-    *screen == crate::app::GameScreen::InGame
-        && (match_state.frame_stopped
-            || match_state.sim_runtime.runtime().is_some_and(|rt| {
-                rt.simulation.pending_network_failure().is_some()
-                    || rt.simulation.pending_network_interruption().is_some()
-            }))
+    super::sim_tick::network_failure_pending(
+        screen,
+        match_state.frame_stopped,
+        &match_state.sim_runtime,
+    )
 }
 
 /// BACK on Android: its single button finishes the box, so the press
@@ -442,7 +441,7 @@ pub(crate) fn mouse(
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
 

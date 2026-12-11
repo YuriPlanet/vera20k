@@ -18,7 +18,7 @@ use serde::Deserialize;
 /// values. A phrase whose values hold `count` takes the plural form its
 /// language gives that number.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub(crate) struct Phrase {
+pub struct Phrase {
     key: String,
     #[serde(default)]
     values: BTreeMap<String, PhraseValue>,
@@ -27,7 +27,7 @@ pub(crate) struct Phrase {
 /// A value a phrase fills in.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged)]
-pub(crate) enum PhraseValue {
+pub enum PhraseValue {
     /// Shown as it is, such as a player's name.
     Text(String),
     Number(serde_json::Number),
@@ -46,7 +46,7 @@ pub(crate) enum PhraseValue {
 /// language file lacks one of their keys, a sentence names a value its phrase
 /// lacks, a value is malformed or a phrase or join fills past the lobby's chat
 /// limit, and the line's own text stands.
-pub(crate) fn localized(phrases: &[Phrase]) -> Option<String> {
+pub fn localized(phrases: &[Phrase]) -> Option<String> {
     let sentences = phrases
         .iter()
         .map(Phrase::render)
@@ -150,7 +150,7 @@ fn filled(template: &str, values: &[(&str, &dyn Display)]) -> Option<String> {
         .filter(|line| line.len() <= super::live_service::CHAT_LIMIT_BYTES)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
 

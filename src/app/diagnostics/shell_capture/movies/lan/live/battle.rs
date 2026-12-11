@@ -284,7 +284,7 @@ impl BattleOpening {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.observe_commands(&state.match_state, rules, frame)?;
         self.observe_due_orders(&state.match_state.sim_runtime, frame)?;
@@ -294,7 +294,7 @@ impl BattleOpening {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.observe_repair(&state.match_state, rules, frame)?;
         if self.sale_enabled {
@@ -304,7 +304,7 @@ impl BattleOpening {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.observe_sale(&state.match_state, rules, frame)?;
         }
@@ -614,14 +614,14 @@ impl BattleOpening {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let cursor = placement_cursor(
                         &state.match_state,
                         rules,
                         crate::app::shell_rules::active_overlays(
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         self.yard.context("yard")?,
                         "GAPOWR",
@@ -652,7 +652,7 @@ impl BattleOpening {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -757,14 +757,14 @@ impl BattleOpening {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let cursor = placement_cursor(
                         &state.match_state,
                         rules,
                         crate::app::shell_rules::active_overlays(
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         self.yard.context("yard")?,
                         "GAPILE",
@@ -795,7 +795,7 @@ impl BattleOpening {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -823,7 +823,7 @@ impl BattleOpening {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let (clicked, prepared) =
                         rally_click(&state.config, &state.match_state, rules, id)?;
@@ -863,7 +863,7 @@ impl BattleOpening {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     )
                     .context("retail rules")?;
                     let owner = sim
@@ -988,7 +988,7 @@ impl BattleOpening {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let cell = legal_move_cell(&state.match_state, rules, id, desired[index])?;
                     ground_order_with_mouse(state, id, cell)?;
@@ -1022,7 +1022,7 @@ impl BattleOpening {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let approach = legal_move_cell(&state.match_state, rules, ids[0], approach)?;
                     ground_order_with_mouse(state, ids[0], approach)?;
@@ -1038,7 +1038,7 @@ impl BattleOpening {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if mouse_can_pick(&state.config, &state.match_state, rules, target)? {
                     select_entity(state, actor)?;
@@ -1078,7 +1078,7 @@ impl BattleOpening {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let cell = legal_move_cell(&state.match_state, rules, id, cell)?;
                 if !host {
@@ -1123,7 +1123,7 @@ impl BattleOpening {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let goal = legal_move_cell(&state.match_state, rules, id, desired)?;
                     ground_order_with_mouse(state, id, goal)?;
@@ -1160,7 +1160,7 @@ impl BattleOpening {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 )
                 .context("retail repair rules")?;
                 let strength = rules.object("GAPILE").context("retail GAPILE")?.strength;
@@ -1187,7 +1187,7 @@ impl BattleOpening {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let period = repair_period(rules)?;
                 if observation.stop_execution.is_some()
@@ -1292,7 +1292,7 @@ impl BattleOpening {
                 select_entity(state, producer)?;
                 self.sale_local_input = Some(json!({"native_frame":frame,"producer":producer,
                     "sell_mode_after_click":true,"sell_mode_after_key_release":false,
-                    "selected_before_execution":projected_selection(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, &state.match_state.sim_runtime))==[producer]}));
+                    "selected_before_execution":projected_selection(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, state.match_state.sim_runtime.rules()))==[producer]}));
                 self.step = Step::SalePending;
                 action = Some(
                     "real E1 successor then Sell key/GAPILE click; leave mode and select pending seller",
@@ -1312,7 +1312,7 @@ impl BattleOpening {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     )
                     .context("retail reentry rules")?;
                     let owner = sim.entities().get(id).context("paid reentry GI")?.owner();
@@ -2299,7 +2299,7 @@ impl BattleOpening {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         frame: u32,
     ) -> Result<()> {
-        let Some(log) = &match_state.match_diagnostics.replay_log else {
+        let Some(log) = match_state.match_diagnostics.replay_log() else {
             return Ok(());
         };
         ensure!(
@@ -3614,7 +3614,7 @@ pub(super) fn latency_move_with_mouse(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     ensure!(
         projected_selection(&state.match_state, rules) == [actor],
@@ -3653,7 +3653,7 @@ pub(super) fn latency_move_with_mouse(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             legal_move_cell(&state.match_state, rules, actor, desired)
                 .ok()
@@ -3762,7 +3762,7 @@ pub(super) fn mobile_move_with_mouse(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             legal_move_cell(&state.match_state, rules, id, desired)
                 .ok()
@@ -3773,7 +3773,7 @@ pub(super) fn mobile_move_with_mouse(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     *cell != from
                         && clicks_own_cell(&state.config, &state.match_state, rules, *cell)
@@ -3828,7 +3828,7 @@ pub(super) fn latency_stop_with_keyboard(state: &mut AppState, actor: u64) -> Re
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     ensure!(
         projected_selection(&state.match_state, rules) == [actor],
@@ -3920,7 +3920,7 @@ pub(super) fn selected_move_with_mouse(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             let Ok(cell) = legal_move_cell(&state.match_state, rules, actor, (x, y)) else {
                 continue;
@@ -3940,7 +3940,7 @@ pub(super) fn selected_move_with_mouse(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             if empty_ground_point(
                 crate::app::input::entity_pick::presented(
@@ -4033,7 +4033,7 @@ fn repair_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         ensure!(
             projected_selection(&state.match_state, rules).is_empty(),
@@ -4080,7 +4080,7 @@ fn sell_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         ensure!(
             projected_selection(&state.match_state, rules).is_empty(),
@@ -4253,7 +4253,7 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     );
     if selected != [id] {
@@ -4270,7 +4270,7 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         ensure!(
             projected_selection(&state.match_state, rules).is_empty(),
@@ -4287,7 +4287,7 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     ensure!(
         projected_selection(&state.match_state, rules) == [id],
@@ -4440,7 +4440,7 @@ fn click_entity(state: &mut AppState, id: u64) -> Result<()> {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     ensure!(
         picked == Some(id),
@@ -4468,7 +4468,7 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let world = crate::app::input::entity_pick::presented(
         &state.config,
@@ -4494,7 +4494,7 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     Ok(crate::app::input::entity_pick::hover_object_at_point(
         crate::app::input::entity_pick::presented(&state.config, &state.match_state, rules, sim),

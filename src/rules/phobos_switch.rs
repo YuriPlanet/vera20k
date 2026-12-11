@@ -67,12 +67,16 @@
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
-//! `ShowSpawnsPips`), and the warhead animation enhancements (a WarheadType's
-//! `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/`ScatterMin`/
-//! `ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
-//! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`
-//! and `Conventional.IgnoreUnits`, with the `[General]`
-//! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` fallbacks).
+//! `ShowSpawnsPips`), crate improvements (`[CrateRules]` `CrateOnlyOnLand`,
+//! `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold`, and a VehicleType's
+//! `CrateGoodie.RerollChance`), and the warhead animation enhancements (a
+//! WarheadType's `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
+//! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
+//! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,
+//! `Conventional.IgnoreUnits`, `PlayAnimAboveSurface`, `PlayAnimUnderground`
+//! and `AnimZAdjust`, with the `[General]`
+//! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
+//! `WarheadAnimZAdjust` fallbacks).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

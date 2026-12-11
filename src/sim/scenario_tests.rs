@@ -42,8 +42,6 @@ mod spy_infiltration_retail_tests;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod superweapon;
 #[cfg(all(test, tests_sim_headless_retail))]
-mod team_script_vm;
-#[cfg(all(test, tests_sim_headless_retail))]
 mod trigger_runtime_skirmish_map_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod world;

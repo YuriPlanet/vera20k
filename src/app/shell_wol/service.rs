@@ -19,500 +19,15 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::ShellBox;
-use crate::ui::wol_chat::WolChatLine;
-use crate::ui::wol_lobby::{WolChannel, WolMember, WolRoomSummary};
-use crate::ui::wol_login::WolCredential;
 use crate::ui::wol_shell::{WolMode, WolWaitBox};
 use crate::util::config::GameConfig;
 
-/// Which WOLAPI stands behind the visit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WolProvider {
-    /// VERA's authenticated HTTPS lobby and UDP relay.
-    Online,
-    /// No Westwood online components (every retail install today): the
-    /// WOLAPI object cannot be created (`0x00786390` -> `0x00785711`).
-    Unavailable,
-    /// A diagnostics/test service drains requests and injects events.
-    Controlled,
-    /// VERA's offline stand-in service ([`super::test_service`]), which only
-    /// shell captures select.
-    TestService,
-}
+pub(crate) use crate::app::match_protocol::wol::{
+    NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
+    WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList,
+};
 
-/// One server record (`0xF8` bytes; IRC type at +0x5F). `name` is the text
-/// at +0x18; its display name is the part after the first ':'.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolServer {
-    pub(crate) name: String,
-}
-
-impl WolServer {
-    /// The text after the first ':' (`strchr` at `0x00787220`/`0x0078756E`);
-    /// none without a ':' or with nothing after it.
-    fn display_name(&self) -> Option<&str> {
-        self.name
-            .split_once(':')
-            .map(|(_, rest)| rest)
-            .filter(|rest| !rest.is_empty())
-    }
-
-    /// `0x0078686E..0x007868B5`: the name with everything through the
-    /// first ':' removed, as the persona stores it.
-    pub(super) fn persona_server(&self) -> &str {
-        self.name
-            .split_once(':')
-            .map_or(&self.name, |(_, rest)| rest)
-    }
-}
-
-/// The server sink's IRC records in their native order and the record its
-/// preferred-server selection left in `[0xB76468]`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolServerList {
-    pub(crate) servers: Vec<WolServer>,
-    pub(crate) selected: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WolApiStatus {
-    Available,
-    /// `TXT_APIMISSING`: missing or invalid.
-    Missing,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolLoginAccepted {
-    /// The message of the day the login sink stores in `[0xB73AE0]`.
-    pub(crate) motd: String,
-    /// VERA: the lobby lets a room's players visit the public lobby
-    /// (docs/en/lobby-protocol.md "Visiting the lobby").
-    pub(crate) lobby_visits: bool,
-    /// VERA: the lobby offers `campaign_rooms` (docs/en/lobby-protocol.md).
-    pub(crate) campaign_rooms: bool,
-    pub(crate) official_rulesets: bool,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum WolServiceRequest {
-    /// `WOL__EnsureWolapiObject` `0x00786390`.
-    EnsureApi,
-    /// Read the credential store (API+0x90, slots 1..32).
-    ListCredentials,
-    /// `0x00797640`: API+0x10 with these SKU flags (`0x2900`, or `0x2300`
-    /// for mode 3).
-    FetchServers { flags: u32 },
-    /// `0xC4`'s Disconnect during the connect: `SetEvent(event 0)` ends the
-    /// running wait. A Disconnect during the server list leaves WOL, which
-    /// ends the visit and with it the service session; nothing is queued.
-    CancelWait,
-    /// `0x007864C0`: API+0x14 with the selected record, the nickname and
-    /// password copied into it (+0xE4/+0xEE) and the changed byte. VERA
-    /// online: an empty password enters as a guest or, with `remember`, as
-    /// the account this computer remembers (docs/en/lobby-protocol.md
-    /// "Accounts").
-    Connect {
-        server: WolServer,
-        nickname: String,
-        password: String,
-        changed: bool,
-        remember: bool,
-        generated_guest: bool,
-    },
-    /// VERA online: a lobby account request; the answer is
-    /// [`WolServiceEvent::Account`].
-    Account {
-        attempt: u64,
-        request: crate::ui::wol_account::AccountRequest,
-    },
-    /// VERA online: Remember password was unticked for the remembered
-    /// account; this computer forgets its sign-in, here and at the lobby.
-    ForgetSignIn,
-    /// Forget Account: API+0x94(slot, "", "", 1).
-    ForgetCredential { slot: u32 },
-    /// Remember after a login: `0x00789500(nickname, password, changed,
-    /// locale)`, which stores the account (API+0x94) and the slot's locale
-    /// (API+0xC8, `0x00789610..0x0078961E`).
-    StoreCredential {
-        nickname: String,
-        password: String,
-        changed: bool,
-        locale: i32,
-    },
-    /// API+0xBC: the locales of these users (the connect asks for its own,
-    /// `0x00786A01..0x00786A48`).
-    RequestLocales { names: Vec<String> },
-    /// API+0xB8: this user's locale.
-    SetLocale(i32),
-    /// API+0xD0: how many locales the service knows (`0xFE`'s init,
-    /// `0x00796C9C`).
-    LocaleCount,
-    /// `0x0077F120`: API+0x18 for channel type `kind` (0 chat lobbies,
-    /// `0x29` games) with `flags`.
-    ListChannels { kind: u32, flags: u32 },
-    /// `0x00788800`: API+0x20 with the record and its key at `+0xD7`.
-    JoinChannel { channel: WolChannel, key: String },
-    /// API+0x24: leave the current channel.
-    LeaveChannel,
-    /// VERA: a game room's member also joins the public lobby to look round
-    /// it, staying in the room (docs/en/lobby-protocol.md "Visiting the lobby").
-    VisitLobby,
-    /// VERA: the visitor leaves the public lobby for their room.
-    EndVisit,
-    /// VERA: the lobby page's chat while visiting, to the visited lobby; a
-    /// page goes wherever its player is listed.
-    VisitChat { line: WolChatLine, to: Vec<String> },
-    /// VERA: the lobby page's action line while visiting, to the visited
-    /// lobby.
-    VisitEmote { text: Vec<u16>, to: Vec<String> },
-    /// VERA HTTPS cleanup intent when the visit returns while its live service
-    /// is borrowed by a callback. The same service owns the match/finish ID.
-    MatchReturned,
-    /// API+0x34 from the logout `0x00785EA0`.
-    Logout,
-    /// `0x00789B60`: API+0x1C with the new game channel's record and its
-    /// key at `+0xD7`. `ranked` false is VERA's unticked Ranked game, which
-    /// asks its lobby to keep the room's games unranked.
-    CreateChannel {
-        channel: WolChannel,
-        key: String,
-        ranked: bool,
-    },
-    /// `0x0077E1D0`, the pager `0x0078A6B0`/`0x0078A8F0` or the locate
-    /// `0x0078A470` from the lobby; `to` are the selected users of a
-    /// private line.
-    Chat { line: WolChatLine, to: Vec<String> },
-    /// `0x0077E300`: an action line, private to `to` when any.
-    Emote { text: Vec<u16>, to: Vec<String> },
-    /// `0x0077E110`: API+0x7C with `[WOnline] LangFilter`.
-    SetLangFilter(i32),
-    /// `0x0077E110`: API+0x68 with AllowFind and AllowPage.
-    SetFindPage { find: i32, page: i32 },
-    /// API+0xB0: a squad's record; 0 asks for the user's own (the lobby
-    /// runner's entry `0x00787B33..0x00787B53`, a joiner's at
-    /// `0x007A62B7..0x007A62EE`). The answer is [`WolServiceEvent::Squad`].
-    SquadInfo { id: i32 },
-    /// API+0xDC: the buddy list (`0x116`'s init, the lobby runner's entry
-    /// `0x00787BC8`); the answer is [`WolServiceEvent::Buddies`].
-    ListBuddies,
-    /// API+0xE0 with the name (at most 9 bytes at `+0x24`): Add Buddy
-    /// `0x0079DFE0`. Its result sink `+0x98` ignores the answer.
-    AddBuddy(String),
-    /// API+0xE4: Remove `0x0079CBA0`; its sink `+0x9C` ignores the answer.
-    RemoveBuddy(String),
-    /// API+0x60 for one buddy of the locate queue `0xB76980`; the find sink
-    /// answers with [`WolServiceEvent::Located`].
-    Locate(String),
-    /// The ladder API `[0xAC1170]` vt+0x14 for the names (SKU
-    /// `[0xB77A90]`); the answer is [`WolServiceEvent::Ladder`].
-    LadderRecords(Vec<String>),
-    /// The ladder API vt+0x38 for the names; the answer is
-    /// [`WolServiceEvent::HighScores`].
-    HighScores(Vec<String>),
-    /// `0x007A0690`: API+0x30, the private ANSI text
-    /// [`super::quick_match::MatchRequest::text`] to the Quick Match lobby's
-    /// matchbot. The service fills the transport fields
-    /// ([`super::quick_match::MatchTransport`]).
-    RequestMatch {
-        matchbot: String,
-        request: super::quick_match::MatchRequest,
-    },
-    /// VERA's chat translation of a received line into `target`, the
-    /// language chosen when it arrived; [`super::translation`] shows the
-    /// reply.
-    Translate {
-        text: Vec<u16>,
-        target: crate::ui::chat_translation::ChatLanguage,
-        line: super::translation::TranslatedLine,
-    },
-    /// VERA online: the running matches the player can watch, asked with
-    /// the game list; the answer is [`WolServiceEvent::Matches`].
-    ListMatches,
-    /// VERA online: the lobby's `watch` of a listed match. Its grant is the
-    /// live service's; a refusal is [`WolServiceEvent::WatchRefused`].
-    Watch { match_id: String },
-}
-
-impl std::fmt::Debug for WolServiceRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WolServiceRequest")
-            .field("kind", &std::mem::discriminant(self))
-            .finish_non_exhaustive()
-    }
-}
-
-/// One ladder record (`0x6C` bytes) of the ladder sink
-/// `CNetUtilEventSink+0x10` (`0x007A3100`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct WolLadderRecord {
-    pub(crate) name: String,
-    /// `+0x08`.
-    pub(crate) wins: i32,
-    /// `+0x0C`.
-    pub(crate) losses: i32,
-    /// `+0x10`.
-    pub(crate) points: i32,
-    /// VERA's OS in hundredths, which the lobby sends beside `points`, the
-    /// OS rounded; not in the native record.
-    pub(crate) os_hundredths: i32,
-    /// `+0x1C`.
-    pub(crate) rank: i32,
-    /// `+0x20`.
-    pub(crate) disconnects: i32,
-}
-
-impl WolLadderRecord {
-    /// The OS as the leaderboard shows it, to the hundredth: `48.51`.
-    pub(crate) fn os_text(&self) -> String {
-        let os = self.os_hundredths.max(0);
-        format!("{}.{:02}", os / 100, os % 100)
-    }
-}
-
-/// One high-score record (`0x44` bytes) of `CNetUtilEventSink+0x24`
-/// (`0x007A3B30`); the player list compares its fields unsigned.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct WolHighScoreRecord {
-    /// `+0x1C`.
-    pub(crate) name: String,
-    /// `+0x0C`: the badge's points.
-    pub(crate) points: u32,
-    /// `+0x10`: the rank the digits show.
-    pub(crate) rank: u32,
-    /// `+0x14`: one bit per finished co-op campaign.
-    pub(crate) coop: u32,
-}
-
-/// VERA online: one running match (docs/en/lobby-protocol.md "Watching"), with
-/// what the game list shows and who plays it: one the player can watch, or
-/// one the list shows only as running.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct WolMatch {
-    /// What `watch` names.
-    pub(crate) match_id: String,
-    /// The room's name; empty when it has none.
-    pub(crate) name: String,
-    pub(crate) map: String,
-    /// Zero, as is `max_watchers`, for a match the player may not watch.
-    pub(crate) watchers: u32,
-    pub(crate) max_watchers: u32,
-    /// The playing humans; none of a match the player may not watch.
-    pub(crate) names: Vec<String>,
-    pub(crate) summary: Option<WolRoomSummary>,
-    /// The player may watch it (`matches`), rather than only see it run
-    /// (`running`).
-    pub(crate) watchable: bool,
-    /// Its room has a password; a match the player can watch never has one.
-    pub(crate) keyed: bool,
-    /// VERA: the lobby's id of the room it is played in, by which the game
-    /// list names that room once it is open again; empty from a lobby that
-    /// does not say.
-    pub(crate) room_id: String,
-}
-
-impl WolMatch {
-    /// VERA: a match the player may not watch, whose room they may wait to
-    /// join once it ends: the lobby names the room.
-    pub(crate) fn waitable(&self) -> bool {
-        !self.watchable && !self.room_id.is_empty() && !self.name.is_empty()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolServiceEvent {
-    Api(WolApiStatus),
-    /// The credential store's slots.
-    Credentials(Vec<WolCredential>),
-    /// The NetStatus sink `0x007AA6D0`. During the server-list wait
-    /// (`0x00797669` holds `[0xB77DC0]` at 1) it is event 9's status
-    /// `[0xB77DE8]`; while connected, [`NET_STATUS_LOST`] is a lost
-    /// connection.
-    NetStatus(u32),
-    /// Event 1 (server sink `0x007A41C0`), or its negative result (event 0
-    /// with `TXT_NO_SERV_LIST`).
-    ServerList(Result<WolServerList, ()>),
-    /// The login sink `0x007A5290`: 0 with the MOTD, or the result code.
-    Login(Result<WolLoginAccepted, u32>),
-    /// The channel-list sink: every record of one requested type.
-    Channels {
-        kind: u32,
-        channels: Vec<WolChannel>,
-    },
-    /// The chat sink's OnJoin `0x007A5890` for this user: the joined
-    /// channel with its users, or the result code.
-    Joined(Result<super::lobby::WolJoined, u32>),
-    /// VERA: the match ended and the lobby gave back the game room this
-    /// player stayed in (`room_reopened`), owner first.
-    RoomReopened(super::lobby::WolJoined),
-    /// VERA: the host left and the lobby made `name` the game room's host,
-    /// this user or another, with the room renamed for them where it was
-    /// named as games name rooms (`host_changed`, docs/en/lobby-protocol.md
-    /// "Host handover").
-    HostChanged {
-        name: String,
-        channel: Option<WolChannel>,
-    },
-    /// VERA: this player visits the public lobby from their game room
-    /// (`joined` marked `visit`).
-    VisitJoined(super::lobby::WolJoined),
-    /// VERA: another user joined the visited lobby.
-    VisitUserJoined(WolMember),
-    /// VERA: another user left the visited lobby.
-    VisitUserLeft(String),
-    /// VERA: a chat line in the visited lobby.
-    VisitMessage {
-        from: WolMember,
-        text: Vec<u16>,
-        /// As for [`Self::Message`].
-        localized: bool,
-        private: bool,
-        action: bool,
-        sent_at: Option<u64>,
-    },
-    /// OnJoin for another user of the current channel.
-    UserJoined(WolMember),
-    /// OnPart of another user (by name).
-    UserLeft(String),
-    /// OnPart for this user: `[0xB77DD0]` cleared.
-    ChannelLeft,
-    /// The private game-options sink `+0x54` (`0x007A8260`): a guest's
-    /// `R` choices, decoded (the observer flag is country -3).
-    PlayerChoices {
-        from: String,
-        slot: crate::skirmish_launch::SkirmishLocalSlot,
-        observer: bool,
-    },
-    /// The public game-options sink `+0x58` (`0x007A7EA0`): a user's
-    /// `A<n>` readiness.
-    PlayerReady {
-        from: String,
-        value: i32,
-    },
-    /// The same sink's `K<n>` map status (`0x005E4C39`): `K1` 1, `K2` 2,
-    /// anything else 0.
-    MapStatus {
-        from: String,
-        status: u8,
-    },
-    /// The squad sink `+0x80` (`0x007A4EC0`): the id it reports and the
-    /// record, or the failure.
-    Squad {
-        id: i32,
-        squad: Result<crate::ui::wol_lobby::WolSquad, u32>,
-    },
-    /// The create result and the channel's users.
-    Created(Result<Vec<WolMember>, u32>),
-    /// The page sinks: `ansi` for `0x007A9200`, otherwise the UTF-16
-    /// `0x007A9550`, which gamemd's own pages (API+0xF8 with UTF-16 text)
-    /// most likely reach.
-    Page {
-        from: WolMember,
-        text: Vec<u16>,
-        ansi: bool,
-    },
-    /// The page-send result sink `CChatEventSink+0x6C` (`0x007A9800`).
-    PageResult(Result<(), u32>),
-    /// VERA online: the lobby's answer to a
-    /// [`WolServiceRequest::Account`], or the message to show.
-    Account(Result<crate::ui::wol_account::AccountSuccess, String>),
-    /// A chat or action line from another user: the chat sinks
-    /// `0x007A8DA0` (public), `0x007A8FC0` (private), `0x007AB170` (public
-    /// action), `0x007AAFB0` (private action) and, without `ansi`, their
-    /// UTF-16 forms (`0x007A8ED0`, `0x007A9110`, `0x007AB260`,
-    /// `0x007AB0A0`). A matchbot's private `Start <options>:<players>`
-    /// carries its options decoded (`0x005E3D10`'s default arm, as for a
-    /// host's options).
-    Message {
-        from: WolMember,
-        text: Vec<u16>,
-        /// VERA: the lobby's own line, `text` from its phrases in the
-        /// interface language.
-        localized: bool,
-        /// VERA: the lobby's warning that a player's game differs from the
-        /// host's, shown red.
-        warning: bool,
-        private: bool,
-        action: bool,
-        ansi: bool,
-        options: Option<Box<crate::app::shell_network_setup::HostOptions>>,
-        /// When VERA20K Online's lobby sent it (Unix seconds); a notice's
-        /// is when it was set.
-        sent_at: Option<u64>,
-    },
-    /// The find sink `0x007A9970`: the channel the located user is in, or
-    /// the result code.
-    Located(Result<WolChannel, u32>),
-    /// VERA: the season VERA20K Online's `ladder` event came from, before
-    /// its records ([`super::lobby::ladder_season`]).
-    LadderSeason(Option<u32>),
-    /// The ladder sink `CNetUtilEventSink+0x10` (`0x007A3100`): records
-    /// for the table `[0xB77E0C]`.
-    Ladder(Vec<WolLadderRecord>),
-    /// The high-score sink `CNetUtilEventSink+0x24` (`0x007A3B30`): records
-    /// for the table `0xB76640`, or a failed result (only logged).
-    HighScores(Result<Vec<WolHighScoreRecord>, u32>),
-    /// The buddy-list sink `CChatEventSink+0x94` (`0x007AC220`): the
-    /// users of the list, or a negative result.
-    Buddies(Result<Vec<String>, u32>),
-    /// `CChatEventSink+0x84` (`0x007AB8E0`): the users' locales for the
-    /// table `0xB76530`, or a failed result (only logged).
-    UserLocales(Result<Vec<(String, i32)>, u32>),
-    /// API+0xD0's answer: the locale count `0xFE` lists.
-    LocaleCount(i32),
-    /// The kick sink `0x007AB670`: `user` (flagged
-    /// [`crate::ui::wol_lobby::MEMBER_LOCAL`] for this user) was kicked out
-    /// of `channel` by `by`.
-    Kicked {
-        channel: WolChannel,
-        user: WolMember,
-        by: WolMember,
-    },
-    /// The ban sink `0x007AB3C0`: `name` banned from, or unbanned in, the
-    /// current channel.
-    ChannelBan {
-        name: String,
-        banned: bool,
-    },
-    /// VERA online: the running matches, those the player can watch first;
-    /// none from a lobby from before watching.
-    Matches(Vec<WolMatch>),
-    /// VERA online: the lobby refused a [`WolServiceRequest::Watch`] with
-    /// this code ([`super::lobby::WATCH_UNKNOWN_MATCH`] and its siblings).
-    WatchRefused(u32),
-}
-
-/// The server status that completes the list wait with event 1, and that
-/// means a lost connection outside it.
-pub(crate) const SERVER_STATUS_READY: u32 = 0x0004_012F;
-pub(crate) const NET_STATUS_LOST: u32 = SERVER_STATUS_READY;
-
-/// What the flow waits for.
-#[derive(Debug, Clone, Default)]
-pub(super) enum Awaiting {
-    #[default]
-    Nothing,
-    Api,
-    /// Both event 1 and event 9 = `0x4012F` must arrive, in either order.
-    Servers {
-        ready: bool,
-        list: Option<WolServerList>,
-    },
-    /// Waiting non-blockingly for the background launcher-ticket exchange to
-    /// settle before opening the sign-in form or auto-connecting.
-    LauncherExchange {
-        deadline: Instant,
-    },
-    /// `0x007864C0`'s wait: 100 ms polls with a 30 000 ms budget
-    /// (`0x007865A4..0x007865CC`); running out fails silently.
-    Connect {
-        deadline: Instant,
-    },
-    /// The locale wait after the connect (`0x00786A4E..0x00786AB8`): event
-    /// 14 or the same 30 s end it, and neither fails the login.
-    Locale {
-        deadline: Instant,
-    },
-}
+pub(crate) use crate::app::services_protocol::{Awaiting, WolServiceEvent, WolServiceRequest};
 
 /// The connect and locale waits' silent limit (`MOV EDI,0x7530`).
 const WAIT_LIMIT: Duration = Duration::from_millis(30_000);
@@ -920,7 +435,11 @@ fn after_server_list(state: &mut AppState) {
         // The launcher signed the player in. Its name goes straight
         // to the lobby; a sign-in that did not work says so over the form.
         match super::live_service::launcher_offer(
-            state.frontend.wol.as_ref(),
+            state
+                .frontend
+                .wol
+                .as_ref()
+                .and_then(|visit| visit.live_service.as_ref()),
             &state.frontend.launcher_sign_in,
         ) {
             super::live_service::LauncherOffer::Auto(name) => {
@@ -1154,7 +673,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1192,7 +711,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1217,7 +736,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::lobby::message_received(
                 &mut state.frontend,
@@ -1260,7 +779,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::lobby::message_received(
                 &mut state.frontend,
@@ -1319,7 +838,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1347,7 +866,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::lobby::channel_ban(
                 &mut state.frontend,
@@ -1483,7 +1002,7 @@ pub(super) fn message_box(strings: &Strings, body: String, yes_no: bool) -> Shel
 
 /// A VERA-specific box over the current WOL page, whose OK returns to the
 /// welcome (the online visit's sign-in). False outside WOL.
-pub(super) fn show_text_box(
+pub(crate) fn show_text_box(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
@@ -1509,7 +1028,7 @@ pub(super) fn show_text_box(
 
 /// A live-service refusal whose reason no CSF label carries: the box its
 /// failure opened shows `body` instead. False when no box is open.
-pub(super) fn replace_open_box_body(
+pub(crate) fn replace_open_box_body(
     wol: Option<&mut WolVisit>,
     window: &crate::app::state::PlatformWindow,
     body: &str,
@@ -1564,7 +1083,7 @@ fn apply(state: &mut AppState, step: WolStep) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 super::my_info::open(
                     &mut state.shell_art,
@@ -1904,14 +1423,22 @@ fn poll_deadline(state: &mut AppState) -> Option<Instant> {
     if let Awaiting::LauncherExchange { deadline } = awaiting {
         let now = Instant::now();
         if super::live_service::launcher_pending(
-            state.frontend.wol.as_ref(),
+            state
+                .frontend
+                .wol
+                .as_ref()
+                .and_then(|visit| visit.live_service.as_ref()),
             &state.frontend.launcher_sign_in,
         ) {
             if now < deadline {
                 return Some((now + Duration::from_millis(50)).min(deadline));
             }
             super::live_service::expire_launcher_exchange(
-                state.frontend.wol.as_ref(),
+                state
+                    .frontend
+                    .wol
+                    .as_ref()
+                    .and_then(|visit| visit.live_service.as_ref()),
                 &state.frontend.launcher_sign_in,
             );
         }
@@ -2280,7 +1807,7 @@ mod tests {
     #[test]
     fn credentials_are_kept_whatever_the_flow_waits_for() {
         let mut visit = visit_waiting_servers();
-        let stored = vec![WolCredential {
+        let stored = vec![crate::ui::wol_login::WolCredential {
             slot: 1,
             nickname: "Alpha".into(),
             password: "12345678".into(),

@@ -29,12 +29,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-pub(crate) mod canvas;
+pub mod canvas;
 mod pictures;
-mod placement;
-pub(crate) mod session;
+pub mod placement;
 
-pub(crate) use pictures::{MapPictures, drawing_map, stop_for_exit};
+pub use pictures::{MapPictures, drawing_map, stop_for_exit};
 
 /// The switch that starts a hidden map-picture run.
 const FLAG: &str = "--map-picture";
@@ -43,7 +42,7 @@ const FLAG: &str = "--map-picture";
 /// directory (`entry::adopt_android_data_dir`): the arguments a desktop run is
 /// started with ([`MapPictureRequest::run_args`]), one to a line. The helper
 /// deletes it once it holds its lock ([`take_request_file`]).
-pub(crate) const HELPER_REQUEST: &str = "tmp/mappic-request";
+pub const HELPER_REQUEST: &str = "tmp/mappic-request";
 /// Android: the lock a helper holds until its process ends
 /// ([`hold_helper_lock`]).
 const HELPER_LOCK: &str = "tmp/mappic.lock";
@@ -75,12 +74,12 @@ pub struct MapPictureRequest {
     /// Where the start markers' JSON goes, when asked ([`session`]).
     markers: Option<PathBuf>,
     /// The parent game's temporary mod files, borrowed for this picture.
-    pub(crate) prepared_mod: Option<PathBuf>,
+    pub prepared_mod: Option<PathBuf>,
 }
 
 /// The world rectangle a picture shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PictureArea {
+pub enum PictureArea {
     /// Where the map's own preview shows the map ([`placement`]), in the
     /// preview's shape; when it matches no place, `[Header]`'s preview
     /// rectangle, over which the setup screens place the start markers, or
@@ -111,10 +110,30 @@ impl MapPictureRequest {
         &self.map
     }
 
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    pub fn area(&self) -> PictureArea {
+        self.area
+    }
+
+    pub fn max_size(&self) -> (u32, u32) {
+        self.max_size
+    }
+
+    pub fn output(&self) -> &Path {
+        &self.output
+    }
+
+    pub fn markers(&self) -> Option<&Path> {
+        self.markers.as_deref()
+    }
+
     /// The mod a run draws with: the switch it was started with, or with
     /// `--prepared-mod` the selected mod's files its parent game prepared,
     /// borrowed for this picture.
-    pub(crate) fn take_mod_switch(
+    pub fn take_mod_switch(
         &mut self,
         switch: Option<crate::app::mods::ModSwitch>,
     ) -> Result<Option<crate::app::mods::ModSwitch>> {
@@ -132,11 +151,7 @@ impl MapPictureRequest {
 /// Android: draw `request` with the `:mappic` helper process, which reads it
 /// from [`HELPER_REQUEST`] with the game's mod switch (`Mods::child_args`) and
 /// runs the hidden map-picture run.
-#[cfg_attr(
-    not(target_os = "android"),
-    expect(dead_code, reason = "only Android has the map-picture helper")
-)]
-pub(crate) fn start_helper(request: &MapPictureRequest, mod_args: &[OsString]) -> Result<()> {
+pub fn start_helper(request: &MapPictureRequest, mod_args: &[OsString]) -> Result<()> {
     let path = Path::new(HELPER_REQUEST);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
@@ -170,7 +185,7 @@ fn write_request_file(path: &Path, args: &[OsString]) -> Result<()> {
 /// Take the arguments the menus left for the helper ([`write_request_file`]):
 /// read them and delete the file, so the menus can tell this helper's end
 /// ([`helper_done_with_request`]). The helper holds its lock first.
-pub(crate) fn take_request_file(path: &Path) -> Result<Vec<OsString>> {
+pub fn take_request_file(path: &Path) -> Result<Vec<OsString>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     if let Err(error) = std::fs::remove_file(path) {
         // The menus then see this helper's end only by its picture or their
@@ -187,7 +202,7 @@ pub(crate) fn take_request_file(path: &Path) -> Result<Vec<OsString>> {
 /// system lets go of it when the process ends, and only then do the menus
 /// start the next helper ([`helper_ended`]): a start that reached this process
 /// while it ended would run in it and be lost with it.
-pub(crate) fn hold_helper_lock() {
+pub fn hold_helper_lock() {
     match open_helper_lock().and_then(|file| file.lock().map(|()| file)) {
         // Never closed: the lock lasts as long as the process.
         Ok(file) => std::mem::forget(file),
@@ -198,17 +213,13 @@ pub(crate) fn hold_helper_lock() {
 /// Android: whether the helper started for the last request is over, with or
 /// without a picture: it took the request ([`take_request_file`]) while it
 /// held its lock, and the lock is free again.
-#[cfg_attr(
-    not(target_os = "android"),
-    expect(dead_code, reason = "only Android has the map-picture helper")
-)]
-pub(crate) fn helper_done_with_request() -> bool {
+pub fn helper_done_with_request() -> bool {
     !Path::new(HELPER_REQUEST).exists() && helper_ended()
 }
 
 /// Android: whether no helper process lives, so a start makes a fresh one
 /// ([`hold_helper_lock`]).
-pub(crate) fn helper_ended() -> bool {
+pub fn helper_ended() -> bool {
     match open_helper_lock() {
         Ok(file) => !matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
         // No helper made it yet; and a lock that fails otherwise must not stop
@@ -246,7 +257,7 @@ pub fn watch_lifetime() {
 }
 
 /// The run's arguments, flag first, as the menus write them.
-pub(crate) fn parse_args(args: Vec<OsString>) -> Result<MapPictureRequest> {
+pub fn parse_args(args: Vec<OsString>) -> Result<MapPictureRequest> {
     let mut args = args.into_iter();
     ensure!(
         args.next().as_deref() == Some(OsStr::new(FLAG)),
@@ -352,7 +363,7 @@ impl MapPictureRequest {
     /// (`Mods::child_args`), which start-up takes out first, and with `ra2`
     /// the game's edition (`util::ra2_launch::enabled`): RA2 Mode reads other
     /// rules and theaters.
-    pub(crate) fn run_args(&self, mod_args: &[OsString], ra2: bool) -> Vec<OsString> {
+    pub fn run_args(&self, mod_args: &[OsString], ra2: bool) -> Vec<OsString> {
         let mut args = self.args();
         args.extend_from_slice(mod_args);
         if ra2 {
@@ -399,7 +410,7 @@ fn generation_folder(pictures: &Path, ra2_dir: &Path, mod_dir: Option<&Path>) ->
 }
 
 /// Write packed RGB as a PNG, whole or not at all.
-fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Result<()> {
+pub fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Result<()> {
     use image::ImageEncoder;
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png).write_image(
@@ -456,7 +467,7 @@ fn decode_png(path: &Path, bytes: &[u8]) -> Option<crate::map::preview::DecodedP
     })
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

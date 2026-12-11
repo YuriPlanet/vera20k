@@ -111,7 +111,7 @@ fn mover(sim: &mut Simulation, kind: LocomotorKind) -> GameEntity {
         LocomotorKind::Walk => {
             entity.set_category_for_test(EntityCategory::Infantry);
             entity.set_is_voxel_for_test(false);
-            entity.set_sub_cell(Some(0));
+            entity.set_sub_cell_for_test(Some(0));
             // Walk follows its Foot+5E0 route toward its destination.
             entity
                 .locomotor

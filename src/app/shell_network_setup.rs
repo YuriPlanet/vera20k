@@ -5,7 +5,7 @@
 //! `wol`; every shared helper branches on GameMode like the native ones.
 
 mod actions;
-pub(crate) mod agreement;
+pub(crate) use vera20k_app_match::app::shell_network_setup::agreement;
 pub(crate) mod bans;
 pub(crate) mod campaign_room;
 mod cooperative;
@@ -23,7 +23,7 @@ pub(crate) use service::{
 };
 mod team_menus;
 mod teams;
-pub(crate) use teams::{lobby_refused_newest_option, lobby_refused_option, starts_needed};
+pub(crate) use teams::{lobby_refused_newest_option, lobby_refused_option};
 pub(crate) mod view;
 mod wol;
 pub(crate) use actions::{
@@ -64,94 +64,9 @@ use crate::util::time::Instant;
 /// `NetworkSetupProtocol::quiet_joins_until`.
 const QUIET_JOINS: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Requests are service-boundary observations. They never create a peer,
-/// acknowledge readiness or complete GO without an admitted response.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum NetworkSetupRequest {
-    PublishOptions,
-    PublishRoster,
-    /// Cooperative's campaign record, the `C0` text type `0x17` carries to
-    /// every guest (`0x0049D680` through `0x005E3720`).
-    PublishCooperativeCampaign(String),
-    MapStatus(u8),
-    PrepareMapForHandoff {
-        received_budget: i32,
-    },
-    PlayerChoices {
-        row: u8,
-        slot: crate::skirmish_launch::SkirmishLocalSlot,
-        observer: bool,
-    },
-    Ready(bool),
-    RequestAcceptance,
-    Kick {
-        name: String,
-        /// VERA's rooms: the host's own kick, which keeps the player out of
-        /// the room for five minutes. Joins the host turns away do not.
-        keep_out: bool,
-    },
-    Leave,
-    Chat(Vec<u16>),
-    Go {
-        agreed_seed: u32,
-        max_ahead_frames: i32,
-    },
-    /// WOL chat through API+0x3C/+0xE8/+0xF8/+0x60 (`0077E1D0`, `0077E300`,
-    /// `0078A6B0`, `0078A8F0`, `0078A470`). Locally echoed lines are not
-    /// requests. Reply targets are resolved by the service from `00B77E30`.
-    WolChat(WolChatLine),
-    WolEmote(Vec<u16>),
-    /// C2 commit `0x790BB9`: API+0x48 StartGame with every channel user.
-    StartGame {
-        users: Vec<String>,
-    },
-    /// `0078F000`: channel mode/topic/limit advertisement of this game.
-    Advertise,
-    /// VERA's room: the host's Balance sends `/balance` as typed.
-    Balance,
-    /// Host join sink `007A6E7D`: tell a new user which row is the observer
-    /// row (`"O<digit>"`, 8 when there is none).
-    ObserverSlot {
-        name: String,
-        row: u8,
-    },
-}
-
-/// The setup's start as its inputs see it. The online live service owns the
-/// outstanding request (`StartPreparation`) and sets this phase with it; the
-/// classic WOL service goes from Idle straight to Submitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StartPhase {
-    Idle,
-    /// VERA's online host: the final settings are published and the guests
-    /// accept that revision; the lobby's `start` is not sent yet.
-    Preparing,
-    /// WOL `00B77DEC`/`00B77E28` after the host's StartGame request, until
-    /// the server's OnGameStart rejects it; a matching OnGameStart holds it
-    /// (`[0xB77E28] = 2`) until the abort or the match. A guest enters it
-    /// only there.
-    Submitted,
-}
-
-impl StartPhase {
-    /// Native's drops while StartGame is pending: the parse's option texts,
-    /// `A` and `K` (`0x5E3E73..0x5E3E90`) and a guest's `R` (`0x7A8260`).
-    /// Preparing takes them:
-    /// its guests' `A` and `K` on the final revision complete it, and an `R`
-    /// cancels it.
-    pub(crate) fn submitted(self) -> bool {
-        self == Self::Submitted
-    }
-
-    /// The host's room holds still from its Start until the abort or the
-    /// match: its edits, the join queue and a newcomer's seat wait, as C2's
-    /// do while StartGame is pending. While the guests accept, only a guest's
-    /// own change, the host's kick or a departure changes the settings, and
-    /// each cancels the start.
-    pub(crate) fn in_progress(self) -> bool {
-        self != Self::Idle
-    }
-}
+pub(crate) use crate::app::match_protocol::network_setup::{
+    LanGoReceiveMode, NetworkSetupRequest, StartPhase,
+};
 
 pub(crate) struct NetworkSetupProtocol {
     campaign_catalog: Vec<campaign_room::CampaignSeries>,
@@ -219,14 +134,6 @@ enum HostMove {
     OffTeam,
     Spectators,
     Seat,
-}
-
-/// The native blocking GO loops decide which global packets are consumed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LanGoReceiveMode {
-    Normal,
-    Defer,
-    RepliesOnly,
 }
 
 #[derive(Debug)]
@@ -606,19 +513,7 @@ pub(crate) fn external(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.external)
 }
 
-/// The network visit an external launch enters: GameMode 4 (relay) or 3
-/// (direct LAN) with the launcher's canonical session admitted as this
-/// client's setup. Source 0 is the room owner, as in the lobby's
-/// `game_started` users, and the direct host.
-pub(crate) fn accept_external_session(
-    session: &mut crate::app::match_runtime::session::MatchSession,
-    launch: SkirmishLaunchSession,
-    context: crate::app::match_runtime::session::NetworkReturnContext,
-) -> anyhow::Result<()> {
-    let host = launch.local_player_index == 0;
-    session.enter_network(context);
-    session.accept_network_setup(launch, host, None, false)
-}
+pub(crate) use crate::app::match_protocol::network_setup::accept_external_session;
 
 /// Install an external launch's setup without a dialog
 /// (`NetworkSetupProtocol::dialogless`): the launcher already agreed the
@@ -1333,7 +1228,15 @@ pub(crate) fn return_after_match(state: &mut AppState) {
     if dialog.wol() {
         crate::app::shell_wol::reenter_after_match(state);
     } else {
-        crate::app::lan_service::restart_lobby_visit(&mut state.frontend, &mut state.match_state);
+        if let Some(report) = crate::app::lan_service::restart_lobby_visit(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.live_network,
+            &mut state.match_state.network_quality,
+            &mut state.match_state.session,
+            &mut state.match_state.lan_service,
+        ) {
+            crate::app::shell_wol::keep_network_report(state.frontend.wol.as_mut(), &report);
+        }
         App::reopen_lan_room(state);
     }
 }
@@ -1352,7 +1255,13 @@ pub(crate) fn leave_match_for_replay(
     }
     let dialog = leave_setup(shell_art, frontend, shell_layout, maps, match_state);
     if !dialog.wol() {
-        crate::app::lan_service::close(frontend, match_state);
+        let fallback_name = frontend.multiplayer_shell_runtime.local_participant().name;
+        crate::app::lan_service::close(
+            &mut match_state.lan_service,
+            match_state.live_network.as_mut(),
+            &match_state.session,
+            &fallback_name,
+        );
     }
     dialog.wol()
 }
@@ -1394,7 +1303,7 @@ pub(crate) fn show_room(
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
         shell_rules,
-        &match_state.sim_runtime,
+        match_state.sim_runtime.rules(),
     );
     crate::app::input::multiplayer_setup::unpark_chat(
         renderer,
@@ -1477,7 +1386,7 @@ fn leave_setup(
     shell_art.clear_map_preview();
     frontend.skirmish_shell_state.choose_map_modal = None;
     if !dialog.wol() {
-        crate::app::lan_service::leave_setup(match_state);
+        crate::app::lan_service::leave_setup(match_state.lan_service.as_mut());
     }
     match_state.session.return_to_network_lobby();
     dialog

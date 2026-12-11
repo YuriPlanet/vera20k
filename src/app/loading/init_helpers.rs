@@ -633,7 +633,7 @@ pub(crate) fn finish_presentation_assets(
             .side_graphical_text(simulation.session().scenario_side())
             .unwrap_or((None, None));
         if image.is_some() || palette.is_some() {
-            crate::app::presentation::outcome_banner::OutcomeBannerArt::build_for_side(
+            crate::app::outcome_banner_art::OutcomeBannerArt::build_for_side(
                 gpu,
                 batch,
                 asset_manager,

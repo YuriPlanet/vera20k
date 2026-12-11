@@ -723,7 +723,7 @@ impl RestartCapture {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let layout = crate::app::input::pause_menu::current_layout(
                         &state.platform,
@@ -1071,7 +1071,7 @@ impl RestartCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if state.frontend.screen == GameScreen::MainMenu
                     && state.frontend.shell_message_box.is_none()

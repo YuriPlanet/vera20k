@@ -207,7 +207,9 @@ fn respond_to_base_attack(
             .get(victim_id)
             .expect("response victim represented");
         let last_attacker_house_index = houses.get(&victim.owner()).map_or(-1, |house| {
-            house.strategy_emergency().last_attacker_house_index()
+            house
+                .strategy_emergency()
+                .last_attacker_house_index_for_test()
         });
         fixture
             .trace

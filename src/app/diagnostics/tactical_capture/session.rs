@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::app::AppState;
 use crate::app::PlatformState;
-use crate::app::diagnostics::debug_overlays::{DebugOverlay, DebugOverlays};
+use crate::app::diagnostics::state::{DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::evidence::{
     ArtifactEvidence, BitmapFontEvidence, BitmapFontSourceEvidence, FinalFingerprint,
@@ -481,7 +481,7 @@ impl TacticalCaptureSession {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.initialize_script_at_rust_l0(
                 &state.frontend,
@@ -496,7 +496,7 @@ impl TacticalCaptureSession {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let observation = self.build_observation(
             &state.frontend,
@@ -504,7 +504,7 @@ impl TacticalCaptureSession {
             rules,
             crate::app::shell_rules::active_overlays(
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             false,
         )?;
@@ -638,7 +638,7 @@ impl TacticalCaptureSession {
 
     fn advance_exact_step(&mut self, state: &mut AppState) -> Result<()> {
         let receipt =
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)
                 .context("advance hidden tactical production step")?;
         self.exact_step_receipts.push(receipt);
         Ok(())
@@ -1123,9 +1123,9 @@ impl TacticalCaptureSession {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+                crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
                 settings,
                 output,
             )?
@@ -1148,9 +1148,9 @@ impl TacticalCaptureSession {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+                crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
                 settings,
             )?);
             self.readback_started = true;

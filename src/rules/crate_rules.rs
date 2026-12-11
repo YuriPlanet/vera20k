@@ -16,15 +16,34 @@ use crate::util::native_x87::NativeF64Bits;
 pub const CRATE_COUNT_LIMIT: i32 = 512;
 
 /// Every `[CrateRules]` field `RulesClass__ReadCrateRules @ 0x0066B900` reads,
-/// in its native read order.
+/// in its native read order, and after them the three Phobos `RulesExt`
+/// crate globals (`src/Ext/Rules/Body.cpp`). A stock game ignores the Phobos
+/// fields, which keep their `RulesExt` defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CrateRules {
-    /// `FreeMCV` -> `Rules+0x40`. `CellClass::PickupCrate @ 0x00481A00` does
-    /// not read it: its MCV pre-empt (`0x00481BB8..0x00481BFF`) gates on the
-    /// lobby Bases byte (`0x00A8B258`), no tracked buildings, more than 1500
-    /// available credits and no tracked `BaseUnit=` vehicle. No other reader
-    /// of `+0x40` is established here.
+    /// `FreeMCV` -> `Rules+0x40`. Stock `CellClass::PickupCrate @ 0x00481A00`
+    /// does not read it: its MCV pre-empt (`0x00481BB8..0x00481BFF`) gates on
+    /// the lobby Bases byte (`0x00A8B258`), no tracked buildings, more than
+    /// 1500 available credits and no tracked `BaseUnit=` vehicle. No other
+    /// stock reader of `+0x40` is established here. Phobos'
+    /// `CellClass_GoodieCheck_FreeMCV` hook reads the same field and gates the
+    /// pre-empt on it.
     pub free_mcv: bool,
+    /// Whether any rules pass wrote `FreeMCV`. A Phobos game defaults the
+    /// field to on by patching the constructor (`0x006656B3`), so the absent
+    /// key plays as yes; a stock game ignores the byte either way.
+    pub free_mcv_present: bool,
+    /// Phobos `[CrateRules] CrateOnlyOnLand=` (`RulesExt::CrateOnlyOnLand`,
+    /// default false): the random placer skips a drawn Water cell instead of
+    /// snapping a crate onto it.
+    pub crate_only_on_land: bool,
+    /// Phobos `[CrateRules] UnitCrateVehicleCap=` (`RulesExt`, default 50):
+    /// the Unit arm's tracked-vehicle ceiling (`0x00481C27`); negative means
+    /// no ceiling.
+    pub unit_crate_vehicle_cap: i32,
+    /// Phobos `[CrateRules] FreeMCV.CreditsThreshold=` (`RulesExt`, default
+    /// 1500): the `Available_Money()` floor in the MCV pre-empt.
+    pub free_mcv_credits_threshold: i32,
     /// `WoodCrateImg` -> `Rules+0xF8`. The three images and
     /// [`Self::unit_crate_type`] are stored IDs of the Types the ordered Rules
     /// processor's factories answered.
@@ -78,6 +97,10 @@ impl Default for CrateRules {
         // Image pointers begin null; stock rulesmd.ini fills them during Process.
         Self {
             free_mcv: false,
+            free_mcv_present: false,
+            crate_only_on_land: false,
+            unit_crate_vehicle_cap: 50,
+            free_mcv_credits_threshold: 1500,
             wood_crate_img: None,
             crate_img: None,
             water_crate_img: None,
@@ -117,7 +140,10 @@ impl CrateRules {
         // this order. Every reader is handed the live value as its default, so
         // a missing key keeps the field. The string keys allocate OverlayType
         // and UnitType objects as they are read.
-        self.free_mcv = section.read_bool("FreeMCV", self.free_mcv);
+        if let Some(free_mcv) = section.read_bool_value("FreeMCV") {
+            self.free_mcv = free_mcv;
+            self.free_mcv_present = true;
+        }
         // ReadString128, then `OverlayTypeClass__FindOrAllocate @ 0x005FEC70`
         // only for a nonempty read; its null for `<none>` and `none` is
         // stored, so unlike the sound below these keys null on a sentinel.
@@ -173,6 +199,61 @@ impl CrateRules {
             let value = section.read_string(key, "", 0x80);
             *target = crate::rules::powerups::powerup_from_name(&value);
         }
+        // Phobos `RulesExt::LoadFromINIFile` reads its crate globals after the
+        // stock section, in this order (`src/Ext/Rules/Body.cpp`).
+        let crate_only_on_land = self.crate_only_on_land;
+        self.crate_only_on_land = crate::rules::phobos_switch::phobos_read(|| {
+            section.read_bool("CrateOnlyOnLand", crate_only_on_land)
+        });
+        let unit_crate_vehicle_cap = self.unit_crate_vehicle_cap;
+        self.unit_crate_vehicle_cap = crate::rules::phobos_switch::phobos_read(|| {
+            section.read_phobos_int("UnitCrateVehicleCap", unit_crate_vehicle_cap)
+        });
+        let free_mcv_credits_threshold = self.free_mcv_credits_threshold;
+        self.free_mcv_credits_threshold = crate::rules::phobos_switch::phobos_read(|| {
+            section.read_phobos_int("FreeMCV.CreditsThreshold", free_mcv_credits_threshold)
+        });
+    }
+
+    /// Hash only the 14 stock `[CrateRules]` fields in their original
+    /// declaration order so stock `simulation_config_hash` stays identical.
+    /// Phobos's four crate fields enter the digest behind `rules.phobos()`.
+    pub fn hash_stock<H: std::hash::Hasher>(&self, state: &mut H) {
+        use std::hash::Hash;
+        let Self {
+            free_mcv,
+            free_mcv_present: _,
+            crate_only_on_land: _,
+            unit_crate_vehicle_cap: _,
+            free_mcv_credits_threshold: _,
+            wood_crate_img,
+            crate_img,
+            water_crate_img,
+            heal_crate_sound,
+            minimum,
+            maximum,
+            radius,
+            regen,
+            unit_crate_type,
+            solo_crate_money,
+            silver_crate,
+            wood_crate,
+            water_crate,
+        } = self;
+        free_mcv.hash(state);
+        wood_crate_img.hash(state);
+        crate_img.hash(state);
+        water_crate_img.hash(state);
+        heal_crate_sound.hash(state);
+        minimum.hash(state);
+        maximum.hash(state);
+        radius.hash(state);
+        regen.hash(state);
+        unit_crate_type.hash(state);
+        solo_crate_money.hash(state);
+        silver_crate.hash(state);
+        wood_crate.hash(state);
+        water_crate.hash(state);
     }
 
     /// The fields Full_Init's Type reset leaves dangling, cleared; the
@@ -258,6 +339,53 @@ mod tests {
         assert_eq!(rules.wood_crate_img.as_deref(), Some("CRATE"));
         assert_eq!(rules.crate_img.as_deref(), Some("CRATE"));
         assert_eq!(rules.water_crate_img.as_deref(), Some("WCRATE"));
+    }
+
+    /// Phobos' `RulesExt` crate globals keep their extension defaults when no
+    /// pass writes them, and a stock section writes none of them.
+    #[test]
+    fn phobos_crate_globals_default_to_their_extension_values() {
+        let rules = parse("[CrateRules]\n");
+        assert!(!rules.crate_only_on_land);
+        assert_eq!(rules.unit_crate_vehicle_cap, 50);
+        assert_eq!(rules.free_mcv_credits_threshold, 1500);
+        assert!(
+            !rules.free_mcv_present,
+            "the stock reader saw no FreeMCV key"
+        );
+    }
+
+    /// `RulesExt::LoadFromINIFile` reads `CrateOnlyOnLand`,
+    /// `UnitCrateVehicleCap` and `FreeMCV.CreditsThreshold` after the stock
+    /// section; `FreeMCV` itself is the stock byte the Phobos hook reads.
+    #[test]
+    fn phobos_crate_globals_parse_the_written_keys() {
+        let rules = parse(
+            "[CrateRules]\n\
+             CrateOnlyOnLand=yes\n\
+             UnitCrateVehicleCap=-1\n\
+             FreeMCV=no\n\
+             FreeMCV.CreditsThreshold=2500\n",
+        );
+
+        assert!(rules.crate_only_on_land);
+        assert_eq!(rules.unit_crate_vehicle_cap, -1);
+        assert!(rules.free_mcv_present);
+        assert!(!rules.free_mcv);
+        assert_eq!(rules.free_mcv_credits_threshold, 2500);
+    }
+
+    /// Phobos `Valueable<int>` keeps the prior pass's value on an empty or
+    /// invalid token and parses `$%d` as decimal rather than stock hex.
+    #[test]
+    fn phobos_crate_globals_retain_prior_pass_on_invalid_and_parse_dollar_decimal() {
+        let rules = parse_layers(&[
+            "[CrateRules]\nUnitCrateVehicleCap=$10\nFreeMCV.CreditsThreshold=2500\n",
+            "[CrateRules]\nUnitCrateVehicleCap=\nFreeMCV.CreditsThreshold=notanumber\n",
+        ]);
+
+        assert_eq!(rules.unit_crate_vehicle_cap, 10);
+        assert_eq!(rules.free_mcv_credits_threshold, 2500);
     }
 
     /// A missing section leaves every constructor default in place.

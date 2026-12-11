@@ -383,8 +383,33 @@ fn place_one_random_crate(
     let Some(frame) = crate_random_frame(playfield_bounds, playfield_size_height) else {
         return Ok(OneCrateResult::HardRejected);
     };
+    let mut sample_playfield = rules.phobos();
     for _ in 0..MAX_PLACEMENT_ATTEMPTS {
-        let drawn = draw_crate_candidate(&mut *rng, frame);
+        // Phobos' `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B` replaces the
+        // stock `MapRect` draw with a diamond draw over `MapClass::VisibleRect`
+        // (`MapClass+0xFC`, the map's `[Map] LocalSize=` playfield rectangle).
+        // VERA samples that same playfield uniformly by rejecting draws over
+        // the stock `MapRect` square until one lies inside `IsCellInPlayfield`,
+        // removing the border bias the stock draw plus snap produces; stock
+        // play keeps the stock draw.
+        let drawn = if sample_playfield {
+            if let Some(cell) = draw_playfield_candidate(
+                &mut *rng,
+                frame,
+                playfield_bounds,
+                playfield_size_height,
+                map.resolved_terrain.as_ref(),
+            ) {
+                cell
+            } else {
+                // Stop retrying the playfield rejection search once a malformed
+                // or tiny playfield misses, so outer attempts stay bounded.
+                sample_playfield = false;
+                draw_crate_candidate(&mut *rng, frame)
+            }
+        } else {
+            draw_crate_candidate(&mut *rng, frame)
+        };
 
         // The drawn cell's own land type selects the snap, before any snapping
         // happens. A draw outside the grid takes the land branch, matching the
@@ -395,6 +420,16 @@ fn place_one_random_crate(
             map.resolved_terrain.as_ref(),
             drawn,
         );
+        // Phobos `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B`: a drawn
+        // Water cell is skipped outright when `CrateOnlyOnLand` is on, before
+        // any snapping. The draw above is already Phobos' playfield sample
+        // when the switch is on.
+        if rules.phobos()
+            && rules.crate_rules.crate_only_on_land
+            && movement_surface == CrateSurface::Water
+        {
+            continue;
+        }
 
         let Some(cell) = snap_to_passable(
             playfield_bounds,
@@ -667,6 +702,48 @@ fn crate_random_frame(
         width,
         height,
     })
+}
+
+/// How many draws a Phobos game may spend finding a cell inside the playfield.
+/// Rejection keeps the distribution uniform; a playfield that never accepts
+/// (none exist in a valid map) stops the tick rather than looping forever.
+const PLAYFIELD_DRAWS: u32 = 4096;
+
+/// `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B`: draw uniformly over the
+/// scenario's playfield cells (`[Map] LocalSize=`). The stock `MapRect` square
+/// also covers cells outside `IsCellInPlayfield`, and the later `NearByLocation`
+/// pulls them back to the border, so the stock sampler overweights the edge.
+/// Rejection over that same square gives every playfield cell the same chance.
+/// `None` when the playfield is absent, empty, or too small to hit in
+/// [`PLAYFIELD_DRAWS`]; the caller then falls back to the stock draw.
+fn draw_playfield_candidate(
+    rng: &mut crate::sim::rng::SimRng,
+    frame: CrateRandomFrame,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(i32, i32)> {
+    let bounds = playfield_bounds?;
+    playfield_size_height?;
+    if bounds.off_104 <= 0 || bounds.off_108 < 0 {
+        return None;
+    }
+    for _ in 0..PLAYFIELD_DRAWS {
+        let (x, y) = draw_crate_candidate(rng, frame);
+        // A Size diamond reaches past the `[Map] Size` grid edges; those
+        // coordinates have no CellClass and the Mark would only ghost them.
+        let on_grid = match terrain {
+            None => true,
+            Some(terrain) => match (u16::try_from(x), u16::try_from(y)) {
+                (Ok(x), Ok(y)) => terrain.cell(x, y).is_some(),
+                _ => false,
+            },
+        };
+        if on_grid && cell_is_in_playfield_height_aware((x, y), playfield_bounds, terrain) {
+            return Some((x, y));
+        }
+    }
+    None
 }
 
 /// `MapClass__PlaceCrateAtRandomCell @ 0x0056BD8B..0x0056BDD3` always draws
@@ -1487,6 +1564,111 @@ pub(crate) mod tests {
         assert_eq!((result.accepted, result.visible), (0, 0));
         assert_eq!(sim.scenario_rng.state(), before);
         assert!(sim.crate_authority().slots()[0].is_empty());
+    }
+
+    /// Phobos `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B`: with
+    /// `CrateOnlyOnLand` on, a drawn Water cell is skipped instead of snapped;
+    /// a stock game still places a water crate there.
+    #[test]
+    fn phobos_crate_only_on_land_skips_every_water_draw() {
+        let grid = PathGrid::test_all_passable(MAP, MAP);
+        for (extra, expected) in [
+            ("CrateMinimum=1\nCrateMaximum=1\n", 1),
+            ("CrateMinimum=1\nCrateMaximum=1\nCrateOnlyOnLand=yes\n", 0),
+        ] {
+            let rules = crate_ruleset(extra);
+            let registry = rules.overlay_registry();
+            let mut sim = sim_with_grid(0x0BAD_5EED);
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+            sim.map.resolved_terrain = Some(uniform_terrain(true));
+
+            let result = place_scenario_start_crates(&mut sim, &rules, registry, 1);
+
+            assert_eq!(result.accepted, expected, "{extra}");
+            assert_eq!(result.visible, expected, "{extra}");
+        }
+    }
+
+    /// Phobos' sampler is unconditional while Phobos plays: rejection over the
+    /// stock `MapRect` square against `IsCellInPlayfield` gives every playfield
+    /// cell the same chance, instead of the border bias the stock draw plus
+    /// snap produces.
+    #[test]
+    fn phobos_crates_sample_the_playfield_uniformly() {
+        let size = i32::from(MAP);
+        // A LocalSize that keeps the whole playfield inside the 40x40 fixture
+        // terrain: the Size diamond of a 40-cell map reaches past coordinate
+        // 40, but these crate draws must land on cells the fixture has.
+        let bounds = PlayfieldBounds::from_raw_local_size(size, size, [0, 0, 20, 20]);
+        let rules = crate_ruleset("CrateMinimum=1\nCrateMaximum=12\nCrateOnlyOnLand=no\n");
+        let registry = rules.overlay_registry();
+        let grid = PathGrid::test_all_passable(MAP, MAP);
+        let mut sim = sim_with_grid(0x0BAD_5EED);
+        sim.set_playfield_bounds_for_test(Some(bounds));
+        sim.set_playfield_size_height_for_test(Some(size));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+        assert!(rules.phobos(), "crate keys must turn Phobos on");
+
+        let mut rng = sim.scenario_rng.clone();
+        let frame = crate_random_frame(Some(bounds), Some(size)).expect("map rect");
+        let mut distinct = std::collections::BTreeSet::new();
+        for _ in 0..64 {
+            let cell = draw_playfield_candidate(
+                &mut rng,
+                frame,
+                Some(bounds),
+                Some(size),
+                sim.map.resolved_terrain.as_ref(),
+            )
+            .expect("playfield cell");
+            assert!(cell_is_in_playfield_height_aware(
+                cell,
+                Some(bounds),
+                sim.map.resolved_terrain.as_ref()
+            ));
+            distinct.insert(cell);
+        }
+        assert!(
+            distinct.len() > 8,
+            "the sampler is not spreading: {distinct:?}"
+        );
+
+        let result = place_scenario_start_crates(&mut sim, &rules, registry, 12);
+
+        assert_eq!(result.accepted, 12, "{result:?}");
+        let cells = cells_with_overlay(sim.map.overlay_grid.as_ref(), registry, "WOOD");
+        assert_eq!(cells.len(), 12, "{cells:?}");
+        for &(x, y) in &cells {
+            assert!(
+                cell_is_in_playfield_height_aware(
+                    (i32::from(x), i32::from(y)),
+                    Some(bounds),
+                    sim.map.resolved_terrain.as_ref()
+                ),
+                "placed ({x}, {y}) outside the playfield"
+            );
+        }
+    }
+
+    /// `[General] Phobos=no` is the outer answer: the key is read but must not
+    /// skip a water draw.
+    #[test]
+    fn phobos_master_switch_off_keeps_crate_only_on_land_off() {
+        let rules = crate_ruleset(
+            "CrateMinimum=1\nCrateMaximum=1\nCrateOnlyOnLand=yes\n[General]\nPhobos=no\n",
+        );
+        let registry = rules.overlay_registry();
+        let grid = PathGrid::test_all_passable(MAP, MAP);
+        let mut sim = sim_with_grid(0x0BAD_5EED);
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+        sim.map.resolved_terrain = Some(uniform_terrain(true));
+
+        let result = place_scenario_start_crates(&mut sim, &rules, registry, 1);
+
+        assert_eq!(
+            result.visible, 1,
+            "Phobos=no must keep the stock water crate"
+        );
     }
 
     /// `MapClass::Place_Crate @ 0x0056BEC0`: one commit at the snapped

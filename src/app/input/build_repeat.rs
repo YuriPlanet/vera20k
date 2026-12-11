@@ -161,8 +161,11 @@ pub(crate) fn top_up(
     else {
         return;
     };
-    let rules =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime);
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     let queue = super::dispatch::local_queue_view(match_state, rules);
     // Per-factory: each repeated type's factory kind, and the local factories.
     let slots = super::per_factory::factory_slots(&match_state.sim_runtime);

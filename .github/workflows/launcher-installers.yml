@@ -259,9 +259,9 @@ jobs:
               hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image" > /dev/null
               # A busy image that will not detach must not fail a checked build.
               trap 'hdiutil detach "$mount" > /dev/null || true' EXIT
-              app="$mount/VERA 20 000 LAUNCHER.app"
+              app="$mount/VERA 20000 LAUNCHER.app"
               plist="$app/Contents/Info.plist"
-              test -f "$plist" || { echo '::error::The image lacks VERA 20 000 LAUNCHER.app.'; exit 1; }
+              test -f "$plist" || { echo '::error::The image lacks VERA 20000 LAUNCHER.app.'; exit 1; }
               test -L "$mount/Applications"
               program="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
               shown="$(plutil -extract CFBundleShortVersionString raw "$plist")"
@@ -291,7 +291,7 @@ jobs:
               # Tauri names the package after productName. Under another name it
               # would clash with the launcher already installed, not upgrade it.
               name="$(dpkg-deb --field "$image" Package)"
-              test "$name" = vera-20-000-launcher || { echo "::error::The package is named $name."; exit 1; }
+              test "$name" = vera-20000-launcher || { echo "::error::The package is named $name."; exit 1; }
               shown="$(dpkg-deb --field "$image" Version)"
               test "$shown" = "$VERSION" || { echo "::error::The package's version is $shown."; exit 1; }
               arch="$(dpkg-deb --field "$image" Architecture)"

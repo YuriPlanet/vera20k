@@ -73,7 +73,7 @@ pub(crate) fn render_keyboard_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             settings,
         )
@@ -131,7 +131,7 @@ pub(crate) fn render_keyboard_shell<R>(
         frontend,
         shell_layout,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
     )
@@ -167,7 +167,7 @@ pub(crate) fn render_keyboard_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         )
         .expect("active A3 side art");
@@ -179,7 +179,7 @@ pub(crate) fn render_keyboard_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
             ),
             clip: RectPx::new(0, 0, width, height),
@@ -192,7 +192,7 @@ pub(crate) fn render_keyboard_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             sidebar,
             &shell,
@@ -343,7 +343,7 @@ pub(crate) fn render_keyboard_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 Some(atlas),
@@ -408,7 +408,7 @@ pub(crate) fn render_keyboard_shell<R>(
         shell_art,
         frontend,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         [None, status],
         layout.scale,

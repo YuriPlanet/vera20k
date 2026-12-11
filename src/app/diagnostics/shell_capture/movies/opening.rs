@@ -328,7 +328,7 @@ impl OpeningCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.observe(
             &state.platform,
@@ -429,7 +429,7 @@ impl OpeningCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.observe(
                 &state.platform,
@@ -531,7 +531,7 @@ impl OpeningCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.observe(
                 &state.platform,
@@ -554,7 +554,7 @@ impl OpeningCapture {
             self.target
         );
         let receipt =
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)
                 .context("advance exact ordinary campaign production frame")?;
         // A load installs another frame; the next step starts exactly there.
         let expected = self.loaded_frame.take().or_else(|| {
@@ -589,7 +589,7 @@ impl OpeningCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.observe(
             &state.platform,
@@ -672,7 +672,7 @@ impl OpeningCapture {
         // availability. Freezing before it leaves the newly installed radar
         // housing offline, even though its live alert array loaded correctly.
         let receipt =
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         let mut expected = crate::render::radar::ClientRadarEvents::from_saved(before.clone())?;
         expected.advance_to_frame(
             receipt.tick_after,
@@ -682,7 +682,7 @@ impl OpeningCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             )
             .context("restored radar rules")?
             .radar_event_config,
@@ -789,7 +789,7 @@ impl OpeningCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 self.observe(
                     &state.platform,
@@ -862,7 +862,7 @@ impl OpeningCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let cursor_targets_after = crate::app::input::cursor::CursorTargets::read(
             &state.config,
@@ -904,7 +904,7 @@ impl OpeningCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.observe(
             &state.platform,
@@ -1132,7 +1132,7 @@ impl OpeningCapture {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         )?;
         if tick < 300 || ids.is_empty() {
@@ -1206,7 +1206,7 @@ impl OpeningCapture {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         )?;
         if ids.is_empty()

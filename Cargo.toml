@@ -34,6 +34,7 @@ members = [
     "src/sim",
     "src/sim/vera_commander",
     "src/sim/ext_modules",
+    "src/sim/team_script_vm",
     "src/net",
     "src/headless_scenario",
     "src/play_cli",
@@ -41,6 +42,9 @@ members = [
     "src/ui",
     "src/audio",
     "src/render",
+    "src/app/leaf",
+    "src/app/match_layer",
+    "src/app/services_layer",
     "src/asset_tools",
     "crates/gui",
     "crates/wasm-ext/abi",
@@ -69,6 +73,7 @@ default-members = [
     "src/sim",
     "src/sim/vera_commander",
     "src/sim/ext_modules",
+    "src/sim/team_script_vm",
     "src/net",
     "src/headless_scenario",
     "src/play_cli",
@@ -76,6 +81,9 @@ default-members = [
     "src/ui",
     "src/audio",
     "src/render",
+    "src/app/leaf",
+    "src/app/match_layer",
+    "src/app/services_layer",
     "src/asset_tools",
 ]
 
@@ -115,22 +123,28 @@ app = ["app"]
 app-frontend = ["app::frontend"]
 app-input-a-c = ["app::input::a", "app::input::b", "app::input::c"]
 app-input-d-z = ["app::input"]
-app-match = ["app::match_runtime"]
+app-leaf-host = ["app::process_assets_session_tests"]
+app-match-host = ["app::match_runtime"]
 app-presentation = ["app::presentation"]
 app-presentation-instances = ["app::presentation::instances"]
 app-presentation-render = ["app::presentation::render"]
-root = ["web", "entry", "browser_", "touch_hud"]
+root = ["web", "entry"]
+
+[package.metadata.test-groups-follow]
+app = ["vera20k-app-services"]
+app-leaf-host = ["vera20k-app-leaf"]
+app-match-host = ["vera20k-app-match"]
 
 [features]
 # Browser host support; target selection still controls every platform implementation.
-wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm", "vera20k-asset-tools/wasm"]
+wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm", "vera20k-app-leaf/wasm", "vera20k-app-match/wasm", "vera20k-app-services/wasm", "vera20k-asset-tools/wasm"]
 # Optional browser networking; desktop targets keep their native transport.
-wasm-net = ["wasm", "vera20k-core/wasm-net"]
+wasm-net = ["wasm", "vera20k-core/wasm-net", "vera20k-app-services/wasm-net"]
 # Browser LAN play over WebRTC; the gateway only coordinates the handshake.
-wasm-lan = ["wasm-net", "vera20k-core/wasm-lan"]
+wasm-lan = ["wasm-net", "vera20k-core/wasm-lan", "vera20k-app-services/wasm-lan"]
 # Browser simulation work on a Web Worker pool. It needs shared Wasm memory, so
 # tools/wasm/build.py --threads builds it with a pinned nightly and its own std.
-wasm-threads = ["wasm", "vera20k-core/wasm-threads", "vera20k-render/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
+wasm-threads = ["wasm", "vera20k-core/wasm-threads", "vera20k-render/wasm-threads", "vera20k-app-leaf/wasm-threads", "vera20k-app-match/wasm-threads", "vera20k-app-services/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
 # Development builds carry the Ctrl+Shift dev chord. The release workflow builds
 # with `--no-default-features`, so shipped binaries do not.
 default = ["dev-overlays"]
@@ -144,25 +158,25 @@ default = ["dev-overlays"]
 # them whatever its features; on Android the app library turns this on and the
 # map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
 # enter the network build (`network_build::add_features`).
-ui-fonts = ["vera20k-render/ui-fonts"]
+ui-fonts = ["vera20k-render/ui-fonts", "vera20k-app-leaf/ui-fonts"]
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
 # rely on it (literal Ctrl+Shift+M/N quicksave/quickload).
-dev-overlays = ["vera20k-core/dev-overlays"]
+dev-overlays = ["vera20k-core/dev-overlays", "vera20k-app-leaf/dev-overlays", "vera20k-app-match/dev-overlays", "vera20k-app-services/dev-overlays"]
 # Hidden replay-to-video renderer and its CLI. A tool, not a game switch: the
 # default and shipping builds carry none of the encoder, ffmpeg or watermark
 # code. Build it with `cargo build --features video`.
-video = ["vera20k-audio/video"]
+video = ["vera20k-audio/video", "vera20k-app-leaf/video"]
 # Optional read-only local browser dashboard, absent from default/shipping builds.
-telemetry-dashboard = ["vera20k-core/telemetry", "dep:sha1"]
+telemetry-dashboard = ["vera20k-core/telemetry", "vera20k-app-leaf/telemetry-dashboard", "vera20k-app-match/telemetry-dashboard", "vera20k-app-services/telemetry-dashboard", "dep:sha1"]
 # Explicit offline trainer and per-unit event hooks. Never enabled by the
 # dashboard alone or the default/shipping feature set.
-debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools"]
+debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools", "vera20k-app-leaf/debug-tools", "vera20k-app-match/debug-tools", "vera20k-app-services/debug-tools"]
 # Offline performance-recording build: writes a per-frame CSV of every SIM and
 # render phase plus path/process/GPU counters to ./perf/. A tool feature (never
 # shipped, PC-only): the recorder is on for the whole run, with no runtime
 # toggle. Enables the derived timing ledgers it reads.
-perf = ["vera20k-core/telemetry", "vera20k-render/perf"]
+perf = ["vera20k-core/telemetry", "vera20k-render/perf", "vera20k-app-leaf/perf", "vera20k-app-match/perf", "vera20k-app-services/perf"]
 # Offline nanosecond splits of the AI visit, the state hash and per-cell
 # arrival in `sim-bench --frame-profile` (core's `unit-ai-split`, which adds
 # its telemetry). A tool feature like `perf`: no build ships it.
@@ -176,7 +190,8 @@ tests-app = []
 tests-app-frontend = []
 tests-app-input-a-c = []
 tests-app-input-d-z = []
-tests-app-match = []
+tests-app-leaf-host = []
+tests-app-match-host = []
 tests-app-presentation = []
 tests-app-presentation-instances = []
 tests-app-presentation-render = []
@@ -194,6 +209,13 @@ vera20k-ui = { path = "src/ui" }
 vera20k-audio = { path = "src/audio" }
 # The renderer, split from this crate; re-exported as `render`.
 vera20k-render = { path = "src/render" }
+# The client's leaf layer, split from this crate; re-exported under `app`,
+# `touch_hud` and `web`.
+vera20k-app-leaf = { path = "src/app/leaf" }
+# The client's match layer, split from this crate; re-exported under `app`.
+vera20k-app-match = { path = "src/app/match_layer" }
+# The client's services layer, split from this crate; re-exported under `app`.
+vera20k-app-services = { path = "src/app/services_layer" }
 # The `asset` program's inspection, split from this crate; re-exported as
 # `asset_tools`.
 vera20k-asset-tools = { path = "src/asset_tools" }
@@ -258,9 +280,6 @@ parley = { version = "0.12", default-features = false, features = ["std"] }
 # reads them with. Classic uses the whole-pixel path and Noto uses coverage
 # (src/render/text_engine/pixels.rs).
 swash = { version = "0.2.10", default-features = false, features = ["std", "render"] }
-# CLDR plural rules for the lobby's phrases (src/app/shell_wol/lobby_phrases.rs),
-# the release vera20k-i18n's plural forms use.
-icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 # --- Image processing ---
 # Used for texture atlas creation and debug image output, not for asset parsing.
@@ -282,11 +301,7 @@ tempfile = "=3.27.0"
 # platform-verifier: the updater trusts the system's certificates first
 # (src/app/updater/fetch.rs); the lobby's agents keep ureq's webpki roots.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "json", "platform-verifier"] }
-# The lobby's event stream (src/app/shell_wol/live_service/http/stream.rs), over
-# the same rustls, ring provider and webpki roots as the lobby's ureq agents.
-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"] }
-webpki-roots = "1.0"
 # Ed25519 for the updater's signed release manifest (src/app/updater). Already
 # compiled for ureq's rustls, so it adds no crate.
 ring = "0.17"
@@ -383,6 +398,9 @@ vera20k-i18n = { path = "src/i18n", features = ["test-support"] }
 vera20k-ui = { path = "src/ui", features = ["test-support"] }
 vera20k-audio = { path = "src/audio", features = ["test-support"] }
 vera20k-render = { path = "src/render", features = ["test-support"] }
+vera20k-app-leaf = { path = "src/app/leaf", features = ["test-support"] }
+vera20k-app-match = { path = "src/app/match_layer", features = ["test-support"] }
+vera20k-app-services = { path = "src/app/services_layer", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the
 # browser fallback's shaders are translated in ordinary test runs.
 naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
@@ -491,6 +509,15 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-render]
+debug = false
+
+[profile.test.package.vera20k-app-leaf]
+debug = false
+
+[profile.test.package.vera20k-app-match]
+debug = false
+
+[profile.test.package.vera20k-app-services]
 debug = false
 
 [profile.test.package.vera20k-asset-tools]

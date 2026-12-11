@@ -776,7 +776,7 @@ fn building_and_defense_tab_history_outlives_the_single_saved_retry() {
             .building_placement_view()
             .saved_retry
             .unwrap()
-            .product_id,
+            .product_id(),
         Some(held[1].1),
     );
     assert_eq!(
@@ -1451,7 +1451,7 @@ fn assert_current_matches_native(fixture: &Fixture, expected: &serde_json::Value
         expected["current_type"].as_str(),
     );
     let product_present = match fixture.input.targeting_mode.as_ref() {
-        Some(TargetingMode::BuildingPlacement(target)) => target.product_id.is_some(),
+        Some(TargetingMode::BuildingPlacement(target)) => target.product_id().is_some(),
         _ => false,
     };
     assert_eq!(product_present, !expected["current_product"].is_null());
@@ -1480,7 +1480,7 @@ fn assert_saved_matches_native(fixture: &Fixture, expected: &serde_json::Value) 
             .input
             .saved_building_placement
             .as_ref()
-            .is_some_and(|saved| saved.target.product_id.is_some()),
+            .is_some_and(|saved| saved.target.product_id().is_some()),
         !expected["saved_product"].is_null(),
     );
     assert_eq!(
@@ -1817,8 +1817,8 @@ fn late_stationary_blocker_restores_saved_product_and_requests_preview_refresh()
         panic!("failed Unlimbo restores the exact saved placement");
     };
     assert_eq!(target.type_id(), "GAPOWR");
-    assert_eq!(target.product_id, Some(product));
-    assert_eq!(target.owner, fixture.owner);
+    assert_eq!(target.product_id(), Some(product));
+    assert_eq!(target.owner(), fixture.owner);
     assert_eq!(
         fixture.input.building_placement_issuer(),
         Some(fixture.owner)
@@ -2205,8 +2205,8 @@ fn remote_success_and_retry_facts_do_not_consume_the_local_backup() {
         assert!(fixture.input.targeting_mode.is_none());
         let saved = fixture.input.saved_building_placement.as_ref().unwrap();
         assert_eq!(saved.target.type_id(), "GAPILL");
-        assert_eq!(saved.target.product_id, Some(second_product));
-        assert_eq!(saved.target.owner, fixture.owner);
+        assert_eq!(saved.target.product_id(), Some(second_product));
+        assert_eq!(saved.target.owner(), fixture.owner);
     }
     let owner = fixture.owner;
     assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 0);
@@ -2925,11 +2925,11 @@ fn a_refused_place_drops_the_saved_pending_foundation() {
         wall_autofill_cells: vec![],
     };
     input.saved_building_placement = Some(super::SavedBuildingPlacement {
-        target: super::BuildingPlacementTarget {
-            type_id: "GAPOWR".to_owned(),
-            product_id: Some(42),
+        target: crate::app::types::BuildingPlacementTarget::new(
+            "GAPOWR".to_owned(),
+            Some(42),
             owner,
-        },
+        ),
         category: Some(ProductionCategory::Building),
         retry_preview: None,
         pending_preview: Some(pending_preview.clone()),

@@ -611,7 +611,7 @@ impl App {
                             direct.local_port,
                             request.game_speed
                         );
-                        return crate::app::lan_service::begin_direct_spawn(
+                        return crate::app::lan_service_driver::begin_direct_spawn(
                             state.config.game_config(),
                             &mut state.frontend,
                             &state.shell_layout,
@@ -639,7 +639,7 @@ impl App {
                 let mode = network.session.mode.override_file.clone();
                 // A room's rules digest is compared once its official rules
                 // are in (`begin_spawned_match`).
-                crate::app::shell_wol::begin_spawned_match(
+                crate::app::shell_wol_driver::begin_spawned_match(
                     state,
                     network.session,
                     relay,
@@ -672,7 +672,7 @@ impl App {
             expected.rules_digest = None;
         }
         let checked = expected.mismatch(
-            &crate::app::shell_network_setup::agreement::version(),
+            &crate::app::network_build_version(),
             || {
                 let session = session.context("launch has no game mode")?;
                 process_assets
@@ -812,9 +812,19 @@ impl App {
             ExternalMatchResult::Quit,
         );
         crate::web::request_exit(state.external_launch.error());
-        crate::app::shell_wol::discard_spawned_visit(&mut state.frontend);
+        crate::app::shell_wol_driver::discard_spawned_visit(&mut state.frontend);
         if state.match_state.lan_service.is_some() {
-            crate::app::lan_service::close(&state.frontend, &mut state.match_state);
+            let fallback_name = state
+                .frontend
+                .multiplayer_shell_runtime
+                .local_participant()
+                .name;
+            crate::app::lan_service::close(
+                &mut state.match_state.lan_service,
+                state.match_state.live_network.as_mut(),
+                &state.match_state.session,
+                &fallback_name,
+            );
         }
         if state.match_state.session.network_return_context().is_some() {
             state.match_state.session.leave_network();

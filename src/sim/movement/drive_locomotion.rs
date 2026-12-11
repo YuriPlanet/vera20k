@@ -148,7 +148,7 @@ impl DriveLocomotionRuntime {
         self
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_head_to_for_test(mut self, value: Option<DriveCoord>) -> Self {
+    pub fn with_head_to_for_test(mut self, value: Option<DriveCoord>) -> Self {
         self.head_to = value;
         self
     }
@@ -219,7 +219,7 @@ impl ShipLocomotionRuntime {
         self
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_head_to_for_test(mut self, value: Option<DriveCoord>) -> Self {
+    pub fn with_head_to_for_test(mut self, value: Option<DriveCoord>) -> Self {
         self.head_to = value;
         self
     }
@@ -640,7 +640,7 @@ impl LocomotorState {
         retained: Option<DriveLocomotionRuntime>,
     ) -> bool {
         match self.track_storage_selection(TrackFamily::Drive) {
-            TrackStorageSelection::Installed => match self.runtime_payload_mut() {
+            TrackStorageSelection::Installed => match self.runtime_payload_mut_for_test() {
                 LocomotorRuntimePayload::Drive(state) => {
                     state.retained = retained;
                     true
@@ -658,7 +658,7 @@ impl LocomotorState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_ship_state_for_test(&mut self, retained: Option<ShipLocomotionRuntime>) -> bool {
         match self.track_storage_selection(TrackFamily::Ship) {
-            TrackStorageSelection::Installed => match self.runtime_payload_mut() {
+            TrackStorageSelection::Installed => match self.runtime_payload_mut_for_test() {
                 LocomotorRuntimePayload::Ship(state) => {
                     state.retained = retained;
                     true

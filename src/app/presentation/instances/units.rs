@@ -42,8 +42,7 @@ use crate::render::unit_pose_cache::VxlPoseFrameCache;
 use crate::rules::house_colors::{self, HouseColorIndex};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::voxel_frame_catalog::{
-    NO_SPAWN_ALT_SUFFIX, object_draws_turret_parts, object_indexed_turret_count,
-    object_voxel_turret_index,
+    object_draws_turret_parts, object_indexed_turret_count, object_voxel_turret_index,
 };
 #[cfg(test)]
 use crate::sim::movement::slope_transition::SLOPE_TRANSITION_FRAMES;
@@ -99,22 +98,23 @@ fn vxl_body_tint(
 /// presentation-time query: live but non-docked children still select the
 /// alternate model, and no spawn-manager AI cadence participates.
 ///
-/// The name is the drawn type's own spelling plus `WO`: the rules' name,
-/// borrowed, when that spelling is the section's; a type reached through a
-/// differently cased name keeps its spelling in a name built here.
+/// The name is the drawn type's voxel image plus `WO`, the same name
+/// `voxel_model_plan::load_generic` loaded the pair under. Using the section
+/// name here would draw a file the loaders never resolve whenever `Image=`
+/// points at another type's art. `object` is that drawn type's own record, so
+/// the name comes from it instead of a second by-name lookup.
 fn no_spawn_alt_type_id<'a>(
-    base_type: &'a str,
     object: Option<&'a crate::rules::object_type::ObjectType>,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     docked_spawns: Option<usize>,
 ) -> Option<Cow<'a, str>> {
-    let model = object?.no_spawn_alt_model()?;
-    (docked_spawns == Some(0)).then(|| {
-        if model.strip_suffix(NO_SPAWN_ALT_SUFFIX) == Some(base_type) {
-            Cow::Borrowed(model)
-        } else {
-            Cow::Owned(format!("{base_type}{NO_SPAWN_ALT_SUFFIX}"))
-        }
-    })
+    if docked_spawns != Some(0) {
+        return None;
+    }
+    let object = object.filter(|object| object.no_spawn_alt())?;
+    Some(Cow::Owned(
+        crate::rules::voxel_frame_catalog::object_no_spawn_alt_variant_id(object, rules),
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -695,7 +695,10 @@ pub(crate) fn build_unit_instances(
     objects: &mut PlannedObjects,
     display_order: &NativeDisplayOrder,
 ) {
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return;
     };
     let Some(mut visit) = unit_visitor(
@@ -710,7 +713,7 @@ pub(crate) fn build_unit_instances(
     ) else {
         return;
     };
-    for (entity, band) in super::helpers::drawn_display_entities(frame) {
+    for (entity, band) in super::helpers::drawn_display_entities(&frame) {
         visit(objects, entity, band, None);
     }
 }
@@ -739,7 +742,9 @@ pub(crate) fn unit_visitor<'a>(
     let runtime = match_state.sim_runtime.presentation()?;
     let sim = &runtime.simulation;
     let atlas = match_state.match_presentation.unit_atlas.as_ref()?;
-    let frame = match_state.sim_runtime.frame()?;
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)?;
     // Where the frame placed its buildings on high terrain: every sort row
     // and arm point below places them the same way.
     let high_terrain = frame.high_terrain_lift();
@@ -925,10 +930,14 @@ pub(crate) fn unit_visitor<'a>(
                         .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
                         .is_some_and(|object| object.no_shadow);
                 let type_str = type_name.as_ref();
+                // The type whose `NoSpawnAlt=` picked this draw, for the
+                // `%sWO` picture and declared-model lookups below.
+                let drawn_object = drawn_base_object(entity, sim.interner(), rules);
                 // VERA-only, experimental: the drawn type's declared model,
                 // which replaces its VXL parts (`model_units`).
-                let declared_model = model_art
-                    .and_then(|rules| super::model_units::declared_model_of(rules, type_str));
+                let declared_model = model_art.and_then(|rules| {
+                    super::model_units::declared_model_of(rules, type_str, drawn_object)
+                });
                 // The drawn model's record, once for its turret index and
                 // gun parts below.
                 let model_object = drawn_model_object(entity, type_str, sim.interner(), rules);
@@ -1091,7 +1100,12 @@ pub(crate) fn unit_visitor<'a>(
                             body_frames,
                             turret_offset,
                             body_pictures: hd_voxels.zip(rules).and_then(|(hd, rules)| {
-                                super::hd_units::body_pictures_for(hd, rules, type_str)
+                                super::hd_units::body_pictures_for(
+                                    hd,
+                                    rules,
+                                    type_str,
+                                    drawn_object,
+                                )
                             }),
                             gun_pictures: match hd_voxels.zip(voxel) {
                                 Some((hd, voxel))
@@ -1267,6 +1281,7 @@ pub(crate) fn unit_visitor<'a>(
                         renderer,
                         frontend,
                         match_state,
+                        &frame,
                         rules,
                         process_assets,
                         settings,
@@ -1302,6 +1317,7 @@ pub(crate) fn unit_visitor<'a>(
                         pictures,
                         no_shadow,
                         &geometry,
+                        &frame,
                         atlas,
                         drawer,
                         model.turret_offset,
@@ -1380,6 +1396,7 @@ pub(crate) fn unit_visitor<'a>(
                         );
                         let voxel_adjust = super::foot_depth::unit_z_adjust(
                             &match_state.sim_runtime,
+                            Some(&frame),
                             entity,
                             true,
                             Some(geometry.depth_xyz),
@@ -1434,6 +1451,7 @@ pub(crate) fn unit_visitor<'a>(
                         let (composite_rect, split) =
                             bounds.depth_rect(super::foot_depth::unit_bridge_split(
                                 &match_state.sim_runtime,
+                                Some(&frame),
                                 entity,
                                 true,
                                 geometry.depth_xyz,
@@ -1632,8 +1650,8 @@ pub(crate) fn unit_visitor<'a>(
                     }
                     // Opt-in app measurement of an actually admitted draw-plan object.
                     match_state.match_diagnostics.record_actor_draw(
-                        sim,
-                        entity,
+                        entity.stable_id(),
+                        || entity.actor_motion_observation(sim),
                         sim.session().binary_frame(),
                         drawn.body_point,
                         drawn.committed_body_point,
@@ -1838,6 +1856,20 @@ pub(super) fn animation_frames_with(
     (body, turret)
 }
 
+/// The record of the type whose `NoSpawnAlt=` picks a `%sWO` draw: the
+/// module-image override when it has one, else the unit's own type. The pair
+/// is named from that type's voxel image, so its flag — not the donor's the
+/// stripped name ends at — decides the HD picture and the declared-model
+/// lookups (`hd_units::body_image_for`, `model_units::declared_model_of`).
+fn drawn_base_object<'r>(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    interner: &crate::sim::intern::StringInterner,
+    rules: Option<&'r crate::rules::ruleset::RuleSet>,
+) -> Option<&'r crate::rules::object_type::ObjectType> {
+    let rules = rules?;
+    interner.object_type(entity.module_image().unwrap_or(entity.type_ref()), rules)
+}
+
 /// The ordinary Unit/Aircraft model, before Ares' WaterImage draw hook.
 /// DrawIt uses this choice for its SHP/VXL dispatch.
 ///
@@ -1860,7 +1892,7 @@ pub(crate) fn drawn_model_id<'a>(
     // its category, which then stands for its own in every arm below.
     let drawn = entity.module_image().unwrap_or(entity.type_ref());
     let base_type = interner.resolve(drawn);
-    let object = rules.and_then(|rules| interner.object_type(drawn, rules));
+    let object = drawn_base_object(entity, interner, rules);
     if entity.category() == EntityCategory::Unit
         && entity.is_fully_deployed()
         && let Some(unloading_type) = object.and_then(|object| object.unloading_class.as_deref())
@@ -1876,8 +1908,8 @@ pub(crate) fn drawn_model_id<'a>(
     {
         Cow::Borrowed(interner.resolve(disguise_type))
     } else if let Some(no_spawn_alt_type) = no_spawn_alt_type_id(
-        base_type,
         object,
+        rules,
         entity
             .spawn_manager
             .map(|manager| manager.count_docked_spawns()),
@@ -2182,6 +2214,7 @@ fn emit_pose_sprite(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    frame: &crate::app::presentation::frame::PresentationFrame,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -2264,6 +2297,7 @@ fn emit_pose_sprite(
     );
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        Some(frame),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -2979,6 +3013,10 @@ fn emit_lifted_unit_shadow(
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3032,6 +3070,10 @@ fn model_shadow_draw(
             depth: ShadowDepth::Ground,
             z_adjust: super::foot_depth::unit_z_adjust(
                 &match_state.sim_runtime,
+                match_state
+                    .match_presentation
+                    .frame(&match_state.sim_runtime)
+                    .as_deref(),
                 entity,
                 false,
                 Some([geometry.xyz[0], geometry.xyz[1], pose.world_z]),
@@ -3043,6 +3085,10 @@ fn model_shadow_draw(
     }
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3154,6 +3200,10 @@ fn emit_aircraft_shadow_sprite(
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         false,
         Some([xyz[0], xyz[1], pose.world_z]),
@@ -3345,6 +3395,7 @@ fn emit_turret_unit_sprites(
     pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
     geometry: &VehicleGeometry,
+    frame: &crate::app::presentation::frame::PresentationFrame,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     art_offset: [i32; 3],
@@ -3383,6 +3434,7 @@ fn emit_turret_unit_sprites(
     let slope_type = stable_slope_for_key(slope_state);
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        Some(frame),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3578,6 +3630,7 @@ fn emit_turret_unit_sprites(
     );
     let (composite_rect, split) = bounds.depth_rect(super::foot_depth::unit_bridge_split(
         &match_state.sim_runtime,
+        Some(frame),
         entity,
         true,
         geometry.depth_xyz,
@@ -3870,6 +3923,10 @@ fn emit_harvest_overlay(
             draw_state,
             ..harvest_overlay_depth(super::foot_depth::unit_z_adjust(
                 &match_state.sim_runtime,
+                match_state
+                    .match_presentation
+                    .frame(&match_state.sim_runtime)
+                    .as_deref(),
                 entity,
                 false,
                 Some(depth_xyz),

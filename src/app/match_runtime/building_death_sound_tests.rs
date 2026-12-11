@@ -5,7 +5,7 @@
 //! drives the real catalog/SFX service and checks preparation, not audible PCM,
 //! native worker timing, an exact chosen clip/pitch, or a native Main endpoint.
 
-use super::super::frame_effects::FrameClientBoundary;
+use crate::app::match_runtime::frame_effects::FrameClientBoundary;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::presentation::building_anim::SoundPlaybackInputs;
 use crate::app::process_assets::{ProcessAssets, ProcessAudioCatalog};
@@ -846,7 +846,7 @@ fn fatal_stock_cues_reach_actual_sample_preparation_without_actor_owned_handles(
 #[test]
 #[ignore = "slow; CI runs it"]
 fn a_staged_match_report_reads_back_as_its_rules_field() {
-    use super::dispatch_sim_sound_events;
+    use crate::app::match_runtime::sound_dispatch::dispatch_sim_sound_events;
     use crate::audio::events::GameSoundEvent;
     use crate::rules::ruleset::SoundName;
 

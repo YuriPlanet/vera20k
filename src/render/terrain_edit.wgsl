@@ -6,7 +6,7 @@
 // native row walker and SHP projection precede this source. Terrain stores Z;
 // Bullet uses the same signed admission with pipeline depth writes disabled.
 @group(2) @binding(0) var old_words: texture_2d<u32>;
-@group(2) @binding(1) var old_depth: texture_2d<f32>;
+@group(2) @binding(1) var old_depth: texture_2d<u32>;
 
 struct TerrainOutput {
     @location(0) color: vec4f,
@@ -40,7 +40,7 @@ fn own_pixel(input: VertexOutput) -> AdmittedPixel {
 }
 
 fn snapshot_z(input: VertexOutput) -> i32 {
-    return decoded_native_z(textureLoad(old_depth, vec2i(input.position.xy), 0).r);
+    return decoded_native_z_bits(textureLoad(old_depth, vec2i(input.position.xy), 0).r);
 }
 
 fn admit(own: AdmittedPixel, previous: i32) -> AdmittedPixel {

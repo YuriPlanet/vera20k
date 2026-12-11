@@ -27,11 +27,7 @@ use winit::keyboard::KeyCode;
 
 /// The local house's PLANCOMMIT that leaving Planning Mode issues
 /// (Planning__EndMode ->637A10), stamped for the current tick.
-pub(crate) fn plan_commit_command(sim: ClientWorld<'_>) -> Option<CommandEnvelope> {
-    let owner = sim.control_projection().local_command_house()?;
-    let record = sim.encode_plan_commit_record(owner)?;
-    Some(CommandEnvelope::synchronized(record, sim.session().tick()))
-}
+pub(crate) use crate::app::match_runtime::deferred_effects::plan_commit_command;
 
 #[derive(Debug, Default)]
 pub(crate) struct PlanningInputState {
@@ -403,7 +399,7 @@ pub(crate) fn refuse(
         csf_key,
     );
     let sound =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
     ui_sound(&mut match_state.match_audio, sound);
 }
@@ -445,7 +441,7 @@ pub(crate) fn refuse_clicked_event(
         );
     }
     let sound =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
     for _ in 0..scolds {
         ui_sound(&mut match_state.match_audio, sound.clone());
@@ -512,7 +508,7 @@ pub(crate) fn frame_pass(
 ) {
     let empty = selected_planning_actors(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .is_empty();
     if let Some(message) = match_state.input.planning.begin_frame_pass(empty) {
@@ -868,7 +864,7 @@ pub(crate) fn refuse_press_at_cursor(
     };
     let selected = selected_planning_actors(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let Some(refusal) = match_state
         .sim_runtime
@@ -957,14 +953,14 @@ pub(crate) fn connect_at_cursor(
 ) -> bool {
     let selected = selected_planning_actors(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let Some(node) = live_hover_node(
         platform,
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) else {
         return hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)
@@ -1074,12 +1070,12 @@ pub(crate) fn right_press(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
     let empty = selected_planning_actors(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .is_empty();
     let point = tactical_point(&match_state.input);
@@ -1095,7 +1091,7 @@ pub(crate) fn right_release(
 ) {
     let empty = selected_planning_actors(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .is_empty();
     let point = tactical_point(&match_state.input);

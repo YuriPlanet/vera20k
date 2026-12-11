@@ -339,7 +339,7 @@ fn find_cursor_feedback_kind(
                 .and_then(|name| runtime.simulation.interner().get(&name))
             && let Some(sw_type) = runtime.simulation.interner().get(section)
         {
-            let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+            let cell = crate::app::input::camera::screen_point_to_world_cell(
                 match_state,
                 match_state.input.cursor_x,
                 match_state.input.cursor_y,
@@ -397,7 +397,7 @@ fn find_cursor_feedback_kind(
             .match_presentation
             .sidebar_gadget_state
             .repair_mode_on;
-        let (wx, wy) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+        let (wx, wy) = crate::app::input::camera::screen_point_to_world(
             &match_state.input,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
@@ -516,7 +516,7 @@ fn find_cursor_feedback_kind(
         if crate::app::input::beacon::mode_active(&match_state.match_presentation) {
             return Some(CursorFeedbackKind::PlaceBeacon);
         }
-        let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+        let cell = crate::app::input::camera::screen_point_to_world_cell(
             match_state,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
@@ -525,7 +525,7 @@ fn find_cursor_feedback_kind(
             return Some(CursorFeedbackKind::Select);
         }
     }
-    let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let cell = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,

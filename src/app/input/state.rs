@@ -5,6 +5,7 @@
 //! shells that reuse the same cursor/key plumbing). Sim-authoritative input —
 //! queued commands — lives in the simulation, never here.
 
+use crate::app::types::BuildingPlacementTarget;
 use crate::sim::intern::InternedId;
 use crate::sim::production::BuildingPlacementPreview;
 use crate::sim::snapshot::saved_local_view::{
@@ -22,32 +23,6 @@ pub(crate) enum TacticalPointerMode<'a> {
     RepairSell,
     /// Display `+0x11B2` ([`crate::app::input::power_mode`]).
     Power,
-}
-
-/// Client-side handles installed by ManualPlace4FB840. The House factory
-/// remains the owner of the completed object; these are cursor references,
-/// not a second ready-object registry. Type is independent of product pointer
-/// lifetime in DispatchPointerExpired7258D0.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BuildingPlacementTarget {
-    type_id: String,
-    product_id: Option<u64>,
-    /// House+30 at4FB8C4 is captured as the existing command House identity.
-    owner: InternedId,
-}
-
-impl BuildingPlacementTarget {
-    pub(crate) fn type_id(&self) -> &str {
-        &self.type_id
-    }
-
-    pub(crate) fn product_id(&self) -> Option<u64> {
-        self.product_id
-    }
-
-    pub(crate) fn owner(&self) -> InternedId {
-        self.owner
-    }
 }
 
 /// Read-only current and deferred placement references at an input boundary.
@@ -140,11 +115,7 @@ impl PreparedSavedLocalView {
                     .get(owner)
                     .ok_or_else(|| unknown("placement House", owner))?;
                 Some(crate::app::types::TargetingMode::BuildingPlacement(
-                    BuildingPlacementTarget {
-                        type_id: type_id.clone(),
-                        product_id: *product_id,
-                        owner,
-                    },
+                    BuildingPlacementTarget::new(type_id.clone(), *product_id, owner),
                 ))
             }
         };
@@ -836,11 +807,7 @@ impl MatchInputState {
             false
         } else {
             self.targeting_mode = Some(crate::app::types::TargetingMode::BuildingPlacement(
-                BuildingPlacementTarget {
-                    type_id: type_id.to_string(),
-                    product_id: Some(product_id),
-                    owner,
-                },
+                BuildingPlacementTarget::new(type_id.to_string(), Some(product_id), owner),
             ));
             self.building_placement_preview = None;
             true
@@ -883,7 +850,7 @@ impl MatchInputState {
         else {
             return None;
         };
-        target.product_id.map(|_| target.owner)
+        target.product_id().map(|_| target.owner())
     }
 
     /// DispatchPointerExpired7258D0 clears a matching current product
@@ -892,16 +859,16 @@ impl MatchInputState {
     pub(crate) fn building_placement_pointer_expired(&mut self, stable_id: u64) {
         if let Some(crate::app::types::TargetingMode::BuildingPlacement(target)) =
             &mut self.targeting_mode
-            && target.product_id == Some(stable_id)
+            && target.product_id() == Some(stable_id)
         {
-            target.product_id = None;
+            target.clear_product_id();
         }
         // TacticalPointerExpired6DA57D..6DA5A5 drops the complete saved
         // transaction when its product matches, independently of current.
         if self
             .saved_building_placement
             .as_ref()
-            .is_some_and(|saved| saved.target.product_id == Some(stable_id))
+            .is_some_and(|saved| saved.target.product_id() == Some(stable_id))
         {
             self.saved_building_placement = None;
         }
@@ -919,14 +886,14 @@ impl MatchInputState {
         if let Some(crate::app::types::TargetingMode::BuildingPlacement(target)) =
             &self.targeting_mode
         {
-            sidebar.clear_ready_building(target.product_id);
+            sidebar.clear_ready_building(target.product_id());
         }
         let mode = self.targeting_mode.take();
         match mode {
             Some(crate::app::types::TargetingMode::BuildingPlacement(target)) => {
                 self.building_placement_submits = (
                     self.building_placement_submits.0.wrapping_add(1),
-                    Some(target.type_id.clone()),
+                    Some(target.type_id().to_owned()),
                 );
                 self.saved_building_placement = Some(SavedBuildingPlacement {
                     target,
@@ -1227,9 +1194,9 @@ impl MatchInputState {
         let targeting = self.targeting_mode.as_ref().map(|mode| match mode {
             crate::app::types::TargetingMode::BuildingPlacement(target) => {
                 SavedTargeting::BuildingPlacement {
-                    type_id: target.type_id.clone(),
-                    product_id: target.product_id.filter(alive),
-                    owner: simulation.interner().resolve(target.owner).to_owned(),
+                    type_id: target.type_id().to_owned(),
+                    product_id: target.product_id().filter(alive),
+                    owner: simulation.interner().resolve(target.owner()).to_owned(),
                 }
             }
             crate::app::types::TargetingMode::SuperWeapon(name) => {

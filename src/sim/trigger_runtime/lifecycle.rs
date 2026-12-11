@@ -872,3 +872,27 @@ pub(crate) fn delete_live_tag(
     #[cfg(any(test, feature = "test-support"))]
     trigger_runtime.freed_trace.push("tag");
 }
+
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
+    /// The live Tag of TagType `type_index` the world shares, constructed
+    /// on first ask ([`shared_trigger_tag`]).
+    pub fn shared_trigger_tag_for_test(&mut self, type_index: usize) -> usize {
+        shared_trigger_tag(
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.trigger_runtime,
+            type_index,
+        )
+    }
+
+    /// A new live Tag of TagType `type_index` ([`construct_trigger_tag`]).
+    pub fn construct_trigger_tag_for_test(&mut self, type_index: usize) -> usize {
+        construct_trigger_tag(
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.trigger_runtime,
+            type_index,
+        )
+    }
+}

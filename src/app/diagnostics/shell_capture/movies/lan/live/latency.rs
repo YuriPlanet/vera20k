@@ -248,7 +248,9 @@ pub(super) struct LatencyCapture {
 
 impl LatencyCapture {
     pub(super) fn observe_setup(&mut self, match_state: &MatchState) {
-        if let Some(rtt) = crate::app::lan_service::online_peer_round_trips(match_state) {
+        if let Some(rtt) =
+            crate::app::lan_service::online_peer_round_trips(match_state.lan_service.as_ref())
+        {
             self.peer_rtt = Some(rtt);
         }
     }

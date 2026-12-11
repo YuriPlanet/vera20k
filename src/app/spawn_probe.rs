@@ -192,7 +192,7 @@ pub(crate) struct VersionReport {
 
 pub(crate) fn version_report() -> VersionReport {
     VersionReport {
-        version: agreement::version(),
+        version: crate::app::network_build_version(),
         build_identity: build_identity(),
     }
 }
@@ -513,7 +513,7 @@ pub(crate) fn probe(
         .map(|input| room_agreement(config, &mut process, input))
         .transpose()?;
     Ok(ProbeReport {
-        version: agreement::version(),
+        version: crate::app::network_build_version(),
         build_identity: build_identity(),
         rules_digest,
         rules_parts,
@@ -588,7 +588,12 @@ fn room_agreement(
             pin.version
         );
     }
-    let agreement = agreement::local(Some(config), &session, process)?;
+    let agreement = agreement::local(
+        &crate::app::network_build_version(),
+        Some(config),
+        &session,
+        process,
+    )?;
     Ok(ProbeRoom {
         rules_digest: agreement.rules_digest,
         official_rules_version: pin.version.clone(),
@@ -1233,7 +1238,7 @@ mod tests {
         let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(keys, ["build_identity", "version"]);
-        assert_eq!(value["version"], agreement::version());
+        assert_eq!(value["version"], crate::app::network_build_version());
         assert_eq!(
             value["build_identity"],
             serde_json::to_value(build_identity()).unwrap()
@@ -1263,7 +1268,7 @@ mod tests {
     fn version_is_the_package_version_and_network_build() {
         let identity = build_identity();
         assert_eq!(
-            agreement::version(),
+            crate::app::network_build_version(),
             format!("{}:{}", identity.package_version, identity.network_build)
         );
     }

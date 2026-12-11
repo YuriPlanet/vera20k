@@ -353,7 +353,7 @@ fn held_session_mode(
     })
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::{
         elapsed_clock_pause_for_screen, held_session_mode, multiplayer_pause_reached,
@@ -491,6 +491,16 @@ mod tests {
             true,
             Some(sim.session())
         ));
+    }
+
+    /// Root crate tests must keep the inline-tick guarantee even though
+    /// `SimHost` lives in `vera20k-app-match` (compiled with `test-support`
+    /// rather than `cfg(test)`).
+    #[test]
+    fn root_tests_keep_sim_host_inline_tick_policy() {
+        let host = super::super::sim_host::SimHost::new();
+        assert!(!host.thread_enabled());
+        assert!(!super::super::sim_host::sim_thread_always());
     }
 }
 

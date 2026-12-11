@@ -126,8 +126,8 @@ type RestMark = (
 impl Simulation {
     /// Whether `id` is steady now: its AI visit may be counted while nothing
     /// [`Self::steady_ai_visit`] asks acts.
-    #[cfg(test)]
-    pub(super) fn steady(&self, id: u64) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn steady_for_test(&self, id: u64) -> bool {
         self.substrate.entities.is_steady(id)
     }
 
@@ -509,7 +509,7 @@ pub(super) const fn counted_recover() -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SERIAL_TARGET_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -517,20 +517,20 @@ thread_local! {
 /// Tests: on this thread, send every steady object with a target to its full
 /// visit on each sixteenth frame, as before the planner asked the illegal
 /// drop's GetFireError.
-#[cfg(test)]
-pub(crate) fn serial_target_check_for_test(serial: bool) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn serial_target_check_for_test(serial: bool) {
     SERIAL_TARGET_CHECK.set(serial);
 }
 
 /// Whether the steady visit asks the illegal drop's GetFireError (tests may
 /// say no). The planner runs on worker threads, so the pass reads this on
 /// the thread that starts it (`world::parallel_ai::compute_pre_move_batch`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn planned_target_check() -> bool {
     !SERIAL_TARGET_CHECK.get()
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(super) const fn planned_target_check() -> bool {
     true
 }

@@ -97,7 +97,7 @@ pub(crate) fn in_game_key_edge(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     )) && !edge.state.is_pressed()
     {
         state.match_state.input.keys_held.remove(&edge.physical);
@@ -218,7 +218,7 @@ pub(crate) fn in_game_key_edge(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -511,13 +511,13 @@ pub(crate) fn open(
     // Phobos registers `FireTacticalSW1..10` and `ToggleSWSidebar` only when
     // their rules switches are on, so the page does not list them otherwise.
     let sw_sidebar_globals =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .filter(|rules| rules.phobos())
             .map(|rules| rules.sw_sidebar);
     // Ares registers its commands at startup (hook 0x533058); VERA lists them
     // for a game Ares plays.
     let ares =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .is_some_and(crate::rules::ruleset::RuleSet::ares);
     let commands = registered_commands()
         .iter()
@@ -803,7 +803,7 @@ fn apply(state: &mut AppState, events: Vec<PageEvent>) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -854,7 +854,7 @@ fn pointer(state: &mut AppState, down: Option<bool>) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let Some((layout, (x, y))) = layout_and_pointer(
         &state.platform,
@@ -906,7 +906,7 @@ pub(crate) fn wheel(state: &mut AppState, lines: f32) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let Some((layout, (x, y))) = layout_and_pointer(
         &state.platform,

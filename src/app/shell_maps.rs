@@ -98,7 +98,12 @@ fn refresh_choose_map(
     frontend: &mut FrontendState,
     maps: &Maps,
 ) {
-    let layout = crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
+    let layout = crate::app::frontend::shell_layout::choose_map_layout(
+        renderer,
+        &frontend.screen,
+        frontend.shell_route,
+        &frontend.skirmish_shell_state,
+    );
     if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
         modal.set_online_categories(maps.library().folders());
         modal.refresh(maps.modes(), maps.catalog().records(), &layout);

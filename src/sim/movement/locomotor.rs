@@ -301,6 +301,11 @@ impl LocomotorState {
             .map(|state| (state.taking_off(), state.landing()))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fly_runtime_mut_for_test(&mut self) -> Option<&mut super::fly_height::FlyRuntime> {
+        self.fly_runtime_mut()
+    }
+
     pub(crate) fn fly_runtime_mut(&mut self) -> Option<&mut super::fly_height::FlyRuntime> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Fly, LocomotorRuntimePayload::Fly(state)) => Some(state.as_mut()),
@@ -446,6 +451,11 @@ impl LocomotorState {
         self.runtime_payload = LocomotorRuntimePayload::Tunnel(Box::new(runtime));
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn teleport_runtime_for_test(&self) -> Option<&super::teleport_movement::TeleportRuntime> {
+        self.teleport_runtime()
+    }
+
     pub(crate) fn teleport_runtime(&self) -> Option<&super::teleport_movement::TeleportRuntime> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Teleport, LocomotorRuntimePayload::Teleport(runtime)) => {
@@ -471,6 +481,13 @@ impl LocomotorState {
         self.teleport_runtime()
             .filter(|runtime| runtime.chrono().is_some())
             .or_else(|| self.piggyback.as_deref()?.warp_teleport())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn warp_teleport_mut_for_test(
+        &mut self,
+    ) -> Option<&mut super::teleport_movement::TeleportRuntime> {
+        self.warp_teleport_mut()
     }
 
     /// [`Self::warp_teleport`] for its Process, which writes its own timer
@@ -802,7 +819,7 @@ impl LocomotorState {
 
     /// A fixture's power flag.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_powered_for_test(&mut self, powered: bool) {
+    pub fn set_powered_for_test(&mut self, powered: bool) {
         self.powered = powered;
     }
 
@@ -836,7 +853,7 @@ impl LocomotorState {
 
     /// Class-local state of this locomotor object, for fixtures.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn runtime_payload_mut(&mut self) -> &mut LocomotorRuntimePayload {
+    pub fn runtime_payload_mut_for_test(&mut self) -> &mut LocomotorRuntimePayload {
         &mut self.runtime_payload
     }
 

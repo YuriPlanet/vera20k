@@ -197,7 +197,7 @@ impl CooperativeRegistry {
     /// Its55334C..55336A gate requires both authored names; they are literal,
     /// including LS800 names at640 pixels. An unmatched custom scenario uses
     /// VERA's safe ordinary-art fallback rather than native's unchecked pointer.
-    pub(crate) fn loading_art(&self, scenario: &str) -> Option<(&str, &str)> {
+    pub fn loading_art(&self, scenario: &str) -> Option<(&str, &str)> {
         let campaign = self.campaigns.iter().find(|campaign| {
             campaign
                 .stages
@@ -314,7 +314,7 @@ impl CooperativeCampaignText {
 /// anything else as `=` and two upper-case hex digits, at most `0x3FD`
 /// output bytes. A byte from `0x80` has a negative `char` high nibble,
 /// which writes `\0` and ends the text there.
-pub(crate) fn encode_name(name: &[u8]) -> String {
+pub fn encode_name(name: &[u8]) -> String {
     let mut out = Vec::new();
     for &byte in name {
         if byte == 0 || out.len() >= 0x3FD {
@@ -386,7 +386,7 @@ impl CooperativeProgressRecord {
         ];
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn partner_names(&self) -> [&[u8]; 2] {
         [
             self.partner_names[0].as_slice(),
@@ -777,7 +777,7 @@ pub const COOP_SAVE_INI: &str = "coopsave.ini";
 /// `INIClass::Put_HouseType` (`0x00475610`): a HouseType's ID, the
 /// player pseudo-Houses (VERA extends A..H to A..AD),
 /// `<random>` for -2 and -3, else `<none>`.
-pub(crate) fn house_type_text(index: i32, roster: &[CooperativeCountryRosterEntry]) -> String {
+pub fn house_type_text(index: i32, roster: &[CooperativeCountryRosterEntry]) -> String {
     if let Some(token) = crate::rules::native_processing::house_type_player_at_text(index) {
         return token;
     }
@@ -794,7 +794,7 @@ pub(crate) fn house_type_text(index: i32, roster: &[CooperativeCountryRosterEntr
 /// The session owner applies declared_count even when a stale campaign stage
 /// leaves rows unchanged; this is not a second participant authority.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct CooperativeAiPreparation {
+pub struct CooperativeAiPreparation {
     pub declared_count: Option<i32>,
     pub opponents: Option<Vec<crate::skirmish_launch::SkirmishAiSlot>>,
 }
@@ -802,7 +802,7 @@ pub(crate) struct CooperativeAiPreparation {
 /// 5C30C0, called before69B8C0. No RNG. Country/color placeholders are masked
 /// by Random exactly as other shell assignments; the canonical resolver owns
 /// their eventual values.
-pub(crate) fn prepare_ai(
+pub fn prepare_ai(
     registry: &CooperativeRegistry,
     progress: Option<&CooperativeProgressRecord>,
     campaign_index: usize,
@@ -869,7 +869,7 @@ pub(crate) fn prepare_ai(
 /// (`0xA8DA78`, the local player first) and whether Choose Map `0x6B` is
 /// the top dialog.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct CooperativeSlotContext<'a> {
+pub struct CooperativeSlotContext<'a> {
     pub scenarios: &'a [&'a str],
     pub nodes: &'a [&'a str],
     pub chooser_on_top: bool,
@@ -877,7 +877,7 @@ pub(crate) struct CooperativeSlotContext<'a> {
 
 /// `+0x94`'s saved-campaign tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SavedCampaignJoin {
+pub enum SavedCampaignJoin {
     Nothing,
     /// `TXT_SAVE_CAMP_AVAILABLE` in the default colour (-1).
     Notice,
@@ -887,7 +887,7 @@ pub(crate) enum SavedCampaignJoin {
 
 /// `+0x90`'s saved-campaign effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SavedCampaignLeave {
+pub enum SavedCampaignLeave {
     Nothing,
     /// Choose Map's last row goes.
     RemoveRow,
@@ -899,7 +899,7 @@ pub(crate) enum SavedCampaignLeave {
 /// `"%d. %s"` with its reserve's current map, or (`campaign` None)
 /// `TXT_COOP_USE_SAVE` with the saved campaign's next map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CooperativeChooserRow {
+pub struct CooperativeChooserRow {
     pub campaign: Option<usize>,
     pub record: usize,
 }
@@ -996,7 +996,7 @@ impl CooperativeProgressState {
 
     /// `+0x10` (`0x005C18A0`): delete every reserve and build one per
     /// campaign, one draw per stage each.
-    pub(crate) fn rebuild_reserves(&mut self, registry: &CooperativeRegistry, rng: &mut SimRng) {
+    pub fn rebuild_reserves(&mut self, registry: &CooperativeRegistry, rng: &mut SimRng) {
         self.reserves = (0..registry.campaigns.len())
             .map(|campaign| Some(fresh_record(registry, campaign, rng)))
             .collect();
@@ -1005,7 +1005,7 @@ impl CooperativeProgressState {
     /// `0x005C1980`: the last campaign one of whose three first-stage
     /// variants starts the current scenario's file name; scenario 0 never
     /// matches. -1 when none does.
-    pub(crate) fn campaign_of_scenario(
+    pub fn campaign_of_scenario(
         registry: &CooperativeRegistry,
         scenarios: &[&str],
         current: usize,
@@ -1038,7 +1038,7 @@ impl CooperativeProgressState {
     /// (another campaign, then this one) until its first map starts the
     /// scenario's name. The `"O8"` observer text this slot sends is not
     /// ported (observers are refused in Cooperative).
-    pub(crate) fn enter_mode(
+    pub fn enter_mode(
         &mut self,
         registry: &CooperativeRegistry,
         rng: &mut SimRng,
@@ -1098,7 +1098,7 @@ impl CooperativeProgressState {
     /// record (made if missing) is initialized for campaign 0 and the first
     /// scenario its first map starts is returned. None rebuilds the
     /// reserves (`+0x10`); an empty registry returns None at once.
-    pub(crate) fn default_scenario(
+    pub fn default_scenario(
         &mut self,
         registry: &CooperativeRegistry,
         rng: &mut SimRng,
@@ -1131,7 +1131,7 @@ impl CooperativeProgressState {
     /// RESIDUAL: native gives each row's record to list index = campaign
     /// index (`0x005C3E5D`), so after a skipped campaign the rows' item data
     /// shifts; here each row keeps its own record.
-    pub(crate) fn chooser_rows(
+    pub fn chooser_rows(
         &mut self,
         registry: &CooperativeRegistry,
         rng: &mut SimRng,
@@ -1202,7 +1202,7 @@ impl CooperativeProgressState {
     /// record's stage. A row past the campaigns is the saved campaign: the
     /// active record reads the pair's section (`0x0049C0D0`; false when it
     /// fails) and `+0x48` marks the save in use.
-    pub(crate) fn accept_chooser_row(
+    pub fn accept_chooser_row(
         &mut self,
         registry: &CooperativeRegistry,
         rng: &mut SimRng,
@@ -1239,14 +1239,14 @@ impl CooperativeProgressState {
     }
 
     /// `+0x24` (`0x005C1CB0`): the setup screen's countries need a refresh.
-    pub(crate) fn request_refresh(&mut self) {
+    pub fn request_refresh(&mut self) {
         self.refresh_pending = true;
     }
 
     /// `+0x60` (`0x005C2680`), publish the campaign: a valid active record
     /// sets `+0x33C`; with a setup dialog open a pending refresh is taken.
     /// Returns (refresh, C0 text); None without an active record.
-    pub(crate) fn publish(
+    pub fn publish(
         &mut self,
         registry: &CooperativeRegistry,
         setup_open: bool,
@@ -1265,7 +1265,7 @@ impl CooperativeProgressState {
     /// `+0x94` (`0x005C4110`), a guest joined: the active record is made
     /// for campaign 0 if missing, takes the two names, then `+0x60`;
     /// [`Self::saved_join`] is its tail.
-    pub(crate) fn join(
+    pub fn join(
         &mut self,
         registry: &CooperativeRegistry,
         rng: &mut SimRng,
@@ -1283,7 +1283,7 @@ impl CooperativeProgressState {
     /// Choose Map (dialog `0x6B`) without the row yet, the saved campaign's
     /// row for its next map among all `records` (none when that map is
     /// missing); elsewhere `TXT_SAVE_CAMP_AVAILABLE` in the setup's chat.
-    pub(crate) fn saved_join(
+    pub fn saved_join(
         &mut self,
         save: Option<&IniFile>,
         chooser_on_top: bool,
@@ -1318,7 +1318,7 @@ impl CooperativeProgressState {
     /// so its maps are drawn afresh), and its first map becomes the
     /// scenario. Either way the record's names are cleared
     /// ([`Self::clear_network_partners`]).
-    pub(crate) fn guest_left(
+    pub fn guest_left(
         &mut self,
         registry: &CooperativeRegistry,
         rng: &mut SimRng,
@@ -1348,7 +1348,7 @@ impl CooperativeProgressState {
     /// `+0x58` (`0x005C2040`), a received C0's campaign: a missing active
     /// record is recreated for campaign 0 (`0x005C3EC0`) and flags a
     /// refresh, as does a campaign change; then `0x0049CCF0` and `+0x33C`.
-    pub(crate) fn receive_campaign(
+    pub fn receive_campaign(
         &mut self,
         registry: &CooperativeRegistry,
         rng: &mut SimRng,
@@ -1372,7 +1372,7 @@ impl CooperativeProgressState {
     /// `+0x5C` (`0x005C2100`), a received C0's stage and counters. Returns
     /// whether the setup screen refreshes: when the stage changed or a
     /// refresh is pending, and a setup dialog is open (which takes it).
-    pub(crate) fn receive_stage(
+    pub fn receive_stage(
         &mut self,
         text: &CooperativeCampaignText,
         setup_open: bool,
@@ -1405,7 +1405,7 @@ impl CooperativeProgressState {
 
     /// The setup screen's country list (`0x005C23B0`): the stage's player
     /// countries in authored order, Random first when there are several.
-    pub(crate) fn setup_countries<'r>(
+    pub fn setup_countries<'r>(
         &self,
         registry: &'r CooperativeRegistry,
     ) -> Option<&'r [String]> {
@@ -1413,13 +1413,13 @@ impl CooperativeProgressState {
     }
 
     /// `+0x33C`, the campaign `+0x64`, `+0x68` and the setup screen read.
-    pub(crate) fn campaign(&self) -> usize {
+    pub fn campaign(&self) -> usize {
         usize::try_from(self.campaign).unwrap_or(0)
     }
 
     /// `0x005C21D0`'s description: `(CampaignType, CurrentMap)` while the
     /// active record is valid.
-    pub(crate) fn description(&self) -> Option<(i32, i32)> {
+    pub fn description(&self) -> Option<(i32, i32)> {
         self.active
             .as_ref()
             .filter(|active| active.valid)
@@ -1429,7 +1429,7 @@ impl CooperativeProgressState {
     /// `+0x1C` (`0x005C17B0`), country admission: true without the stage;
     /// Random (-2) only when the stage has several countries; observer
     /// (-3) always; else the country must be one of the stage's.
-    pub(crate) fn admits_country(
+    pub fn admits_country(
         &self,
         registry: &CooperativeRegistry,
         roster: &[CooperativeCountryRosterEntry],
@@ -1448,7 +1448,7 @@ impl CooperativeProgressState {
 
     /// `+0x28` (`0x005C1FA0`), the default country: the stage's single
     /// country, else Random (-2).
-    pub(crate) fn default_country(
+    pub fn default_country(
         &self,
         registry: &CooperativeRegistry,
         roster: &[CooperativeCountryRosterEntry],
@@ -1464,7 +1464,7 @@ impl CooperativeProgressState {
     /// active. Human colors come from already-resolved source-order nodes.
     /// The rounds are C1's payload, round-major in draw order; a pair is
     /// [country index, color index].
-    pub(crate) fn prepare_round_assignments(
+    pub fn prepare_round_assignments(
         &self,
         registry: &CooperativeRegistry,
         campaign_index: usize,
@@ -1543,11 +1543,11 @@ impl CooperativeProgressState {
         self.active.as_ref()
     }
 
-    pub(crate) fn active_mut(&mut self) -> Option<&mut CooperativeProgressRecord> {
+    pub fn active_mut(&mut self) -> Option<&mut CooperativeProgressRecord> {
         self.active.as_mut()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn reserve(&self, campaign_index: usize) -> Option<&CooperativeProgressRecord> {
         self.reserves.get(campaign_index)?.as_ref()
     }
@@ -1737,7 +1737,7 @@ fn campaign_tokens(section: &IniSection, key: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

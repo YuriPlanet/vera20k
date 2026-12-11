@@ -81,7 +81,9 @@ pub(crate) fn projectile_visitor<'a>(
     order: &'a NativeDisplayOrder,
 ) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
     let rt = match_state.sim_runtime.presentation()?;
-    let frame = match_state.sim_runtime.frame()?;
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)?;
     let atlas = match_state.match_presentation.sprite_atlas.as_ref();
     let assets = process_assets.manager();
     let sim = &rt.simulation;
@@ -143,7 +145,7 @@ pub(crate) fn projectile_visitor<'a>(
             && !match_state.sandbox_full_visibility
             && super::helpers::translucent_fog_conceals_bullet(
                 sim,
-                frame,
+                &frame,
                 projectile,
                 [position.x, position.y, position.z],
                 local_owner.as_deref(),

@@ -8,7 +8,8 @@
 //! `vera20k_sim::sim::headless_scenario` loads the scenario. Each function here
 //! passes it [`HeadlessPlugins`]: the modules prepared with the rules
 //! (`vera20k-sim-ext`) and the drivers of VERA AI's commanders
-//! (`vera20k-sim-commander`) and of the module host.
+//! (`vera20k-sim-commander`), of the team scripts (`vera20k-sim-teams`) and
+//! of the module host.
 
 // The simulation modules' tests, which load scenarios with their drivers.
 #[cfg(all(test, tests_sim_ext_modules))]
@@ -67,17 +68,18 @@ impl ScenarioPlugins for HeadlessPlugins {
 
 /// The drivers of the crates above `vera20k-sim` that run a match: VERA AI's
 /// commanders (`vera20k-sim-commander`), the simulation modules
-/// (`vera20k-sim-ext`) and the team scripts. This is the lowest crate that links them all, and
-/// `vera20k_core` re-exports it. Every match gets them: the headless
-/// runner's scenarios in its one loader, the client's in `SimHost::install`,
-/// and a staged player save in `StagedPlayerSave::load`, which takes them so
-/// the restore can re-create the save's modules. A world with a VERA AI
-/// commander and no driver stops a debug build.
+/// (`vera20k-sim-ext`) and the team scripts (`vera20k-sim-teams`). This is
+/// the lowest crate that links them all, and `vera20k_core` re-exports it.
+/// Every match gets them: the headless runner's scenarios in its one loader,
+/// the client's in `SimHost::install`, and a staged player save in
+/// `StagedPlayerSave::load`, which takes them so the restore can re-create
+/// the save's modules. A world with a VERA AI commander and no driver stops a
+/// debug build.
 pub fn sim_drivers() -> SimDrivers {
     SimDrivers {
         commander: Some(vera20k_sim_commander::driver()),
         ext: Some(vera20k_sim_ext::driver()),
-        teams: Some(vera20k_sim::sim::team_script_vm::driver()),
+        teams: Some(vera20k_sim_teams::driver()),
     }
 }
 

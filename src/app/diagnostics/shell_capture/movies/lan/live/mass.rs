@@ -44,7 +44,7 @@ impl MassInput {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.selected = battle::projected_selection(&state.match_state, rules);
             self.selected_set = self.selected.iter().copied().collect();
@@ -54,7 +54,7 @@ impl MassInput {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             let expected = local_combatants(&state.match_state, rules)?;
             ensure!(
@@ -167,7 +167,7 @@ impl MassInput {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             ensure!(
                 battle::projected_selection(&state.match_state, rules) == self.selected,
@@ -242,8 +242,7 @@ impl MassInput {
         frame: u32,
     ) -> Result<()> {
         let log = match_diagnostics
-            .replay_log
-            .as_ref()
+            .replay_log()
             .context("mass capture requires production command recording")?;
         ensure!(
             log.ticks.len() >= self.replay_cursor,

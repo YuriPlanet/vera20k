@@ -195,16 +195,16 @@ impl MatchHistory {
 /// App-owned subscription epoch. Synchronization runs outside tick admission,
 /// so leaving/rejoining while paused starts a fresh observation window too.
 #[derive(Default)]
-pub(crate) struct ObserverSession {
+pub struct ObserverSession {
     active: bool,
 }
 
 impl ObserverSession {
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.active
     }
 
-    pub(crate) fn synchronize(
+    pub fn synchronize(
         &mut self,
         simulation: Option<&mut crate::sim::world::Simulation>,
         active: bool,
@@ -292,7 +292,7 @@ impl Default for TickRateMeter {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

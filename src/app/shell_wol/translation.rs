@@ -23,20 +23,7 @@ use crate::ui::shell::controller::DialogController;
 
 /// Where a translation is shown: under a WOL transcript line, with that
 /// line's prefix and colour, or as a match message row from its sender.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum TranslatedLine {
-    /// `visit`: a line of the public lobby a visitor looks round from their
-    /// room, which goes to the lobby page while they still do.
-    Wol {
-        prefix: Vec<u16>,
-        color: u32,
-        visit: bool,
-    },
-    Match {
-        name: String,
-        color: i32,
-    },
-}
+pub(crate) use crate::app::services_protocol::TranslatedLine;
 
 /// A line another player wrote reached the screen; `localized` says it is
 /// the lobby's own line, shown from its phrases in the interface language.
@@ -77,7 +64,7 @@ pub(crate) fn received(
 /// in one; a translation that outlived its screen is dropped, and so is one
 /// that arrives after the chosen language changed or that the translator
 /// says was already in it.
-pub(super) fn show(
+pub(crate) fn show(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -124,7 +111,7 @@ pub(super) fn show(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -141,7 +128,7 @@ pub(super) fn show(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -156,7 +143,7 @@ pub(super) fn show(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 color,
             );

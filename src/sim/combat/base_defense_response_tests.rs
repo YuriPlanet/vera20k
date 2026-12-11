@@ -1,20 +1,12 @@
 //! Focused native-contract tests for the House base-defence responder.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
-use crate::rules::object_type::ObjectCategory;
-use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::{test_intern, test_interner};
 use crate::sim::rng::SimRng;
-use crate::sim::team_script_vm::{
-    TeamMemberTypeIdentity, TeamScriptAction, TeamScriptDefinition, TeamScriptMember,
-    TeamTaskForceDefinition, TeamTaskForceEntry, TeamTypeDefinition,
-};
-use crate::sim::timer::CdTimer;
 
 #[test]
 fn gsi_04_05_response_delay_is_the_native_ftol() {
@@ -153,101 +145,6 @@ fn native_response_uses_the_paid_foot_head_instead_of_navcom() {
 }
 
 #[test]
-fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nSuspendPriority=1\nSuspendDelay=2\n\
-         [AI]\nComputerBaseDefenseResponse=0\n\
-         [VehicleTypes]\n0=ATTACKER\n\
-         [BuildingTypes]\n0=VICTIM\n\
-         [ATTACKER]\nStrength=100\nArmor=heavy\nCost=100\n\
-         [VICTIM]\nStrength=100\nArmor=wood\n",
-    ))
-    .expect("zero-budget response fixture");
-    let mut sim = response_world(9, (6, 4));
-    crate::sim::team_script_vm::attach(&mut sim);
-    let victim_owner = test_intern("Victim");
-    let member_type = test_intern("DEFENDER");
-    let script_id = test_intern("LOW_SCRIPT");
-    let task_force_id = test_intern("LOW_TASK_FORCE");
-    let team_type_id = test_intern("LOW_TEAM");
-    let teams = &mut sim.team_script_vm;
-    let member_identity = TeamMemberTypeIdentity {
-        category: ObjectCategory::Infantry,
-        id: member_type,
-    };
-    teams.vm_mut().register_script(TeamScriptDefinition {
-        id: script_id,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: vec![TeamScriptAction {
-            action_id: 2,
-            argument: 0,
-        }],
-    });
-    teams.vm_mut().register_task_force(TeamTaskForceDefinition {
-        id: task_force_id,
-        source: TeamAiDefinitionSource::FixedAimd,
-        group: -1,
-        entries: vec![TeamTaskForceEntry {
-            member_type: member_identity,
-            count: 1,
-        }],
-    });
-    teams.vm_mut().register_team_type(TeamTypeDefinition {
-        id: team_type_id,
-        script_id,
-        task_force_id,
-        priority: 0,
-        is_base_defense: false,
-        suicide: false,
-        aggressive: false,
-        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Fly,
-        base_zone_relation_enforced: true,
-        transport_crossing_required: false,
-    });
-    let team_id = teams.vm_mut().create_team_from_type(
-        victim_owner,
-        team_type_id,
-        &[TeamScriptMember {
-            entity_id: 99,
-            member_type: member_identity,
-        }],
-        0,
-    );
-    sim.scenario_rng = SimRng::new(0x0405);
-    let rng_before = sim.scenario_rng.logical_state();
-
-    respond(&mut sim, &rules);
-
-    assert!(
-        sim.team_script_vm
-            .vm()
-            .team(team_id)
-            .unwrap()
-            .member_count()
-            == 0
-    );
-    assert_eq!(
-        sim.team_script_vm
-            .vm()
-            .team(team_id)
-            .unwrap()
-            .response_suspension_state(),
-        (true, true, true, 9, 1800)
-    );
-    assert_eq!(sim.scenario_rng.logical_state(), rng_before);
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(2)
-            .unwrap()
-            .seldom
-            .base_defense_response
-            .cooldown,
-        CdTimer::from_raw(-1, 0)
-    );
-}
-
-#[test]
 fn gsi_04_05_draw_boundary_and_strict_budget_overshoot_are_literal() {
     assert_eq!(response_mission(65, false), ResponseMission::Rescue);
     assert_eq!(response_mission(66, false), ResponseMission::AreaGuard);
@@ -358,119 +255,6 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             input["name"].as_str().unwrap(),
         );
     }
-}
-
-/// The suspension (`0x00708198`) frees a low-priority team's member, whose
-/// idle entry (`Remove_Member`, `0x006EAA1E`) applies before the responder
-/// scan (`0x007081A9`) reads its mission and orders it: the freed defender
-/// keeps the response's Rescue and target.
-#[test]
-fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
-    use crate::sim::movement::bridge_layer_oracle_tests as native;
-    let corpus = native::corpus();
-    let row = corpus["response_seams"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| {
-            row["input"]["family"] == "drive"
-                && row["movement_zone"] == 0
-                && row["output"]["reachable"] == true
-        })
-        .unwrap();
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nBaseDefenseDelay=.25\nSuspendPriority=1\nSuspendDelay=2\n\
-         [AI]\nComputerBaseDefenseResponse=3\n\
-         [VehicleTypes]\n0=ATTACKER\n1=VICTIM\n2=DEFENDER\n\
-         [ATTACKER]\nStrength=100\nCost=50\nThreatPosed=50\n\
-         [VICTIM]\nStrength=100\n\
-         [DEFENDER]\nStrength=100\nCost=100\nThreatPosed=100\nSpeed=4\nMovementZone=Normal\nPrimary=GUN\n\
-         [GUN]\nDamage=10\nRange=5\nWarhead=WH\n\
-         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .unwrap();
-    let mut sim = response_world(41, (5, 5));
-    crate::sim::team_script_vm::attach(&mut sim);
-    let input = &row["input"];
-    let terrain = native::terrain(input);
-    sim.map.zone_grid = Some(native::zones(&terrain, row).into());
-    sim.map.resolved_terrain = Some(terrain);
-    sim.set_playfield_bounds_for_test(Some(
-        crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
-    ));
-    sim.set_playfield_size_height_for_test(Some(8));
-    sim.substrate
-        .entities
-        .insert(native::candidate(&row["victim"], 1, "VICTIM"));
-    let mut defender = native::candidate(input, 3, "DEFENDER");
-    defender.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(defender);
-    let member_identity = TeamMemberTypeIdentity {
-        category: ObjectCategory::Vehicle,
-        id: test_intern("DEFENDER"),
-    };
-    let (script_id, task_force_id, team_type_id) = (
-        test_intern("LOW_SCRIPT"),
-        test_intern("LOW_TASK_FORCE"),
-        test_intern("LOW_TEAM"),
-    );
-    let teams = &mut sim.team_script_vm;
-    teams.vm_mut().register_script(TeamScriptDefinition {
-        id: script_id,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: vec![TeamScriptAction {
-            action_id: 2,
-            argument: 0,
-        }],
-    });
-    teams.vm_mut().register_task_force(TeamTaskForceDefinition {
-        id: task_force_id,
-        source: TeamAiDefinitionSource::FixedAimd,
-        group: -1,
-        entries: vec![TeamTaskForceEntry {
-            member_type: member_identity,
-            count: 1,
-        }],
-    });
-    teams.vm_mut().register_team_type(TeamTypeDefinition {
-        id: team_type_id,
-        script_id,
-        task_force_id,
-        priority: 0,
-        is_base_defense: false,
-        suicide: false,
-        aggressive: false,
-        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-        base_zone_relation_enforced: true,
-        transport_crossing_required: false,
-    });
-    let team_id = teams.vm_mut().create_team_from_type(
-        test_intern("Victim"),
-        team_type_id,
-        &[TeamScriptMember {
-            entity_id: 3,
-            member_type: member_identity,
-        }],
-        0,
-    );
-    sim.scenario_rng = SimRng::new(0x708080);
-
-    respond(&mut sim, &rules);
-
-    assert_eq!(
-        sim.team_script_vm
-            .vm()
-            .team(team_id)
-            .unwrap()
-            .member_count(),
-        0
-    );
-    let defender = sim.substrate.entities.get(3).unwrap();
-    assert_eq!(defender.attack_target.target(), Some(TargetKind::Entity(2)));
-    assert_eq!(
-        defender.mission.queued().known(),
-        Some(crate::sim::mission::MissionType::Rescue)
-    );
 }
 
 /// Production retail ToProtect ReceiveDamage reaches the response scan with

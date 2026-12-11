@@ -1518,7 +1518,7 @@ mod tests {
         infantry.low_bridge_tube_state = None;
         infantry.locomotor.as_mut().unwrap().set_step_head(None);
         infantry.position.put_location(spot);
-        infantry.set_sub_cell(Some(3));
+        infantry.set_sub_cell_for_test(Some(3));
         infantry.navigation.set_path_replay_for_test(
             crate::sim::components::FootPathQueue::for_test(vec![8, 2], 0, Some((0, 0))),
         );
@@ -1570,7 +1570,7 @@ mod tests {
         );
         let centre = DriveCoord::cell(2, 0, 0);
         friend.position.put_location(centre);
-        friend.set_sub_cell(Some(0));
+        friend.set_sub_cell_for_test(Some(0));
         friend.locomotor = Some(LocomotorState::for_test_kind(
             crate::rules::locomotor_type::LocomotorKind::Walk,
         ));

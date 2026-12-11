@@ -55,7 +55,7 @@ pub(crate) fn sync(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
         connection_layout,
     )?;
@@ -94,7 +94,7 @@ fn pointer(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
         connection_layout,
     ) else {
@@ -144,11 +144,10 @@ fn pointer(
             ),
             ConnectionButton::Player(row) => {
                 crate::app::match_runtime::network_match::propose_kick(
-                    platform,
-                    renderer,
-                    &frontend.screen,
-                    match_state,
-                    settings,
+                    &renderer.bit_font,
+                    layout.list,
+                    &mut match_state.session,
+                    &mut match_state.network_wait,
                     strings,
                     row,
                 )

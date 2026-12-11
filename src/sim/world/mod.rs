@@ -68,6 +68,8 @@ mod quiet_units;
 mod quiet_units_tests;
 mod sinking;
 mod steady_ai;
+#[cfg(any(test, feature = "test-support"))]
+pub use steady_ai::serial_target_check_for_test;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod steady_ai_tests;
 mod terrain_deformation;
@@ -124,8 +126,6 @@ mod aircraft_move;
 pub(crate) use aircraft_move::tests::fixture as aircraft_search_fixture;
 mod building_working_sound;
 pub use building_working_sound::working_sound_building;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod civilian_evacuation_tests;
 pub(crate) mod damage_consequences;
 pub mod display_layers;
 mod display_registry;
@@ -281,8 +281,8 @@ pub use lifecycle_tests::common_raw_terrain_cell as common_raw_test_terrain_cell
 mod overlay_explodes_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod team_entries_tests;
-#[cfg(all(test, tests_sim_world_t_z))]
-mod team_script_vm_tests;
+#[cfg(any(test, feature = "test-support"))]
+mod test_hooks;
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_trigger)))]
 pub(in crate::sim) mod voxel_meteor_tests;
 pub(crate) use crash::CrashLatch;
@@ -1922,9 +1922,6 @@ mod slave_manager_oracle_tests;
 #[path = "slave_manager_cycle_tests.rs"]
 mod slave_manager_cycle_tests;
 
-#[cfg(all(test, tests_sim_world_p_s))]
-mod slave_manager_reentrancy_tests;
-
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "building_sale_oracle_tests.rs"]
 mod building_sale_oracle_tests;
@@ -1952,10 +1949,6 @@ mod cmin_dock_oracle_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "cmin_dock_cycle_tests.rs"]
 mod cmin_dock_cycle_tests;
-
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "passenger_escape_oracle_tests.rs"]
-mod passenger_escape_oracle_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "vehicle_passenger_escape_oracle_tests.rs"]
@@ -2249,7 +2242,8 @@ impl Simulation {
     /// (`vera20k_core::attach_sim_drivers`, the headless scenario loader),
     /// so this is a bug: a debug build stops, a release build logs it once
     /// per world. Only this crate's own tests, which cannot link the
-    /// commander crate above it, run commanders idle.
+    /// commander crate above it, and a test above it that says so
+    /// ([`Self::run_commanders_idle_for_test`]) run commanders idle.
     #[cold]
     fn commanders_without_driver(&mut self) {
         let commanded = self.houses.order().iter().any(|owner| {
@@ -2263,7 +2257,11 @@ impl Simulation {
         const MISSING: &str = "a house plays a VERA AI commander, but no vera20k-sim-commander \
                                driver is attached (vera20k_core::attach_sim_drivers): it never \
                                thinks";
-        if cfg!(all(debug_assertions, not(test))) {
+        #[cfg(any(test, feature = "test-support"))]
+        let stop = !self.commander_driver.idle_on_purpose();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let stop = true;
+        if cfg!(all(debug_assertions, not(test))) && stop {
             panic!("{MISSING}");
         }
         log::error!("{MISSING}");

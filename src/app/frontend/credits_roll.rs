@@ -19,11 +19,11 @@ use crate::render::shell_text::ScissorRect;
 use crate::ui::movies_credits_shell::{CreditLine, CreditsLayoutFlags};
 
 /// Width of the per-line text box (`0x208`), centered on the screen.
-pub(crate) const CREDITS_BOX_WIDTH: i32 = 0x208;
+pub const CREDITS_BOX_WIDTH: i32 = 0x208;
 /// Rows faded at each screen edge.
-pub(crate) const CREDITS_FADE_ROWS: u32 = 32;
+pub const CREDITS_FADE_ROWS: u32 = 32;
 /// RGB(255,255,128) (`ECX = 0x0080FFFF` for `0x006211D0`).
-pub(crate) const CREDITS_TEXT_RGB: [f32; 3] = [1.0, 1.0, 128.0 / 255.0];
+pub const CREDITS_TEXT_RGB: [f32; 3] = [1.0, 1.0, 128.0 / 255.0];
 /// 16 ms buckets per frame.
 const FRAME_BUCKETS: u64 = 2;
 /// Per-frame upward scroll in pixels.
@@ -35,15 +35,15 @@ const DELETE_BELOW: i32 = -0x15;
 /// shell pages. Keep its full-window scroll surface while scaling the text,
 /// 520-pixel clip box and 32-row fade together with the shell.
 #[derive(Clone, Copy)]
-pub(crate) struct CreditsViewport {
+pub struct CreditsViewport {
     scale: f32,
-    pub(crate) surface_height: i32,
-    pub(crate) scissor: ScissorRect,
-    pub(crate) fade_rows: u32,
+    pub surface_height: i32,
+    pub scissor: ScissorRect,
+    pub fade_rows: u32,
 }
 
 impl CreditsViewport {
-    pub(crate) fn new(width: u32, height: u32) -> Self {
+    pub fn new(width: u32, height: u32) -> Self {
         let scale = super::shell_layout::shell_scale_for_screen((width, height)).factor();
         let box_width = (CREDITS_BOX_WIDTH as f32 * scale).round() as u32;
         let x = width.saturating_sub(box_width) / 2;
@@ -63,7 +63,7 @@ impl CreditsViewport {
 
 /// One queued `Keyboard` entry as the credits loop sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CreditsInput {
+pub enum CreditsInput {
     /// A bare Escape key press: code `0x1B` with no Shift/Ctrl/Alt bits.
     Escape,
     /// Any other key press/release or mouse button event.
@@ -92,7 +92,7 @@ struct RollLine {
 /// Native-shaped credits state machine. The app owns wall time and input; this
 /// type owns the frame counters, the line list and the exit decision.
 #[derive(Debug, Clone)]
-pub(crate) struct CreditsRoll {
+pub struct CreditsRoll {
     lines: Vec<RollLine>,
     phase: Phase,
     /// Frames produced (`iStack_b8` / `iVar19`).
@@ -109,7 +109,7 @@ pub(crate) struct CreditsRoll {
 impl CreditsRoll {
     /// Start the roll at `now_bucket` (a 16 ms wall-clock bucket). The first
     /// frame is produced immediately; an empty file goes straight to the hold.
-    pub(crate) fn new(lines: Vec<CreditLine>, font: &BitFont, now_bucket: u64) -> Self {
+    pub fn new(lines: Vec<CreditLine>, font: &BitFont, now_bucket: u64) -> Self {
         let lines = lines
             .into_iter()
             .map(|line| RollLine {
@@ -140,25 +140,25 @@ impl CreditsRoll {
     }
 
     /// Queue one keyboard/mouse event (`Keyboard::Put`).
-    pub(crate) fn push_input(&mut self, input: CreditsInput) {
+    pub fn push_input(&mut self, input: CreditsInput) {
         if self.phase != Phase::Done {
             self.pending.push_back(input);
         }
     }
 
-    pub(crate) fn finished(&self) -> bool {
+    pub fn finished(&self) -> bool {
         self.phase == Phase::Done
     }
 
     /// Frames produced so far.
-    pub(crate) fn frame(&self) -> u64 {
+    pub fn frame(&self) -> u64 {
         self.frame
     }
 
     /// Diagnostic shell capture: produce scrolling frames up to `target`
     /// without waiting for wall time, then pin the roll there. The produced
     /// state is identical to reaching `target` on schedule with no input.
-    pub(crate) fn hold_at_frame_for_capture(&mut self, target: u64) {
+    pub fn hold_at_frame_for_capture(&mut self, target: u64) {
         while self.phase == Phase::Scrolling && self.frame < target && !self.lines.is_empty() {
             self.produce_frame();
         }
@@ -189,7 +189,7 @@ impl CreditsRoll {
 
     /// Advance to wall-clock bucket `now_bucket`. Returns whether the visible
     /// frame changed.
-    pub(crate) fn advance(&mut self, now_bucket: u64) -> bool {
+    pub fn advance(&mut self, now_bucket: u64) -> bool {
         if self.capture_hold {
             return false;
         }
@@ -256,7 +256,7 @@ impl CreditsRoll {
     }
 
     /// Text sprites for the current frame (`0x004C3D00` placement).
-    pub(crate) fn instances(
+    pub fn instances(
         &self,
         font: &BitFont,
         viewport: CreditsViewport,
@@ -281,19 +281,19 @@ impl CreditsRoll {
 
 /// A running Show_Credits: the roll plus the ScoreVolume it saved at
 /// `0x004C42B3` and restores at `0x004C484A`.
-pub(crate) struct CreditsRollSession {
-    pub(crate) roll: CreditsRoll,
-    pub(crate) saved_score_volume: f32,
+pub struct CreditsRollSession {
+    pub roll: CreditsRoll,
+    pub saved_score_volume: f32,
     /// Text of the last frame drawn while the application was active. While
     /// it is inactive nothing is drawn or copied to the screen
     /// (`0x004C3D8A`, `0x004C46AA`), so that frame stays up.
-    pub(crate) last_drawn: Vec<SpriteInstance>,
-    pub(crate) return_to: CreditsReturn,
+    pub last_drawn: Vec<SpriteInstance>,
+    pub return_to: CreditsReturn,
 }
 
 /// The shell Show_Credits returns to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CreditsReturn {
+pub enum CreditsReturn {
     /// State `0xF` recreates Movies & Credits `0x101`.
     MoviesAndCredits,
     /// A won campaign's EndOfGame leaves Main_Game for the main menu.
@@ -313,11 +313,11 @@ fn line_x(box_x: i32, width: i32, flags: CreditsLayoutFlags) -> i32 {
 }
 
 /// Wall time in native 16 ms buckets (`timeGetTime() >> 4`).
-pub(crate) fn wall_bucket(wall_ms: u64) -> u64 {
+pub fn wall_bucket(wall_ms: u64) -> u64 {
     wall_ms >> 4
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

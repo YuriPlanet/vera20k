@@ -29,7 +29,7 @@ fn wall_bucket(wall_ms: u64) -> u64 {
 /// Observer, or a VERA room where everyone watches), which gamemd never
 /// starts. They took no side, so the result their observer House holds at
 /// the end is no verdict of theirs: no banner, card or verdict theme shows.
-pub(crate) fn watching_only_ai(sim: &crate::sim::world::Simulation) -> bool {
+pub fn watching_only_ai(sim: &crate::sim::world::Simulation) -> bool {
     let session = sim.session();
     session
         .current_house()
@@ -40,14 +40,14 @@ pub(crate) fn watching_only_ai(sim: &crate::sim::world::Simulation) -> bool {
         })
 }
 
-pub(crate) fn outcome_title(kind: crate::sim::house_state::HouseOutcomeKind) -> String {
+pub fn outcome_title(kind: crate::sim::house_state::HouseOutcomeKind) -> String {
     crate::i18n::tr(match kind {
         crate::sim::house_state::HouseOutcomeKind::Victory => "VERA:YouAreVictorious",
         crate::sim::house_state::HouseOutcomeKind::Defeat => "VERA:YouHaveLost",
     })
 }
 
-pub(crate) fn outcome_detail(kind: crate::sim::house_state::HouseOutcomeKind) -> String {
+pub fn outcome_detail(kind: crate::sim::house_state::HouseOutcomeKind) -> String {
     crate::i18n::tr(match kind {
         crate::sim::house_state::HouseOutcomeKind::Victory => "VERA:EnemyForcesDefeated",
         crate::sim::house_state::HouseOutcomeKind::Defeat => "VERA:YourForcesEliminated",
@@ -60,7 +60,7 @@ pub(crate) fn outcome_detail(kind: crate::sim::house_state::HouseOutcomeKind) ->
 /// (`0x00A83D48`). Main_Tick `0x0055DE4F..0x0055DE71` advances no frame while
 /// any is set.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct TerminationRequests {
+pub struct TerminationRequests {
     pub outcome_ready: bool,
     pub restart: bool,
     pub exit: bool,
@@ -70,7 +70,7 @@ pub(crate) struct TerminationRequests {
 /// Every taken route clears all four bytes, so a lower-priority request
 /// raised in the same pass is dropped, not deferred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminationRoute {
+pub enum TerminationRoute {
     /// GameExit::Victory `0x00685670` or GameExit::Defeat `0x00685DC0`.
     Outcome,
     /// `0x006863E0`: Start_Scenario on the same map, no movie, prompt or score.
@@ -80,7 +80,7 @@ pub(crate) enum TerminationRoute {
 }
 
 /// Priority victory > defeat > restart > exit, as `0x0055CFD0` tests them.
-pub(crate) const fn route_scenario_termination(
+pub const fn route_scenario_termination(
     requests: TerminationRequests,
 ) -> Option<TerminationRoute> {
     if requests.outcome_ready {
@@ -97,26 +97,26 @@ pub(crate) const fn route_scenario_termination(
 /// App-owned wall-clock Vox drain at HouseClass's expired SavourDelay head.
 /// The simulation resumes that House only after this wait finishes.
 #[derive(Debug, Clone)]
-pub(crate) struct ScenarioOutcomeVoiceWait {
+pub struct ScenarioOutcomeVoiceWait {
     kind: crate::sim::house_state::HouseOutcomeKind,
     started_bucket: u64,
 }
 
 impl ScenarioOutcomeVoiceWait {
-    pub(crate) fn start(wall_ms: u64, kind: crate::sim::house_state::HouseOutcomeKind) -> Self {
+    pub fn start(wall_ms: u64, kind: crate::sim::house_state::HouseOutcomeKind) -> Self {
         Self {
             kind,
             started_bucket: wall_bucket(wall_ms),
         }
     }
 
-    pub(crate) fn kind(&self) -> crate::sim::house_state::HouseOutcomeKind {
+    pub fn kind(&self) -> crate::sim::house_state::HouseOutcomeKind {
         self.kind
     }
 
     /// HouseClass::Update @ 0x004F8440 pumps the current Vox channel until it
     /// becomes idle or 0x78 absolute 16-ms timer buckets have elapsed.
-    pub(crate) fn tick(&self, wall_ms: u64, voices_active: bool) -> bool {
+    pub fn tick(&self, wall_ms: u64, voices_active: bool) -> bool {
         !voices_active
             || wall_bucket(wall_ms).saturating_sub(self.started_bucket)
                 >= OUTCOME_VOICE_WAIT_BUCKETS
@@ -124,7 +124,7 @@ impl ScenarioOutcomeVoiceWait {
 
     /// One wait owner across suspended visits. Native4F860B/4F8732 anchor the
     /// 0x78-bucket timer once, then poll Vox before continuing the same House.
-    pub(crate) fn poll_pending(
+    pub fn poll_pending(
         pending: &mut Option<Self>,
         kind: crate::sim::house_state::HouseOutcomeKind,
         wall_ms: u64,
@@ -146,7 +146,7 @@ impl ScenarioOutcomeVoiceWait {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum ScenarioExitDestination {
+pub enum ScenarioExitDestination {
     /// Skirmish/multiplayer score dialog `0x108`.
     Score {
         title: String,
@@ -178,13 +178,13 @@ pub(crate) enum ScenarioExitDestination {
 /// uses the live session mode, not an installed-campaign token: restored
 /// Campaign saves still own the campaign result presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CampaignOutcomeRoute {
+pub enum CampaignOutcomeRoute {
     VictoryScore,
     VictoryContinue,
     DefeatPrompt,
 }
 
-pub(crate) fn campaign_outcome_route(
+pub fn campaign_outcome_route(
     mode: super::session::SessionMode,
     outcome: crate::sim::house_state::HouseOutcomeKind,
     skip_score: bool,
@@ -202,12 +202,12 @@ pub(crate) fn campaign_outcome_route(
 }
 
 /// gamemd's literal score theme name, the string at `0x0082FEBC`.
-pub(crate) const SCORE_THEME: &str = "SCORE";
+pub const SCORE_THEME: &str = "SCORE";
 
 /// Commit the route selected for a terminal outcome. Model builders are lazy:
 /// campaign SkipScore and defeat paths do not construct either score model,
 /// and a campaign result never evaluates the multiplayer score owner.
-pub(crate) fn scenario_exit_destination(
+pub fn scenario_exit_destination(
     mode: super::session::SessionMode,
     outcome: crate::sim::house_state::HouseOutcomeKind,
     skip_score: bool,
@@ -248,7 +248,7 @@ enum ScenarioExitPhase {
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct ScenarioExitTick {
+pub struct ScenarioExitTick {
     /// Glide the effects master `[0x0087E758]` to zero (`0x00407070`). It is
     /// chained into Voc channels only; Theme keeps playing (on abort it runs
     /// its own `Stop(1)` fade, which the Theme owner owns).
@@ -260,20 +260,34 @@ pub(crate) struct ScenarioExitTick {
     pub finished: bool,
 }
 
+impl ScenarioExitTick {
+    pub fn audio_step(&self) -> crate::app::audio_runtime::ExitAudioStep {
+        let play_theme = match &self.after_cleanup {
+            Some(ScenarioExitAudioAction::PlayTheme(theme)) => Some(theme.clone()),
+            None => None,
+        };
+        crate::app::audio_runtime::ExitAudioStep {
+            fade_sound_master: self.fade_sound_master,
+            clear_sounds: self.clear_sounds,
+            play_theme,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ScenarioExitAudioAction {
+pub enum ScenarioExitAudioAction {
     /// The theme the score dialog starts: the side's own name under Ares,
     /// gamemd's literal `SCORE` otherwise.
     PlayTheme(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScenarioExitVoiceAction {
+pub enum ScenarioExitVoiceAction {
     InterruptBattleControlTerminated,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ScenarioExitCascade {
+pub struct ScenarioExitCascade {
     phase: ScenarioExitPhase,
     started_at_ms: u64,
     fade_requested: bool,
@@ -299,17 +313,17 @@ pub(crate) struct ScenarioExitCascade {
 /// (the router takes the result only after that clip ends). Without the beat
 /// the teardown's own 1000 ms fade would be all the player gets of the picture
 /// they asked for.
-pub(crate) const BANNER_HOLD_MS: u64 = 3_000;
+pub const BANNER_HOLD_MS: u64 = 3_000;
 
 impl ScenarioExitCascade {
-    pub(crate) fn start(wall_ms: u64, destination: ScenarioExitDestination) -> Self {
+    pub fn start(wall_ms: u64, destination: ScenarioExitDestination) -> Self {
         Self::start_holding_banner(wall_ms, destination, false)
     }
 
     /// `hold_banner` keeps the verdict on the battlefield before the retail
     /// fade starts. A custom country card or an undrawn skirmish verdict uses
     /// this hold. Other exits enter the retail fade immediately.
-    pub(crate) fn start_holding_banner(
+    pub fn start_holding_banner(
         wall_ms: u64,
         destination: ScenarioExitDestination,
         hold_banner: bool,
@@ -336,14 +350,14 @@ impl ScenarioExitCascade {
     /// at. `0x00686570` says `EVA_BattleControlTerminated` as an INTERRUPT
     /// before waiting for the master fade; a skirmish that leaves through the
     /// score page keeps the cue its main-menu exit would have had.
-    pub(crate) fn with_battle_control_terminated(mut self) -> Self {
+    pub fn with_battle_control_terminated(mut self) -> Self {
         self.start_voice_action = Some(ScenarioExitVoiceAction::InterruptBattleControlTerminated);
         self
     }
 
     /// Record the verdict the router took, for the beat's own picture and the
     /// retail text that replaces it. [`Self::verdict`] is the only reader.
-    pub(crate) fn with_verdict(mut self, kind: crate::sim::house_state::HouseOutcomeKind) -> Self {
+    pub fn with_verdict(mut self, kind: crate::sim::house_state::HouseOutcomeKind) -> Self {
         self.verdict = Some(kind);
         self
     }
@@ -354,32 +368,32 @@ impl ScenarioExitCascade {
     /// exists for. Charging the deadline against the card's own first frame
     /// keeps the beat for a verdict with no clip and removes it for one that
     /// had a clip — no extra three seconds after the movie.
-    pub(crate) fn with_banner_hold_until(mut self, until_ms: u64) -> Self {
+    pub fn with_banner_hold_until(mut self, until_ms: u64) -> Self {
         self.banner_hold_until_ms = until_ms;
         self
     }
 
     /// The verdict this cascade is presenting. `None` for an exit that has no
     /// House result behind it — a campaign prompt, an abort, a restart.
-    pub(crate) fn verdict(&self) -> Option<crate::sim::house_state::HouseOutcomeKind> {
+    pub fn verdict(&self) -> Option<crate::sim::house_state::HouseOutcomeKind> {
         self.verdict
     }
 
     /// Whether the finished match is showing its verdict and has not started
     /// tearing down yet.
-    pub(crate) fn holding_banner(&self) -> bool {
+    pub fn holding_banner(&self) -> bool {
         self.phase == ScenarioExitPhase::HoldBanner
     }
 
     /// One-shot voice-channel action owned by the route entry. Native abort
     /// queues this INTERRUPT cue before waiting for the master fade.
-    pub(crate) fn take_start_voice_action(&mut self) -> Option<ScenarioExitVoiceAction> {
+    pub fn take_start_voice_action(&mut self) -> Option<ScenarioExitVoiceAction> {
         self.start_voice_action.take()
     }
 
     /// Native does not start the explicit EVA queue pump until the master fade
     /// has completed. Audio already playing continues naturally during it.
-    pub(crate) fn needs_voice_poll(&self, wall_ms: u64, master_moving: bool) -> bool {
+    pub fn needs_voice_poll(&self, wall_ms: u64, master_moving: bool) -> bool {
         self.phase == ScenarioExitPhase::WaitForVoices
             || (self.phase == ScenarioExitPhase::FadeAudio
                 && self.fade_done(wall_ms, master_moving))
@@ -401,7 +415,7 @@ impl ScenarioExitCascade {
     /// fade (`ThemeClass::Stop(1)` @ `0x006865FA`, which the route entry hands
     /// to the Theme owner) and then this independent master fade
     /// (`[0x0087E758]` @ `0x00686605`).
-    pub(crate) fn tick(
+    pub fn tick(
         &mut self,
         wall_ms: u64,
         master_moving: bool,
@@ -475,7 +489,7 @@ impl ScenarioExitCascade {
         }
     }
 
-    pub(crate) fn take_destination(&mut self) -> Option<ScenarioExitDestination> {
+    pub fn take_destination(&mut self) -> Option<ScenarioExitDestination> {
         (self.phase == ScenarioExitPhase::Done)
             .then(|| self.destination.take())
             .flatten()
@@ -646,5 +660,102 @@ mod tests {
         let mut exit = ScenarioExitCascade::start_holding_banner(0, score_destination(), false);
         assert!(!exit.holding_banner());
         assert!(exit.tick(0, true, false).fade_sound_master);
+    }
+
+    #[test]
+    fn defeat_audio_cleanup_preserves_theme_until_the_next_destination_requests_one() {
+        use crate::app::audio_runtime::AppAudioRuntime;
+        use crate::assets::asset_manager::AssetManager;
+        use crate::audio::theme::MusicOutputState;
+
+        let root =
+            std::env::temp_dir().join(format!("vera20k-defeat-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("thememd.ini"),
+            "[Themes]\n0=Battle\n1=INTRO\n2=SCORE\n[Battle]\nSound=Battle\n[INTRO]\nSound=Drok\nNormal=no\n[SCORE]\nSound=ScoreX\nNormal=no\n",
+        )
+        .unwrap();
+        // One stereo PCM frame is a transport fixture, not a retail sound.
+        std::fs::write(
+            root.join("Battle.wav"),
+            b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x22\x56\0\0\x88\x58\x01\0\x04\0\x10\0data\x04\0\0\0\0\0\0\0",
+        )
+        .unwrap();
+        let assets = AssetManager::from_loose_root_for_test(&root);
+        let mut runtime = AppAudioRuntime::new_for_test();
+        runtime.initialize_theme(&assets);
+        // Restore through the production Theme owner with an admitted stream;
+        // a device-less restore leaves active=-1 and cannot expose this bug.
+        let gates = runtime.theme_gates_for_test();
+        runtime.theme_mut_for_test().restore_saved_slots(
+            [0, -1],
+            true,
+            &assets,
+            gates,
+            MusicOutputState::Idle,
+            |_| MusicOutputState::Playing,
+        );
+        assert_eq!(runtime.theme_mut_for_test().slots().active, 0);
+        let before = runtime.theme_mut_for_test().saved_slots();
+        assert_eq!(before, [0, -1]);
+        let mut exit = ScenarioExitCascade::start(0, ScenarioExitDestination::CampaignDefeat);
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(0, false, false).audio_step(),
+            Some(&assets),
+            0,
+        );
+        let moving = runtime.sound_master_moving();
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(500, moving, false).audio_step(),
+            Some(&assets),
+            500,
+        );
+        // GameExit__Defeat glides only the effects master (0x00685715); the
+        // Theme stream keeps playing at full.
+        assert_eq!(runtime.sound_master_value_for_test(), 0x2000);
+        assert_eq!(runtime.theme_mut_for_test().saved_slots(), before);
+        let moving = runtime.sound_master_moving();
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(1_000, moving, false).audio_step(),
+            Some(&assets),
+            1_000,
+        );
+        assert_eq!(runtime.sound_master_value_for_test(), 0x4000);
+        assert_eq!(
+            runtime.theme_mut_for_test().saved_slots(),
+            before,
+            "GameExit cleanup preserves Theme"
+        );
+        runtime.maintain_main_menu_theme(&assets, 1_001);
+        assert_eq!(
+            runtime.theme_mut_for_test().current_song(),
+            1,
+            "PrepareSession selects INTRO on shell return"
+        );
+        let mut score = ScenarioExitCascade::start(
+            2_000,
+            ScenarioExitDestination::Score {
+                title: String::new(),
+                detail: String::new(),
+                model: crate::ui::score_shell::ScoreScreenModel::default(),
+            },
+        );
+        runtime.apply_scenario_exit_tick(
+            &score.tick(3_000, false, false).audio_step(),
+            Some(&assets),
+            3_000,
+        );
+        runtime.apply_scenario_exit_tick(
+            &score.tick(3_000, false, false).audio_step(),
+            Some(&assets),
+            3_000,
+        );
+        assert_eq!(
+            runtime.theme_mut_for_test().current_song(),
+            2,
+            "score explicitly selects SCORE"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -34,6 +34,10 @@
 #[path = "mod.rs"]
 pub mod render;
 
+#[cfg(all(feature = "wasm-threads", target_arch = "wasm32", target_os = "unknown"))]
+#[path = "../web/sim_worker.rs"]
+pub mod sim_worker;
+
 // The layers below, as `crate::...` the way the client names them.
 use vera20k_i18n::i18n;
 use vera20k_map::{map, rules};

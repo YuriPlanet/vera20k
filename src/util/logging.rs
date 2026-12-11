@@ -256,6 +256,9 @@ const SPLIT_CRATES: &[(&str, &str)] = &[
     ("vera20k_ui::", "vera20k::"),
     ("vera20k_audio::", "vera20k::"),
     ("vera20k_render::", "vera20k::"),
+    ("vera20k_app_leaf::", "vera20k::"),
+    ("vera20k_app_match::", "vera20k::"),
+    ("vera20k_app_services::", "vera20k::"),
     ("vera20k_asset_tools::", "vera20k::"),
 ];
 
@@ -627,6 +630,18 @@ mod tests {
         assert_eq!(
             canonical_target("vera20k_render::render::gpu"),
             "vera20k::render::gpu"
+        );
+        assert_eq!(
+            canonical_target("vera20k_app_leaf::app::config"),
+            "vera20k::app::config"
+        );
+        assert_eq!(
+            canonical_target("vera20k_app_match::app::match_bootstrap"),
+            "vera20k::app::match_bootstrap"
+        );
+        assert_eq!(
+            canonical_target("vera20k_app_services::app::shell_wol::live_service::http"),
+            "vera20k::app::shell_wol::live_service::http"
         );
         assert_eq!(
             canonical_target("vera20k_asset_tools::asset_tools::verb_ls"),
