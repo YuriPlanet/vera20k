@@ -9,9 +9,9 @@
 //! geometry, and `MatchMenusState`.
 //!
 //! Sits strictly above `vera20k-app-presentation`, `vera20k-app-input`,
-//! `vera20k-app-match`, and `vera20k-app-leaf` (and `render`/`ui`/`audio`/
-//! `i18n`/`core`), and strictly below every higher client layer (`Pages`,
-//! `Navigation`, `Entry`).
+//! `vera20k-app-match`, and `vera20k-app-leaf` (`render`/`ui`/`audio`/`i18n`
+//! and the engine crates up to `vera20k-sim` and `vera20k-net`), and strictly
+//! below every higher client layer (`Pages`, `Navigation`, `Entry`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),

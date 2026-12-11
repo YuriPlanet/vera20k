@@ -305,7 +305,7 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
         "enemy InvisibleInGame building is not owned by the current house"
     );
 
-    let mut host = SimHost::new();
+    let mut host = SimHost::without_drivers_for_test();
     let mut cache = PresentationFrameCache::default();
     host.install(Some(SimRuntime {
         simulation: sim,
