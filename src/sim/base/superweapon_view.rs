@@ -139,18 +139,23 @@ mod tests {
 
     #[test]
     fn sidebar_enabled_darkens_only_when_can_fire_and_unaffordable_or_blocked() {
-        for can_fire in [false, true] {
-            for can_afford in [false, true] {
-                for constraints_blocked in [false, true] {
-                    let view = sample_view(can_fire, can_afford, constraints_blocked);
-                    let expected = !(can_fire && (!can_afford || constraints_blocked));
-                    assert_eq!(
-                        view.sidebar_enabled(),
-                        expected,
-                        "can_fire={can_fire} can_afford={can_afford} constraints_blocked={constraints_blocked}"
-                    );
-                }
-            }
+        let cases = [
+            (false, false, false, true),
+            (false, false, true, true),
+            (false, true, false, true),
+            (false, true, true, true),
+            (true, false, false, false),
+            (true, false, true, false),
+            (true, true, false, true),
+            (true, true, true, false),
+        ];
+        for (can_fire, can_afford, constraints_blocked, expected) in cases {
+            let view = sample_view(can_fire, can_afford, constraints_blocked);
+            assert_eq!(
+                view.sidebar_enabled(),
+                expected,
+                "can_fire={can_fire} can_afford={can_afford} constraints_blocked={constraints_blocked}"
+            );
         }
     }
 }

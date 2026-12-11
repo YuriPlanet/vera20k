@@ -150,5 +150,8 @@ vera20k-audio = { path = "../../audio", features = ["test-support"] }
 vera20k-render = { path = "../../render", features = ["test-support"] }
 vera20k-asset-tools = { path = "../../asset_tools" }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+vera20k-asset-tools = { path = "../../asset_tools", features = ["wasm"] }
+
 [lints]
 workspace = true

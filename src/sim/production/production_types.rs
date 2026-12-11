@@ -562,6 +562,19 @@ Name=Harrier
             Some(ProductionCategory::Building)
         );
 
+        // Out-of-bounds positive building index fails lookup and returns None.
+        let oob_building = ProductionSelection {
+            rtti: 7,
+            type_index: 99,
+            naval: false,
+        };
+        assert!(oob_building.object_type(&rules).is_none());
+        assert_eq!(oob_building.category(&rules), None);
+
+        let mut unregistered = rules.object("E1").expect("registered object").clone();
+        unregistered.id = "UNREGISTERED".to_string();
+        assert_eq!(ProductionSelection::for_type(&rules, &unregistered), None);
+
         let unknown = ProductionSelection {
             rtti: 99,
             type_index: 0,

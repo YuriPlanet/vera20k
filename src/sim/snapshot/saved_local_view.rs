@@ -352,6 +352,59 @@ mod tests {
         assert_eq!(view.take_credits_counter(), Some(1250));
         assert_eq!(view.take_credits_counter(), None);
 
+        let radar_events = SavedRadarEvents {
+            events: Vec::new(),
+            last_advanced_frame: Some(42),
+        };
+        view.set_radar_events(radar_events.clone());
+        assert_eq!(view.take_radar_events(), Some(radar_events));
+        assert_eq!(view.take_radar_events(), None);
+
+        let housing = SavedRadarHousing {
+            phase: SavedRadarPhase::Online,
+            frame: 12,
+            timer: [10, 5],
+            movie: Some(SavedRadarMovie::Playback),
+            available: true,
+        };
+        view.set_radar_housing(Some(housing));
+        assert_eq!(view.take_radar_housing(), Some(housing));
+        assert_eq!(view.take_radar_housing(), None);
+
         assert_eq!(view.into_local_input(), (vec![4, 9], true, Some(9)));
+    }
+
+    #[test]
+    fn deserialized_local_view_validates_duplicates_and_defaults_optional_cursor_fields() {
+        let mut interner = crate::sim::intern::StringInterner::new();
+        let id = interner.intern("SHARED");
+        assert_ne!(SavedCameoId::Object(id), SavedCameoId::SuperWeapon(id));
+
+        let legacy_modes: SavedCursorModes = serde_json::from_str(
+            r#"{"repair":false,"sell":true,"planning":false,"targeting":null}"#,
+        )
+        .expect("deserialize legacy cursor modes");
+        assert!(legacy_modes.sell);
+        assert!(!legacy_modes.command_bar_closed);
+        assert_eq!(legacy_modes.foundation, None);
+
+        let payload = r#"{
+            "view_bookmarks": [[0,0],[0,0],[0,0],[0,0]],
+            "selection_order": [3, 8, 3],
+            "selection_order_pending": false,
+            "follow_target": null,
+            "modes": {"repair":false,"sell":false,"planning":false,"targeting":null},
+            "power_bar": null,
+            "radar_events": null,
+            "radar_housing": null,
+            "credits_counter": null,
+            "lighting": null
+        }"#;
+        let deserialized: SavedLocalView =
+            serde_json::from_str(payload).expect("serde accepts raw fields");
+        assert_eq!(
+            deserialized.validate_structure(),
+            Err(SavedLocalViewError::DuplicateSelectionReference { object_id: 3 })
+        );
     }
 }
