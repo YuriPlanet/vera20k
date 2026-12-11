@@ -1108,10 +1108,11 @@ impl App {
                 // shifts the slider extents like gamemd does (it reads them from Rules at
                 // dialog-build time); without assets we keep the stock-default ranges.
                 if let Some(rules_projection) = startup_rules_projection.as_ref() {
-                    skirmish_shell_state.trackbar_bounds =
-                crate::ui::skirmish_shell::SkirmishTrackbarBounds::from_multiplayer_dialog_settings(
-                    rules_projection,
-                );
+                    skirmish_shell_state.set_trackbar_bounds(
+                        crate::ui::skirmish_shell::SkirmishTrackbarBounds::from_multiplayer_dialog_settings(
+                            rules_projection,
+                        ),
+                    );
                     // Seed the per-match option values (Money/UnitCount/TechLevel/
                     // GameSpeed and the checkbox toggles) from the merged rules
                     // [MultiplayerDialogSettings], so a mod that changes a default opens
@@ -1150,8 +1151,9 @@ impl App {
                     .as_ref()
                     .and_then(|config| config.profile.player_name())
                 {
-                    skirmish_shell_state.player_name =
-                        crate::ui::skirmish_shell::player_name_from_profile(profile_name);
+                    skirmish_shell_state.set_player_name(
+                        crate::ui::skirmish_shell::player_name_from_profile(profile_name),
+                    );
                 }
                 crate::ui::skirmish_shell::repair_teams_for_selected_mode(
                     &mut skirmish_shell_state,

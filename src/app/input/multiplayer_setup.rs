@@ -418,7 +418,7 @@ pub(crate) fn ime_chat_rect(
 ) -> Option<crate::ui::shell::geom::RectPx> {
     let routed = frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
         && frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup
-        && frontend.skirmish_shell_state.choose_map_modal.is_none()
+        && frontend.skirmish_shell_state.choose_map_modal().is_none()
         && !shell_transition::blocks_shell_input(frontend, exit)
         && room_takes_keys(
             renderer,

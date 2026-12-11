@@ -576,7 +576,7 @@ fn show_completion(
                 crate::app::frontend::skirmish_shell_render::skirmish_right_panel_label_strings(
                     frontend, maps, strings,
                 );
-            let statics = &mut frontend.skirmish_shell_state.statics;
+            let statics = frontend.skirmish_shell_state.statics_mut();
             return statics.show(&title, &game_type, &map_label, now);
         }
         // Choose Map `0x6B`, whose statics outlive the random-map dialog, and
@@ -586,13 +586,11 @@ fn show_completion(
             let shell = &mut frontend.skirmish_shell_state;
             let statics = if kind == ShellSlideKind::ChooseMap {
                 shell
-                    .choose_map_modal
-                    .as_mut()
+                    .choose_map_modal_mut()
                     .map(|modal| &mut modal.statics)
             } else {
                 shell
-                    .random_map_setup_modal
-                    .as_mut()
+                    .random_map_setup_modal_mut()
                     .map(|setup| &mut setup.statics)
             };
             if let Some(statics) = statics {
@@ -773,7 +771,7 @@ pub(crate) fn current_shell_slide_target<R>(
     Some(match frontend.shell_route {
         ShellRoute::Skirmish => skirmish_slide_target(shell)?,
         ShellRoute::LanLobby => ShellSlideKind::LanLobby,
-        ShellRoute::NetworkSetup if shell.choose_map_modal.is_some() => {
+        ShellRoute::NetworkSetup if shell.choose_map_modal().is_some() => {
             skirmish_slide_target(shell)?
         }
         ShellRoute::NetworkSetup => ShellSlideKind::NetworkSetup(
@@ -867,7 +865,7 @@ mod tests {
             Some(ShellSlideKind::Skirmish)
         );
         let chooser = compute_choose_map_modal_layout(800, 600);
-        shell.choose_map_modal = Some(ChooseMapModalState::open(
+        *shell.choose_map_modal_slot_mut() = Some(ChooseMapModalState::open(
             crate::ui::skirmish_shell::ChooseMapContext::Skirmish,
             1,
             None,
@@ -880,12 +878,12 @@ mod tests {
             Some(ShellSlideKind::ChooseMap)
         );
         // Create Random Map hides the chooser while `0x105` runs.
-        shell.choose_map_modal.as_mut().unwrap().hide();
+        shell.choose_map_modal_mut().unwrap().hide();
         let options = crate::map::rmg::options::RmgOptions {
             seed: 1,
             ..Default::default()
         };
-        shell.random_map_setup_modal = Some(RandomMapSetupModalState::open(options, None, false));
+        shell.set_random_map_setup_modal(Some(RandomMapSetupModalState::open(options, None, false)));
         assert_eq!(
             skirmish_slide_target(&shell),
             Some(ShellSlideKind::RandomMap)
@@ -893,7 +891,7 @@ mod tests {
         // Load, Save and Delete Map run the browser over `0x105` without
         // hiding it (`0x0059693F` -> `0x00558DD0`): no target change, so
         // closing the browser starts no entry slide.
-        shell.saved_seed_browser = Some(SavedSeedBrowserState::open(
+        *shell.saved_seed_browser_slot_mut() = Some(SavedSeedBrowserState::open(
             SavedSeedMode::Load,
             Vec::new(),
             "".into(),
@@ -905,12 +903,12 @@ mod tests {
             skirmish_slide_target(&shell),
             Some(ShellSlideKind::RandomMap)
         );
-        shell.saved_seed_browser = None;
+        shell.set_saved_seed_browser(None);
         // Use Map closes `0x105`, and the hidden chooser's Use Map asks to
         // eject AI players (`0x005E6B2F`): no dialog shows, so none slides,
         // and OK closes the chooser at once.
-        shell.random_map_setup_modal = None;
-        let chooser = shell.choose_map_modal.as_mut().unwrap();
+        shell.set_random_map_setup_modal(None);
+        let chooser = shell.choose_map_modal_mut().unwrap();
         chooser.message_box = Some(ChooseMapPrompt {
             selection: ChooseMapSelection {
                 mode: 1.into(),
@@ -921,7 +919,7 @@ mod tests {
         assert_eq!(skirmish_slide_target(&shell), None);
         // Cancel shows the chooser again; its first paint slides it in
         // (`0x005E6B47`, `0x005E6B51`).
-        assert!(shell.choose_map_modal.as_mut().unwrap().close_prompt());
+        assert!(shell.choose_map_modal_mut().unwrap().close_prompt());
         assert_eq!(
             skirmish_slide_target(&shell),
             Some(ShellSlideKind::ChooseMap)

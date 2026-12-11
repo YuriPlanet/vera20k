@@ -32,7 +32,7 @@ const RANDOM_MAP_PREVIEW_CLIFF_BACK_IMPASSABILITY: u8 = 2;
 pub(super) fn random_map_dialog(
     skirmish_shell: &mut SkirmishShellState,
 ) -> Option<&mut crate::ui::skirmish_shell::RandomMapSetupModalState> {
-    skirmish_shell.random_map_setup_modal.as_mut()
+    skirmish_shell.random_map_setup_modal_mut()
 }
 
 /// Native RMG map-storage identity used by its guarded Resize predicate.
@@ -990,8 +990,7 @@ impl App {
         let generated = frontend.random_map_retention.candidate()?;
         let modal = frontend
             .skirmish_shell_state
-            .random_map_setup_modal
-            .as_ref();
+            .random_map_setup_modal();
         let seed = modal.map_or(0, |modal| modal.options.seed_u16());
         // The dialog's own preview becomes the file's Choose Map thumbnail.
         let preview = modal
@@ -1075,7 +1074,7 @@ impl App {
         } else {
             frontend
                 .skirmish_shell_state
-                .selected_mode
+                .selected_mode()
                 .resolve(maps.modes())
                 .map(|mode| mode.override_file.clone())
         };
@@ -1207,7 +1206,7 @@ impl App {
         if frontend.random_map_generation.is_some()
             && frontend
                 .skirmish_shell_state
-                .random_map_setup_modal
+                .random_map_setup_modal()
                 .is_none()
         {
             // The dialog went away without the job going with it. Drop it here
@@ -1274,8 +1273,7 @@ impl App {
                 .map(|runtime| &mut runtime.simulation);
             match frontend
                 .skirmish_shell_state
-                .random_map_setup_modal
-                .as_mut()
+                .random_map_setup_modal_mut()
             {
                 Some(modal) => finish_random_map_generation_owners(
                     resident_simulation,
@@ -1329,7 +1327,7 @@ impl App {
         frontend.random_map_generation = None;
         let _ = cancel_random_map_setup_owners(
             &mut frontend.multiplayer_shell_runtime,
-            &mut frontend.skirmish_shell_state.random_map_setup_modal,
+            frontend.skirmish_shell_state.random_map_setup_modal_slot_mut(),
             &mut frontend.random_map_retention,
             dir.as_deref(),
         );
@@ -1341,10 +1339,10 @@ impl App {
     /// first paint slides it in (`0x005E6B47`, `0x005E6B51`).
     fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShellState) {
         let shell = skirmish_shell;
-        if shell.random_map_setup_modal.is_some() {
+        if shell.random_map_setup_modal().is_some() {
             return;
         }
-        if let Some(chooser) = shell.choose_map_modal.as_mut()
+        if let Some(chooser) = shell.choose_map_modal_mut()
             && chooser.message_box.is_none()
         {
             chooser.show();
@@ -1369,7 +1367,7 @@ impl App {
         let options = {
             accept_random_map_setup_owners(
                 &mut frontend.multiplayer_shell_runtime,
-                &mut frontend.skirmish_shell_state.random_map_setup_modal,
+                frontend.skirmish_shell_state.random_map_setup_modal_slot_mut(),
                 &mut frontend.random_map_retention,
                 dir.as_deref(),
             )
@@ -1402,7 +1400,7 @@ impl App {
                 // commit failed and no random-map selection was installed.
                 frontend.random_map_retention.cancel_setup();
                 log::error!("random map: could not write {RANDMAP_SED}: {err}");
-                if let Some(chooser) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+                if let Some(chooser) = frontend.skirmish_shell_state.choose_map_modal_mut() {
                     chooser.show_random_map_failure();
                 }
             }
@@ -1478,7 +1476,7 @@ impl App {
                 frontend.shell_route,
                 &frontend.skirmish_shell_state,
             );
-        let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() else {
+        let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() else {
             return Ok(());
         };
         let index = maps.create_random_map(modal, display, options.num_players, &chooser_layout);
@@ -1535,8 +1533,7 @@ impl App {
         let (x, y) = match_state.input.cursor_px();
         let modal = frontend
             .skirmish_shell_state
-            .random_map_setup_modal
-            .as_mut()?;
+            .random_map_setup_modal_mut()?;
         let (cues, activated) =
             crate::ui::skirmish_shell::random_map_page::pointer(dialogs, modal, &layout, at, x, y);
         sounds.extend(cues.into_iter().map(UiSound::from));
@@ -1564,8 +1561,7 @@ impl App {
         // no generation running.
         let modal = frontend
             .skirmish_shell_state
-            .random_map_setup_modal
-            .as_ref();
+            .random_map_setup_modal();
         let resting =
             modal.is_some_and(|modal| !modal.generating && dialogs.gui().popup().is_none());
         if !(resting
@@ -1627,7 +1623,7 @@ impl App {
         use crate::ui::skirmish_shell::random_map_page;
         let controller = dialogs;
         let shell = &frontend.skirmish_shell_state;
-        let Some(modal) = shell.random_map_setup_modal.as_ref() else {
+        let Some(modal) = shell.random_map_setup_modal() else {
             return;
         };
         if random_map_page::holding(controller, modal) {
@@ -1669,7 +1665,7 @@ impl App {
         use crate::ui::skirmish_shell::RandomMapSetupControl as Control;
 
         let shell = &frontend.skirmish_shell_state;
-        let Some(modal) = shell.random_map_setup_modal.as_ref() else {
+        let Some(modal) = shell.random_map_setup_modal() else {
             return Vec::new();
         };
         // The release goes to a slider holding the mouse; freeing it lets the
@@ -1702,8 +1698,7 @@ impl App {
         let preset_dir = Self::random_map_dir(config.game_config());
         let Some(modal) = frontend
             .skirmish_shell_state
-            .random_map_setup_modal
-            .as_mut()
+            .random_map_setup_modal_mut()
         else {
             return Vec::new();
         };

@@ -975,7 +975,7 @@ impl App {
         // A fresh `0x102`: its widgets build on the first sync.
         dialogs.reset_to(crate::ui::skirmish_shell::page::DIALOG);
         // A new 0x102 creates its kind-1 statics hidden (0x0060A5B0).
-        frontend.skirmish_shell_state.statics.reset();
+        frontend.skirmish_shell_state.statics_mut().reset();
         // Native constructs 0x102 fresh on every visit, and
         // `SkirmishDialog__OnSetup497` hands its controls the Session values that
         // `prepare_multiplayer_settings` just refreshed above. The retained Rust

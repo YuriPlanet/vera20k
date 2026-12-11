@@ -675,8 +675,7 @@ impl WolCapture {
                 let modal = state
                     .frontend
                     .skirmish_shell_state
-                    .choose_map_modal
-                    .as_ref()
+                    .choose_map_modal()
                     .context("the chooser")?;
                 let modes = state.maps.modes();
                 let listed: Vec<_> = modal

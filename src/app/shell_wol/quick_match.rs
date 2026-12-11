@@ -1436,7 +1436,7 @@ pub(crate) fn host_options(
         &countries,
         pairing,
         map,
-        frontend.skirmish_shell_state.launch_options_base.clone(),
+        frontend.skirmish_shell_state.launch_options_base().clone(),
         |file| {
             crate::app::shell_network_setup::local_map_metadata(
                 game_config,

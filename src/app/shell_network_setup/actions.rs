@@ -765,7 +765,7 @@ fn trackbar(
             CREDITS => {
                 let credits = frontend
                     .skirmish_shell_state
-                    .trackbar_bounds
+                    .trackbar_bounds()
                     .credits_from_visual_position(value);
                 if options.starting_credits == credits {
                     return Ok(());

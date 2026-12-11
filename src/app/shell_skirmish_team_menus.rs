@@ -24,7 +24,7 @@ impl App {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &mut ProcessAssets,
     ) {
-        let Some(pick) = frontend.skirmish_shell_state.menu_pick.take() else {
+        let Some(pick) = frontend.skirmish_shell_state.take_menu_pick() else {
             return;
         };
         match pick {
@@ -69,7 +69,7 @@ impl App {
         maps: &Maps,
         process_assets: &mut ProcessAssets,
     ) {
-        let map = frontend.skirmish_shell_state.selected_map_idx;
+        let map = frontend.skirmish_shell_state.selected_map_idx();
         let starts = Self::map_start_cells(frontend, maps, map);
         if starts.len() < 2 {
             return;

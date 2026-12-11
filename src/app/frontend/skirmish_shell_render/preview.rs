@@ -323,8 +323,7 @@ pub(super) fn ensure_random_map_setup_preview_texture(
 ) -> bool {
     let Some(modal) = frontend
         .skirmish_shell_state
-        .random_map_setup_modal
-        .as_ref()
+        .random_map_setup_modal()
     else {
         return false;
     };
@@ -332,7 +331,7 @@ pub(super) fn ensure_random_map_setup_preview_texture(
         .generated_preview
         .as_ref()
         .map(|preview| (modal.preview_generation, preview));
-    let selected_map_idx = frontend.skirmish_shell_state.selected_map_idx;
+    let selected_map_idx = frontend.skirmish_shell_state.selected_map_idx();
     shell_art.show_generated_preview(renderer, selected_map_idx, generated);
     true
 }
@@ -359,9 +358,8 @@ pub(super) fn selected_record_file_name<'a>(
 pub(super) fn preview_map_idx(frontend: &FrontendState, maps: &Maps) -> Option<usize> {
     let shell = &frontend.skirmish_shell_state;
     let chooser = shell
-        .choose_map_modal
-        .as_ref()
-        .filter(|_| shell.random_map_setup_modal.is_none() && shell.saved_seed_browser.is_none());
+        .choose_map_modal()
+        .filter(|_| shell.random_map_setup_modal().is_none() && shell.saved_seed_browser().is_none());
     // A saved seed has no picture until the generator runs.
     if chooser.is_some_and(|modal| modal.random_maps_selected()) {
         return None;
@@ -375,7 +373,7 @@ pub(super) fn preview_map_idx(frontend: &FrontendState, maps: &Maps) -> Option<u
                 .iter()
                 .position(|map| map.file_name.eq_ignore_ascii_case(&record.file_name))
         })
-        .or(Some(shell.selected_map_idx))
+        .or(Some(shell.selected_map_idx()))
 }
 
 pub(super) fn ensure_selected_preview_texture(

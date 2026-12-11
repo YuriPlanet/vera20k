@@ -238,7 +238,7 @@ pub(crate) fn skirmish_right_panel_label_strings(
     let shell = &frontend.skirmish_shell_state;
     let title = strings.label("GUI:SkirmishGame", "Skirmish Game");
     let game_type = shell
-        .selected_mode
+        .selected_mode()
         .resolve(maps.modes())
         .map(|mode| strings.label(&mode.ui_name_key, &mode.ui_name_key))
         .unwrap_or_else(|| strings.label("GUI:Battle", "Battle"));
@@ -260,7 +260,7 @@ pub(crate) fn skirmish_selected_map_name<'a>(
 ) -> Option<&'a str> {
     maps.catalog()
         .shell_maps()
-        .get(frontend.skirmish_shell_state.selected_map_idx)
+        .get(frontend.skirmish_shell_state.selected_map_idx())
         .map(|map| map.display_name.as_str())
 }
 
@@ -302,7 +302,7 @@ pub(super) fn paint_skirmish_statics(
     sliding: bool,
 ) -> Vec<PaintLabel<'static>> {
     let shown = skirmish_shell_state
-        .statics
+        .statics_mut()
         .paint(crate::util::time::Instant::now(), sliding);
     use crate::ui::skirmish_shell::{GAME_TYPE_STATIC, MAP_LABEL_STATIC, TITLE_STATIC};
     [
@@ -369,7 +369,7 @@ fn label_items(
         SkirmishAiRowType::Hard,
     ]
     .into_iter()
-    .chain(shell.bots.row_types())
+    .chain(shell.bots().row_types())
     .map(SkirmishComboItem::AiType);
     let starts = std::iter::once(LaunchStartPosition::Auto)
         .chain((0..SKIRMISH_MAX_SLOT_COUNT as u8).map(LaunchStartPosition::Position))
@@ -381,7 +381,7 @@ fn label_items(
         .into_iter()
         .flat_map(|menu| crate::ui::skirmish_shell::combo_items(shell, maps, menu));
     ai.into_iter()
-        .chain(shell.country_catalog.items().iter().copied())
+        .chain(shell.country_catalog().items().iter().copied())
         // VERA: the player's own list ends with Observer.
         .chain([SkirmishComboItem::Country(SkirmishCountryChoice::Observer)])
         .chain([SkirmishComboItem::ColorSentinel(-2)])
@@ -393,7 +393,7 @@ fn label_items(
 
 /// A bot row's word (RFC 0001 6j): its file name without `.wasm`.
 fn bot_label(shell: &crate::ui::skirmish_shell::SkirmishShellState, n: u8) -> String {
-    let name = shell.bots.get(n).map_or("", |bot| {
+    let name = shell.bots().get(n).map_or("", |bot| {
         let stem = bot.file.len().saturating_sub(".wasm".len());
         bot.file.get(..stem).unwrap_or(&bot.file)
     });
@@ -495,8 +495,7 @@ pub(super) fn random_map_paint(
     };
     let modal = frontend
         .skirmish_shell_state
-        .random_map_setup_modal
-        .as_mut()?;
+        .random_map_setup_modal_mut()?;
     // The heading and status line, revealed from the entry slide's end.
     let statics = dialog_statics_labels(
         &mut modal.statics,
@@ -513,8 +512,7 @@ pub(super) fn random_map_paint(
     });
     let modal = frontend
         .skirmish_shell_state
-        .random_map_setup_modal
-        .as_ref()?;
+        .random_map_setup_modal()?;
     let combo = |id: i32| {
         let control = match id {
             0x405 => C::MapType0x405,
@@ -646,7 +644,7 @@ pub(super) fn choose_map_paint(
     sliding: bool,
 ) -> Option<HudPaint> {
     use crate::ui::skirmish_shell::choose_map_page;
-    let modal = frontend.skirmish_shell_state.choose_map_modal.as_mut()?;
+    let modal = frontend.skirmish_shell_state.choose_map_modal_mut()?;
     // The heading and status line, revealed from the entry slide's end; a
     // hidden chooser shows neither.
     let statics = match modal.is_hidden() {
@@ -665,7 +663,7 @@ pub(super) fn choose_map_paint(
     let label = |key: &str, fallback: &str| crate::i18n::label(csf, key, fallback);
     choose_map_page::show_texts(controller, modal, maps.catalog().records(), sliding, &label);
     let frontend = &*frontend;
-    let modal = frontend.skirmish_shell_state.choose_map_modal.as_ref()?;
+    let modal = frontend.skirmish_shell_state.choose_map_modal()?;
     let rows_of = |id| Some(choose_map_rows(maps, strings, modal, layout, id == 0x6EB));
     // VERA's search line over the map list shows the search with its
     // composition, or names itself while empty; an empty list says why.

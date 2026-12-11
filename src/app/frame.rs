@@ -2714,7 +2714,7 @@ impl App {
                         if state
                             .frontend
                             .skirmish_shell_state
-                            .choose_map_modal
+                            .choose_map_modal()
                             .is_some()
                         {
                             skirmish::render_skirmish_shell(state, encoder, texture)?;
@@ -3784,11 +3784,11 @@ impl App {
             status_step |= ui.statics.commit_presented();
         }
         let skirmish = &mut state.frontend.skirmish_shell_state;
-        status_step |= skirmish.statics.commit_presented();
-        if let Some(modal) = skirmish.choose_map_modal.as_mut() {
+        status_step |= skirmish.statics_mut().commit_presented();
+        if let Some(modal) = skirmish.choose_map_modal_mut() {
             status_step |= modal.statics.commit_presented();
         }
-        if let Some(setup) = skirmish.random_map_setup_modal.as_mut() {
+        if let Some(setup) = skirmish.random_map_setup_modal_mut() {
             status_step |= setup.statics.commit_presented();
         }
         let rules = crate::app::shell_rules::active_rules(

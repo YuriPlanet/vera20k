@@ -38,7 +38,7 @@ const VALIDATION_BOX: crate::ui::shell::descriptor::DialogResourceId =
 
 /// The open Choose Map dialog.
 fn chooser(skirmish_shell: &mut SkirmishShellState) -> Option<&mut ChooseMapModalState> {
-    skirmish_shell.choose_map_modal.as_mut()
+    skirmish_shell.choose_map_modal_mut()
 }
 
 impl App {
@@ -167,7 +167,7 @@ impl App {
         ) {
             return None;
         }
-        let modal = (frontend.skirmish_shell_state.choose_map_modal.as_ref())
+        let modal = (frontend.skirmish_shell_state.choose_map_modal())
             .filter(|modal| modal.message_box.is_none() && !modal.is_hidden())?;
         let layout = choose_map_layout(
             renderer,
@@ -294,7 +294,7 @@ impl App {
             frontend.shell_route,
             &frontend.skirmish_shell_state,
         );
-        let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() else {
+        let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() else {
             return false;
         };
         crate::ui::skirmish_shell::choose_map_page::search_input(
@@ -403,14 +403,14 @@ impl App {
     ) {
         frontend.shell_route = ShellRoute::MainMenu;
         frontend.shell_first_paint_slide = None;
-        frontend.skirmish_shell_state.choose_map_modal = None;
-        frontend.skirmish_shell_state.validation_modal = None;
-        frontend.skirmish_shell_state.game_options = None;
-        frontend.skirmish_shell_state.superweapons = None;
+        frontend.skirmish_shell_state.set_choose_map_modal(None);
+        frontend.skirmish_shell_state.set_validation_modal(None);
+        frontend.skirmish_shell_state.set_game_options(None);
+        frontend.skirmish_shell_state.set_superweapons(None);
         // The presets page is a sub-page of the same dialog: leaving it must not
         // bring the page back with 遭遇戰.
-        frontend.skirmish_shell_state.random_map_setup_modal = None;
-        frontend.skirmish_shell_state.setups_browser = None;
+        frontend.skirmish_shell_state.set_random_map_setup_modal(None);
+        frontend.skirmish_shell_state.set_setups_browser(None);
         Self::blur_player_name(dialogs);
         shell_art.clear_map_preview();
     }
@@ -622,10 +622,10 @@ impl App {
             terrain_deformation: profile.terrain_deformation(),
             fix_original_bugs: profile.fix_original_bugs(),
             skirmish_cheats: profile.skirmish_cheats(),
-            session: skirmish_shell.session,
-            short_game: skirmish_shell.short_game,
+            session: *skirmish_shell.session(),
+            short_game: skirmish_shell.short_game(),
         };
-        skirmish_shell.game_options = Some(GameOptionsBox::new(rules));
+        skirmish_shell.set_game_options(Some(GameOptionsBox::new(rules)));
         window.request_redraw();
     }
 
@@ -640,7 +640,7 @@ impl App {
         settings: &mut RetailOptionsProfile,
     ) {
         let shell = &mut frontend.skirmish_shell_state;
-        let Some(open) = shell.game_options.take() else {
+        let Some(open) = shell.game_options_slot_mut().take() else {
             return;
         };
         let controller = dialogs;
@@ -650,8 +650,8 @@ impl App {
         let rules = open.rules;
         // The page keeps the session options with its own, and the Short
         // Game unticking Bases may have unticked.
-        shell.session = rules.session;
-        shell.short_game = rules.short_game;
+        shell.set_session(rules.session);
+        shell.set_short_game(rules.short_game);
         let shared_rules_changed = (
             settings.superweapon_limit(),
             settings.terrain_deformation(),
@@ -683,7 +683,7 @@ impl App {
         // through the page's hover test.
         frontend
             .skirmish_shell_state
-            .statics
+            .statics_mut()
             .hover("", Instant::now());
         platform.window.request_redraw();
     }
@@ -710,7 +710,7 @@ impl App {
             &frontend.skirmish_shell_state,
             maps,
         );
-        if frontend.skirmish_shell_state.superweapons.is_some() {
+        if frontend.skirmish_shell_state.superweapons().is_some() {
             let close = superweapons::key(
                 dialogs,
                 &mut frontend.skirmish_shell_state,
@@ -755,7 +755,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
     ) {
         use crate::ui::skirmish_shell::superweapons::{SuperweaponBox, SuperweaponPage};
-        let Some(open) = frontend.skirmish_shell_state.game_options.as_mut() else {
+        let Some(open) = frontend.skirmish_shell_state.game_options_mut() else {
             return;
         };
         open.open_superweapons = false;
@@ -769,7 +769,7 @@ impl App {
             return;
         }
         let page = SuperweaponPage::new(&entries, options_profile.superweapon_limits(), followed);
-        frontend.skirmish_shell_state.superweapons = Some(SuperweaponBox::new(page));
+        frontend.skirmish_shell_state.set_superweapons(Some(SuperweaponBox::new(page)));
     }
 
     /// Back from the Superweapons page: its rows become the profile's limits
@@ -783,7 +783,7 @@ impl App {
         options_profile: &mut RetailOptionsProfile,
     ) {
         use crate::ui::skirmish_shell::superweapons;
-        let Some(open) = frontend.skirmish_shell_state.superweapons.take() else {
+        let Some(open) = frontend.skirmish_shell_state.superweapons_slot_mut().take() else {
             return;
         };
         if dialogs.top_id() == Some(superweapons::DIALOG) {
@@ -821,7 +821,7 @@ impl App {
             maps,
         );
         let (x, y) = match_state.input.cursor_px();
-        if frontend.skirmish_shell_state.superweapons.is_some() {
+        if frontend.skirmish_shell_state.superweapons().is_some() {
             let (cues, close) = superweapons::pointer(
                 dialogs,
                 &mut frontend.skirmish_shell_state,
@@ -856,7 +856,7 @@ impl App {
             }
             return true;
         }
-        if frontend.skirmish_shell_state.game_options.is_none() {
+        if frontend.skirmish_shell_state.game_options().is_none() {
             return false;
         }
         let (cues, close) = game_options::pointer(
@@ -879,7 +879,7 @@ impl App {
             );
         } else if frontend
             .skirmish_shell_state
-            .game_options
+            .game_options()
             .as_ref()
             .is_some_and(|open| open.open_superweapons)
         {
@@ -985,7 +985,7 @@ impl App {
         };
         let ok = strings.label("TXT_OK", "OK");
         let shell = &mut frontend.skirmish_shell_state;
-        shell.validation_modal = Some(crate::ui::shell::modal::ShellBox::notice(message, ok));
+        shell.set_validation_modal(Some(crate::ui::shell::modal::ShellBox::notice(message, ok)));
         Self::blur_player_name(dialogs);
         dialogs.ensure_active(VALIDATION_BOX);
         window.request_redraw();
@@ -1003,7 +1003,7 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &Strings,
     ) {
-        let mode_id = frontend.skirmish_shell_state.selected_mode.id;
+        let mode_id = frontend.skirmish_shell_state.selected_mode().id;
         let record_index = Self::current_choose_map_record_index(frontend, maps);
         Self::open_choose_map_modal(
             config,
@@ -1035,7 +1035,10 @@ impl App {
         selected_mode_id: i32,
         current_record_index: Option<usize>,
     ) {
-        (frontend.skirmish_shell_state.statics).hover("", crate::util::time::Instant::now());
+        frontend
+            .skirmish_shell_state
+            .statics_mut()
+            .hover("", crate::util::time::Instant::now());
         // A fresh `0x6B`: its widgets build on the first sync.
         crate::ui::skirmish_shell::choose_map_page::close(dialogs);
         // VeraX: Skirmish rescans the game directory each time the chooser
@@ -1072,7 +1075,7 @@ impl App {
         } else {
             crate::ui::skirmish_shell::ChooseMapContext::Skirmish
         };
-        frontend.skirmish_shell_state.choose_map_modal = Some(ChooseMapModalState::open(
+        *frontend.skirmish_shell_state.choose_map_modal_slot_mut() = Some(ChooseMapModalState::open(
             context,
             selected_mode_id,
             current_record_index,
@@ -1084,7 +1087,7 @@ impl App {
         // the online map library under its own row.
         let favorites = maps.read_favorites(config);
         let online = crate::app::shell_maps::listed_in_choose_map(frontend, match_state);
-        if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+        if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
             if crate::app::worker::THREADS {
                 modal.add_random_maps_row(maps.modes());
             }
@@ -1120,8 +1123,7 @@ impl App {
         );
         if let Some(modal) = frontend
             .skirmish_shell_state
-            .choose_map_modal
-            .as_mut()
+            .choose_map_modal_mut()
             .filter(|modal| modal.random_maps_selected())
         {
             let seeds = dir
@@ -1240,7 +1242,7 @@ impl App {
             frontend.shell_route,
             &frontend.skirmish_shell_state,
         );
-        if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+        if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
             modal.replace_rows(rows, maps.catalog().records(), &layout, clicked);
         }
     }
@@ -1260,7 +1262,7 @@ impl App {
         let catalog = maps.catalog();
         let map = catalog
             .shell_maps()
-            .get(frontend.skirmish_shell_state.selected_map_idx)?;
+            .get(frontend.skirmish_shell_state.selected_map_idx())?;
         (catalog.records().iter())
             .position(|record| record.file_name.eq_ignore_ascii_case(&map.file_name))
     }
@@ -1270,7 +1272,7 @@ impl App {
         dialogs: &mut DialogController,
     ) {
         crate::ui::skirmish_shell::choose_map_page::close(dialogs);
-        frontend.skirmish_shell_state.choose_map_modal = None;
+        frontend.skirmish_shell_state.set_choose_map_modal(None);
     }
 
     pub(super) fn commit_choose_map_selection(
@@ -1319,7 +1321,7 @@ impl App {
             .is_ok();
         }
         let shell = &mut frontend.skirmish_shell_state;
-        shell.selected_mode = selection.mode;
+        shell.set_selected_mode(selection.mode);
         crate::ui::skirmish_shell::repair_teams_for_selected_mode(shell, maps.modes());
         let entries = maps.catalog().shell_maps();
         crate::ui::skirmish_shell::accept_selected_map(shell, entries, map_idx);
@@ -1394,7 +1396,7 @@ impl App {
             &frontend.skirmish_shell_state,
         );
         let (x, y) = match_state.input.cursor_px();
-        let modal = frontend.skirmish_shell_state.choose_map_modal.as_mut()?;
+        let modal = frontend.skirmish_shell_state.choose_map_modal_mut()?;
         let input = crate::ui::skirmish_shell::choose_map_page::pointer(
             dialogs,
             modal,
@@ -1444,7 +1446,7 @@ impl App {
             frontend.shell_route,
             &frontend.skirmish_shell_state,
         );
-        let modal = frontend.skirmish_shell_state.choose_map_modal.as_mut()?;
+        let modal = frontend.skirmish_shell_state.choose_map_modal_mut()?;
         let (moved, next) =
             crate::ui::skirmish_shell::choose_map_page::poll(dialogs, modal, &layout);
         if moved {
@@ -1540,7 +1542,7 @@ impl App {
             frontend.shell_route,
             &frontend.skirmish_shell_state,
         );
-        let modal = frontend.skirmish_shell_state.choose_map_modal.as_mut()?;
+        let modal = frontend.skirmish_shell_state.choose_map_modal_mut()?;
         // Every way out slides `0x6B` out first (`0x007757E0` ->
         // `ShellDialog__SlideOutAndWait`); its result runs afterwards.
         let then: crate::app::frontend::shell_transition::ShellExitThen = match fired_button {
@@ -1664,8 +1666,8 @@ impl App {
         // more computer row.
         let shell = &frontend.skirmish_shell_state;
         crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(
-            &shell.opponents,
-            limit.saturating_add(i32::from(shell.player_observer)),
+            shell.opponents(),
+            limit.saturating_add(i32::from(shell.player_observer())),
         )
     }
 
@@ -1922,16 +1924,16 @@ impl App {
     /// does nothing while a random map generates.
     pub(super) fn skirmish_leaves_escape(skirmish_shell: &SkirmishShellState) -> bool {
         let shell = skirmish_shell;
-        shell.saved_seed_browser.is_none()
-            && shell.setups_browser.is_none()
-            && shell.validation_modal.is_none()
-            && shell.game_options.is_none()
+        shell.saved_seed_browser().is_none()
+            && shell.setups_browser().is_none()
+            && shell.validation_modal().is_none()
+            && shell.game_options().is_none()
             && shell
-                .choose_map_modal
+                .choose_map_modal()
                 .as_ref()
                 .is_none_or(|modal| modal.message_box.is_none())
             && shell
-                .random_map_setup_modal
+                .random_map_setup_modal()
                 .as_ref()
                 .is_none_or(|modal| !modal.generating)
     }
@@ -2081,7 +2083,7 @@ impl App {
         if let Some(dir) = Self::random_map_dir(game_config) {
             modal.custom_presets = crate::app::shell_random_map::load_custom_presets(&dir, ares);
         }
-        frontend.skirmish_shell_state.random_map_setup_modal = Some(modal);
+        frontend.skirmish_shell_state.set_random_map_setup_modal(Some(modal));
     }
 
     /// The name box `0x6A0` loses the keyboard focus.
@@ -2116,12 +2118,16 @@ impl App {
         let key = target.and_then(|target| {
             crate::ui::skirmish_shell::status_help_key_for_hover_with_catalog(
                 target,
-                Some(&shell.country_catalog),
+                Some(&shell.country_catalog()),
             )
         });
         let preview = target == Some(SkirmishHoverTarget::MapPreview0x468);
         let text = Self::status_help(shell_art, strings, key, preview);
-        if (frontend.skirmish_shell_state.statics).hover(&text, Instant::now()) {
+        if frontend
+            .skirmish_shell_state
+            .statics_mut()
+            .hover(&text, Instant::now())
+        {
             window.request_redraw();
         }
     }
@@ -2156,7 +2162,7 @@ impl App {
         use crate::ui::skirmish_shell::ChooseMapHoverTarget as Target;
         let (x, y) = input.cursor_px();
         let gui = dialogs.gui();
-        let modal = frontend.skirmish_shell_state.choose_map_modal.as_ref();
+        let modal = frontend.skirmish_shell_state.choose_map_modal();
         let Some(target) = modal.and_then(|modal| {
             crate::ui::skirmish_shell::choose_map_page::hover_target(gui, modal, x, y)
         }) else {
@@ -2209,7 +2215,7 @@ impl App {
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
     ) {
-        frontend.skirmish_shell_state.validation_modal = None;
+        frontend.skirmish_shell_state.set_validation_modal(None);
         if dialogs.top_id() == Some(VALIDATION_BOX) {
             dialogs.pop();
         }
@@ -2225,7 +2231,7 @@ impl App {
         sounds: &mut UiSounds,
         code: KeyCode,
     ) -> bool {
-        let Some(shell_box) = frontend.skirmish_shell_state.validation_modal.clone() else {
+        let Some(shell_box) = frontend.skirmish_shell_state.validation_modal().clone() else {
             return false;
         };
         let Some(key) = crate::ui::shell::controller::gui_key(code, false) else {
@@ -2259,7 +2265,7 @@ impl App {
         down: bool,
     ) -> bool {
         use crate::ui::shell::modal::control::OK;
-        let Some(shell_box) = frontend.skirmish_shell_state.validation_modal.clone() else {
+        let Some(shell_box) = frontend.skirmish_shell_state.validation_modal().clone() else {
             return false;
         };
         let (w, h) = (
@@ -2998,7 +3004,7 @@ impl App {
         if state
             .frontend
             .skirmish_shell_state
-            .validation_modal
+            .validation_modal()
             .is_none()
         {
             let mut sounds = UiSounds::default();
@@ -3067,11 +3073,11 @@ impl App {
     ) -> bool {
         let shell = &frontend.skirmish_shell_state;
         // The chooser's lists have no wheel case (`0x00618D40`).
-        if shell.saved_seed_browser.is_some()
-            || shell.setups_browser.is_some()
-            || shell.validation_modal.is_some()
-            || shell.game_options.is_some()
-            || shell.choose_map_modal.is_some()
+        if shell.saved_seed_browser().is_some()
+            || shell.setups_browser().is_some()
+            || shell.validation_modal().is_some()
+            || shell.game_options().is_some()
+            || shell.choose_map_modal().is_some()
         {
             return true;
         }

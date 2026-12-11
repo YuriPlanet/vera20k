@@ -1168,7 +1168,7 @@ fn widget_text(
             context.value_text(context.stored_speed(bar.value))
         }
         CREDITS => skirmish_shell_state
-            .trackbar_bounds
+            .trackbar_bounds()
             .credits_from_visual_position(bar.value)
             .to_string(),
         // 1 is Teams Off.

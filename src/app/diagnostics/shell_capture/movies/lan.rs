@@ -978,13 +978,13 @@ impl LanCapture {
         let shell = &state.frontend.skirmish_shell_state;
         if step == 2 {
             ensure!(
-                shell.saved_seed_browser.is_some(),
+                shell.saved_seed_browser().is_some(),
                 "Save Map opened no browser"
             );
             self.settle(state);
             return Ok(());
         }
-        let setup = shell.random_map_setup_modal.as_ref();
+        let setup = shell.random_map_setup_modal();
         if state.frontend.shell_exit.is_some()
             || !MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::RandomMap)
             || !setup.is_some_and(|setup| setup.statics.is_terminal())
@@ -2661,7 +2661,7 @@ impl LanCapture {
                     && state
                         .frontend
                         .skirmish_shell_state
-                        .choose_map_modal
+                        .choose_map_modal()
                         .as_ref()
                         .is_some_and(|modal| modal.statics.is_terminal()) =>
             {
@@ -2669,7 +2669,7 @@ impl LanCapture {
                     state
                         .frontend
                         .skirmish_shell_state
-                        .choose_map_modal
+                        .choose_map_modal()
                         .is_some(),
                     "chooser not active"
                 );
@@ -2764,7 +2764,7 @@ impl LanCapture {
                     state
                         .frontend
                         .skirmish_shell_state
-                        .choose_map_modal
+                        .choose_map_modal()
                         .is_none(),
                     "chooser survived Cancel"
                 );
@@ -4321,8 +4321,7 @@ fn click_cooperative_mode(state: &mut AppState) -> Result<Vec<String>> {
     let modal = state
         .frontend
         .skirmish_shell_state
-        .choose_map_modal
-        .as_ref()
+        .choose_map_modal()
         .context("chooser")?;
     let row = modal
         .mode_rows()
@@ -4334,8 +4333,7 @@ fn click_cooperative_mode(state: &mut AppState) -> Result<Vec<String>> {
     let modal = state
         .frontend
         .skirmish_shell_state
-        .choose_map_modal
-        .as_ref()
+        .choose_map_modal()
         .context("chooser")?;
     ensure!(
         modal.selected_mode.id == mode_id,
@@ -4369,8 +4367,7 @@ fn use_chooser_row(state: &mut AppState, row: usize) -> Result<()> {
     let modal = state
         .frontend
         .skirmish_shell_state
-        .choose_map_modal
-        .as_ref()
+        .choose_map_modal()
         .context("chooser")?;
     let point = list_row_point(modal.map_geometry(&layout), row, modal.map_top_index);
     super::super::skirmish::click_chooser(state, point);
@@ -4378,7 +4375,7 @@ fn use_chooser_row(state: &mut AppState, row: usize) -> Result<()> {
         state
             .frontend
             .skirmish_shell_state
-            .choose_map_modal
+            .choose_map_modal()
             .as_ref()
             .is_some_and(|modal| modal.highlighted_filtered_index == Some(row)),
         "chooser row {row} was not selected"
@@ -4436,7 +4433,7 @@ impl RandomMapInput {
                 && state
                     .frontend
                     .skirmish_shell_state
-                    .choose_map_modal
+                    .choose_map_modal()
                     .as_ref()
                     .is_some_and(|modal| modal.statics.is_terminal()) =>
             {
@@ -4456,7 +4453,7 @@ impl RandomMapInput {
                     && state
                         .frontend
                         .skirmish_shell_state
-                        .random_map_setup_modal
+                        .random_map_setup_modal()
                         .as_ref()
                         .is_some_and(|modal| modal.statics.is_terminal()) =>
             {
@@ -4487,7 +4484,7 @@ impl RandomMapInput {
                             state
                                 .frontend
                                 .skirmish_shell_state
-                                .random_map_setup_modal
+                                .random_map_setup_modal()
                                 .as_ref()
                                 .is_some_and(|modal| modal.options.num_players == players as i32),
                             "Players slider did not select the configured count"
@@ -4503,7 +4500,7 @@ impl RandomMapInput {
                 } else if state
                     .frontend
                     .skirmish_shell_state
-                    .random_map_setup_modal
+                    .random_map_setup_modal()
                     .as_ref()
                     .is_some_and(|modal| modal.generated && !modal.generating)
                 {
@@ -4522,7 +4519,7 @@ impl RandomMapInput {
             ) && state
                 .frontend
                 .skirmish_shell_state
-                .random_map_setup_modal
+                .random_map_setup_modal()
                 .is_none()
                 && state.frontend.shell_exit.is_none()
                 && state.frontend.shell_first_paint_slide.is_none()
@@ -4732,7 +4729,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
 
 fn offline_selection(skirmish_shell_state: &SkirmishShellState) -> (i32, usize) {
     let dialog = skirmish_shell_state;
-    (dialog.selected_mode.id, dialog.selected_map_idx)
+    (dialog.selected_mode().id, dialog.selected_map_idx())
 }
 
 #[cfg(all(test, tests_app))]

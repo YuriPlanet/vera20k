@@ -420,7 +420,7 @@ impl App {
         let choose_map = state
             .frontend
             .skirmish_shell_state
-            .choose_map_modal
+            .choose_map_modal()
             .is_some();
         let skirmish = |state: &mut AppState| match down {
             None => Self::handle_skirmish_shell_mouse_move(state),
@@ -1131,13 +1131,12 @@ impl App {
         }
         // The skirmish page's own box and pages answer BACK before the page's
         // Back, each as its own button does.
-        if state.frontend.skirmish_shell_state.setups_browser.is_some() {
+        if state.frontend.skirmish_shell_state.setups_browser().is_some() {
             // A prompt takes BACK first: it is dismissed and the page stays.
             let prompt_open = state
                 .frontend
                 .skirmish_shell_state
-                .setups_browser
-                .as_ref()
+                .setups_browser()
                 .is_some_and(|browser| browser.prompt.is_some());
             if prompt_open {
                 Self::dismiss_skirmish_setups_prompt(state);
@@ -1174,7 +1173,7 @@ impl App {
         }
         // The Superweapons page lies over Game Options, so BACK leaves it
         // first, as its Back button does.
-        if state.frontend.skirmish_shell_state.superweapons.is_some() {
+        if state.frontend.skirmish_shell_state.superweapons().is_some() {
             Self::close_skirmish_superweapons(
                 &state.platform,
                 &state.config,
@@ -1185,7 +1184,7 @@ impl App {
             );
             return true;
         }
-        if state.frontend.skirmish_shell_state.game_options.is_some() {
+        if state.frontend.skirmish_shell_state.game_options().is_some() {
             Self::close_skirmish_game_options(
                 &state.platform,
                 &state.config,
@@ -1223,7 +1222,7 @@ impl App {
         if state
             .frontend
             .skirmish_shell_state
-            .validation_modal
+            .validation_modal()
             .is_some()
         {
             Self::close_validation_modal_from_controller(&mut state.frontend, &mut state.dialogs);
@@ -1234,7 +1233,7 @@ impl App {
         if state
             .frontend
             .skirmish_shell_state
-            .random_map_setup_modal
+            .random_map_setup_modal()
             .is_some()
         {
             use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -1250,7 +1249,7 @@ impl App {
         if state
             .frontend
             .skirmish_shell_state
-            .choose_map_modal
+            .choose_map_modal()
             .is_some()
         {
             use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -1653,7 +1652,7 @@ impl App {
         let chooser_open = state
             .frontend
             .skirmish_shell_state
-            .choose_map_modal
+            .choose_map_modal()
             .is_some();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -1788,9 +1787,9 @@ impl App {
             // The seed browser, then VERA's Setups page, takes the keys
             // over the page.
             let shell = &state.frontend.skirmish_shell_state;
-            let game_options = shell.game_options.is_some();
+            let game_options = shell.game_options().is_some();
             let browser_key: Option<fn(&mut AppState, Option<KeyCode>, Option<&str>)> =
-                if shell.saved_seed_browser.is_some() {
+                if shell.saved_seed_browser().is_some() {
                     Some(|state, code, text| {
                         let mut sounds = UiSounds::default();
                         Self::handle_saved_seed_browser_key(
@@ -1820,7 +1819,7 @@ impl App {
                             sounds,
                         );
                     })
-                } else if shell.setups_browser.is_some() {
+                } else if shell.setups_browser().is_some() {
                     Some(|state, code, text| {
                         let mut sounds = UiSounds::default();
                         Self::handle_skirmish_setups_key(
@@ -2181,7 +2180,7 @@ impl App {
         let chooser_open = state
             .frontend
             .skirmish_shell_state
-            .choose_map_modal
+            .choose_map_modal()
             .is_some();
         match screen {
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -2992,7 +2991,7 @@ impl ApplicationHandler for App {
                         &state.frontend.screen,
                         state.match_state.menus.is_open(),
                     );
-                    state.match_state.input.touch_mapper().set_touch_hud(hud);
+                    state.match_state.input.touch_mapper_mut().set_touch_hud(hud);
                 }
                 let output = state.match_state.input.touch_mapper_mut().translate(
                     touch,
@@ -3122,12 +3121,12 @@ impl ApplicationHandler for App {
                             crate::app::mobile_hud::long_press(&ctx)
                         };
                         if handled {
-                            state.match_state.input.touch_mapper().end_held();
+                            state.match_state.input.touch_mapper_mut().end_held();
                         } else {
                             let events = state
                                 .match_state
                                 .input
-                                .touch_mapper()
+                                .touch_mapper_mut()
                                 .begin_held_box(touch.device_id);
                             for event in events.into_iter().flatten() {
                                 self.window_event(event_loop, _id, event);
@@ -3809,13 +3808,12 @@ impl ApplicationHandler for App {
                     if let Some(browser) = state
                         .frontend
                         .skirmish_shell_state
-                        .saved_seed_browser
-                        .as_mut()
+                        .saved_seed_browser_mut()
                     {
                         browser.reset_interaction();
                     }
                     if let Some(browser) =
-                        state.frontend.skirmish_shell_state.setups_browser.as_mut()
+                        state.frontend.skirmish_shell_state.setups_browser_mut()
                     {
                         browser.reset_interaction();
                     }

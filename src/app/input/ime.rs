@@ -418,8 +418,7 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
     let chooser = state
         .frontend
         .skirmish_shell_state
-        .choose_map_modal
-        .as_ref()
+        .choose_map_modal()
         .is_some_and(|modal| modal.message_box.is_none() && !modal.is_hidden());
     match input_layer(
         &state.platform,
@@ -449,27 +448,25 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         // VERA's Setups page (and the saved-seed browser) draw in their own
         // trees: the platform's text goes to the page's own key path.
         InputLayer::Screen(ScreenPage::Skirmish)
-            if state.frontend.skirmish_shell_state.setups_browser.is_some() =>
+            if state.frontend.skirmish_shell_state.setups_browser().is_some() =>
         {
             let browser = state
                 .frontend
                 .skirmish_shell_state
-                .setups_browser
-                .as_ref()?;
+                .setups_browser()?;
             Some((GuiScreen::Setups, browser.ime_ui().gui()))
         }
         InputLayer::Screen(ScreenPage::Skirmish)
             if state
                 .frontend
                 .skirmish_shell_state
-                .saved_seed_browser
+                .saved_seed_browser()
                 .is_some() =>
         {
             let browser = state
                 .frontend
                 .skirmish_shell_state
-                .saved_seed_browser
-                .as_ref()?;
+                .saved_seed_browser()?;
             Some((GuiScreen::Setups, browser.ime_ui().gui()))
         }
         InputLayer::Screen(ScreenPage::Skirmish) => Some((GuiScreen::Skirmish, shell.gui())),
@@ -545,13 +542,11 @@ fn gui_armed(state: &AppState) -> bool {
     let shell = &state.frontend.skirmish_shell_state;
     let controller = gui_screen(state).and_then(|(screen, _)| match screen {
         GuiScreen::Setups => shell
-            .setups_browser
-            .as_ref()
+            .setups_browser()
             .map(|browser| browser.ime_ui())
             .or_else(|| {
                 shell
-                    .saved_seed_browser
-                    .as_ref()
+                    .saved_seed_browser()
                     .map(|browser| browser.ime_ui())
             }),
         _ => None,
@@ -612,7 +607,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
             );
         }
         GuiScreen::Setups => {
-            if state.frontend.skirmish_shell_state.setups_browser.is_some() {
+            if state.frontend.skirmish_shell_state.setups_browser().is_some() {
                 let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::App::handle_skirmish_setups_key(
                     &state.platform.window,

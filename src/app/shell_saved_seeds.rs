@@ -32,7 +32,7 @@ impl App {
     fn saved_seed_browser(
         skirmish_shell: &mut SkirmishShellState,
     ) -> Option<&mut SavedSeedBrowserState> {
-        skirmish_shell.saved_seed_browser.as_mut()
+        skirmish_shell.saved_seed_browser_mut()
     }
 
     /// The open browser's layout.
@@ -40,7 +40,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
     ) -> Option<SavedSeedLayout> {
-        let browser = frontend.skirmish_shell_state.saved_seed_browser.as_ref()?;
+        let browser = frontend.skirmish_shell_state.saved_seed_browser()?;
         Some(shell_layout::saved_seed_layout(
             renderer,
             &frontend.screen,
@@ -62,7 +62,7 @@ impl App {
             .map(|dir| saved_seeds::list_saved_seeds(&dir))
             .unwrap_or_default();
         let shell = &frontend.skirmish_shell_state;
-        let modal = shell.random_map_setup_modal.as_ref();
+        let modal = shell.random_map_setup_modal();
         let current = modal
             .map(|modal| modal.options.description.clone())
             .unwrap_or_default();
@@ -76,7 +76,7 @@ impl App {
         ));
         let time = saved_seeds::new_slot_file_time(crate::util::time::SystemTime::now());
         let browser = SavedSeedBrowserState::open(mode, entries, current, empty.into(), time, rows);
-        frontend.skirmish_shell_state.saved_seed_browser = Some(browser);
+        frontend.skirmish_shell_state.set_saved_seed_browser(Some(browser));
         Self::blur_player_name(dialogs);
     }
 
@@ -84,7 +84,7 @@ impl App {
         game_config: Option<&GameConfig>,
         skirmish_shell: &mut SkirmishShellState,
     ) {
-        skirmish_shell.saved_seed_browser = None;
+        skirmish_shell.set_saved_seed_browser(None);
         // Re-entry sees physical disk state, including failed native-style deletes.
         let available = Self::random_map_dir(game_config)
             .is_some_and(|dir| saved_seeds::saved_seeds_available(&dir));
@@ -260,8 +260,7 @@ impl App {
         let default = strings.label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
         let Some(modal) = frontend
             .skirmish_shell_state
-            .random_map_setup_modal
-            .as_mut()
+            .random_map_setup_modal_mut()
         else {
             return;
         };
@@ -326,8 +325,7 @@ impl App {
             use_map,
         ) && let Some(modal) = frontend
             .skirmish_shell_state
-            .random_map_setup_modal
-            .as_mut()
+            .random_map_setup_modal_mut()
         {
             modal.fail_generate();
         }
@@ -425,7 +423,7 @@ impl App {
             }
             SavedSeedOutcome::Delete(file_name) => {
                 let prefix = strings.label("TXT_DELETE_FILE_QUERY", "Delete this file?");
-                let browser = frontend.skirmish_shell_state.saved_seed_browser.as_ref();
+                let browser = frontend.skirmish_shell_state.saved_seed_browser();
                 let row = browser.and_then(|browser| browser.selected_entry());
                 let description = row.map(|row| row.description.display_text());
                 let body = format!("{prefix}\n\n{}", description.unwrap_or_default());
@@ -584,7 +582,7 @@ impl App {
             renderer.render_height(&frontend.screen),
         );
         let font = &renderer.bit_font;
-        if let Some(browser) = frontend.skirmish_shell_state.saved_seed_browser.as_mut() {
+        if let Some(browser) = frontend.skirmish_shell_state.saved_seed_browser_mut() {
             saved_file_input::update(browser, &layout, extent, |text| font.text_width(text));
         }
     }

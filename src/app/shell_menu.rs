@@ -134,7 +134,7 @@ impl App {
         strings: &Strings,
         screen: ScreenPage,
     ) -> bool {
-        let chooser_open = frontend.skirmish_shell_state.choose_map_modal.is_some();
+        let chooser_open = frontend.skirmish_shell_state.choose_map_modal().is_some();
         match screen {
             ScreenPage::MainMenu
             | ScreenPage::SinglePlayer

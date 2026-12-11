@@ -52,7 +52,7 @@ impl App {
             })
             .collect();
         let entries = maps.catalog().shell_maps();
-        let map = entries.get(frontend.skirmish_shell_state.selected_map_idx);
+        let map = entries.get(frontend.skirmish_shell_state.selected_map_idx());
         let map_name = map.map(|map| map.display_name.trim()).unwrap_or_default();
         let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
         let visible_rows = saved_browser_rows(&setups_layout(
@@ -77,11 +77,11 @@ impl App {
             .ui
             .set_prop(BROWSER_DIALOG, BACK, vera20k_gui::Prop::Cancel, cancel);
         Self::blur_player_name(dialogs);
-        frontend.skirmish_shell_state.setups_browser = Some(browser);
+        frontend.skirmish_shell_state.set_setups_browser(Some(browser));
     }
 
     fn close_skirmish_setups(skirmish_shell: &mut SkirmishShellState) {
-        skirmish_shell.setups_browser = None;
+        skirmish_shell.set_setups_browser(None);
     }
 
     /// Android: BACK on a setup prompt dismisses the box and stays on the page.
@@ -89,7 +89,7 @@ impl App {
     /// confirmation answers No, so BACK never saves or deletes by itself.
     #[cfg(target_os = "android")]
     pub(super) fn dismiss_skirmish_setups_prompt(state: &mut AppState) {
-        if let Some(browser) = state.frontend.skirmish_shell_state.setups_browser.as_mut() {
+        if let Some(browser) = state.frontend.skirmish_shell_state.setups_browser_mut() {
             let _ = browser.take_prompt();
         }
         state.platform.window.request_redraw();
@@ -103,7 +103,7 @@ impl App {
         confirm: bool,
     ) {
         let prompt = Self::saved_browser_prompt(strings, purpose, body, confirm);
-        if let Some(browser) = skirmish_shell.setups_browser.as_mut() {
+        if let Some(browser) = skirmish_shell.setups_browser_mut() {
             browser.show_prompt(prompt);
         }
     }
@@ -225,7 +225,7 @@ impl App {
         strings: &Strings,
         affirmative: bool,
     ) {
-        let Some(browser) = frontend.skirmish_shell_state.setups_browser.as_mut() else {
+        let Some(browser) = frontend.skirmish_shell_state.setups_browser_mut() else {
             return;
         };
         let Some(prompt) = browser.take_prompt() else {
@@ -245,7 +245,7 @@ impl App {
             &frontend.skirmish_shell_state,
         ));
                 (frontend.multiplayer_shell_runtime).delete_named_setup(&file_name);
-                if let Some(browser) = frontend.skirmish_shell_state.setups_browser.as_mut() {
+                if let Some(browser) = frontend.skirmish_shell_state.setups_browser_mut() {
                     browser.remove_entry(&file_name, rows);
                 }
             }
@@ -289,7 +289,7 @@ impl App {
         code: Option<KeyCode>,
         text: Option<&str>,
     ) {
-        let Some(browser) = frontend.skirmish_shell_state.setups_browser.as_mut() else {
+        let Some(browser) = frontend.skirmish_shell_state.setups_browser_mut() else {
             return;
         };
         // Esc leaves the page through Back when no message box is up.
@@ -347,7 +347,7 @@ impl App {
             renderer.render_height(&frontend.screen),
         );
         let font = &renderer.bit_font;
-        if let Some(browser) = frontend.skirmish_shell_state.setups_browser.as_mut() {
+        if let Some(browser) = frontend.skirmish_shell_state.setups_browser_mut() {
             saved_file_input::update(browser, &layout, extent, |text| font.text_width(text));
         }
     }
@@ -374,7 +374,7 @@ impl App {
             renderer.render_height(&frontend.screen),
         );
         let pointer = match_state.input.cursor_px();
-        let Some(browser) = frontend.skirmish_shell_state.setups_browser.as_mut() else {
+        let Some(browser) = frontend.skirmish_shell_state.setups_browser_mut() else {
             return;
         };
         let results = saved_file_input::pointer(browser, &layout, extent, pointer, down);

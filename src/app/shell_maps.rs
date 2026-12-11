@@ -43,7 +43,7 @@ pub(crate) fn poll(
     }
     // A download belongs to Choose Map's box: it stops when the chooser
     // goes, however it went.
-    if frontend.skirmish_shell_state.choose_map_modal.is_none() {
+    if frontend.skirmish_shell_state.choose_map_modal().is_none() {
         maps.cancel_download();
     }
     if let Some((sha256, result)) = maps.take_finished_download() {
@@ -104,7 +104,7 @@ fn refresh_choose_map(
         frontend.shell_route,
         &frontend.skirmish_shell_state,
     );
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
         modal.set_online_categories(maps.library().folders());
         modal.refresh(maps.modes(), maps.catalog().records(), &layout);
     }
@@ -156,7 +156,7 @@ pub(crate) fn set_favorite(
 }
 
 fn save_favorites(config: &crate::app::config::Config, frontend: &mut FrontendState, maps: &Maps) {
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
         modal.favorites = maps.library().favorites().clone();
     }
     maps.library().save_favorites(config);
@@ -198,7 +198,7 @@ fn set_prompt(
     selection: ChooseMapSelection,
     kind: ChooseMapPromptKind,
 ) {
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
         modal.message_box = Some(ChooseMapPrompt { selection, kind });
     }
     platform.window.request_redraw();
@@ -220,7 +220,7 @@ fn finish_download(
     // The box this download belongs to, unless the player closed it.
     let Some(prompt) = frontend
         .skirmish_shell_state
-        .choose_map_modal
+        .choose_map_modal()
         .as_ref()
         .and_then(|modal| modal.message_box)
         .filter(|prompt| prompt.kind == ChooseMapPromptKind::Downloading)
@@ -352,7 +352,7 @@ fn keep_and_list(
     let prompted = kept.online.is_some_and(|index| {
         frontend
             .skirmish_shell_state
-            .choose_map_modal
+            .choose_map_modal()
             .as_ref()
             .and_then(|modal| modal.message_box)
             .is_some_and(|prompt| {
@@ -384,8 +384,7 @@ fn keep_and_list(
     if prompted
         && let Some(prompt) = frontend
             .skirmish_shell_state
-            .choose_map_modal
-            .as_mut()
+            .choose_map_modal_mut()
             .and_then(|modal| modal.message_box.as_mut())
     {
         prompt.kind = ChooseMapPromptKind::Downloaded;
@@ -412,8 +411,8 @@ fn remap_catalog_rows(
     if let Some(page) = coop_score_page {
         page.model.map_index = page.model.map_index.map(row);
     }
-    shell.selected_map_idx = row(shell.selected_map_idx);
-    if let Some(modal) = shell.choose_map_modal.as_mut() {
+    shell.set_selected_map_idx(row(shell.selected_map_idx()));
+    if let Some(modal) = shell.choose_map_modal_mut() {
         modal.saved_selection.record_index = modal.saved_selection.record_index.map(row);
         for index in &mut modal.filtered_record_indices {
             *index = row(*index);
@@ -525,8 +524,8 @@ mod tests {
         });
         chooser.use_selection = Some(selection(4));
         let mut shell = SkirmishShellState::default();
-        shell.selected_map_idx = 4;
-        shell.choose_map_modal = Some(chooser);
+        shell.set_selected_map_idx(4);
+        shell.set_choose_map_modal(Some(chooser));
 
         remap_catalog_rows(
             kept.remap.expect("the Online row left"),
@@ -538,8 +537,8 @@ mod tests {
         // move up one.
         assert_eq!(runtime.scenario_index(), 3);
         assert_eq!(page.model.map_index, Some(1));
-        assert_eq!(shell.selected_map_idx, 3);
-        let chooser = shell.choose_map_modal.as_ref().unwrap();
+        assert_eq!(shell.selected_map_idx(), 3);
+        let chooser = shell.choose_map_modal().unwrap();
         assert_eq!(chooser.saved_selection.record_index, Some(1));
         assert_eq!(chooser.filtered_record_indices, [0, 2, 1, 3]);
         assert_eq!(

@@ -213,7 +213,7 @@ pub fn skirmish_layout(
     if state.is_wide() {
         // Choose Map and the pages over it have their own large preview,
         // so the panel keeps the monitor on either layout.
-        let layout = if state.panel_map && state.choose_map_modal.is_none() {
+        let layout = if state.panel_map() && state.choose_map_modal().is_none() {
             let rows = selected_player_rows(state, maps.catalog().shell_maps());
             skirmish::compute_wide_panel_map_layout(width, height, rows)
         } else {
@@ -248,7 +248,7 @@ pub fn sync_skirmish_wide(
     maps: &Maps,
     options_profile: &RetailOptionsProfile,
 ) {
-    state.panel_map = options_profile.skirmish_panel_map();
+    state.set_panel_map(options_profile.skirmish_panel_map());
     let wide = options_profile.wide_main_menu()
         && shows_skirmish_pages(route)
         && skirmish::compute_wide_layout(
@@ -350,7 +350,7 @@ pub fn setups_layout(
     route: ShellRoute,
     state: &SkirmishShellState,
 ) -> SavedSeedLayout {
-    let panel_map = state.panel_map;
+    let panel_map = state.panel_map();
     skirmish_page(
         renderer,
         screen,

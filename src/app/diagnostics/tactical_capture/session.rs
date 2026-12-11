@@ -221,7 +221,7 @@ impl TacticalCaptureSession {
                 );
                 modal.ares = ares;
                 modal.begin_generate();
-                state.frontend.skirmish_shell_state.random_map_setup_modal = Some(modal);
+                state.frontend.skirmish_shell_state.set_random_map_setup_modal(Some(modal));
                 ensure!(
                     crate::app::App::start_random_map_generation(
                         &mut state.frontend,
@@ -431,7 +431,7 @@ impl TacticalCaptureSession {
                     state
                         .frontend
                         .skirmish_shell_state
-                        .random_map_setup_modal
+                        .random_map_setup_modal()
                         .as_ref()
                         .map(|modal| modal.accept()),
                     Some(crate::ui::skirmish_shell::AcceptOutcome::Commit(_))

@@ -375,8 +375,8 @@ fn guard(
         expected_cursor,
         interaction_active: main_menu_dialog
             || frontend.quit_cascade.is_some()
-            || (shell.choose_map_modal.is_some() && chooser.is_none())
-            || (shell.random_map_setup_modal.is_some()
+            || (shell.choose_map_modal().is_some() && chooser.is_none())
+            || (shell.random_map_setup_modal().is_some()
                 && !matches!(chooser, Some(ChooserTarget::RandomMap(_))))
             || (!matches!(
                 chooser,
@@ -387,11 +387,11 @@ fn guard(
                         )
                 )
             ) && shell
-                .choose_map_modal
+                .choose_map_modal()
                 .as_ref()
                 .is_some_and(|modal| modal.message_box.is_some()))
-            || shell.validation_modal.is_some()
-            || (shell.saved_seed_browser.is_some()
+            || shell.validation_modal().is_some()
+            || (shell.saved_seed_browser().is_some()
                 && !matches!(
                     chooser,
                     Some(ChooserTarget::RandomMap(
@@ -432,17 +432,17 @@ fn pin_match_setup(
     use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition};
     use crate::ui::skirmish_shell::SkirmishAiRowType;
     let shell = skirmish_shell_state;
-    shell.player_country = country.unwrap_or(match side {
+    shell.set_player_country(country.unwrap_or(match side {
         0 => LaunchCountry::America,
         1 => LaunchCountry::Russia,
         _ => LaunchCountry::Yuri,
-    });
-    shell.player_country_random = false;
-    shell.player_color_index = 0;
-    shell.player_color_claimed = true;
-    shell.player_start_position = LaunchStartPosition::Position(0);
-    shell.player_team = -2;
-    for (index, row) in shell.opponents.iter_mut().enumerate() {
+    }));
+    shell.set_player_country_random(false);
+    shell.set_player_color_index(0);
+    shell.set_player_color_claimed(true);
+    shell.set_player_start_position(LaunchStartPosition::Position(0));
+    shell.set_player_team(-2);
+    for (index, row) in shell.opponents_mut().iter_mut().enumerate() {
         if index < opponents {
             row.enabled = true;
             row.row_type = SkirmishAiRowType::Easy;
@@ -473,28 +473,28 @@ fn selected_scene(shell_art: &ShellArt, frontend: &FrontendState, maps: &Maps) -
     let map = maps
         .catalog()
         .shell_maps()
-        .get(shell.selected_map_idx)
+        .get(shell.selected_map_idx())
         .context("skirmish capture has no selected map")?;
     let preview = shell_art
         .map_preview()
         .context("selected map preview is unavailable for this capture checkpoint")?;
     ensure!(
-        preview.map() == shell.selected_map_idx && !preview.is_generated(),
+        preview.map() == shell.selected_map_idx() && !preview.is_generated(),
         "capture preview belongs to another selection"
     );
     Ok(json!({
         "map_file": map.file_name, "map_label": map.display_name,
-        "map_capacity": map.player_capacity, "mode_id": shell.selected_mode.id,
+        "map_capacity": map.player_capacity, "mode_id": shell.selected_mode().id,
         "preview": { "width": preview.size().0, "height": preview.size().1 },
         "parsed_map_sha256": crate::util::sha256::sha256_hex(format!("{map:?}").as_bytes()),
         "parsed_map_hash_encoding": "Rust Debug representation; diagnostic identity only",
         "player": {
-            "name": shell.player_name, "country": format!("{:?}", shell.player_country),
-            "country_random": shell.player_country_random, "color": shell.player_color_index,
-            "color_claimed": shell.player_color_claimed,
-            "start": format!("{:?}", shell.player_start_position), "team": shell.player_team
+            "name": shell.player_name(), "country": format!("{:?}", shell.player_country()),
+            "country_random": shell.player_country_random(), "color": shell.player_color_index(),
+            "color_claimed": shell.player_color_claimed(),
+            "start": format!("{:?}", shell.player_start_position()), "team": shell.player_team()
         },
-        "opponents": shell.opponents.iter().enumerate().map(|(index, row)| json!({
+        "opponents": shell.opponents().iter().enumerate().map(|(index, row)| json!({
             "visible": crate::ui::skirmish_shell::player_row_visible(shell, maps.catalog().shell_maps(), index + 1),
             "enabled": row.enabled, "type": format!("{:?}", row.row_type),
             "country": format!("{:?}", row.country), "country_random": row.country_random,
@@ -502,10 +502,10 @@ fn selected_scene(shell_art: &ShellArt, frontend: &FrontendState, maps: &Maps) -
             "start": format!("{:?}", row.start_position), "team": row.team
         })).collect::<Vec<_>>(),
         "options": {
-            "credits": shell.starting_credits, "speed": shell.game_speed, "units": shell.unit_count,
-            "short_game": shell.short_game, "super_weapons": shell.super_weapons,
-            "build_off_ally": shell.build_off_ally, "crates": shell.crates,
-            "mcv_redeploy": shell.mcv_redeploy
+            "credits": shell.starting_credits(), "speed": shell.game_speed(), "units": shell.unit_count(),
+            "short_game": shell.short_game(), "super_weapons": shell.super_weapons(),
+            "build_off_ally": shell.build_off_ally(), "crates": shell.crates(),
+            "mcv_redeploy": shell.mcv_redeploy()
         }
     }))
 }
@@ -710,7 +710,7 @@ impl SkirmishCapture {
             state
                 .frontend
                 .skirmish_shell_state
-                .choose_map_modal
+                .choose_map_modal()
                 .as_ref()
                 .map(|modal| modal.map_geometry(&layout))
                 .context("chooser closed")
@@ -728,7 +728,7 @@ impl SkirmishCapture {
             state
                 .frontend
                 .skirmish_shell_state
-                .choose_map_modal
+                .choose_map_modal()
                 .as_ref()
                 .is_some_and(|modal| modal.message_box.is_some()),
             "Use Map on the first map did not ask to eject AI players"
@@ -1016,13 +1016,13 @@ impl SkirmishCapture {
 
     /// `0x6B` shows with no slide and its heading and status line revealed.
     fn chooser_settled(frontend: &FrontendState) -> bool {
-        frontend.skirmish_shell_state.choose_map_modal.is_some()
+        frontend.skirmish_shell_state.choose_map_modal().is_some()
             && frontend.shell_first_paint_slide.is_none()
             && frontend.shell_exit.is_none()
             && frontend.shell_slide_active_shell == Some(ShellSlideKind::ChooseMap)
             && frontend
                 .skirmish_shell_state
-                .choose_map_modal
+                .choose_map_modal()
                 .as_ref()
                 .is_some_and(|modal| modal.statics.is_terminal())
     }
@@ -1034,7 +1034,7 @@ impl SkirmishCapture {
             && frontend.shell_slide_active_shell == Some(ShellSlideKind::RandomMap)
             && frontend
                 .skirmish_shell_state
-                .random_map_setup_modal
+                .random_map_setup_modal()
                 .as_ref()
                 .is_some_and(|setup| setup.statics.is_terminal())
     }
@@ -1053,9 +1053,9 @@ impl SkirmishCapture {
             }
         }
         let shell = &mut state.frontend.skirmish_shell_state;
-        if let Some(browser) = shell.saved_seed_browser.as_mut() {
+        if let Some(browser) = shell.saved_seed_browser_mut() {
             browser.show_prompt(question());
-        } else if let Some(browser) = shell.setups_browser.as_mut() {
+        } else if let Some(browser) = shell.setups_browser_mut() {
             browser.show_prompt(question());
         }
         // The browser's input puts the box's buttons in place.
@@ -1066,7 +1066,7 @@ impl SkirmishCapture {
     /// (`0x686`); from then on `0x105` shows without an entry slide.
     fn seed_browser_step(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let shell = &state.frontend.skirmish_shell_state;
-        let browsing = shell.saved_seed_browser.is_some();
+        let browsing = shell.saved_seed_browser().is_some();
         if browsing
             && self.chooser == Some(ChooserTarget::RandomMap(RandomMapTarget::SeedBrowser))
         {
@@ -1145,7 +1145,7 @@ impl SkirmishCapture {
             return Ok(());
         }
         let generated = shell
-            .random_map_setup_modal
+            .random_map_setup_modal()
             .as_ref()
             .is_some_and(|setup| setup.generated && !setup.generating);
         let setup = crate::app::frontend::shell_layout::random_map_setup_layout(
@@ -1218,7 +1218,7 @@ impl SkirmishCapture {
                     state
                         .frontend
                         .skirmish_shell_state
-                        .saved_seed_browser
+                        .saved_seed_browser()
                         .is_some(),
                     "Save Map did not open the seed browser"
                 );
@@ -1236,7 +1236,7 @@ impl SkirmishCapture {
         let generated = state
             .frontend
             .skirmish_shell_state
-            .random_map_setup_modal
+            .random_map_setup_modal()
             .as_ref()
             .is_some_and(|setup| setup.generated && !setup.generating);
         let press = if min_players && !self.players_set {
@@ -1356,7 +1356,7 @@ impl SkirmishCapture {
             state
                 .frontend
                 .skirmish_shell_state
-                .opponents
+                .opponents()
                 .get(1)
                 .is_some_and(|row| row.row_type == SkirmishAiRowType::Easy),
             "AI row 2 did not take Easy"
@@ -1385,7 +1385,7 @@ impl SkirmishCapture {
             (_, true) => (0x7107, "Switch Layout"),
             _ => (0x7101, "Game Options"),
         };
-        let panel_map = state.frontend.skirmish_shell_state.panel_map;
+        let panel_map = state.frontend.skirmish_shell_state.panel_map();
         let button = crate::app::frontend::shell_layout::skirmish_layout(
             &state.renderer,
             &state.frontend.screen,
@@ -1404,9 +1404,9 @@ impl SkirmishCapture {
         Self::set_pointer(&mut state.match_state.input, self.rest_point());
         let shell = &state.frontend.skirmish_shell_state;
         let opened = match (self.setups, self.switch_layout) {
-            (true, _) => shell.setups_browser.is_some(),
-            (_, true) => shell.panel_map != panel_map,
-            _ => shell.game_options.is_some(),
+            (true, _) => shell.setups_browser().is_some(),
+            (_, true) => shell.panel_map() != panel_map,
+            _ => shell.game_options().is_some(),
         };
         ensure!(opened, "{action} did not change the page");
         if self.browser_box {
@@ -1435,7 +1435,7 @@ impl SkirmishCapture {
         App::handle_skirmish_shell_mouse_up(state);
         Self::set_pointer(&mut state.match_state.input, self.rest_point());
         ensure!(
-            state.frontend.skirmish_shell_state.short_game,
+            state.frontend.skirmish_shell_state.short_game(),
             "the Short Game box did not take the click"
         );
         self.selected_scene = Some(selected_scene(
@@ -1459,13 +1459,13 @@ impl SkirmishCapture {
     ) -> Result<()> {
         let shell = &state.frontend.skirmish_shell_state;
         // Until Use Map is pressed (`pointer_rested`) and `0x105` has gone.
-        if !self.pointer_rested || shell.random_map_setup_modal.is_some() {
+        if !self.pointer_rested || shell.random_map_setup_modal().is_some() {
             if Self::random_map_settled(&state.frontend) {
                 self.use_map_step(state, frame, true);
                 if let Some(setup) = state
                     .frontend
                     .skirmish_shell_state
-                    .random_map_setup_modal
+                    .random_map_setup_modal()
                     .as_ref()
                 {
                     ensure!(setup.options.num_players == 2, "Players did not reach 2");
@@ -1475,7 +1475,7 @@ impl SkirmishCapture {
         }
         ensure!(
             shell
-                .choose_map_modal
+                .choose_map_modal()
                 .as_ref()
                 .is_some_and(|modal| modal.message_box.is_some()),
             "Use Map on the two-player random map did not ask to eject AI players"
@@ -1514,7 +1514,7 @@ impl SkirmishCapture {
         let shell = &state.frontend.skirmish_shell_state;
         match answer {
             crate::ui::skirmish_shell::ChooseMapPromptButton::Ok => ensure!(
-                shell.choose_map_modal.is_none() && state.frontend.shell_exit.is_none(),
+                shell.choose_map_modal().is_none() && state.frontend.shell_exit.is_none(),
                 "OK on the eject box slid the hidden chooser out"
             ),
             crate::ui::skirmish_shell::ChooseMapPromptButton::Cancel => ensure!(
@@ -1727,13 +1727,13 @@ impl SkirmishCapture {
                     self.phase = Phase::SlideOut;
                 } else if self.selected_scene.is_some()
                     && self.defeat_route()
-                    && !state.frontend.skirmish_shell_state.short_game
+                    && !state.frontend.skirmish_shell_state.short_game()
                 {
                     self.check_short_game(state, frame)?;
                 } else if self.selected_scene.is_some() && self.loading.is_some() {
                     let opponents = if self.loading == Some(LoadingTarget::DefeatReplay) {
                         let map = &state.maps.catalog().shell_maps()
-                            [state.frontend.skirmish_shell_state.selected_map_idx];
+                            [state.frontend.skirmish_shell_state.selected_map_idx()];
                         map.player_capacity.clamp(2, 8) as usize - 1
                     } else {
                         1
@@ -1977,7 +1977,7 @@ impl SkirmishCapture {
                             state
                                 .frontend
                                 .skirmish_shell_state
-                                .random_map_setup_modal
+                                .random_map_setup_modal()
                                 .as_ref()
                                 .is_some_and(|setup| {
                                     crate::ui::skirmish_shell::random_map_page::view(
@@ -2729,7 +2729,7 @@ impl SkirmishCapture {
         );
         Ok(frontend.shell_first_paint_slide.is_none()
             && frontend.shell_slide_active_shell == Some(ShellSlideKind::Skirmish)
-            && frontend.skirmish_shell_state.statics.is_terminal())
+            && frontend.skirmish_shell_state.statics().is_terminal())
     }
 
     pub(super) fn ready(
@@ -2770,7 +2770,7 @@ impl SkirmishCapture {
                     && self.pointer_rested
                     && frontend
                         .skirmish_shell_state
-                        .choose_map_modal
+                        .choose_map_modal()
                         .as_ref()
                         .is_some_and(|modal| modal.message_box.is_some()));
             }
@@ -2802,7 +2802,7 @@ impl SkirmishCapture {
                     RandomMapTarget::UseMap => {
                         self.pointer_rested
                             && frontend.random_map_generation.is_none()
-                            && frontend.skirmish_shell_state.choose_map_modal.is_none()
+                            && frontend.skirmish_shell_state.choose_map_modal().is_none()
                             && self.last_presented == Some(PresentedShell::Skirmish)
                             && self.settled(
                                 platform,
@@ -2818,12 +2818,12 @@ impl SkirmishCapture {
                     RandomMapTarget::SeedBrowser => {
                         self.phase == Phase::RandomMap
                             && self.pointer_rested
-                            && frontend.skirmish_shell_state.saved_seed_browser.is_some()
+                            && frontend.skirmish_shell_state.saved_seed_browser().is_some()
                     }
                     RandomMapTarget::SeedBrowserReturn => {
                         self.phase == Phase::RandomMap
                             && self.pointer_rested
-                            && frontend.skirmish_shell_state.saved_seed_browser.is_none()
+                            && frontend.skirmish_shell_state.saved_seed_browser().is_none()
                             && Self::random_map_settled(frontend)
                     }
                     RandomMapTarget::CancelSteady => {
@@ -2831,7 +2831,7 @@ impl SkirmishCapture {
                             && self.pointer_rested
                             && frontend
                                 .skirmish_shell_state
-                                .random_map_setup_modal
+                                .random_map_setup_modal()
                                 .is_none()
                             && Self::chooser_settled(frontend)
                     }
@@ -2848,7 +2848,7 @@ impl SkirmishCapture {
                     ) => {
                         self.phase == Phase::RandomMapEject
                             && self.answer_rested
-                            && frontend.skirmish_shell_state.choose_map_modal.is_none()
+                            && frontend.skirmish_shell_state.choose_map_modal().is_none()
                             && self.last_presented == Some(PresentedShell::Skirmish)
                             && self.settled(
                                 platform,
@@ -2865,7 +2865,7 @@ impl SkirmishCapture {
             }
             Some(ChooserTarget::Return) => {
                 return Ok(self.phase == Phase::ChooserReturn
-                    && frontend.skirmish_shell_state.choose_map_modal.is_none()
+                    && frontend.skirmish_shell_state.choose_map_modal().is_none()
                     && self.last_presented == Some(PresentedShell::Skirmish)
                     && self.settled(
                         platform,

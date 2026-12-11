@@ -149,7 +149,7 @@ impl CooperativeRun {
                     && state
                         .frontend
                         .skirmish_shell_state
-                        .choose_map_modal
+                        .choose_map_modal()
                         .as_ref()
                         .is_some_and(|modal| modal.statics.is_terminal()) =>
             {

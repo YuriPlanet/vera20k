@@ -162,18 +162,18 @@ fn show_skirmish_flags(
     let flag = |slot: usize| {
         if slot == 0 {
             // VERA: an observing player shows the network rooms' observer flag.
-            if shell.player_observer {
+            if shell.player_observer() {
                 return flag_pcx_for_side_item_data(-3);
             }
-            let (random, country) = (shell.player_country_random, shell.player_country);
-            return flag_name_for_country_choice(&shell.country_catalog, random, country);
+            let (random, country) = (shell.player_country_random(), shell.player_country());
+            return flag_name_for_country_choice(&shell.country_catalog(), random, country);
         }
         let (_, row, opponent) = shell.paged_opponents(shown).find(|(at, ..)| *at == slot)?;
         if !player_row_visible(shell, entries, row) || !opponent.is_active() {
             return None;
         }
         let (random, country) = (opponent.country_random, opponent.country);
-        flag_name_for_country_choice(&shell.country_catalog, random, country)
+        flag_name_for_country_choice(&shell.country_catalog(), random, country)
     };
     let gui = dialogs.gui_mut();
     crate::ui::skirmish_shell::page::show_flags(gui, root, flag);
@@ -258,7 +258,7 @@ fn build_skirmish_shell_instances(
                 );
             }
         } else if let Some(setup_layout) =
-            setup_layout.filter(|_| shell.random_map_setup_modal.is_some())
+            setup_layout.filter(|_| shell.random_map_setup_modal().is_some())
         {
             if !setup_layout.is_wide() {
                 push_generic_shell_background_instances(&mut instances, atlas, layout);
@@ -444,7 +444,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let choose_map_layout = state
         .frontend
         .skirmish_shell_state
-        .choose_map_modal
+        .choose_map_modal()
         .as_ref()
         .map(|_| {
             crate::app::frontend::shell_layout::choose_map_layout(
@@ -460,7 +460,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let seed_layout = state
         .frontend
         .skirmish_shell_state
-        .saved_seed_browser
+        .saved_seed_browser()
         .as_ref()
         .map(|browser| {
             crate::app::frontend::shell_layout::saved_seed_layout(
@@ -474,7 +474,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let setups_layout = state
         .frontend
         .skirmish_shell_state
-        .setups_browser
+        .setups_browser()
         .as_ref()
         .map(|_| {
             crate::app::frontend::shell_layout::setups_layout(
@@ -487,7 +487,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let setup_layout = state
         .frontend
         .skirmish_shell_state
-        .random_map_setup_modal
+        .random_map_setup_modal()
         .as_ref()
         .map(|_| {
             crate::app::frontend::shell_layout::random_map_setup_layout(
@@ -497,14 +497,13 @@ pub(crate) fn render_skirmish_shell_to_target(
                 &state.frontend.skirmish_shell_state,
             )
         });
-    let validation = state.frontend.skirmish_shell_state.validation_modal.clone();
+    let validation = state.frontend.skirmish_shell_state.validation_modal().cloned();
     // `ShellMessageBox__Run` draws the empty backdrop before its box
     // (`0x005D3514`): while a box is up the dialog behind does not show.
     let message_box = state
         .frontend
         .skirmish_shell_state
-        .choose_map_modal
-        .as_ref()
+        .choose_map_modal()
         .and_then(|modal| modal.message_box);
     let message_box_up = validation.is_some() || message_box.is_some();
     // The boxes on their widgets on the shell controller before they paint,
@@ -627,8 +626,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let setup_modal = state
         .frontend
         .skirmish_shell_state
-        .random_map_setup_modal
-        .as_ref();
+        .random_map_setup_modal();
     let random_preview = setup_modal.is_some_and(|modal| !modal.generating)
         || (setup_modal.is_none() && selected_entry.is_some_and(is_random_map_sentinel_entry));
     let selected_preview_bounds = start_marker_bounds(
@@ -821,7 +819,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let shell = &state.frontend.skirmish_shell_state;
     let dialog_paint = match (choose_map_layout.as_ref(), seed_layout.as_ref()) {
         _ if message_box_up => None,
-        (Some(_), Some(seed_layout)) => shell.saved_seed_browser.as_ref().map(|browser| {
+        (Some(_), Some(seed_layout)) => shell.saved_seed_browser().map(|browser| {
             let (key, fallback) = browser.mode.title_label();
             let title = state.strings.label(key, fallback);
             let rules = crate::app::shell_rules::active_rules(
@@ -895,7 +893,7 @@ pub(crate) fn render_skirmish_shell_to_target(
         },
         (None, _) => setups_layout
             .as_ref()
-            .zip(shell.setups_browser.as_ref())
+            .zip(shell.setups_browser())
             .map(|(setups_layout, browser)| {
                 let title = crate::i18n::tr("VERA:SetupsTitle");
                 let rules = crate::app::shell_rules::active_rules(
@@ -1110,7 +1108,7 @@ pub(crate) fn render_skirmish_shell_to_target(
             &state.platform.ime,
             &state.renderer.bit_font,
             &state.shell_art,
-            state.frontend.skirmish_shell_state.superweapons.as_ref(),
+            state.frontend.skirmish_shell_state.superweapons(),
             &mut state.dialogs,
             rules,
             &state.strings,

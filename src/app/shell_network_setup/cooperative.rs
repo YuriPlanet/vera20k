@@ -63,7 +63,7 @@ impl SlotInputs {
                 .collect(),
             nodes,
             current: frontend.multiplayer_shell_runtime.scenario_index(),
-            chooser_on_top: frontend.skirmish_shell_state.choose_map_modal.is_some(),
+            chooser_on_top: frontend.skirmish_shell_state.choose_map_modal().is_some(),
         }
     }
 
@@ -516,7 +516,7 @@ pub(super) fn guest_joined(
         }
         SavedCampaignJoin::Row(record) => {
             let label = saved_row_label(strings);
-            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
                 modal.push_row(record, label);
             }
         }
@@ -527,7 +527,7 @@ pub(super) fn guest_joined(
 /// The mode a join or departure calls (`0x005E2FA0`, `0x005E11DC`): Choose
 /// Map's selected game type while it is on top, else the current mode.
 fn peer_mode_cooperative(frontend: &FrontendState, maps: &Maps, session: &MatchSession) -> bool {
-    let mode_id = match frontend.skirmish_shell_state.choose_map_modal.as_ref() {
+    let mode_id = match frontend.skirmish_shell_state.choose_map_modal() {
         Some(modal) => modal.selected_mode.id,
         None => match session.network_setup() {
             Some(launch) => launch.mode.id,
@@ -555,7 +555,7 @@ pub(super) fn guest_left(
     if !peer_mode_cooperative(frontend, maps, session) {
         return Ok(());
     }
-    let chooser_on_top = frontend.skirmish_shell_state.choose_map_modal.is_some();
+    let chooser_on_top = frontend.skirmish_shell_state.choose_map_modal().is_some();
     let leave = {
         let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
         parts
@@ -565,7 +565,7 @@ pub(super) fn guest_left(
     match leave {
         SavedCampaignLeave::Nothing => {}
         SavedCampaignLeave::RemoveRow => {
-            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
                 modal.pop_row();
             }
         }

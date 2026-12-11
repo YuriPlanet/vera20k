@@ -784,9 +784,9 @@ impl App {
             state
                 .frontend
                 .skirmish_shell_state
-                .launch_options_base
+                .launch_options_base()
                 .clone(),
-            state.frontend.skirmish_shell_state.trackbar_bounds,
+            state.frontend.skirmish_shell_state.trackbar_bounds(),
             observe,
             if dialog.wol() {
                 crate::app::shell_wol::lobby::room(state.frontend.wol.as_ref())
@@ -892,7 +892,7 @@ impl App {
             state
                 .frontend
                 .skirmish_shell_state
-                .launch_options_base
+                .launch_options_base()
                 .clone(),
         );
         let dialog = setup_dialog(&state.frontend, &state.shell_layout, false, flavor);
@@ -1258,7 +1258,7 @@ pub(crate) fn hide_room(
     match_state: &MatchState,
 ) {
     crate::app::input::multiplayer_setup::park_chat(frontend, dialogs, shell_layout, match_state);
-    frontend.skirmish_shell_state.choose_map_modal = None;
+    frontend.skirmish_shell_state.set_choose_map_modal(None);
     if let Some(ui) = frontend.multiplayer_setup.as_mut() {
         ui.show_game_options(None);
     }
@@ -1311,7 +1311,7 @@ fn show_dialog(
 ) {
     let route = crate::app::shell_route::ShellRoute::NetworkSetup;
     App::show_shell_page(frontend, dialogs, route, dialog.page().dialog);
-    frontend.skirmish_shell_state.choose_map_modal = None;
+    frontend.skirmish_shell_state.set_choose_map_modal(None);
     shell_art.clear_map_preview();
     shell_transition::invalidate_main_menu_dialog_instance(frontend, dialogs);
     window.request_redraw();
@@ -1366,7 +1366,7 @@ fn leave_setup(
     frontend.multiplayer_setup = None;
     frontend.network_setup_protocol = None;
     shell_art.clear_map_preview();
-    frontend.skirmish_shell_state.choose_map_modal = None;
+    frontend.skirmish_shell_state.set_choose_map_modal(None);
     if !dialog.wol() {
         crate::app::lan_service::leave_setup(match_state.lan_service.as_mut());
     }
