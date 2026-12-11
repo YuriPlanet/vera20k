@@ -77,6 +77,16 @@ Die beiden `[GlobalControls]`-Schalter kommen aus den geschichteten Regeln jedes
 
 Quelle: `SWSidebarClass::AddButton`/`AddColumn`/`SortButtons` (`src/Ext/Sidebar/SWSidebar/SWSidebarClass.cpp`), `SWColumnClass::Draw`/`AddButton`/`SetHeight` (`src/Ext/Sidebar/SWSidebar/SWColumnClass.cpp`), `SWButtonClass::Draw`/`Action`/`LaunchSuper` (`src/Ext/Sidebar/SWSidebar/SWButtonClass.cpp`), `ToggleSWButtonClass::{Draw,Action,UpdatePosition,SwitchSidebar}`, das `[Sidebar]` liest ein `src/Phobos.INI.cpp`, `RulesExt`/`SWTypeExt` Haupttext und `src/Commands/FireTacticalSW.h`.
 
+## Testkarte
+
+`tests/maps/sw-sidebar.map` ist die eingecheckte Szene: ein menschlicher MCV und sechs Ingenieure neben vier neutralen Superwaffen und zwei Kraftwerken. Das Einnehmen der vier Gebäude gibt der Spalte vier fertige Cameos. Layout, der `UIMD.INI`-Schalter, den die Karte nicht setzen kann, und der Regenerationsbefehl stehen in `tests/maps/sw-sidebar.md`.
+
+```powershell
+python -m tools.run_test_map sw-sidebar --interactive
+```
+
+`python -m tools.run_test_map list` zeigt sie neben den anderen Testkarten, und `--ticks 1` ist der Headless-Ladetest. Die Karte behält den kurzen Griff `sw-sidebar`; der Name `phobos-superweapon-sidebar` dieser Seite ist ihre Dokumentations-URL, kein Testkarten-Griff.
+
 ## Wo VERA20K es besitzt
 
 - `rules/phobos_sw_sidebar.rs` — `uimd.ini`, globale Schalter und Seitengrafiknamen.

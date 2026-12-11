@@ -765,24 +765,24 @@
     },
     "en/phobos-superweapon-sidebar.md": {
       "status": "ok",
-      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates and the VERA owners checked; front matter and support metadata added",
-      "hash": "26141130770c6806b7dd387b90adb6165ce4846369788dfc3be09bd75ca9443b",
+      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates, the sw-sidebar test map and the VERA owners checked; front matter and support metadata added",
+      "hash": "eaa78d61772ef9d873d111dc6d1e8b0ac6c4bd2ee67f531b7566172ad3008c4c",
       "updated": "2026-12-11T16:25:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-superweapon-sidebar.md": {
       "status": "ok",
-      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates and the VERA owners checked; front matter and support metadata added",
-      "hash": "04006c9717050fc566c04daca2663a8b6132e801ece4b0ab15903902c235dde0",
+      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates, the sw-sidebar test map and the VERA owners checked; front matter and support metadata added",
+      "hash": "d49440558b3c9b5fd9bffa9fd28b723530065532a755d4cdb4bbc63de5da0ab9",
       "updated": "2026-12-11T16:25:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-superweapon-sidebar.md": {
       "status": "ok",
-      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates and the VERA owners checked; front matter and support metadata added",
-      "hash": "8e592ec4df89b2de6122b9daae1a446c347ca9351bc5b003e47f49d157d7bffa",
+      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates, the sw-sidebar test map and the VERA owners checked; front matter and support metadata added",
+      "hash": "8f1fef30cf42727c56a5a1fc7f92e41fc794be33214aca5a0525be51bb2454c7",
       "updated": "2026-12-11T16:25:00Z",
       "ai": true,
       "human": false

@@ -77,6 +77,16 @@ VERA 自己的 `LeftSupportPowerBar` 选项（位于选项的实验性主开关�
 
 来源：`SWSidebarClass::AddButton`/`AddColumn`/`SortButtons`（`src/Ext/Sidebar/SWSidebar/SWSidebarClass.cpp`）、`SWColumnClass::Draw`/`AddButton`/`SetHeight`（`src/Ext/Sidebar/SWSidebar/SWColumnClass.cpp`）、`SWButtonClass::Draw`/`Action`/`LaunchSuper`（`src/Ext/Sidebar/SWSidebar/SWButtonClass.cpp`）、`ToggleSWButtonClass::{Draw,Action,UpdatePosition,SwitchSidebar}`、`src/Phobos.INI.cpp` 中的 `[Sidebar]` 读取、`RulesExt`/`SWTypeExt` 主体读取，以及 `src/Commands/FireTacticalSW.h`。
 
+## 测试地图
+
+`tests/maps/sw-sidebar.map` 是已提交的场景：一名人类 MCV 与六名工程师，紧邻四座中立超级武器建筑和两座电厂。占领这四座建筑后，列中会有四个就绪图标。布局、它无法设置的 `UIMD.INI` 开关与重建命令写在 `tests/maps/sw-sidebar.md`。
+
+```powershell
+python -m tools.run_test_map sw-sidebar --interactive
+```
+
+`python -m tools.run_test_map list` 会把它和其他测试地图一起列出，`--ticks 1` 是无头加载检查。地图保留短句柄 `sw-sidebar`；本页的 `phobos-superweapon-sidebar` 是文档 URL，不是测试地图句柄。
+
 ## VERA20K 的归属
 
 - `rules/phobos_sw_sidebar.rs` —— `uimd.ini`、全局开关与侧面美术名。
