@@ -2744,3 +2744,241 @@ fn retained_highlight_keeps_hidden_node_coordinates_and_full_membership() {
     assert_eq!(graph.highlighted_members, vec![2, 1]);
     assert_eq!(graph.hovered_coord, None);
 }
+
+#[test]
+fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
+    use crate::sim::{
+        combat::TargetKind,
+        components::{DriveCoord, NavTargetRef},
+        mission::{MissionId, MissionType, mega_mission::MegaMission},
+    };
+    let (mut sim, _rules, owner) = fixture();
+    let enemy = sim.interner.intern("Russians");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            enemy, 1, None, false, 0, 10,
+        ));
+    sim.change_owner(3, enemy);
+
+    // Actor 1: selected allied unit moving with no planned waypoints.
+    // Actor 2: unselected allied unit moving with no planned waypoints.
+    // Actor 3: selected enemy unit moving with no planned waypoints.
+    for (id, selected, target) in [
+        (1, true, (18, 22)),
+        (2, false, (24, 15)),
+        (3, true, (30, 15)),
+    ] {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(target.0, target.1)));
+        if selected {
+            entity.seldom.selection.select();
+        }
+    }
+
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert!(graph.nodes.is_empty());
+    assert_eq!(graph.actors.len(), 1);
+    let actor = &graph.actors[0];
+    assert_eq!(actor.actor_id, 1);
+    assert!(actor.connection.is_none());
+    assert!(actor.mega_leg.is_none());
+    assert!(actor.marker_only.is_none());
+    assert_eq!(actor.current_badge, None);
+    let leg = actor
+        .current_leg
+        .as_ref()
+        .expect("selected moving unit draws its destination leg");
+    assert_eq!(leg.target, DriveCoord::cell(18, 22, 0));
+    assert!(!leg.bright);
+
+    // Idle Guard and idle AreaGuard draw nothing even when selected.
+    {
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    }
+    assert!(sim.planning_draw_graph(owner, None, None).actors.is_empty());
+
+    {
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::AreaGuard), 0);
+        entity.navigation.set_nav_com_for_test(None);
+        entity.attack_target.set_for_test(None);
+    }
+    assert!(sim.planning_draw_graph(owner, None, None).actors.is_empty());
+
+    // Active AreaGuard draws its destination leg with the AreaGuard badge.
+    {
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(14, 19)));
+    }
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(graph.actors.len(), 1);
+    assert_eq!(
+        graph.actors[0].current_leg.as_ref().unwrap().target,
+        DriveCoord::cell(14, 19, 0)
+    );
+    assert_eq!(
+        graph.actors[0].current_badge,
+        Some(super::PlanningBadgeKind::AreaGuard)
+    );
+
+    // Attack-Move without an active target shows the AttackMove badge on current_leg.
+    {
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(26, 20)));
+        entity.seldom.mega_mission =
+            MegaMission::for_test(true, Some(TargetKind::Cell(26, 20)), None, false);
+    }
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(graph.actors.len(), 1);
+    assert_eq!(
+        graph.actors[0].current_leg.as_ref().unwrap().target,
+        DriveCoord::cell(26, 20, 0)
+    );
+    assert_eq!(
+        graph.actors[0].current_badge,
+        Some(super::PlanningBadgeKind::AttackMove)
+    );
+    assert!(graph.actors[0].mega_leg.is_none());
+
+    // Attack-Move while engaging an enemy shows current_leg to the target and
+    // mega_leg to the Attack-Move destination with the AttackMove badge.
+    {
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        entity
+            .attack_target
+            .set_for_test(Some(TargetKind::Entity(3)));
+        entity.seldom.mega_mission =
+            MegaMission::for_test(true, Some(TargetKind::Cell(26, 20)), None, true);
+    }
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(graph.actors.len(), 1);
+    let actor = &graph.actors[0];
+    let enemy_coord = crate::sim::movement::ground_pose::object_get_coords(
+        sim.substrate.entities.get(3).unwrap(),
+        None,
+    );
+    assert_eq!(actor.current_leg.as_ref().unwrap().target, enemy_coord);
+    assert_eq!(actor.current_badge, None);
+    let mega = actor
+        .mega_leg
+        .as_ref()
+        .expect("attack-move destination leg");
+    assert_eq!(mega.source, enemy_coord);
+    assert_eq!(mega.target, DriveCoord::cell(26, 20, 0));
+    assert_eq!(actor.mega_badge, Some(super::PlanningBadgeKind::AttackMove));
+    assert!(actor.connection.is_none());
+
+    // A selected moving unit in limbo emits only the destination marker.
+    {
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity.lifecycle.set_in_limbo_for_test(true);
+    }
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(graph.actors.len(), 1);
+    assert_eq!(graph.actors[0].marker_only, Some(enemy_coord));
+    assert!(graph.actors[0].current_leg.is_none());
+    assert!(graph.actors[0].mega_leg.is_none());
+}
+
+#[test]
+fn deliberate_waiting_unit_draws_popped_order_leg_even_after_last_node() {
+    use crate::sim::{
+        combat::TargetKind,
+        components::DriveCoord,
+        mission::{MissionId, MissionType},
+    };
+    let (mut sim, rules, owner) = fixture();
+    // Actor 1 has a single planned Attack-Move waypoint and starts idle in Guard.
+    let order = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::AttackMove {
+            entity_id: 1,
+            target: None,
+            destination: Some(TargetKind::Cell(18, 16)),
+        },
+        None,
+    )
+    .unwrap();
+    apply(&mut sim, &rules, order);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+
+    // Committing pops the sole node and puts the unit into Deliberate while
+    // the published command waits to run; the path now has no remaining nodes.
+    let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    assert!(sim.planning.paths[&1].nodes.is_empty());
+    assert_eq!(
+        sim.substrate.entities.get(1).unwrap().mission.current().known(),
+        Some(MissionType::Deliberate)
+    );
+
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert!(graph.nodes.is_empty());
+    assert_eq!(graph.actors.len(), 1);
+    let actor = &graph.actors[0];
+    assert_eq!(actor.actor_id, 1);
+    assert!(actor.connection.is_none());
+    assert_eq!(
+        actor.current_leg.as_ref().unwrap().target,
+        DriveCoord::cell(18, 16, 0)
+    );
+    assert!(!actor.current_leg.as_ref().unwrap().bright);
+    assert_eq!(
+        actor.current_badge,
+        Some(super::PlanningBadgeKind::AttackMove)
+    );
+
+    // Mid-route (two nodes, first popped into Deliberate): draws the popped
+    // first leg alone without skipping ahead to the second node.
+    append(&mut sim, &rules, owner, 2, (12, 15));
+    append(&mut sim, &rules, owner, 2, (20, 15));
+    sim.substrate
+        .entities
+        .get_mut(2)
+        .unwrap()
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    assert_eq!(sim.planning.paths[&2].nodes.len(), 1);
+
+    let graph = sim.planning_draw_graph(owner, None, None);
+    let actor2 = graph
+        .actors
+        .iter()
+        .find(|actor| actor.actor_id == 2)
+        .expect("waiting actor with remaining nodes");
+    assert_eq!(
+        actor2.current_leg.as_ref().unwrap().target,
+        DriveCoord::cell(12, 15, 0)
+    );
+    assert!(actor2.connection.is_none());
+}
