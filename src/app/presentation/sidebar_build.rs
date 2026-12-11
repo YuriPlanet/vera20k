@@ -11,15 +11,17 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::frontend::state::FrontendState;
+use crate::app::PlatformState;
 use crate::app::input::state::MatchInputState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::picture_hud::{ChromeHud, ChromePieces, PictureHud, covering};
-use crate::app::presentation::sidebar_render::{current_sidebar_chrome, current_sidebar_view};
+use crate::app::presentation::sidebar_render::{
+    current_sidebar_chrome, current_sidebar_side, current_sidebar_view,
+};
 use crate::app::presentation::text_hud::TextHud;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
+use crate::ui::game_screen::GameScreen;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::{BitFont, Fit};
 use crate::render::sidebar_chrome::SidebarChromeEntry;
@@ -46,68 +48,71 @@ pub(crate) struct ChromePaint {
 /// The sidebar column's chrome this frame, drawn by its nodes on the match's
 /// chrome layer, the buttons by theirs: none without a view or the atlas.
 pub(crate) fn build_sidebar_chrome_instances(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) -> Vec<SpriteInstance> {
-    if current_sidebar_view(&match_state.match_presentation).is_none()
-        || current_sidebar_chrome(
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-        )
-        .is_none()
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let side = current_sidebar_side(match_state.sim_runtime, rules);
+    if current_sidebar_view(match_state.match_presentation).is_none()
+        || match_state
+            .match_presentation
+            .sidebar_chrome
+            .as_ref()
+            .and_then(|set| set.resolve_side(side))
+            .is_none()
     {
         return Vec::new();
     }
     let Some(nodes) =
-        crate::app::input::chrome_input::paint_nodes(&mut match_state.match_presentation)
+        crate::app::input::chrome_input::paint_nodes(match_state.match_presentation)
     else {
         return Vec::new();
     };
-    let presentation = &mut match_state.match_presentation;
-    let (order, drawn) =
-        sidebar_paint_order(&nodes.sidebar_parts, presentation.sidebar_layout_spec);
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+    let presentation = &mut *match_state.match_presentation;
+    let spec = presentation.sidebar_layout_spec;
+    let (order, drawn) = sidebar_paint_order(&nodes.sidebar_parts, spec);
     let mut hud = std::mem::take(&mut presentation.chrome_paint.sidebar);
     let parts = &nodes.sidebar_parts;
-    let mut frame = hud.frame(presentation.dialog_ui.gui_mut(), nodes.tree, parts, parts);
-    if let (Some(view), Some(atlas)) = (
-        current_sidebar_view(&match_state.match_presentation),
-        current_sidebar_chrome(
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-        ),
-    ) {
-        let presentation = &match_state.match_presentation;
-        let spec = presentation.sidebar_layout_spec;
-        draw_sidebar_chrome_with_six_tabs(
-            &mut frame,
-            &|part: SidebarPart, key: ArtKey, index: usize| {
-                if spec.six_tabs && part == SidebarPart::Middle && key == ArtKey::Art && index == 0
-                {
-                    atlas
-                        .six_tabs_middle()
-                        .or_else(|| atlas.art(part, key, index))
-                } else {
-                    atlas.art(part, key, index)
-                }
-            },
-            &|tab_index: usize, frame_index: usize| atlas.six_tab_art(tab_index, frame_index),
-            spec,
-            view,
-            &presentation.power_bar_anim,
-            [match_state.input.camera_x(), match_state.input.camera_y()],
-            presentation.radar_anim.is_none(),
-        );
+    {
+        let mut frame = hud.frame(presentation.dialog_ui.gui_mut(), nodes.tree, parts, parts);
+        if let (Some(view), Some(atlas)) = (
+            presentation.sidebar_projection.view(),
+            presentation
+                .sidebar_chrome
+                .as_ref()
+                .and_then(|set| set.resolve_side(side))
+                .map(|resolved| resolved.atlas),
+        ) {
+            draw_sidebar_chrome_with_six_tabs(
+                &mut frame,
+                &|part: SidebarPart, key: ArtKey, index: usize| {
+                    if spec.six_tabs
+                        && part == SidebarPart::Middle
+                        && key == ArtKey::Art
+                        && index == 0
+                    {
+                        atlas
+                            .six_tabs_middle()
+                            .or_else(|| atlas.art(part, key, index))
+                    } else {
+                        atlas.art(part, key, index)
+                    }
+                },
+                &|tab_index: usize, frame_index: usize| atlas.six_tab_art(tab_index, frame_index),
+                spec,
+                view,
+                &presentation.power_bar_anim,
+                camera,
+                presentation.radar_anim.is_none(),
+            );
+        }
     }
-    let presentation = &mut match_state.match_presentation;
     let instances = hud
         .finish(presentation.dialog_ui.gui_mut(), &order[..drawn])
         .to_vec();
@@ -137,65 +142,70 @@ pub(crate) fn sidebar_paint_order(
 pub(crate) fn build_command_bar_instances(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Vec<SpriteInstance> {
-    if current_sidebar_chrome(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-    )
-    .is_none()
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let side = current_sidebar_side(match_state.sim_runtime, rules);
+    if match_state
+        .match_presentation
+        .sidebar_chrome
+        .as_ref()
+        .and_then(|set| set.resolve_side(side))
+        .is_none()
     {
         return Vec::new();
     }
     let bar = command_bar::layout_and_slots(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        screen,
+        match_state.as_view(),
+        rules,
         settings,
     );
     let Some(nodes) =
-        crate::app::input::chrome_input::paint_nodes(&mut match_state.match_presentation)
+        crate::app::input::chrome_input::paint_nodes(match_state.match_presentation)
     else {
         return Vec::new();
     };
     let slots = bar.as_ref().map_or(&[][..], |(_, slots)| slots.as_slice());
     let (order, drawn) = command_bar::paint_order(&nodes, slots);
-    let presentation = &mut match_state.match_presentation;
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+    let presentation = &mut *match_state.match_presentation;
     let mut hud = std::mem::take(&mut presentation.chrome_paint.bar);
-    let mut frame = hud.frame(
-        presentation.dialog_ui.gui_mut(),
-        nodes.tree,
-        &nodes.bar_parts,
-        &nodes.bar_buttons,
-    );
-    if let (Some((layout, slots)), Some(atlas)) = (
-        &bar,
-        current_sidebar_chrome(
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-        ),
-    ) {
-        let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
-        command_bar::draw(
-            &mut frame,
-            &atlas.command_bar,
-            *layout,
-            slots,
-            &match_state.match_presentation.sidebar_gadget_state,
-            camera,
+    {
+        let mut frame = hud.frame(
+            presentation.dialog_ui.gui_mut(),
+            nodes.tree,
+            &nodes.bar_parts,
+            &nodes.bar_buttons,
         );
+        if let (Some((layout, slots)), Some(atlas)) = (
+            &bar,
+            presentation
+                .sidebar_chrome
+                .as_ref()
+                .and_then(|set| set.resolve_side(side))
+                .map(|resolved| resolved.atlas),
+        ) {
+            command_bar::draw(
+                &mut frame,
+                &atlas.command_bar,
+                *layout,
+                slots,
+                &presentation.sidebar_gadget_state,
+                camera,
+            );
+        }
     }
-    let presentation = &mut match_state.match_presentation;
     let instances = hud
         .finish(presentation.dialog_ui.gui_mut(), &order[..drawn])
         .to_vec();
@@ -876,7 +886,7 @@ pub(crate) fn build_darken_instance(
 /// strip quads. Native status/badge text strips retain their separate owner.
 pub(crate) fn build_sidebar_cameo_instances(
     renderer: &RendererState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     view: &SidebarView,
     labels: CameoStatusLabels<'_>,
@@ -1061,7 +1071,7 @@ pub(crate) fn build_sidebar_cameo_instances(
 /// pair, its flag 70 pixels right and down (`0x006AA0F1..0x006AA154`,
 /// `0x006AA1E3..0x006AA2C9`). Begins and finishes the tree's frame.
 pub(crate) fn draw_observer_strip<'a>(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     view: Option<&SidebarView>,
     pictures: &'a mut PictureHud,
@@ -1157,7 +1167,7 @@ pub(crate) struct SidebarHuds {
 /// and draws nothing of this without the retail FNT.
 pub(crate) fn draw_cameo_labels(
     bit_font: &BitFont,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     view: &SidebarView,
     labels: CameoStatusLabels<'_>,

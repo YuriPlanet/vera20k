@@ -6,7 +6,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 #[cfg(test)]
 pub(crate) use crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order;
 pub(crate) use crate::app::match_runtime::tactical_queries::{
@@ -16,8 +16,8 @@ pub(crate) use crate::app::match_runtime::tactical_queries::{
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::map::entities::EntityCategory;
 use crate::map::terrain;
 use crate::render::batch::DepthAxis;
@@ -283,7 +283,7 @@ pub(crate) fn tactical_screen_entity_encounter_order(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> Vec<u64> {
     tactical_bounded_entity_encounter_order(
@@ -302,7 +302,7 @@ pub(crate) fn tactical_band_preflight_entity_encounter_order(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> Vec<u64> {
     tactical_bounded_entity_encounter_order(platform, renderer, screen, match_state, settings, true)
@@ -312,7 +312,7 @@ fn tactical_bounded_entity_encounter_order(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     bulk_register_live_buildings: bool,
 ) -> Vec<u64> {
@@ -363,7 +363,7 @@ fn tactical_bounded_entity_encounter_order(
         &match_state.match_presentation.unit_motion,
         (min_x, min_y, max_x, max_y),
         local_owner_id,
-        match_state.sandbox_full_visibility,
+        match_state.sandbox_full_visibility(),
         bulk_register_live_buildings,
     )
 }
@@ -590,12 +590,12 @@ pub(crate) fn apply_shape_z_adjust(depth: f32, z_adjust_px: i32, world_height: f
 /// of the plan no pick finds.
 pub(crate) fn translucent_fog_viewer(
     config: &crate::app::config::Config,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     sim: &crate::sim::world::Simulation,
 ) -> Option<InternedId> {
     crate::app::match_runtime::tactical_queries::translucent_fog_viewer_for(
         config,
-        match_state.sandbox_full_visibility,
+        match_state.sandbox_full_visibility(),
         match_state.local_player_owner(),
         sim,
     )
@@ -713,7 +713,7 @@ impl TacticalAdmission {
         platform: &PlatformState,
         renderer: &RendererState,
         screen: &GameScreen,
-        match_state: &MatchState,
+        match_state: PresentationMatch<'_>,
         settings: &RetailOptionsProfile,
     ) -> Self {
         let input = &match_state.input;
@@ -810,7 +810,7 @@ impl PassByWindow {
         platform: &PlatformState,
         renderer: &RendererState,
         screen: &GameScreen,
-        match_state: &MatchState,
+        match_state: PresentationMatch<'_>,
         settings: &RetailOptionsProfile,
         building_view: Option<crate::app::presentation::target_lines::TacticalViewport>,
     ) -> Self {

@@ -775,7 +775,7 @@ fn tactical_left_up(
                 platform,
                 renderer,
                 &frontend.screen,
-                match_state,
+                match_state.presentation_view(),
                 settings,
             );
         if band_caught_drawn_object(
@@ -940,7 +940,7 @@ fn tactical_left_up(
                 platform,
                 renderer,
                 &frontend.screen,
-                match_state,
+                match_state.presentation_view(),
                 settings,
             );
         let current_selection = selected_stable_ids_in_order(
@@ -1249,7 +1249,7 @@ fn double_click_type_select(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        match_state.presentation_view(),
         settings,
     );
     let world_x = sx / match_state.input.zoom_level() + match_state.input.camera_x();
@@ -1745,12 +1745,13 @@ fn apply_sidebar_action_inner(
                 sidebar_eva::CameoPress::Left
             };
             let mut sounds = UiSounds::default();
+            let frontend_view = frontend.presentation_view(match_state.session_mode());
             sidebar_cameo_press(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 strings,
@@ -1774,12 +1775,13 @@ fn apply_sidebar_action_inner(
         }
         SidebarAction::SuperWeaponPress { section, right } => {
             let mut sounds = UiSounds::default();
+            let frontend_view = frontend.presentation_view(match_state.session_mode());
             press_super_weapon(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 strings,
@@ -1903,11 +1905,12 @@ pub(crate) fn chrome_mouse_button(
 ) -> ChromeRoute {
     let rules_source =
         crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
     let step = chrome_input::route_mouse_button(
         platform,
         renderer,
-        frontend,
-        match_state,
+        frontend_view,
+        &mut match_state.presentation_mut(),
         rules_source,
         shell_rules,
         process_assets,
@@ -1927,8 +1930,8 @@ pub(crate) fn chrome_mouse_button(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 shell_rules,
                 process_assets,
                 strings,

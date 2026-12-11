@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
 use crate::render::batch::SpriteInstance;
 use crate::render::bridge_atlas::is_high_bridge_body_identity;
@@ -1354,7 +1354,7 @@ fn terrain_object_window(
 /// Low bridges (LOBRDG*) are ordinary bodies on the regular overlay atlas.
 pub(crate) fn build_overlay_instances(
     config: &crate::app::config::Config,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     sw: f32,
@@ -1386,7 +1386,7 @@ pub(crate) fn build_overlay_instances(
                     .and_then(|name| sim.interner().get(name));
                 (
                     viewer.filter(|_| {
-                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility
+                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
                     }),
                     Some(sim.fog()),
                     super::helpers::effective_fog_of_war(sim, viewer),
@@ -1649,7 +1649,7 @@ fn native_terrain_instance(
 
 /// Attach native Sonic/magnetic destination edits to retained Display parents.
 pub(crate) fn build_weapon_wave_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
 ) {

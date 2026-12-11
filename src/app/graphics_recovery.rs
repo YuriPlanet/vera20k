@@ -304,12 +304,15 @@ impl App {
     }
 
     fn refresh_sidebar(state: &mut AppState) {
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,

@@ -30,7 +30,7 @@ pub(crate) fn apply_deferred_effects(
         match effect {
             DeferredEffect::TacticalRadar(available) => {
                 crate::app::presentation::building_anim::set_local_tactical_radar(
-                    match_state,
+                    &mut match_state.presentation_mut(),
                     sfx_player,
                     available,
                 );

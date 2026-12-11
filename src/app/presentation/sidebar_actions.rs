@@ -8,7 +8,6 @@ use winit::event::MouseButton;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
     cancel_build_by_type, preferred_command_owner, queue_build_by_type, suspend_build,
 };
@@ -20,9 +19,11 @@ use crate::app::input::entity_pick::SelectionMutation;
 use crate::app::input::sidebar_eva;
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_runtime::sim_host::SimHost;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_render::current_sidebar_view;
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -79,7 +80,7 @@ pub(crate) fn sidebar_scroll_command(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     settings: &RetailOptionsProfile,
     action: WheelAction,
 ) {
@@ -177,8 +178,8 @@ pub(crate) fn sidebar_cameo_wheel(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -197,7 +198,7 @@ pub(crate) fn sidebar_cameo_wheel(
         platform,
         settings,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
     )
     .point_to_layout(match_state.input.cursor_x(), match_state.input.cursor_y());
@@ -219,7 +220,7 @@ pub(crate) fn sidebar_cameo_wheel(
         WheelAction::SidebarDown => sidebar_eva::CameoWheel::Decrement { shift },
     };
     let queue = local_queue_view(
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
@@ -266,7 +267,6 @@ pub(crate) fn sidebar_cameo_wheel(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -325,7 +325,6 @@ pub(crate) fn sidebar_cameo_wheel(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -337,7 +336,6 @@ pub(crate) fn sidebar_cameo_wheel(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -360,7 +358,7 @@ pub(crate) fn sidebar_cameo_wheel(
 
 /// The local player's queue of record, in queue order (empty without a sim).
 pub(crate) fn local_queue_view(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Vec<crate::sim::production::QueueItemView> {
     crate::app::match_runtime::tactical_queries::local_queue_view_for(
@@ -387,7 +385,7 @@ pub(crate) fn push_local_eva(match_audio: &mut MatchAudioState, event: &str) {
 /// Naval (5) after the current one, `back` (Shift) going the other way, or
 /// the first enabled one from any other tab. Otherwise the unit tab, 3.
 pub(crate) fn unit_tab_cycle_index(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     back: bool,
 ) -> i32 {
@@ -434,8 +432,8 @@ pub(crate) fn select_sidebar_tab_command(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     _rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -472,14 +470,12 @@ pub(crate) fn select_sidebar_tab_command(
     };
     match_state.match_presentation.active_sidebar_tab = tab;
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
-        let frontend_view = frontend.presentation_view(match_state.session_mode());
-        let mut match_view = match_state.presentation_mut();
         place_ready_building_for_tab(
             platform,
             renderer,
             diag,
-            frontend_view,
-            &mut match_view,
+            frontend,
+            match_state,
             shell_rules,
             strings,
             sounds,
@@ -619,8 +615,8 @@ fn begin_ready_placement(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     _strings: &Strings,
@@ -636,12 +632,11 @@ fn begin_ready_placement(
         .input
         .begin_building_placement(held_type, held, owner_id)
     {
-        let mut match_view = match_state.presentation_mut();
         centre_placement_on_factory(
             platform,
             renderer,
-            &frontend.screen,
-            &mut match_view,
+            frontend.screen,
+            match_state,
             rules_source,
             shell_rules,
             settings,
@@ -656,7 +651,6 @@ fn begin_ready_placement(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -674,8 +668,8 @@ fn place_ready_at_factory(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -730,8 +724,8 @@ pub(crate) fn per_factory_bar_action(
     platform: &PlatformState,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -774,7 +768,6 @@ pub(crate) fn per_factory_bar_action(
         renderer,
         diag,
         frontend,
-        rules_source,
         shell_rules,
         settings,
     );
@@ -790,7 +783,7 @@ pub(crate) fn per_factory_bar_action(
         crate::app::input::camera::center_view_on_selection(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.screen,
             input,
             world,
             rules_source,
@@ -815,8 +808,8 @@ pub(crate) fn sidebar_cameo_press(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -837,7 +830,7 @@ pub(crate) fn sidebar_cameo_press(
         return;
     };
     let queue = local_queue_view(
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
@@ -1002,7 +995,6 @@ pub(crate) fn sidebar_cameo_press(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -1122,7 +1114,6 @@ pub(crate) fn sidebar_cameo_press(
                         renderer,
                         diag,
                         frontend,
-                        rules_source,
                         shell_rules,
                         settings,
                     );
@@ -1140,7 +1131,6 @@ pub(crate) fn sidebar_cameo_press(
                         renderer,
                         diag,
                         frontend,
-                        rules_source,
                         shell_rules,
                         settings,
                     );
@@ -1154,7 +1144,6 @@ pub(crate) fn sidebar_cameo_press(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -1171,7 +1160,6 @@ pub(crate) fn sidebar_cameo_press(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -1209,7 +1197,6 @@ pub(crate) fn sidebar_cameo_press(
                         renderer,
                         diag,
                         frontend,
-                        rules_source,
                         shell_rules,
                         settings,
                     );
@@ -1246,7 +1233,6 @@ pub(crate) fn sidebar_cameo_press(
                         renderer,
                         diag,
                         frontend,
-                        rules_source,
                         shell_rules,
                         sounds,
                         settings,
@@ -1283,8 +1269,8 @@ pub(crate) fn press_super_weapon(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -1318,8 +1304,8 @@ pub(crate) fn press_super_weapon_slot(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -1396,7 +1382,6 @@ pub(crate) fn press_super_weapon_slot(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -1425,7 +1410,7 @@ pub(crate) fn press_super_weapon_slot(
                 crate::app::input::commands::queue_super_weapon_click_from_building(
                     &mut match_state.sim_runtime,
                     &match_state.match_diagnostics,
-                    match_state.live_network.as_ref(),
+                    match_state.live_network,
                     &owner,
                     sw_type_id,
                     building_id,
@@ -1460,7 +1445,6 @@ pub(crate) fn press_super_weapon_slot(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -1481,8 +1465,8 @@ pub(crate) fn handle_left_sw_bar_pointer(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,

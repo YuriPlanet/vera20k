@@ -9,10 +9,10 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::state::PlatformState;
+use crate::app::presentation::world::PresentationMatchMut;
 use crate::rules::ini_parser::IniFile;
 use crate::ui::match_layout::{FILE_NAME, MatchLayoutFile};
 
@@ -79,7 +79,7 @@ pub(crate) fn write(
 pub(crate) fn install(
     platform: &PlatformState,
     config: &crate::app::config::Config,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
@@ -105,7 +105,7 @@ pub(crate) fn install(
 /// match does once.
 pub(crate) fn rebuild(
     platform: &PlatformState,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
@@ -149,7 +149,7 @@ pub(crate) fn rebuild(
     match_state.match_presentation.sidebar_layout_spec =
         crate::app::presentation::sidebar_render::sidebar_layout_spec(
             platform,
-            match_state,
+            match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,

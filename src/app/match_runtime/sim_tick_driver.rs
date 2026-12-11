@@ -215,8 +215,8 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
         &state.frontend.screen,
     );
     if crate::app::commander_feedback::owe_the_verdict_a_clip(
-        &state.frontend,
-        &mut state.match_state,
+        &state.frontend.screen,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.settings,
@@ -248,12 +248,15 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let frontend_view = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     crate::app::radar_movie::retire(
         &state.platform,
         &state.renderer,
         &state.diag,
-        &state.frontend,
-        &mut state.match_state,
+        frontend_view,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.process_assets,
@@ -264,7 +267,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     );
     crate::app::chrono_screen::retire(
         &state.frontend.screen,
-        &mut state.match_state,
+        &mut state.match_state.presentation_mut(),
         &mut state.audio,
         wall_ms,
     );
@@ -353,7 +356,9 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     let custom_banner = state.settings.custom_end_game_banner() && entry.is_some();
     let visible_skirmish = state.match_state.session_mode() == SessionMode::Skirmish
         && !state.platform.focus.window_hidden()
-        && crate::app::presentation::outcome_banner::visible_verdict(&state.match_state)
+        && crate::app::presentation::outcome_banner::visible_verdict(
+            state.match_state.presentation_view(),
+        )
             == Some(outcome);
     let hold_banner = state
         .match_state
@@ -814,7 +819,7 @@ pub(crate) fn pump_audio_service<R>(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        match_state.presentation_view(),
         process_assets,
         &mut audio.sfx_player,
         settings,
@@ -1495,12 +1500,13 @@ fn after_frame(
         // this frame.
         if recheck || flashing {
             // The rebuilt view takes the same drawn state.
+            let frontend_view = frontend.presentation_view(match_state.session_mode());
             crate::app::presentation::sidebar_render::refresh_sidebar_projection(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 process_assets,
@@ -1509,9 +1515,13 @@ fn after_frame(
                 settings,
             );
         } else {
-            crate::app::presentation::sidebar_render::refresh_sidebar_cameo_draw_state(match_state);
+            crate::app::presentation::sidebar_render::refresh_sidebar_cameo_draw_state(
+                &mut match_state.presentation_mut(),
+            );
         }
-        crate::app::presentation::sw_sidebar::refresh_draw_state(match_state);
+        crate::app::presentation::sw_sidebar::refresh_draw_state(
+            &mut match_state.presentation_mut(),
+        );
     }
 }
 
@@ -1564,7 +1574,7 @@ fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &mut state.match_state,
+        &mut state.match_state.presentation_mut(),
         &state.process_assets,
         &mut state.audio.sfx_player,
         &state.settings,
@@ -1752,20 +1762,20 @@ fn after_simulation_pass<R>(
     );
 
     let sidebar_visits = crate::app::presentation::sidebar_gadgets::current_sidebar_action_visits(
-        match_state,
+        match_state.presentation_view(),
         decision.sidebar_action,
     );
     crate::app::presentation::building_anim::update_power_bar_anim(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &mut match_state.presentation_mut(),
         settings,
         wall_ms,
         sidebar_visits,
     );
     crate::app::presentation::sidebar_render::advance_sidebar_credits(
-        match_state,
+        &mut match_state.presentation_mut(),
         rules_source,
         shell_rules,
         sidebar_visits,
@@ -1774,7 +1784,7 @@ fn after_simulation_pass<R>(
         && !platform.capture.running()
         && settings.effective_left_sw_bar();
     crate::app::presentation::sidebar_gadgets::update_sidebar_gadget_state(
-        match_state,
+        &mut match_state.presentation_mut(),
         rules_source,
         shell_rules,
         sidebar_visits,
@@ -1789,12 +1799,13 @@ fn after_simulation_pass<R>(
         .is_some()
         && !match_state.is_input_locked()
     {
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::presentation::sidebar_render::republish_sidebar_projection(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             process_assets,
@@ -1805,8 +1816,8 @@ fn after_simulation_pass<R>(
         crate::app::input::chrome_input::refresh_pointer(
             platform,
             renderer,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             strings,
@@ -1838,7 +1849,7 @@ fn after_simulation_pass<R>(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &mut match_state.presentation_mut(),
         process_assets,
         &mut audio.sfx_player,
         settings,
@@ -1977,8 +1988,8 @@ fn advance_one_simulation_frame(
         &state.frontend.screen,
     );
     let defer_verdict_to_clip = crate::app::commander_feedback::withholds_verdict_line(
-        &state.frontend,
-        &mut state.match_state,
+        &state.frontend.screen,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.settings,
@@ -1997,7 +2008,7 @@ fn advance_one_simulation_frame(
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &mut state.match_state,
+            &mut state.match_state.presentation_mut(),
             &state.process_assets,
             &mut state.audio.sfx_player,
             &state.settings,
@@ -2034,7 +2045,7 @@ fn advance_one_simulation_frame(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state,
+        state.match_state.presentation_view(),
         &state.settings,
     );
     let session_mode = state.match_state.session_mode();
@@ -3604,7 +3615,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             TriggerEffect::ChronoScreen { command } => {
                 crate::app::chrono_screen::apply(
                     &state.frontend.screen,
-                    &mut state.match_state,
+                    &mut state.match_state.presentation_mut(),
                     &state.process_assets,
                     &mut state.audio,
                     *command,
@@ -3621,7 +3632,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     ))
                 {
                     crate::app::radar_movie::enqueue(
-                        &mut state.match_state,
+                        &mut state.match_state.presentation_mut(),
                         &mut state.settings,
                         &state.process_assets,
                         &state.renderer,
@@ -3873,12 +3884,15 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,

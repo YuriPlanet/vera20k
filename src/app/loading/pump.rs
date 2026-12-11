@@ -1492,12 +1492,15 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let frontend_view = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     crate::app::radar_movie::retire(
         &state.platform,
         &state.renderer,
         &state.diag,
-        &state.frontend,
-        &mut state.match_state,
+        frontend_view,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.process_assets,
@@ -1508,7 +1511,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     );
     crate::app::chrono_screen::retire(
         &state.frontend.screen,
-        &mut state.match_state,
+        &mut state.match_state.presentation_mut(),
         &mut state.audio,
         wall_ms,
     );

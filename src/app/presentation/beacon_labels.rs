@@ -17,13 +17,13 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
+use crate::ui::game_screen::GameScreen;
 
 /// `MeasureText(.., 200)` (`0x004303CE`) and DrawText's width (`0x0043054E`).
 const WRAP_PX: u32 = 200;
@@ -101,8 +101,8 @@ pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> (
@@ -119,7 +119,7 @@ pub(crate) fn instances(
     let Some(offset) = family(Mark::BeaconLabel) else {
         return (fills, outlines, texts);
     };
-    let presentation = &match_state.match_presentation;
+    let presentation = match_state.match_presentation;
     let editing = match_state.messages.editing();
     let now_ms = crate::app::input::tooltips::now_ms(diag, match_state);
     let font = &renderer.bit_font;
@@ -128,7 +128,7 @@ pub(crate) fn instances(
     let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );

@@ -2,17 +2,15 @@
 //!
 //! Split from the presentation render path. Part of the app layer — may depend on everything.
 
-use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
+use crate::app::PlatformState;
 use crate::app::input::cursor::{CursorTargets, cursor_id_for_feedback};
 use crate::app::input::entity_pick::HoverObject;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::app::presentation::instances::in_view;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::app::types::{CursorId, HoverTargetKind, SoftwareCursorSequence};
 use crate::assets::csf_file::{CsfArg, format_csf};
@@ -24,6 +22,7 @@ use crate::rules::house_colors::{HouseColorRamps, NO_REMAP};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, Position};
 use crate::sim::self_heal::{SelfHealArm, gain_arm, has_positive_contributor};
+use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_dialogs::options::HealthBarMode;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1153,8 +1152,8 @@ pub(crate) fn build_control_group_status_render_instances(
 pub(crate) fn build_control_group_status_instances(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     local_owner: Option<&str>,
@@ -1164,7 +1163,7 @@ pub(crate) fn build_control_group_status_instances(
 ) -> BTreeMap<u64, StatusTextOverlayInstances> {
     let frame = match_state
         .match_presentation
-        .frame(&match_state.sim_runtime);
+        .frame(match_state.sim_runtime);
     let (Some(sim), Some(frame), Some(rules)) = (
         match_state
             .sim_runtime
@@ -1180,7 +1179,7 @@ pub(crate) fn build_control_group_status_instances(
         crate::app::input::camera::tactical_viewport_px(
             platform,
             renderer,
-            &frontend.screen,
+            screen,
             &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
@@ -1197,7 +1196,7 @@ pub(crate) fn build_control_group_status_instances(
         frame.control_groups(),
         hovered_entity_id,
         local_owner_id,
-        match_state.sandbox_full_visibility,
+        match_state.sandbox_full_visibility(),
         &match_state.match_presentation.house_color_map,
         &rules.house_color_ramps,
         &renderer.bit_font,
@@ -1540,8 +1539,8 @@ enum BuildingStatusText {
 pub(crate) fn build_building_status_instances(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -1557,7 +1556,7 @@ pub(crate) fn build_building_status_instances(
     let sim = &runtime.simulation;
     let Some(frame) = match_state
         .match_presentation
-        .frame(&match_state.sim_runtime)
+        .frame(match_state.sim_runtime)
     else {
         return BuildingStatusTextInstances::default();
     };
@@ -1571,7 +1570,7 @@ pub(crate) fn build_building_status_instances(
     let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
@@ -3733,19 +3732,19 @@ fn active_cursor_id(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorId> {
     match_state.match_presentation.software_cursor.as_ref()?;
-    let kind = match_state.current_cursor_feedback_kind(
+    let kind = match_state.as_view().current_cursor_feedback_kind(
         platform,
         config,
         renderer,
-        frontend,
+        screen,
         crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
@@ -3759,7 +3758,7 @@ fn active_cursor_id(
     let id: CursorId = kind
         .and_then(cursor_id_for_feedback)
         .unwrap_or(CursorId::Default);
-    loaded_cursor_sequence(&match_state.match_presentation, id).map(|_| id)
+    loaded_cursor_sequence(match_state.match_presentation, id).map(|_| id)
 }
 
 /// The loaded software cursor sequence for `id`.
@@ -3776,13 +3775,13 @@ pub(crate) fn shown_cursor_id(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Option<CursorId> {
-    let targets = match_state.cursor_targets(
+    let targets = match_state.as_view().cursor_targets(
         config,
         crate::app::shell_rules::active_rules(
             rules_source,
@@ -3794,7 +3793,7 @@ pub(crate) fn shown_cursor_id(
         platform,
         config,
         renderer,
-        frontend,
+        screen,
         match_state,
         rules_source,
         shell_rules,
@@ -3809,25 +3808,17 @@ pub(crate) fn static_default_cursor(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
-    shell_art: &ShellArt,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    software_cursor_active: bool,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    if !crate::app::state::use_software_cursor(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        settings,
-    ) {
+    if !software_cursor_active {
         return false;
     }
-    let targets = match_state.cursor_targets(
+    let targets = match_state.as_view().cursor_targets(
         config,
         crate::app::shell_rules::active_rules(
             rules_source,
@@ -3839,7 +3830,7 @@ pub(crate) fn static_default_cursor(
         platform,
         config,
         renderer,
-        frontend,
+        screen,
         match_state,
         rules_source,
         shell_rules,
@@ -3848,7 +3839,7 @@ pub(crate) fn static_default_cursor(
     )
     .is_some_and(|id| {
         id == CursorId::Default
-            && loaded_cursor_sequence(&match_state.match_presentation, id)
+            && loaded_cursor_sequence(match_state.match_presentation, id)
                 .is_some_and(|sequence| sequence.interval_ms == 0)
     })
 }
@@ -3866,31 +3857,22 @@ pub(crate) fn build_software_cursor_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
-    shell_art: &ShellArt,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    software_cursor_active: bool,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> (Vec<SpriteInstance>, Option<SoftwareCursorDraw>) {
-    if !crate::app::state::use_software_cursor(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        settings,
-    ) || !match_state.input.cursor_visibility.is_visible()
-    {
+    if !software_cursor_active || !match_state.input.cursor_visibility.is_visible() {
         return (Vec::new(), None);
     }
     let Some(id) = active_cursor_id(
         platform,
         config,
         renderer,
-        frontend,
+        screen,
         match_state,
         rules_source,
         shell_rules,
@@ -3899,7 +3881,7 @@ pub(crate) fn build_software_cursor_instances(
     ) else {
         return (Vec::new(), None);
     };
-    let Some(sequence) = loaded_cursor_sequence(&match_state.match_presentation, id) else {
+    let Some(sequence) = loaded_cursor_sequence(match_state.match_presentation, id) else {
         return (Vec::new(), None);
     };
     // Row 0 is still the shape shown over a node, so its phase steps:
@@ -3911,9 +3893,9 @@ pub(crate) fn build_software_cursor_instances(
         && crate::app::input::planning_mode::node_at_cursor(
             platform,
             renderer,
-            &frontend.screen,
-            &match_state.input,
-            &match_state.sim_runtime,
+            screen,
+            match_state.input,
+            match_state.sim_runtime,
             &match_state.match_presentation.sidebar_layout_spec,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -3942,8 +3924,8 @@ pub(crate) fn build_software_cursor_instances(
     if crate::app::input::hardware_cursor::takes_cursor(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.input,
+        screen,
+        match_state.input,
         crate::app::input::hardware_cursor::CursorFrame::Battlefield(id, index),
     ) {
         return (Vec::new(), None);

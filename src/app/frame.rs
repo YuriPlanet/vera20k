@@ -1167,12 +1167,15 @@ impl App {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::radar_movie::service(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1181,14 +1184,10 @@ impl App {
             &state.settings,
             scenario_now_ms,
         );
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        );
         crate::app::commander_feedback::service(
             &state.renderer,
-            &state.frontend,
-            &mut state.match_state,
+            &state.frontend.screen,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1766,13 +1765,16 @@ impl App {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         let tooltip_ms = crate::app::input::tooltips::update(
             &state.platform,
             &state.config,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.strings,
@@ -3070,7 +3072,7 @@ impl App {
                             &state.platform,
                             &mut state.renderer,
                             &state.frontend.screen,
-                            &state.match_state,
+                            state.match_state.presentation_view(),
                             &state.settings,
                             &mut encoder,
                             &view,
@@ -3994,14 +3996,29 @@ fn render_game_with_surrender(
 ) -> anyhow::Result<render::GameRenderOutput> {
     let rules_source =
         crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    let software_cursor_active = crate::app::state::use_software_cursor(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        settings,
+    );
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
     let mut ctx = render::GameRenderCtx {
         platform,
         config,
         renderer,
         diag,
         shell_art,
-        frontend,
-        match_state,
+        frontend: frontend_view,
+        match_state: match_state.presentation_mut(),
+        software_cursor_active,
         shell_rules,
         process_assets,
         strings,

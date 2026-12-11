@@ -701,13 +701,26 @@ impl TacticalCaptureSession {
             && !diag.overlays.shows(DebugOverlay::Heightmap)
             && self.focus_violations == 0
             && self.input_violations == 0;
-        let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(
+        let software_cursor_active = crate::app::state::use_software_cursor(
             platform,
-            config,
             renderer,
             shell_art,
             frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
+            settings,
+        );
+        let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(
+            platform,
+            config,
+            renderer,
+            software_cursor_active,
+            &frontend.screen,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             settings,

@@ -131,7 +131,10 @@ impl MatchState {
             surrender_menu_open: self.menus.in_game_menu()
                 == crate::ui::pause_menu::InGameMenuState::Surrender,
             has_scenario_exit: self.scenario_exit.is_some(),
-            frame_stopped: self.frame_stopped,
+            scenario_exit_verdict: self
+                .scenario_exit
+                .as_ref()
+                .and_then(|exit| exit.verdict()),
         }
     }
 
@@ -139,18 +142,14 @@ impl MatchState {
         &self,
     ) -> crate::app::presentation::world::PresentationMatch<'_> {
         crate::app::presentation::world::PresentationMatch {
-            startup: &self.startup,
             session: &self.session,
             sim_runtime: &self.sim_runtime,
             input: &self.input,
             messages: &self.messages,
             match_presentation: &self.match_presentation,
-            match_audio: &self.match_audio,
             match_diagnostics: &self.match_diagnostics,
             live_network: self.live_network.as_ref(),
             ui_modules: self.ui_modules.as_ref(),
-            scenario_elapsed_clock: &self.scenario_elapsed_clock,
-            map_basic: &self.map_basic,
             flags: self.presentation_flags(),
         }
     }
@@ -171,7 +170,6 @@ impl MatchState {
             live_network: self.live_network.as_ref(),
             ui_modules: &mut self.ui_modules,
             scenario_elapsed_clock: &mut self.scenario_elapsed_clock,
-            map_basic: &self.map_basic,
             flags,
         }
     }
@@ -382,26 +380,20 @@ impl MatchState {
         locked: bool,
         was_locked: bool,
     ) {
-        if locked {
-            crate::app::input::chrome_input::cancel(&mut self.match_presentation);
-        }
-        crate::app::input::campaign_input::apply_input_lock_transition(
-            &mut self.input,
-            locked,
-            was_locked,
-        );
-        crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+        let frontend_view = frontend.presentation_view(self.session_mode());
+        self.presentation_mut().apply_lock_effect(
             platform,
             renderer,
             diag,
-            frontend,
-            self,
+            frontend_view,
             rules_source,
             shell_rules,
             process_assets,
             strings,
             audio,
             settings,
+            locked,
+            was_locked,
         );
     }
 
@@ -493,59 +485,20 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         input: crate::sim::replay::ScenarioPauseInput,
     ) {
-        use crate::sim::scenario_session::ScenarioPauseChange;
-        let change = crate::app::match_runtime::scenario_pause::apply_pause_transition(
-            &mut self.sim_runtime,
-            &mut self.match_diagnostics,
+        let frontend_view = frontend.presentation_view(self.session_mode());
+        self.presentation_mut().apply_pause_service(
+            platform,
+            renderer,
+            diag,
+            frontend_view,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
             input,
         );
-        match change {
-            ScenarioPauseChange::NoEffect => {}
-            ScenarioPauseChange::Pause {
-                duration,
-                outermost,
-                lock_input: should_lock,
-            } => {
-                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                self.enter_pause(audio, duration, outermost, now);
-                if should_lock {
-                    self.apply_lock_effect(
-                        platform,
-                        renderer,
-                        diag,
-                        frontend,
-                        rules_source,
-                        shell_rules,
-                        process_assets,
-                        strings,
-                        audio,
-                        settings,
-                        true,
-                        false,
-                    );
-                }
-            }
-            ScenarioPauseChange::Resume { unlock_input } => {
-                if let Some(was_locked) = unlock_input {
-                    self.apply_lock_effect(
-                        platform,
-                        renderer,
-                        diag,
-                        frontend,
-                        rules_source,
-                        shell_rules,
-                        process_assets,
-                        strings,
-                        audio,
-                        settings,
-                        false,
-                        was_locked,
-                    );
-                }
-                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                self.resume_pause(&frontend.screen, audio, now);
-            }
-        }
     }
 
     /// Narrow borrowed command-scheduling bus (`Layer::Input`) built from
@@ -1021,66 +974,8 @@ impl MatchState {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
-        let in_game_menu_open = self.menus.is_open();
-        let over_radar_top_button =
-            crate::app::presentation::sidebar_render::current_sidebar_view(&self.match_presentation)
-                .is_some_and(|view| {
-                    crate::app::input::cursor::top_button_hit(
-                        crate::app::presentation::sidebar_surface::sidebar_frame(
-                            platform,
-                            settings,
-                            renderer,
-                            &frontend.screen,
-                            &self.match_presentation.sidebar_layout_spec,
-                        ),
-                        view.top_buttons.iter().map(|button| button.rect),
-                        self.input.cursor_x(),
-                        self.input.cursor_y(),
-                    )
-                });
-        let radar_snapshot = self.radar_cursor_snapshot(platform, renderer, frontend, rules, settings);
-        let over_sidebar_view = crate::app::input::cursor::current_sidebar_view_hit(
-            platform,
-            renderer,
-            &frontend.screen,
-            &self.input,
-            &self.match_presentation.sidebar_layout_spec,
-            |frame| self.radar_aperture_for_hit(frame),
-            settings,
-        );
-        let over_left_sw_bar = self
-            .match_presentation
-            .sidebar_projection
-            .view()
-            .is_some()
-            && self
-                .match_presentation
-                .left_sw_bar
-                .contains_point(self.input.cursor_x(), self.input.cursor_y());
-        let (timer_x, timer_y) = crate::app::presentation::super_timers::cursor_in_view(
-            platform,
-            renderer,
-            &frontend.screen,
-            self,
-            settings,
-        );
-        let over_super_timer_toggle = self
-            .match_presentation
-            .super_timer_dock
-            .over_toggle(timer_x, timer_y);
-        crate::app::input::cursor::CursorPresentationFacts {
-            in_game_menu_open,
-            over_radar_top_button,
-            radar_snapshot,
-            over_sidebar_view,
-            over_left_sw_bar,
-            over_super_timer_toggle,
-            pointer_over_chrome: self.pointer_over_chrome(),
-            gadgets: &self.match_presentation.sidebar_gadget_state,
-            beacons: &self.match_presentation.beacons,
-            painted_anchors: self.match_presentation.unit_motion.painted_anchors(),
-            camera_world: self.camera_world(),
-        }
+        self.presentation_view()
+            .cursor_presentation_facts(platform, renderer, &frontend.screen, rules, settings)
     }
 
     /// Read or reuse the kept cursor selection and hover targets (`sim_host::home_answer`).
@@ -1089,12 +984,7 @@ impl MatchState {
         config: &crate::app::config::Config,
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> crate::app::input::cursor::CursorTargets {
-        crate::app::input::cursor::CursorTargets::read(
-            &self.input,
-            &self.sim_runtime,
-            rules,
-            || self.cursor_hover_object(config, rules),
-        )
+        self.presentation_view().cursor_targets(config, rules)
     }
 
     /// Resolve cursor feedback for `targets`, reusing the kept answer beside a
@@ -1111,15 +1001,11 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         targets: &crate::app::input::cursor::CursorTargets,
     ) -> Option<crate::app::types::CursorFeedbackKind> {
-        crate::app::input::cursor::current_cursor_feedback_kind(
+        self.presentation_view().current_cursor_feedback_kind(
             platform,
             config,
             renderer,
             &frontend.screen,
-            &self.input,
-            &self.sim_runtime,
-            self.sandbox_full_visibility,
-            || self.cursor_presentation_facts(platform, renderer, frontend, rules, settings),
             rules,
             overlay_registry,
             settings,
@@ -1169,8 +1055,8 @@ impl MatchState {
             platform,
             config,
             renderer,
-            frontend,
-            self,
+            frontend.presentation_view(self.session_mode()),
+            self.presentation_view(),
             rules,
             strings,
             settings,

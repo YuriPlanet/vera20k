@@ -20,11 +20,14 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::PlatformState;
 use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 #[cfg(all(test, tests_app_presentation_render))]
@@ -66,7 +69,6 @@ mod object_stages;
 mod object_stages_gpu_tests;
 
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::ui::game_screen::GameScreen;
 use crate::util::time::Instant;
 use anyhow::Result;
@@ -85,8 +87,9 @@ pub(crate) struct GameRenderCtx<'a> {
     pub(crate) renderer: &'a mut RendererState,
     pub(crate) diag: &'a crate::app::diagnostics::state::DiagnosticsState,
     pub(crate) shell_art: &'a crate::app::frontend::shell_art::ShellArt,
-    pub(crate) frontend: &'a crate::app::frontend::state::FrontendState,
-    pub(crate) match_state: &'a mut crate::app::match_runtime::state::MatchState,
+    pub(crate) frontend: PresentationFrontend<'a>,
+    pub(crate) match_state: PresentationMatchMut<'a>,
+    pub(crate) software_cursor_active: bool,
     pub(crate) shell_rules: &'a crate::app::shell_rules::ShellRules,
     pub(crate) process_assets: &'a crate::app::process_assets::ProcessAssets,
     pub(crate) strings: &'a crate::app::strings::Strings,
@@ -198,10 +201,7 @@ pub(crate) fn render_game<S>(
     encoder: &mut wgpu::CommandEncoder,
     times: GameRenderTimes,
     cadence: crate::app::presentation::tactical_composite::CompositeCadence,
-    prepare_surrender: impl FnOnce(
-        &mut RendererState,
-        &crate::app::match_runtime::state::MatchState,
-    ) -> S,
+    prepare_surrender: impl FnOnce(&mut RendererState, PresentationMatch<'_>) -> S,
     draw_surrender: impl for<'a> FnOnce(
         &'a S,
         &mut wgpu::RenderPass<'a>,
@@ -214,29 +214,26 @@ pub(crate) fn render_game<S>(
     // Most CPU row. One clock read per phase boundary; the spans are handed
     // back on `GameRenderOutput` and never written into the world here.
     let render_started =
-        render_phases_wanted(&state.renderer.performance_overlay, &state.diag).then(Instant::now);
+        render_phases_wanted(&state.renderer.performance_overlay, state.diag).then(Instant::now);
     let (sw, sh) = (
-        state.renderer.render_width(&state.frontend.screen) as f32,
-        state.renderer.render_height(&state.frontend.screen) as f32,
+        state.renderer.render_width(state.frontend.screen) as f32,
+        state.renderer.render_height(state.frontend.screen) as f32,
     );
     state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
     state
         .match_state
         .match_presentation
-        .ensure_frame(&mut state.match_state.sim_runtime);
+        .ensure_frame(state.match_state.sim_runtime);
     // The sidebar chrome of the side the local player draws, built on the
     // frame that first needs it (`SidebarChromeSet::ensure_side`).
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
+    let rules_source = state.frontend.rules_source;
     crate::app::presentation::sidebar_render::ensure_current_sidebar_chrome(
-        &state.renderer,
+        state.renderer,
         &mut state.match_state,
         rules_source,
-        &state.shell_rules,
-        &state.process_assets,
+        state.shell_rules,
+        state.process_assets,
     );
     let after_snapshot = render_started.map(|_| Instant::now());
 
@@ -254,10 +251,10 @@ pub(crate) fn render_game<S>(
     // their 2x picture once the camera has zoomed in or HD art has been on
     // during this run, so they show at once when it zooms in
     // (`UnitAtlas::set_hd_voxels`). A match starts at 100% with HD art on too.
-    let hd_art_on = crate::app::presentation::sidebar_surface::hd_art_on(&state.settings).0;
+    let hd_art_on = crate::app::presentation::sidebar_surface::hd_art_on(state.settings).0;
     // The camera's zoom: the wheel's times the Options zoom's.
     let zooms_in = state.match_state.input.zoom_level()
-        * state.renderer.frame_scale(&state.frontend.screen)
+        * state.renderer.frame_scale(state.frontend.screen)
         > 1.0;
     let hd_voxels = state
         .renderer
@@ -273,7 +270,7 @@ pub(crate) fn render_game<S>(
     // while the camera zooms in (`VxlPoseFrameCache::set_hd_switches`).
     // The capture zoom above may have changed the wheel's zoom.
     let zooms_in = state.match_state.input.zoom_level()
-        * state.renderer.frame_scale(&state.frontend.screen)
+        * state.renderer.frame_scale(state.frontend.screen)
         > 1.0;
     let hd = crate::render::unit_pose_cache::HdSwitches {
         voxels: hd_voxels,
@@ -282,11 +279,11 @@ pub(crate) fn render_game<S>(
     state.renderer.unit_frame.set_hd_switches(hd);
     let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::clamp_camera_to_playable_area(
-        &state.platform,
-        &state.renderer,
+        state.platform,
+        state.renderer,
         input,
         world,
-        &state.settings,
+        state.settings,
         sw,
         sh,
     );
@@ -301,8 +298,8 @@ pub(crate) fn render_game<S>(
     // A plane, the Z rows and the stores below count in. Without an Options
     // zoom (`frame_scale` 1) the composition is the frame and, at wheel zoom
     // 1, every draw is the original's.
-    let frame_scale = state.renderer.frame_scale(&state.frontend.screen);
-    let (target_width, target_height) = state.renderer.composition_size(&state.frontend.screen);
+    let frame_scale = state.renderer.frame_scale(state.frontend.screen);
+    let (target_width, target_height) = state.renderer.composition_size(state.frontend.screen);
     state.renderer.batch_renderer.update_match_camera(
         state.renderer.gpu.queue(),
         [target_width as f32, target_height as f32],
@@ -312,19 +309,19 @@ pub(crate) fn render_game<S>(
         ],
         state.match_state.input.zoom_level() * frame_scale,
         frame_scale,
-        crate::app::presentation::instances::depth_axis(&state.match_state.match_presentation),
+        crate::app::presentation::instances::depth_axis(state.match_state.match_presentation),
     );
     update_native_z_origin(
-        &state.platform,
-        &mut state.renderer,
-        &state.frontend.screen,
-        &state.match_state,
-        &state.settings,
+        state.platform,
+        state.renderer,
+        state.frontend.screen,
+        state.match_state.as_view(),
+        state.settings,
     );
 
-    let local_owner = preferred_local_owner_name(&state.match_state.sim_runtime);
+    let local_owner = preferred_local_owner_name(state.match_state.sim_runtime);
     let translucent_fog = state.config.translucent_fog_enabled();
-    let sandbox = state.match_state.sandbox_full_visibility;
+    let sandbox = state.match_state.sandbox_full_visibility();
     // Effective viewport in world pixels — zoom shrinks what's visible.
     let z = state.match_state.input.zoom_level();
     let vsw = sw / z;
@@ -337,20 +334,17 @@ pub(crate) fn render_game<S>(
     // The selection in order and the cursor's pick each walk every object;
     // the draw reads them once (TacticalPick 6DA380 runs once per frame).
     let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
+        rules_source,
+        state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let cursor_targets = state.match_state.cursor_targets(&state.config, rules);
+    let cursor_targets = state.match_state.as_view().cursor_targets(state.config, rules);
     // A selected building is in the selection, so only its few members are
     // asked, not every record of the frame.
     let selected_building = state
         .match_state
         .match_presentation
-        .frame(&state.match_state.sim_runtime)
+        .frame(state.match_state.sim_runtime)
         .is_some_and(|frame| {
         let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
             entity.category() == crate::map::entities::EntityCategory::Structure
@@ -399,10 +393,7 @@ pub(crate) fn render_game<S>(
     // VERA-only, experimental: the page declared models draw on this frame,
     // at the camera's scale.
     let active_rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
+        rules_source,
         state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
@@ -446,22 +437,18 @@ pub(crate) fn render_game<S>(
     if let Some(sprites) = presentation.sprite_atlas.as_mut() {
         sprites.stream_pictures(device, state.renderer.gpu.queue(), batch, world_camera.zoom);
     }
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
     let mut world = build_instances::build_world_instances(
-        &state.platform,
-        &state.config,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
+        state.platform,
+        state.config,
+        state.renderer,
+        state.diag,
+        state.frontend.screen,
         &mut state.match_state,
         rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.strings,
-        &state.settings,
+        state.shell_rules,
+        state.process_assets,
+        state.strings,
+        state.settings,
         vsw,
         vsh,
         bracket_palette,
@@ -483,7 +470,7 @@ pub(crate) fn render_game<S>(
     // Phase 2: Build debug overlay instances (pathgrid, cell grid, heightmap).
     let debug = build_instances::build_debug_instances(
         &state.diag.overlays,
-        &state.match_state,
+        state.match_state.as_view(),
         &state.renderer.bit_font,
         vsw,
         vsh,
@@ -493,13 +480,13 @@ pub(crate) fn render_game<S>(
     // Phase 3: Recompose the shroud ABuffer on the GPU, recorded into this
     // frame's encoder ahead of every reader: world blitters, surface lines
     // and A-gated surface stores all sample the same plane.
-    let rw = state.renderer.render_width(&state.frontend.screen);
-    let rh = state.renderer.render_height(&state.frontend.screen);
+    let rw = state.renderer.render_width(state.frontend.screen);
+    let rh = state.renderer.render_height(state.frontend.screen);
     // F10 cone: the render feed reads through SimView getters. This site
     // holds `&mut state.shroud_buffer`, so it keeps the field chain and views
     // the runtime directly for split borrows.
     if let Some(ref mut shroud_buf) = state.match_state.match_presentation.shroud_buffer
-        && !state.match_state.sandbox_full_visibility
+        && !sandbox
         && let (Some(rt), Some(owner)) =
             (state.match_state.sim_runtime.presentation(), &local_owner)
     {
@@ -547,7 +534,7 @@ pub(crate) fn render_game<S>(
     // One A plane feeds the world palette blitters, surface lines and A-gated
     // surface stores. Its view identity is stable until resize/map replacement;
     // sandbox uses neutral A without rebuilding or copying the live plane.
-    let shroud = (!state.match_state.sandbox_full_visibility)
+    let shroud = (!sandbox)
         .then_some(state.match_state.match_presentation.shroud_buffer.as_ref())
         .flatten();
     state
@@ -598,34 +585,26 @@ pub(crate) fn render_game<S>(
     }
 
     // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
     build_instances::prepare_minimap(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
+        state.platform,
+        state.renderer,
+        state.frontend.screen,
         &mut state.match_state,
         rules_source,
-        &state.shell_rules,
-        &state.settings,
-    );
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.shell_rules,
+        state.settings,
     );
     let ui = build_instances::build_ui_instances(
-        &state.platform,
-        &state.config,
-        &state.renderer,
-        &state.shell_art,
-        &state.frontend,
+        state.platform,
+        state.config,
+        state.renderer,
+        state.software_cursor_active,
+        state.frontend.screen,
         &mut state.match_state,
         rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.settings,
+        state.shell_rules,
+        state.process_assets,
+        state.settings,
         clock_ms as u32,
         &cursor_targets,
     );
@@ -633,36 +612,28 @@ pub(crate) fn render_game<S>(
 
     // Phase 5: Build sidebar instances, once the smooth sidebar's copies
     // follow this frame's draw scale.
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
     crate::app::presentation::sidebar_render::prepare_smooth_sidebar(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
+        state.platform,
+        state.renderer,
+        state.frontend,
         &mut state.match_state,
         rules_source,
-        &state.shell_rules,
-        &state.settings,
-    );
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.shell_rules,
+        state.settings,
     );
     let sidebar = build_instances::build_sidebar_instances(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
+        state.platform,
+        state.renderer,
+        state.frontend.screen,
         &mut state.match_state,
         rules_source,
-        &state.shell_rules,
-        &state.strings,
-        &state.settings,
+        state.shell_rules,
+        state.strings,
+        state.settings,
     );
     build_instances::update_minimap(
-        &state.config,
-        &state.renderer,
+        state.config,
+        state.renderer,
         &mut state.match_state,
         local_owner.as_deref(),
     );
@@ -714,10 +685,10 @@ pub(crate) fn render_game<S>(
     // The sidebar and its bar draw into their own surfaces at the Sidebar
     // size.
     let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
-        &state.platform,
-        &state.settings,
-        &state.renderer,
-        &state.frontend.screen,
+        state.platform,
+        state.settings,
+        state.renderer,
+        state.frontend.screen,
         &state.match_state.match_presentation.sidebar_layout_spec,
     );
     let renderer = &mut state.renderer;
@@ -748,11 +719,11 @@ pub(crate) fn render_game<S>(
     // It reads committed Bullet coordinates even when no simulation tick ran.
     // The ring belongs to presentation and survives only until it fades or loads.
     let viewport = tactical_surface_line_viewport(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &state.match_state,
-        &state.settings,
+        state.platform,
+        state.renderer,
+        state.frontend.screen,
+        state.match_state.as_view(),
+        state.settings,
     );
     let armed_super_weapon = state
         .match_state
@@ -766,8 +737,8 @@ pub(crate) fn render_game<S>(
         .map(str::to_owned);
     let cursor_cell = (armed_super_weapon.is_some() || armed_building.is_some()).then(|| {
         crate::app::input::camera::screen_point_to_world_cell(
-            &state.match_state.input,
-            &state.match_state.sim_runtime,
+            state.match_state.input,
+            state.match_state.sim_runtime,
             state.match_state.input.cursor_x(),
             state.match_state.input.cursor_y(),
         )
@@ -786,7 +757,7 @@ pub(crate) fn render_game<S>(
                 .show_power_plant_enhancer_range
     });
     let match_presentation = &mut state.match_state.match_presentation;
-    let radial_frame = match_presentation.frame(&state.match_state.sim_runtime);
+    let radial_frame = match_presentation.frame(state.match_state.sim_runtime);
     let radials = crate::app::presentation::radial_indicators::build(
         simulation,
         radial_frame.as_deref(),
@@ -810,13 +781,13 @@ pub(crate) fn render_game<S>(
     if steps > 0 {
         match_presentation
             .electric_bolts
-            .follow_owners(&state.match_state.sim_runtime);
+            .follow_owners(state.match_state.sim_runtime);
     }
     let presentation = &mut state.match_state.match_presentation;
     // Tactical6D4669 LaserDraw550240 precedes6D466E EBolt, then6D4673
     // trails, even when this composite ran no Logic. Their shared process
     // Main requests happen here once; GPU uploads only read resolved colors.
-    let mut main = crate::app::state::process_main_draws(state.random.main());
+    let mut main = crate::app::process_random::process_main_draws(state.random.main());
     let sim = state
         .match_state
         .sim_runtime
@@ -853,7 +824,7 @@ pub(crate) fn render_game<S>(
         .sim_runtime
         .presentation()
         .is_some_and(|runtime| runtime.resources.rules.phobos());
-    let trail_frame = presentation.frame(&state.match_state.sim_runtime);
+    let trail_frame = presentation.frame(state.match_state.sim_runtime);
     for _ in 0..steps {
         presentation.lasers.composite(&mut main);
         presentation
@@ -1002,11 +973,11 @@ pub(crate) fn render_game<S>(
     }
 
     let ion_blasts = crate::app::presentation::ion_blasts::draws(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &state.match_state,
-        &state.settings,
+        state.platform,
+        state.renderer,
+        state.frontend.screen,
+        state.match_state.as_view(),
+        state.settings,
     );
     state.renderer.terrain_draw_renderer.prepare_ion_blasts(
         state.renderer.gpu.device(),
@@ -1017,16 +988,12 @@ pub(crate) fn render_game<S>(
     let after_effects = render_started.map(|_| Instant::now());
 
     // Phase 7: Dispatch draw calls in render order.
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
     draw_passes::dispatch_draw_passes(
         state.platform,
         state.renderer,
         state.shell_art,
-        state.frontend,
-        state.match_state,
+        state.frontend.screen,
+        &mut state.match_state,
         rules_source,
         state.shell_rules,
         state.process_assets,
@@ -1143,7 +1110,7 @@ fn update_native_z_origin(
     platform: &PlatformState,
     renderer: &mut RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) {
     let (_, y, width, height) = crate::app::input::camera::tactical_viewport_px(
@@ -1191,7 +1158,7 @@ pub(crate) fn tactical_surface_line_viewport(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> crate::render::surface_line::SurfaceLineViewport {
     let z = match_state.input.zoom_level();
@@ -1243,10 +1210,11 @@ fn upload_to_gpu(
     // the boxes and frames behind it, at the window's pixels
     // (`window_ui`): its producers lay out in the frame and emit for the
     // window.
+    let rules_source = state.frontend.rules_source;
     let window_raster = crate::app::presentation::window_ui::battlefield_raster(
-        &state.renderer,
-        &state.frontend.screen,
-        &state.match_state,
+        state.renderer,
+        state.frontend.screen,
+        state.match_state.as_view(),
     );
     let frame_raster = state
         .renderer
@@ -1259,18 +1227,18 @@ fn upload_to_gpu(
     // Keep the row's existing opaque black background behind its glyphs.
     // Android posts its one-shot touch-to-chat line first.
     #[cfg(target_os = "android")]
-    if state.frontend.screen == crate::ui::game_screen::GameScreen::InGame {
+    if *state.frontend.screen == crate::ui::game_screen::GameScreen::InGame {
         let session_mode = state.match_state.session_mode();
         let settings_dir = state
             .config
             .game_config()
             .map(|config| config.paths.settings_dir().to_path_buf());
         let mut ctx = state.match_state.message_ctx_match_rules(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &state.frontend,
-            &state.settings,
+            state.platform,
+            state.renderer,
+            state.diag,
+            state.frontend,
+            state.settings,
         );
         crate::app::input::messages::maybe_post_chat_hint(
             &mut ctx,
@@ -1282,20 +1250,17 @@ fn upload_to_gpu(
     let wall_ms = state
         .match_state
         .match_diagnostics
-        .presentation_now_ms(&state.diag, &state.match_state.sim_runtime) as u32;
+        .presentation_now_ms(state.diag, state.match_state.sim_runtime) as u32;
     crate::app::input::messages::advance_messages(
-        &mut state.match_state.messages,
-        &state.frontend.screen,
+        state.match_state.messages,
+        state.frontend.screen,
         wall_ms,
         &mut sounds,
     );
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            ),
-            &state.shell_rules,
+            rules_source,
+            state.shell_rules,
             state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
@@ -1303,7 +1268,7 @@ fn upload_to_gpu(
         sounds,
     );
     let show_messages = crate::app::presentation::field_parts::shows(
-        &state.match_state.match_presentation,
+        state.match_state.match_presentation,
         crate::ui::field_layout::FieldPart::Messages,
     );
     let mut message_hud = std::mem::take(&mut state.match_state.match_presentation.message_hud);
@@ -1311,24 +1276,25 @@ fn upload_to_gpu(
         crate::app::presentation::messages_render::build_message_instances(
             &state.platform.ime,
             &state.renderer.bit_font,
-            &state.frontend.screen,
+            state.frontend.screen,
             state.match_state.messages.list(),
             show_messages,
             [state.match_state.input.camera_x(), state.match_state.input.camera_y()],
             &mut message_hud,
         );
     state.match_state.match_presentation.message_hud = message_hud;
-    let verdict = crate::app::presentation::outcome_banner::visible_verdict(&state.match_state);
+    let verdict =
+        crate::app::presentation::outcome_banner::visible_verdict(state.match_state.as_view());
     let mut banner_huds =
         std::mem::take(&mut state.match_state.match_presentation.outcome_banner_huds);
     let (mut outcome_shape, mut outcome_text) = match verdict {
         Some(kind) => crate::app::presentation::outcome_banner::instances(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &state.match_state,
-            &state.strings,
-            &state.settings,
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.as_view(),
+            state.strings,
+            state.settings,
             kind,
             &mut banner_huds,
         ),
@@ -1346,18 +1312,15 @@ fn upload_to_gpu(
     // overlay and before the software cursor (O10).
     let mut tooltip_hud = std::mem::take(&mut state.match_state.match_presentation.tooltip_hud);
     let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
+        rules_source,
+        state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
     let (mut tooltip_fill, mut tooltip_border, mut tooltip_text) =
         crate::app::input::tooltips::build_tooltip_instances(
-            &state.renderer,
-            &state.frontend,
-            &state.match_state,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.as_view(),
             rules,
             &mut tooltip_hud,
         );
@@ -1368,21 +1331,18 @@ fn upload_to_gpu(
         let mut edit_hud =
             std::mem::take(&mut state.match_state.match_presentation.layout_edit_hud);
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            ),
-            &state.shell_rules,
+            rules_source,
+            state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
         let (fills, borders, texts) = crate::app::input::layout_edit::instances(
-            &state.platform,
-            &state.renderer,
-            &state.frontend,
-            &state.match_state,
+            state.platform,
+            state.renderer,
+            state.frontend,
+            state.match_state.as_view(),
             rules,
-            &state.strings,
-            &state.settings,
+            state.strings,
+            state.settings,
             &mut edit_hud,
         );
         state.match_state.match_presentation.layout_edit_hud = edit_hud;
@@ -1394,29 +1354,25 @@ fn upload_to_gpu(
     // TacticalClass::Draw's timer lines, which follow the PixelFX sparkles:
     // their step (the Supers' blinks, the dock's rows and hit areas) runs
     // first, then the drawing reads it.
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
     crate::app::presentation::super_timers::update_super_timers(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
+        state.platform,
+        state.renderer,
+        state.diag,
+        state.frontend.screen,
         &mut state.match_state,
         rules_source,
-        &state.shell_rules,
-        &state.strings,
-        &state.settings,
+        state.shell_rules,
+        state.strings,
+        state.settings,
     );
     let mut timer_hud = std::mem::take(&mut state.match_state.match_presentation.super_timer_hud);
     let (mut super_timer_fill, mut super_timer_text) =
         crate::app::presentation::super_timers::build_super_timer_instances(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &state.match_state,
-            &state.settings,
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.as_view(),
+            state.settings,
             &mut timer_hud,
         );
     state.match_state.match_presentation.super_timer_hud = timer_hud;
@@ -1424,21 +1380,18 @@ fn upload_to_gpu(
     // 0x6D4B25) in their lanes: black boxes, then text.
     {
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            ),
-            &state.shell_rules,
+            rules_source,
+            state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
         let (boxes, texts) = crate::app::presentation::ares_tactical_text::build_instances(
-            &state.platform,
-            &state.renderer,
-            &state.frontend,
-            &state.match_state,
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.as_view(),
             rules,
-            &state.strings,
-            &state.settings,
+            state.strings,
+            state.settings,
         );
         super_timer_fill.extend(boxes);
         super_timer_text.extend(texts);
@@ -1452,21 +1405,18 @@ fn upload_to_gpu(
             .sidebar_layout_spec
             .side_text;
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            ),
-            &state.shell_rules,
+            rules_source,
+            state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
         let placed = crate::app::presentation::layout_parts::placed(
-            &state.platform,
-            &state.renderer,
-            &state.frontend,
-            &state.match_state,
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.as_view(),
             rules,
-            &state.strings,
-            &state.settings,
+            state.strings,
+            state.settings,
         );
         let layout_parts = &mut state.match_state.match_presentation.added_part_huds.field;
         layout_parts.draw(
@@ -1485,20 +1435,17 @@ fn upload_to_gpu(
     // GScreenClass_DrawText's Phobos build description, the tactical view's
     // top-right identity box; empty when Phobos does not play in this game.
     let build_rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
+        rules_source,
+        state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
     let (mut build_text_fill, mut build_text_text) = crate::app::presentation::build_text::build_instances(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &state.match_state,
+        state.platform,
+        state.renderer,
+        state.frontend.screen,
+        state.match_state.as_view(),
         build_rules,
-        &state.settings,
+        state.settings,
     );
     state.renderer.bit_font.set_raster(frame_raster);
     // A subscribed whole-map viewer draws the battlefield alone
@@ -1526,15 +1473,10 @@ fn upload_to_gpu(
     // The client modules' panels and the map's overlay (`ui.wasm`, map
     // `[VeraUI]`): laid out and painted at the frame's pixels, as the
     // sidebar's text is.
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
-    let mut match_view = state.match_state.presentation_mut();
     crate::app::ui_modules::paint::build(
         state.renderer,
-        &state.frontend.screen,
-        &mut match_view,
+        state.frontend.screen,
+        &mut state.match_state,
         rules_source,
         state.shell_rules,
         state.process_assets,
@@ -1565,9 +1507,9 @@ fn upload_to_gpu(
             Vec::new().into()
         } else {
             match crate::app::presentation::window_ui::zoom_raster(
-                &state.renderer,
-                &state.frontend.screen,
-                &state.match_state.input,
+                state.renderer,
+                state.frontend.screen,
+                state.match_state.input,
             ) {
                 Some(raster) => ui
                     .software_cursor
@@ -1580,46 +1522,40 @@ fn upload_to_gpu(
 
     // BeaconClass::Draw's label boxes (`beacon_labels`), in frame pixels.
     let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
+        rules_source,
+        state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
     let (beacon_label_fill, beacon_label_outline, beacon_label_text) =
         crate::app::presentation::beacon_labels::instances(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &state.frontend,
-            &state.match_state,
+            state.platform,
+            state.renderer,
+            state.diag,
+            state.frontend.screen,
+            state.match_state.as_view(),
             rules,
-            &state.settings,
+            state.settings,
         );
 
     // Ares DisplayCredits' labels draw when Ares plays, the answer under
     // which the sim pays a bounty (`sim::combat::record_kill`).
     let ares = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
+        rules_source,
+        state.shell_rules,
         state.match_state.sim_runtime.rules(),
     )
     .is_some_and(|rules| rules.ares());
     let bounty_text = if ares {
-        let presentation = &state.match_state.match_presentation;
+        let presentation = &*state.match_state.match_presentation;
         if presentation.chrono_screen.overrides_tactical_draw() {
             Vec::new()
         } else {
             let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(
-                &state.platform,
-                &state.renderer,
-                &state.frontend.screen,
+                state.platform,
+                state.renderer,
+                state.frontend.screen,
                 &state.match_state.match_presentation.sidebar_layout_spec,
-                &state.settings,
+                state.settings,
             );
             presentation.flying_credits.borrow().build_instances(
                 &state.renderer.bit_font,
@@ -1640,11 +1576,11 @@ fn upload_to_gpu(
     let ui_camera = state.renderer.batch_renderer.ui_camera_uniform().camera_pos;
     let text_camera = if matches!(
         crate::app::presentation::window_ui::sidebar_column_text(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &state.match_state,
-            &state.settings
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.as_view(),
+            state.settings
         ),
         crate::app::presentation::sidebar_surface::ColumnText::Surface(Some(_))
     ) {

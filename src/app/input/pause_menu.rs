@@ -128,12 +128,13 @@ fn refit_match(
     settings: &RetailOptionsProfile,
 ) {
     App::sync_zoom_pass(platform, renderer, settings);
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         platform,
         renderer,
         diag,
-        frontend,
-        match_state,
+        frontend_view,
+        &mut match_state.presentation_mut(),
         rules_source,
         shell_rules,
         process_assets,
@@ -353,12 +354,13 @@ fn run_options_page(
                 .set_in_game_labels(speed_caption, speed_names, sound_label);
         }
         if !refit {
+            let frontend_view = frontend.presentation_view(match_state.session_mode());
             crate::app::presentation::sidebar_render::refresh_sidebar_projection(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 process_assets,
@@ -431,12 +433,13 @@ fn run_options_page(
             PauseMenuButton::Resume,
         );
         let mut sounds = UiSounds::default();
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::input::layout_edit::start(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             strings,

@@ -3,14 +3,14 @@
 //! read-only adapter resolves the current bridge surface and emits draw pieces.
 
 use super::helpers::{TacticalAdmission, projection_admitted};
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::render::batch::{DepthAxis, SpriteInstance};
 use crate::render::palette_light::PaletteLight;
@@ -75,7 +75,7 @@ pub(crate) fn projectile_visitor<'a>(
     config: &'a crate::app::config::Config,
     renderer: &'a RendererState,
     screen: &'a GameScreen,
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     process_assets: &'a ProcessAssets,
     settings: &'a RetailOptionsProfile,
     order: &'a NativeDisplayOrder,
@@ -142,7 +142,7 @@ pub(crate) fn projectile_visitor<'a>(
         // an unseen firing position. Superweapon impact visuals are separate
         // effect owners and stay visible.
         if config.translucent_fog_enabled()
-            && !match_state.sandbox_full_visibility
+            && !match_state.sandbox_full_visibility()
             && super::helpers::translucent_fog_conceals_bullet(
                 sim,
                 &frame,

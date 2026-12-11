@@ -719,7 +719,10 @@ impl RestartCapture {
                     Self::simulation_tick(&state.match_state.sim_runtime)? == pause.paused_tick,
                     "B5 advanced the campaign simulation"
                 );
-                let now = crate::app::input::tooltips::now_ms(&state.diag, &state.match_state);
+                let now = crate::app::input::tooltips::now_ms(
+                    &state.diag,
+                    state.match_state.presentation_view(),
+                );
                 if now > pause.deadline_ms + 64 {
                     ensure!(
                         state
@@ -1273,7 +1276,7 @@ impl RestartCapture {
         phase: &str,
     ) {
         self.objective_observations.push(json!({"phase": phase,
-            "wall_ms": crate::app::input::tooltips::now_ms(diag, match_state), "tick": Self::simulation_tick(&match_state.sim_runtime).ok(),
+            "wall_ms": crate::app::input::tooltips::now_ms(diag, match_state.presentation_view()), "tick": Self::simulation_tick(&match_state.sim_runtime).ok(),
             "rows": match_state.messages.list().messages().iter()
                 .map(|row| json!({"text": row.text, "deadline_ms": row.deadline_ms})).collect::<Vec<_>>() }));
     }

@@ -163,7 +163,7 @@ pub(crate) fn render_keyboard_shell<R>(
     let mut side = None;
     let mut art = if active {
         let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome(
-            match_state,
+            match_state.presentation_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -175,7 +175,7 @@ pub(crate) fn render_keyboard_shell<R>(
         side = Some(SideButtons {
             frames: sidebar.in_game_shell.buttons,
             theme: crate::app::presentation::sidebar_render::current_sidebar_theme(
-                match_state,
+                match_state.presentation_view(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,

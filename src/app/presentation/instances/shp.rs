@@ -12,16 +12,16 @@ use super::helpers::{
     compute_sprite_depth_params_lifted, depth_axis, ground_sort_row, in_view, lifted_z_adjust,
     tactical_entity_admission,
 };
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedBuildingPieceInstance,
     PlannedObjects,
 };
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
+use crate::ui::game_screen::GameScreen;
 use crate::map::entities::EntityCategory;
 use crate::render::batch::{DepthAxis, SpriteInstance};
 use crate::render::draw_state::DrawState;
@@ -116,8 +116,8 @@ fn shp_body_tint(
 pub(crate) fn shp_inputs<'a>(
     platform: &PlatformState,
     renderer: &'a RendererState,
-    frontend: &'a FrontendState,
-    match_state: &'a MatchState,
+    screen: &'a GameScreen,
+    match_state: PresentationMatch<'a>,
     frame: &'a crate::app::presentation::frame::PresentationFrame,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     process_assets: &'a ProcessAssets,
@@ -130,7 +130,7 @@ pub(crate) fn shp_inputs<'a>(
     let building_viewport = crate::app::presentation::render::tactical_world_view(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         match_state,
         settings,
     );
@@ -157,14 +157,14 @@ pub(crate) fn shp_inputs<'a>(
         ),
         camera,
         render_size: [
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.render_width(screen),
+            renderer.render_height(screen),
         ],
         zoom: match_state.input.zoom_level(),
         building_viewport,
         axis: depth_axis(&match_state.match_presentation),
         local_owner,
-        ignore_visibility: match_state.sandbox_full_visibility,
+        ignore_visibility: match_state.sandbox_full_visibility(),
         lighting: presentation.lighting.grid(),
         house_colors: presentation.effective_house_color_map(),
         building_zshape: presentation
@@ -2448,8 +2448,8 @@ fn building_slot_window(
 
 pub(crate) fn build_building_anim_instances(
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     admission: super::helpers::TacticalAdmission,
     objects: &mut PlannedObjects,
@@ -2478,7 +2478,7 @@ pub(crate) fn build_building_anim_instances(
         .resolved_terrain()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     let shrouded = |cell| {
-        !match_state.sandbox_full_visibility
+        !match_state.sandbox_full_visibility()
             && local_owner_id
                 .zip(cells.as_ref())
                 .is_some_and(|(viewer, cells)| {
@@ -2490,8 +2490,8 @@ pub(crate) fn build_building_anim_instances(
     let viewport = [
         match_state.input.camera_x(),
         match_state.input.camera_y(),
-        renderer.render_width(&frontend.screen) as f32 / zoom,
-        renderer.render_height(&frontend.screen) as f32 / zoom,
+        renderer.render_width(screen) as f32 / zoom,
+        renderer.render_height(screen) as f32 / zoom,
     ];
     let admitted_slots = |building| admitted_slot_anims(sim, &frame, building, admission);
     // A slot Anim stands on or beside its building, so a building far off
@@ -3072,7 +3072,7 @@ fn emit_unit_terrain_body(
 }
 
 pub(crate) fn resolve_object_shp_frame(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     type_id: &str,
     entity: &crate::app::presentation::frame::ObjectRecord,

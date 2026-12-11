@@ -615,11 +615,14 @@ impl TacticalCaptureSession {
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
+                        let frontend_view = state
+                            .frontend
+                            .presentation_view(state.match_state.session_mode());
                         crate::app::input::chrome_input::refresh(
                             &state.platform,
                             &state.renderer,
-                            &state.frontend,
-                            &mut state.match_state,
+                            frontend_view,
+                            &mut state.match_state.presentation_mut(),
                             rules_source,
                             &state.shell_rules,
                             &state.strings,
@@ -707,13 +710,16 @@ impl TacticalCaptureSession {
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
+                    let frontend_view = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
                     crate::app::input::tooltips::on_mouse_move(
                         &state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
-                        &state.frontend,
-                        &mut state.match_state,
+                        frontend_view,
+                        &mut state.match_state.presentation_mut(),
                         rules_source,
                         &state.shell_rules,
                         &state.strings,
@@ -729,7 +735,7 @@ impl TacticalCaptureSession {
                 let button = |state: &mut AppState, edge| {
                     crate::app::input::tooltips::on_button_event(
                         &state.diag,
-                        &mut state.match_state,
+                        &mut state.match_state.presentation_mut(),
                     );
                     crate::app::input_driver::handle_mouse_input(state, mouse_button, edge);
                 };
@@ -843,8 +849,8 @@ impl TacticalCaptureSession {
                             &state.platform,
                             &state.config,
                             &state.renderer,
-                            &state.frontend,
-                            &mut state.match_state,
+                            &state.frontend.screen,
+                            &mut state.match_state.presentation_mut(),
                             rules_source,
                             &state.shell_rules,
                             &state.settings,

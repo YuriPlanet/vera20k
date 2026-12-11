@@ -6,9 +6,8 @@
 //! ## Dependency rules
 //! - Internal to `presentation::render` — only called from mod.rs via `dispatch_draw_passes()`.
 
+use crate::app::PlatformState;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::instances::{CellBodyAtlas, CellBodyDraw};
 use crate::app::presentation::sidebar_render::{begin_main_load_pass, begin_main_pass};
@@ -17,9 +16,9 @@ use crate::app::presentation::sidebar_surface::{
 };
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::ui_overlays::software_cursor_texture;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::render::batch::{BatchRenderer, BatchTexture, InstanceBufferPool, SpriteInstance};
 use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::overlay_atlas::OverlayAtlas;
@@ -99,8 +98,8 @@ pub(super) struct DrawPassData<'a> {
 fn draw_sidebar_surface(
     platform: &PlatformState,
     renderer: &mut RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
@@ -113,23 +112,23 @@ fn draw_sidebar_surface(
     if renderer.video.hides_ui() {
         return;
     }
-    encode_radar_pictures(renderer, &mut match_state.match_presentation, encoder);
+    encode_radar_pictures(renderer, match_state.match_presentation, encoder);
     // The column's text draws here only where its pixels are the window's.
     let text_in_surface = matches!(
         crate::app::presentation::window_ui::sidebar_column_text(
             platform,
             renderer,
-            &frontend.screen,
-            match_state,
+            screen,
+            match_state.as_view(),
             settings
         ),
         crate::app::presentation::sidebar_surface::ColumnText::Surface(_)
     );
     let side_index = crate::app::presentation::sidebar_render::current_sidebar_side(
-        &match_state.sim_runtime,
+        match_state.sim_runtime,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
-    let presentation = &match_state.match_presentation;
+    let presentation = &*match_state.match_presentation;
     let chrome = presentation
         .sidebar_chrome
         .as_ref()
@@ -394,8 +393,8 @@ pub(super) fn dispatch_draw_passes<S>(
     platform: &PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -403,7 +402,7 @@ pub(super) fn dispatch_draw_passes<S>(
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     data: &DrawPassData<'_>,
-    prepare_surrender: impl FnOnce(&mut RendererState, &MatchState) -> S,
+    prepare_surrender: impl FnOnce(&mut RendererState, PresentationMatch<'_>) -> S,
     draw_surrender: impl for<'a> FnOnce(
         &'a S,
         &mut wgpu::RenderPass<'a>,
@@ -436,7 +435,7 @@ pub(super) fn dispatch_draw_passes<S>(
     draw_sidebar_surface(
         platform,
         renderer,
-        frontend,
+        screen,
         match_state,
         rules_source,
         shell_rules,
@@ -462,11 +461,11 @@ pub(super) fn dispatch_draw_passes<S>(
     // The battlefield's rect is in the composition's pixels, the window's
     // (`docs/en/zoom-one-pass.md`); the frame's own without an Options zoom.
     let [tac_x, tac_y, tac_w, tac_h] = renderer.frame_to_composition(
-        &frontend.screen,
+        screen,
         crate::app::input::camera::tactical_viewport_px(
             platform,
             renderer,
-            &frontend.screen,
+            screen,
             &match_state.match_presentation.sidebar_layout_spec,
             settings,
         ),
@@ -1182,7 +1181,7 @@ pub(super) fn dispatch_draw_passes<S>(
             renderer.batch_renderer.create_frame_world_cameras(
                 renderer.gpu.device(),
                 renderer.batch_renderer.camera_uniform().zoom,
-                (!match_state.sandbox_full_visibility)
+                (!match_state.sandbox_full_visibility())
                     .then_some(match_state.match_presentation.shroud_buffer.as_ref())
                     .flatten(),
             )
@@ -1207,8 +1206,8 @@ pub(super) fn dispatch_draw_passes<S>(
     // layers are left out of the frame.
     let text_in_frame = crate::app::presentation::window_ui::battlefield_raster(
         renderer,
-        &frontend.screen,
-        match_state,
+        screen,
+        match_state.as_view(),
     )
     .is_none();
     // --- Step 10.6: timer lines ---
@@ -1257,7 +1256,7 @@ pub(super) fn dispatch_draw_passes<S>(
         draw_module_field_sheets(
             &mut pass,
             renderer,
-            match_state,
+            match_state.ui_modules.as_ref(),
             pool,
             data.module_field_sheets,
         );
@@ -1282,7 +1281,7 @@ pub(super) fn dispatch_draw_passes<S>(
         pool,
         crate::app::presentation::outcome_banner::texture(
             &renderer.outcome_banner_art,
-            match_state,
+            match_state.as_view(),
             settings,
         ),
         "outcome_shape",
@@ -1304,7 +1303,7 @@ pub(super) fn dispatch_draw_passes<S>(
         &renderer.batch_renderer,
         pool,
         crate::app::presentation::sidebar_render::current_sidebar_chrome(
-            match_state,
+            match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -1322,7 +1321,7 @@ pub(super) fn dispatch_draw_passes<S>(
         platform,
         settings,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation.sidebar_layout_spec,
     )
     .places()
@@ -1336,7 +1335,7 @@ pub(super) fn dispatch_draw_passes<S>(
         [tac_x, tac_y, tac_w, tac_h],
         bar_under.then(|| {
             (crate::ui::sidebar::BOTTOM_STRIP_HEIGHT_PX as f32
-                * renderer.frame_scale(&frontend.screen))
+                * renderer.frame_scale(screen))
             .round() as u32
         }),
     );
@@ -1347,7 +1346,7 @@ pub(super) fn dispatch_draw_passes<S>(
         return;
     }
     drop(pose_cache);
-    let surrender_overlay = prepare_surrender(renderer, match_state);
+    let surrender_overlay = prepare_surrender(renderer, match_state.as_view());
     let frame_depth = renderer.depth_target.view();
     let pool: &InstanceBufferPool = &renderer.instance_pool;
     let mut pass = begin_main_load_pass(encoder, view, frame_depth);
@@ -1362,7 +1361,7 @@ pub(super) fn dispatch_draw_passes<S>(
     // before this pass (`draw_sidebar_surface`), goes to the right-hand
     // column and the bar's to the strip left of it, scaled by the Sidebar
     // size. The copies scissor themselves.
-    let (target_width, target_height) = renderer.composition_size(&frontend.screen);
+    let (target_width, target_height) = renderer.composition_size(screen);
     // A whole-map picture is battlefield only: a subscribed viewer draws the
     // battlefield alone (`telemetry_map_view`). The sidebar is anchored to
     // window coordinates, which land in the middle of the spectator's
@@ -1397,11 +1396,11 @@ pub(super) fn dispatch_draw_passes<S>(
                 Some(area) => surface.composite_area(
                     renderer.gpu.queue(),
                     &mut pass,
-                    renderer.frame_scale(&frontend.screen),
+                    renderer.frame_scale(screen),
                     (target_width, target_height),
                     area,
                     crate::app::presentation::sidebar_render::touch_hud_side(
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime,
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
@@ -1411,7 +1410,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 ),
                 _ => surface.composite(
                     &mut pass,
-                    renderer.frame_scale(&frontend.screen),
+                    renderer.frame_scale(screen),
                     (target_width, target_height),
                 ),
             }
@@ -1422,18 +1421,18 @@ pub(super) fn dispatch_draw_passes<S>(
             crate::app::presentation::window_ui::sidebar_column_text(
                 platform,
                 renderer,
-                &frontend.screen,
-                match_state,
+                screen,
+                match_state.as_view(),
                 settings,
             )
         {
             let [x, y, width, height] = renderer.frame_to_composition(
-                &frontend.screen,
+                screen,
                 crate::app::presentation::sidebar_surface::sidebar_frame(
                     platform,
                     settings,
                     renderer,
-                    &frontend.screen,
+                    screen,
                     &match_state.match_presentation.sidebar_layout_spec,
                 )
                 .column(),
@@ -1456,7 +1455,7 @@ pub(super) fn dispatch_draw_passes<S>(
     {
         let presentation = &match_state.match_presentation;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
-            match_state,
+            match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -1528,7 +1527,7 @@ pub(super) fn dispatch_draw_passes<S>(
     {
         let presentation = &match_state.match_presentation;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
-            match_state,
+            match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -1606,7 +1605,7 @@ pub(super) fn dispatch_draw_passes<S>(
     {
         let presentation = &match_state.match_presentation;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
-            match_state,
+            match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -1747,7 +1746,7 @@ pub(super) fn dispatch_draw_passes<S>(
         }
     }
     // Tournament surrender confirmation over the live battlefield.
-    draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, &frontend.screen);
+    draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, screen);
     pass.set_scissor_rect(0, 0, target_width, target_height);
 
     // --- Step 10.7: build description ---
@@ -2018,14 +2017,11 @@ fn draw_module_runs_encoded(
 fn draw_module_field_sheets<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     renderer: &'a crate::app::renderer_state::RendererState,
-    match_state: &'a MatchState,
+    ui_modules: Option<&'a crate::app::ui_modules::UiModules>,
     pool: &'a InstanceBufferPool,
     sheets: &[(u16, std::ops::Range<u32>)],
 ) {
-    let (Some(ui), Some((buffer, _))) = (
-        match_state.ui_modules.as_ref(),
-        pool.get("module_field_sheets"),
-    ) else {
+    let (Some(ui), Some((buffer, _))) = (ui_modules, pool.get("module_field_sheets")) else {
         return;
     };
     let batch = &renderer.batch_renderer;

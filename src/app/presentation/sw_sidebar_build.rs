@@ -7,7 +7,7 @@
 //! words), whose nodes are the pieces in drawing order. Screen-fixed
 //! coordinates, so callers draw these in the full-window pass.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::presentation::picture_hud::{PictureHud, covering};
 use crate::app::presentation::sidebar_build::{
     CameoStatusLabels, OUTLINE_DEPTH, READY_PAD_X, READY_PAD_Y, build_darken_instance,
@@ -62,7 +62,7 @@ const DEPTH_TEXT: f32 = 0.00041;
 /// (no sidebar). The labels' text draws at the font's raster of now.
 pub(crate) fn build(
     renderer: &RendererState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     huds: &mut SwSidebarHuds,
     shown: bool,
@@ -120,7 +120,7 @@ fn outline(hud: &mut TextHud, rect: Rect, tint: [f32; 3]) {
 
 fn draw(
     renderer: &RendererState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     huds: &mut SwSidebarHuds,
     labels: CameoStatusLabels<'_>,

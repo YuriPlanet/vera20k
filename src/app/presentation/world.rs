@@ -27,7 +27,6 @@ use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_rules::{RulesSource, ShellRules, active_rules};
 use crate::app::ui_modules::UiModules;
-use crate::map::basic::BasicSection;
 use crate::net::live_commands::LiveCommandSession;
 use crate::ui::game_screen::GameScreen;
 
@@ -52,24 +51,20 @@ pub(crate) struct PresentationMatchFlags {
     pub(crate) menu_open: bool,
     pub(crate) surrender_menu_open: bool,
     pub(crate) has_scenario_exit: bool,
-    pub(crate) frame_stopped: bool,
+    pub(crate) scenario_exit_verdict: Option<crate::sim::house_state::HouseOutcomeKind>,
 }
 
 /// Shared read-only view of disjoint lower-layer match owners for `Layer::Presentation`.
 #[derive(Clone, Copy)]
 pub(crate) struct PresentationMatch<'a> {
-    pub(crate) startup: &'a MatchStartup,
     pub(crate) session: &'a MatchSession,
     pub(crate) sim_runtime: &'a SimHost,
     pub(crate) input: &'a MatchInputState,
     pub(crate) messages: &'a MatchMessagesState,
     pub(crate) match_presentation: &'a MatchPresentationState,
-    pub(crate) match_audio: &'a MatchAudioState,
     pub(crate) match_diagnostics: &'a MatchDiagnosticsState,
     pub(crate) live_network: Option<&'a LiveCommandSession>,
     pub(crate) ui_modules: Option<&'a UiModules>,
-    pub(crate) scenario_elapsed_clock: &'a ScenarioElapsedClock,
-    pub(crate) map_basic: &'a BasicSection,
     pub(crate) flags: PresentationMatchFlags,
 }
 
@@ -86,7 +81,6 @@ pub(crate) struct PresentationMatchMut<'a> {
     pub(crate) live_network: Option<&'a LiveCommandSession>,
     pub(crate) ui_modules: &'a mut Option<UiModules>,
     pub(crate) scenario_elapsed_clock: &'a mut ScenarioElapsedClock,
-    pub(crate) map_basic: &'a BasicSection,
     pub(crate) flags: PresentationMatchFlags,
 }
 
@@ -105,6 +99,31 @@ impl<'a> PresentationMatch<'a> {
 
     pub(crate) fn has_scenario_exit(&self) -> bool {
         self.flags.has_scenario_exit
+    }
+
+    pub(crate) fn scenario_exit_verdict(&self) -> Option<crate::sim::house_state::HouseOutcomeKind> {
+        self.flags.scenario_exit_verdict
+    }
+
+    pub(crate) fn radar_aperture_for_hit(
+        &self,
+        frame: crate::ui::sidebar::SidebarFrame,
+    ) -> Option<crate::ui::sidebar::Rect> {
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        {
+            self.match_presentation.radar_aperture(frame)
+        }
+        #[cfg(not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )))]
+        {
+            let _ = frame;
+            None
+        }
     }
 
     pub(crate) fn session_mode(&self) -> SessionMode {
@@ -199,7 +218,7 @@ impl<'a> PresentationMatch<'a> {
             )
     }
 
-    pub(crate) fn camera_world(&self) -> CameraWorld<'_> {
+    pub(crate) fn camera_world(self) -> CameraWorld<'a> {
         CameraWorld {
             sim_runtime: self.sim_runtime,
             sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
@@ -334,6 +353,104 @@ impl<'a> PresentationMatch<'a> {
         }
     }
 
+    pub(crate) fn cursor_presentation_facts(
+        self,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        screen: &GameScreen,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        settings: &RetailOptionsProfile,
+    ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
+        let in_game_menu_open = self.flags.menu_open;
+        let over_radar_top_button =
+            crate::app::presentation::sidebar_render::current_sidebar_view(self.match_presentation)
+                .is_some_and(|view| {
+                    crate::app::input::cursor::top_button_hit(
+                        crate::app::presentation::sidebar_surface::sidebar_frame(
+                            platform,
+                            settings,
+                            renderer,
+                            screen,
+                            &self.match_presentation.sidebar_layout_spec,
+                        ),
+                        view.top_buttons.iter().map(|button| button.rect),
+                        self.input.cursor_x(),
+                        self.input.cursor_y(),
+                    )
+                });
+        let radar_snapshot = self.radar_cursor_snapshot(platform, renderer, screen, rules, settings);
+        let over_sidebar_view = crate::app::input::cursor::current_sidebar_view_hit(
+            platform,
+            renderer,
+            screen,
+            self.input,
+            &self.match_presentation.sidebar_layout_spec,
+            |frame| self.radar_aperture_for_hit(frame),
+            settings,
+        );
+        let over_left_sw_bar = self
+            .match_presentation
+            .sidebar_projection
+            .view()
+            .is_some()
+            && self
+                .match_presentation
+                .left_sw_bar
+                .contains_point(self.input.cursor_x(), self.input.cursor_y());
+        let (timer_x, timer_y) = crate::app::presentation::super_timers::cursor_in_view(
+            platform,
+            renderer,
+            screen,
+            self,
+            settings,
+        );
+        let over_super_timer_toggle = self
+            .match_presentation
+            .super_timer_dock
+            .over_toggle(timer_x, timer_y);
+        crate::app::input::cursor::CursorPresentationFacts {
+            in_game_menu_open,
+            over_radar_top_button,
+            radar_snapshot,
+            over_sidebar_view,
+            over_left_sw_bar,
+            over_super_timer_toggle,
+            pointer_over_chrome: self.pointer_over_chrome(),
+            gadgets: &self.match_presentation.sidebar_gadget_state,
+            beacons: &self.match_presentation.beacons,
+            painted_anchors: self.match_presentation.unit_motion.painted_anchors(),
+            camera_world: self.camera_world(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "presentation helper forwards caller arguments")]
+    pub(crate) fn current_cursor_feedback_kind(
+        &self,
+        platform: &PlatformState,
+        config: &crate::app::config::Config,
+        renderer: &RendererState,
+        screen: &GameScreen,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        settings: &RetailOptionsProfile,
+        targets: &crate::app::input::cursor::CursorTargets,
+    ) -> Option<crate::app::types::CursorFeedbackKind> {
+        crate::app::input::cursor::current_cursor_feedback_kind(
+            platform,
+            config,
+            renderer,
+            screen,
+            self.input,
+            self.sim_runtime,
+            self.flags.sandbox_full_visibility,
+            || self.cursor_presentation_facts(platform, renderer, screen, rules, settings),
+            rules,
+            overlay_registry,
+            settings,
+            targets,
+        )
+    }
+
     pub(crate) fn cursor_targets(
         &self,
         config: &crate::app::config::Config,
@@ -351,18 +468,14 @@ impl<'a> PresentationMatch<'a> {
 impl<'a> PresentationMatchMut<'a> {
     pub(crate) fn as_view(&self) -> PresentationMatch<'_> {
         PresentationMatch {
-            startup: self.startup,
             session: self.session,
             sim_runtime: self.sim_runtime,
             input: self.input,
             messages: self.messages,
             match_presentation: self.match_presentation,
-            match_audio: self.match_audio,
             match_diagnostics: self.match_diagnostics,
             live_network: self.live_network,
             ui_modules: self.ui_modules.as_ref(),
-            scenario_elapsed_clock: self.scenario_elapsed_clock,
-            map_basic: self.map_basic,
             flags: self.flags,
         }
     }
@@ -371,16 +484,8 @@ impl<'a> PresentationMatchMut<'a> {
         self.as_view().session_mode()
     }
 
-    pub(crate) fn is_watching(&self) -> bool {
-        self.as_view().is_watching()
-    }
-
-    pub(crate) fn watching_whole_map(&self) -> bool {
-        self.as_view().watching_whole_map()
-    }
-
-    pub(crate) fn watcher_catching_up(&self, now_ms: u32) -> bool {
-        self.as_view().watcher_catching_up(now_ms)
+    pub(crate) fn sandbox_full_visibility(&self) -> bool {
+        self.flags.sandbox_full_visibility
     }
 
     pub(crate) fn paused(&self) -> bool {
@@ -470,7 +575,7 @@ impl<'a> PresentationMatchMut<'a> {
         frontend: PresentationFrontend<'_>,
         shell_rules: &'b ShellRules,
         settings: &RetailOptionsProfile,
-    ) -> (&'b mut MatchInputState, CommandBus<'b>) {
+    ) -> (&'b mut MatchInputState, &'b mut MatchAudioState, CommandBus<'b>) {
         let message_env = MessageEnv::from_parts(
             platform,
             renderer,
@@ -492,7 +597,43 @@ impl<'a> PresentationMatchMut<'a> {
             messages: self.messages,
             message_env,
         };
-        (self.input, bus)
+        (self.input, self.match_audio, bus)
+    }
+
+    pub(crate) fn enter_pause(
+        &mut self,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        duration: i32,
+        outermost: bool,
+        wall_ms: u64,
+    ) {
+        let mode = self.session_mode();
+        crate::app::match_runtime::scenario_pause::enter_with_owners(
+            &mut self.match_presentation.scenario_pause,
+            self.scenario_elapsed_clock,
+            mode,
+            audio.sfx_player.as_mut(),
+            duration,
+            outermost,
+            wall_ms,
+        );
+    }
+
+    pub(crate) fn resume_pause(
+        &mut self,
+        screen: &GameScreen,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        wall_ms: u64,
+    ) {
+        let elapsed_paused = self.elapsed_clock_paused(screen);
+        let audio_paused = self.presentation_paused(screen);
+        crate::app::match_runtime::scenario_pause::resume_with_owners(
+            self.scenario_elapsed_clock,
+            audio.sfx_player.as_mut(),
+            elapsed_paused,
+            audio_paused,
+            wall_ms,
+        );
     }
 
     #[allow(clippy::too_many_arguments, reason = "presentation helper forwards caller arguments")]
@@ -563,6 +704,33 @@ impl<'a> PresentationMatchMut<'a> {
         )
     }
 
+    #[cfg(target_os = "android")]
+    #[allow(clippy::too_many_arguments, reason = "presentation helper forwards caller arguments")]
+    pub(crate) fn message_ctx_match_rules<'b>(
+        &'b mut self,
+        platform: &PlatformState,
+        renderer: &'b RendererState,
+        diag: &DiagnosticsState,
+        frontend: PresentationFrontend<'_>,
+        settings: &RetailOptionsProfile,
+    ) -> MessageCtx<'b> {
+        let rules = self.sim_runtime.rules();
+        MessageCtx::from_parts(
+            platform,
+            renderer,
+            diag,
+            frontend.screen,
+            frontend.scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            self.match_diagnostics,
+            self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules,
+            self.messages,
+            settings,
+        )
+    }
+
     pub(crate) fn try_schedule_command(
         &mut self,
         owner: &str,
@@ -575,6 +743,113 @@ impl<'a> PresentationMatchMut<'a> {
             owner,
             payload,
         )
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "presentation coordinator forwards caller arguments")]
+    pub(crate) fn apply_lock_effect(
+        &mut self,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        diag: &DiagnosticsState,
+        frontend: PresentationFrontend<'_>,
+        rules_source: RulesSource,
+        shell_rules: &ShellRules,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        strings: &crate::app::strings::Strings,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        settings: &RetailOptionsProfile,
+        locked: bool,
+        was_locked: bool,
+    ) {
+        if locked {
+            crate::app::input::chrome_input::cancel(self.match_presentation);
+        }
+        crate::app::input::campaign_input::apply_input_lock_transition(
+            self.input, locked, was_locked,
+        );
+        crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            self,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "presentation coordinator forwards caller arguments")]
+    pub(crate) fn apply_pause_service(
+        &mut self,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        diag: &DiagnosticsState,
+        frontend: PresentationFrontend<'_>,
+        rules_source: RulesSource,
+        shell_rules: &ShellRules,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        strings: &crate::app::strings::Strings,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        settings: &RetailOptionsProfile,
+        input: crate::sim::replay::ScenarioPauseInput,
+    ) {
+        use crate::sim::scenario_session::ScenarioPauseChange;
+        let change = crate::app::match_runtime::scenario_pause::apply_pause_transition(
+            self.sim_runtime,
+            self.match_diagnostics,
+            input,
+        );
+        match change {
+            ScenarioPauseChange::NoEffect => {}
+            ScenarioPauseChange::Pause {
+                duration,
+                outermost,
+                lock_input: should_lock,
+            } => {
+                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+                self.enter_pause(audio, duration, outermost, now);
+                if should_lock {
+                    self.apply_lock_effect(
+                        platform,
+                        renderer,
+                        diag,
+                        frontend,
+                        rules_source,
+                        shell_rules,
+                        process_assets,
+                        strings,
+                        audio,
+                        settings,
+                        true,
+                        false,
+                    );
+                }
+            }
+            ScenarioPauseChange::Resume { unlock_input } => {
+                if let Some(was_locked) = unlock_input {
+                    self.apply_lock_effect(
+                        platform,
+                        renderer,
+                        diag,
+                        frontend,
+                        rules_source,
+                        shell_rules,
+                        process_assets,
+                        strings,
+                        audio,
+                        settings,
+                        false,
+                        was_locked,
+                    );
+                }
+                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+                self.resume_pause(frontend.screen, audio, now);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments, reason = "presentation helper forwards caller arguments")]

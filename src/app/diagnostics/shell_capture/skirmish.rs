@@ -830,12 +830,15 @@ impl SkirmishCapture {
         // moves one player even when its delta spans several lines.
         let zoom = state.match_state.input.zoom_target();
         for (lines, expected) in [(-3.0, 1), (0.0, 1), (1.0, 0)] {
+            let frontend_view = state
+                .frontend
+                .presentation_view(state.match_state.session_mode());
             chrome_input::scroll_sidebar(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
-                &state.frontend,
-                &mut state.match_state,
+                frontend_view,
+                &mut state.match_state.presentation_mut(),
                 &state.shell_rules,
                 &state.process_assets,
                 &state.strings,

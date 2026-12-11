@@ -9,8 +9,7 @@ use super::helpers::{
     EntityDrawBand, compute_sprite_depth, ground_sort_row, in_view, projection_admitted,
     tactical_entity_admission,
 };
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::render::draw_plan_lowering::{
@@ -19,9 +18,9 @@ use crate::app::presentation::render::draw_plan_lowering::{
 use crate::app::presentation::render_pose::RenderPose;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::unit_motion::{AirPose, UnitMotion, UnitSample};
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::map::entities::EntityCategory;
 use crate::map::lighting;
 use crate::map::terrain::{TILE_HEIGHT, TILE_WIDTH};
@@ -687,8 +686,8 @@ pub(super) fn body_sort_depth(
 pub(crate) fn build_unit_instances(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -704,7 +703,7 @@ pub(crate) fn build_unit_instances(
     let Some(mut visit) = unit_visitor(
         platform,
         renderer,
-        frontend,
+        screen,
         match_state,
         rules,
         process_assets,
@@ -725,8 +724,8 @@ pub(crate) fn build_unit_instances(
 pub(crate) fn unit_visitor<'a>(
     platform: &'a PlatformState,
     renderer: &'a RendererState,
-    frontend: &'a FrontendState,
-    match_state: &'a MatchState,
+    screen: &'a GameScreen,
+    match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     process_assets: &'a ProcessAssets,
     settings: &'a RetailOptionsProfile,
@@ -752,19 +751,19 @@ pub(crate) fn unit_visitor<'a>(
     let (cam_x, cam_y, sw, sh) = (
         match_state.input.camera_x(),
         match_state.input.camera_y(),
-        renderer.render_width(&frontend.screen) as f32 / z,
-        renderer.render_height(&frontend.screen) as f32 / z,
+        renderer.render_width(screen) as f32 / z,
+        renderer.render_height(screen) as f32 / z,
     );
     let admission = super::helpers::TacticalAdmission::of_state(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         match_state,
         settings,
     );
     let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
-    let ignore_visibility = match_state.sandbox_full_visibility;
+    let ignore_visibility = match_state.sandbox_full_visibility();
     let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
     // VERA-only, experimental (docs/en/picture-model-art.md): the rules when a
     // type declares a model, else None and no draw looks for one.
@@ -788,7 +787,7 @@ pub(crate) fn unit_visitor<'a>(
     let surface_view = crate::app::presentation::render::tactical_surface_line_viewport(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         match_state,
         settings,
     );
@@ -1202,7 +1201,7 @@ pub(crate) fn unit_visitor<'a>(
                         super::model_units::ModelUnitContext {
                             platform,
                             renderer,
-                            frontend,
+                            screen,
                             match_state,
                             rules,
                             settings,
@@ -1279,7 +1278,7 @@ pub(crate) fn unit_visitor<'a>(
                     emit_pose_sprite(
                         platform,
                         renderer,
-                        frontend,
+                        screen,
                         match_state,
                         &frame,
                         rules,
@@ -1332,7 +1331,7 @@ pub(crate) fn unit_visitor<'a>(
                         center_y,
                         platform,
                         renderer,
-                        frontend,
+                        screen,
                         match_state,
                         rules,
                         process_assets,
@@ -1459,7 +1458,7 @@ pub(crate) fn unit_visitor<'a>(
                         let body_draw_state = unit_body_draw_state(
                             platform,
                             renderer,
-                            &frontend.screen,
+                            screen,
                             match_state,
                             settings,
                             entity,
@@ -2212,8 +2211,8 @@ fn rocket_draw_key_bits(entity: &crate::app::presentation::frame::ObjectRecord) 
 fn emit_pose_sprite(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     frame: &crate::app::presentation::frame::PresentationFrame,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
@@ -2320,7 +2319,7 @@ fn emit_pose_sprite(
             draw_state: unit_body_draw_state(
                 platform,
                 renderer,
-                &frontend.screen,
+                screen,
                 match_state,
                 settings,
                 entity,
@@ -2475,7 +2474,7 @@ fn slope_blend_for_render_state(
 /// uncached), else the stable image through its cache record `image`.
 fn voxel_part_entry(
     vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -2906,7 +2905,7 @@ fn lifted_shadow_mask_parts(
 #[allow(clippy::too_many_arguments)]
 fn emit_lifted_unit_shadow(
     vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
@@ -3043,7 +3042,7 @@ fn emit_lifted_unit_shadow(
 /// sinking and Tunnel travel refuse it as they refuse the voxel shadow.
 #[allow(clippy::too_many_arguments)]
 fn model_shadow_draw(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     entity: &crate::app::presentation::frame::ObjectRecord,
     types: [&str; 2],
@@ -3156,7 +3155,7 @@ fn aircraft_draw_shadow(
 }
 
 fn emit_aircraft_shadow_sprite(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -3334,7 +3333,7 @@ pub(super) fn unit_body_draw_state(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     entity: &crate::app::presentation::frame::ObjectRecord,
     draw_state: DrawState,
@@ -3366,7 +3365,7 @@ fn composite_draw_state(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     mut draw_state: DrawState,
 ) -> DrawState {
@@ -3411,8 +3410,8 @@ fn emit_turret_unit_sprites(
     center_y: f32,
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -3639,7 +3638,7 @@ fn emit_turret_unit_sprites(
     let body_draw_state = unit_body_draw_state(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         match_state,
         settings,
         entity,
@@ -3882,7 +3881,7 @@ fn harvest_arm_screen_position(
 /// `depth_xyz` is the body's Foot depth point: DrawIt hands the overlay the
 /// body's own Z adjustment.
 fn emit_harvest_overlay(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     entity: &crate::app::presentation::frame::ObjectRecord,
     overlay: &HarvestOverlay<'_>,
     arm: (f32, f32),

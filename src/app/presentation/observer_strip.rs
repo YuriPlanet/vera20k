@@ -13,7 +13,7 @@
 //! too, with the time counter, in the place of the player it last followed,
 //! who stays listed ([`shows_observer_sidebar`]).
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::state::MatchPresentationState;
 pub(crate) use crate::app::match_runtime::tactical_queries::{
     ObserverHouse, observer_houses, shows_observer_sidebar,
 };
@@ -31,7 +31,7 @@ use crate::ui::sidebar::ObserverEntry;
 /// only online and VERA keeps no ladder rank, so it is always
 /// `TXT_UNRANKED`.
 pub(crate) fn observer_entries(
-    match_state: &MatchState,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     sim: &Simulation,
@@ -42,7 +42,7 @@ pub(crate) fn observer_entries(
     };
     let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
-        &match_state.match_presentation.house_color_map,
+        &presentation.house_color_map,
         Some(rules),
         strings.table(),
         &computer,

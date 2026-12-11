@@ -55,13 +55,14 @@ pub(crate) use command_bar::{places as command_bar_places, tooltips as command_b
 
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::layout_parts::ButtonCommand;
 use crate::app::presentation::sidebar_actions::{WheelAction, wheel_notch};
 use crate::app::presentation::sidebar_render::current_sidebar_view;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -538,8 +539,8 @@ fn cursor_rect(r: sidebar::Rect) -> Rect {
 fn places(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     view: &SidebarView,
@@ -548,7 +549,7 @@ fn places(
         platform,
         settings,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
     );
     let tab = |i: usize| {
@@ -568,7 +569,7 @@ fn places(
     let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
@@ -587,7 +588,7 @@ fn places(
                 crate::app::presentation::sidebar_render::active_minimap_screen_rect(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.screen,
                     &match_state.sim_runtime,
                     &match_state.match_presentation,
                     rules,
@@ -618,7 +619,7 @@ fn places(
         command_bar: command_bar::places(
             platform,
             renderer,
-            frontend,
+            frontend.screen,
             match_state,
             rules,
             settings,
@@ -626,7 +627,7 @@ fn places(
         timer: timer_rect(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.screen,
             &match_state.match_presentation,
             settings,
         ),
@@ -661,8 +662,8 @@ fn timer_rect(
 fn layout_rects(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -670,7 +671,7 @@ fn layout_rects(
     crate::app::presentation::layout_parts::placed(
         platform,
         renderer,
-        frontend,
+        frontend.screen,
         match_state,
         rules,
         strings,
@@ -683,7 +684,7 @@ fn layout_rects(
             let [x, y, w, h] = crate::app::presentation::layout_parts::click_rect(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.screen,
                 &match_state.match_presentation,
                 settings,
                 part,
@@ -752,8 +753,8 @@ pub(crate) fn cameo_grid_node(
 fn sync_key(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -766,7 +767,7 @@ fn sync_key(
             platform,
             settings,
             renderer,
-            &frontend.screen,
+            frontend.screen,
             &match_state.match_presentation.sidebar_layout_spec,
         ),
         command_bar_closed: presentation.sidebar_gadget_state.command_bar_closed,
@@ -776,7 +777,7 @@ fn sync_key(
         timer: timer_rect(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.screen,
             &match_state.match_presentation,
             settings,
         ),
@@ -799,8 +800,8 @@ fn sync_key(
 fn sync(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -819,7 +820,7 @@ fn sync(
         platform,
         renderer,
         frontend,
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
@@ -830,7 +831,7 @@ fn sync(
             platform,
             renderer,
             frontend,
-            match_state,
+            match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -1063,8 +1064,8 @@ fn route(
 pub(crate) fn route_mouse_button(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -1079,7 +1080,7 @@ pub(crate) fn route_mouse_button(
         effect: ChromeEffect::None,
         hovered_before: None,
     };
-    let replay = frontend.replays.playing();
+    let replay = frontend.replays_playing;
     if !replay && match_state.is_input_locked() {
         return early(ChromeRoute::Consumed);
     }
@@ -1233,8 +1234,8 @@ pub(crate) fn finish_mouse_button(
 pub(crate) fn refresh(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -1257,8 +1258,8 @@ pub(crate) fn refresh(
 pub(crate) fn refresh_pointer(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -1380,11 +1381,11 @@ pub(crate) enum SidebarScroll {
 /// The arrows scroll one page and play a button sound. In shell replays the
 /// wheel scrolls one player or zooms over the battlefield.
 pub(crate) fn scroll_sidebar(
-    platform: &crate::app::state::PlatformState,
+    platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     diag: &crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -1401,7 +1402,7 @@ pub(crate) fn scroll_sidebar(
                 && crate::app::input::camera::cursor_over_battlefield(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.screen,
                     &match_state.input,
                     &match_state.match_presentation.sidebar_layout_spec,
                     settings,
@@ -1416,12 +1417,11 @@ pub(crate) fn scroll_sidebar(
             (action == WheelAction::SidebarDown, 1)
         }
     };
-    let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    let rules_source = frontend.rules_source;
     let presentation = &mut match_state.match_presentation;
     let model = &mut presentation.sidebar_projection.model;
     let queued = model.queue_scroll(presentation.active_sidebar_tab, down, visible_rows, amount);
-    if queued && frontend.replays.playing() {
+    if queued && frontend.replays_playing {
         // The final replay frame can remain on screen without another tick.
         model.step_pending_scroll(visible_rows, 1);
         crate::app::presentation::sidebar_render::republish_sidebar_projection(
@@ -1464,7 +1464,7 @@ pub(crate) fn scroll_sidebar(
 /// The retained sidebar view the press ran on is read before the action that
 /// may change it.
 fn resolve_result(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -1584,7 +1584,7 @@ fn resolve_result(
 /// `apply_sidebar_action` path as the vanilla cameo. Returns `None` when `node`
 /// is none of the column's.
 fn resolve_sw(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,

@@ -160,7 +160,7 @@ fn finish_audio(sfx: &mut SfxPlayer) {
 
 pub(crate) fn apply(
     screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     process_assets: &crate::app::process_assets::ProcessAssets,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     command: ChronoScreenCommand,
@@ -215,7 +215,7 @@ pub(crate) fn apply(
 /// (`0x006539B7`) once the phase reads zero, or at the world's ResetAll.
 pub(crate) fn retire(
     screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     wall_ms: u64,
 ) {

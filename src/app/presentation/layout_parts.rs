@@ -20,21 +20,20 @@
 
 use vera20k_gui::{Gui, Layer, NodeId, Origin, Prop, Rect, Rgba, Value};
 
-use crate::app::frontend::state::FrontendState;
+use crate::app::PlatformState;
 use crate::app::input::hotkeys::HotkeyCommand;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::game_screen::GameScreen;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, HudSpace, Material, NodeDraw, Picture};
 use crate::render::retained_hud::{Rest, RetainedHud, rounded};
 use crate::render::sidebar_chrome::SidebarChromeEntry;
 use crate::ui::added_parts::{AddedKind, Holder, TextShows, TextValue};
-use crate::ui::game_screen::GameScreen;
 use crate::ui::match_layout::{MatchLayout, MoneyText};
 use crate::ui::sidebar::{SidebarPart, SidebarTheme};
 
@@ -122,7 +121,7 @@ impl StockParts {
 /// The money counter's text when the layout has it show another value
 /// than the credits; `None` for the credits, which the counter formats
 /// itself (an observer's shows the match's time).
-pub(crate) fn money_value_text(match_state: &MatchState) -> Option<String> {
+pub(crate) fn money_value_text(match_state: PresentationMatch<'_>) -> Option<String> {
     match match_state.match_presentation.stock_parts.money.value {
         TextValue::Credits => None,
         value => Some(value_text(
@@ -280,8 +279,8 @@ fn label_text(strings: &Strings, label: &str) -> String {
 pub(crate) fn placed(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -295,14 +294,14 @@ pub(crate) fn placed(
         platform,
         settings,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation.sidebar_layout_spec,
     )
     .side_area();
     let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );

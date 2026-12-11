@@ -26,11 +26,12 @@ use vera20k_gui::{NodeId, NodeKind, Prop, Value};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
 use crate::app::presentation::{field_parts, layout_parts, sidebar_render};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -133,8 +134,8 @@ pub(crate) fn toggle(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -191,15 +192,15 @@ pub(crate) fn start(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
+    _rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
-    if frontend.screen != crate::ui::game_screen::GameScreen::InGame
+    if *frontend.screen != crate::ui::game_screen::GameScreen::InGame
         || active(&match_state.match_presentation)
     {
         return;
@@ -222,7 +223,6 @@ pub(crate) fn start(
         renderer,
         diag,
         frontend,
-        rules_source,
         shell_rules,
         settings,
     );
@@ -239,8 +239,8 @@ pub(crate) fn cancel(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -272,8 +272,8 @@ fn finish(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -316,7 +316,6 @@ fn finish(
         renderer,
         diag,
         frontend,
-        rules_source,
         shell_rules,
         settings,
     );
@@ -343,8 +342,8 @@ fn reset(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -353,7 +352,7 @@ fn reset(
     settings: &RetailOptionsProfile,
 ) {
     let Some(side) = sidebar_render::local_side_name(
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .map(str::to_owned) else {
@@ -388,8 +387,8 @@ fn relayout(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -438,8 +437,8 @@ fn dragged(start: [i32; 2], per_pixel: [f32; 2], delta: [i32; 2]) -> [i32; 2] {
 pub(crate) fn targets(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -450,7 +449,7 @@ pub(crate) fn targets(
         platform,
         settings,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
     );
     let scale = frame.scale();
@@ -464,7 +463,7 @@ pub(crate) fn targets(
     let layout = sidebar_render::current_sidebar_layout(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation,
         settings,
     );
@@ -519,7 +518,7 @@ pub(crate) fn targets(
         let [x, y, w, h] = field_parts::rect(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.screen,
             &match_state.match_presentation,
             settings,
             part,
@@ -553,7 +552,7 @@ pub(crate) fn targets(
     let placed = layout_parts::placed(
         platform,
         renderer,
-        frontend,
+        frontend.screen,
         match_state,
         rules,
         strings,
@@ -575,7 +574,7 @@ pub(crate) fn targets(
                 layout_parts::click_rect(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.screen,
                     &match_state.match_presentation,
                     settings,
                     placed,
@@ -649,8 +648,8 @@ fn buttons(
 fn sync_nodes(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -660,7 +659,7 @@ fn sync_nodes(
         platform,
         renderer,
         frontend,
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
@@ -668,7 +667,7 @@ fn sync_nodes(
     let buttons = buttons(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation,
         settings,
     );
@@ -727,8 +726,8 @@ pub(crate) fn mouse(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -825,8 +824,8 @@ pub(crate) fn cursor_moved(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -852,7 +851,7 @@ pub(crate) fn cursor_moved(
     grab.at = at;
     let name = grab.name.clone();
     let Some(side) = sidebar_render::local_side_name(
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .map(str::to_owned) else {
@@ -918,8 +917,8 @@ fn placed_in_text(
 pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -957,8 +956,8 @@ pub(crate) enum EditPiece {
 fn pieces(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -1025,7 +1024,7 @@ fn pieces(
     for (button, label, rect) in buttons(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation,
         settings,
     ) {

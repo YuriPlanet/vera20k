@@ -198,7 +198,7 @@ fn play_next_clip(state: &mut AppState) {
             // The FIFO presents the clip; its usual local pause credit is
             // supplied by the synchronized scenario services instead.
             crate::app::radar_movie::enqueue(
-                &mut state.match_state,
+                &mut state.match_state.presentation_mut(),
                 &mut state.settings,
                 &state.process_assets,
                 &state.renderer,

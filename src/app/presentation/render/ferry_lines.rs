@@ -6,7 +6,7 @@ use super::planning_lines::{
     emit_marker, emit_marker_outer, emit_segment, emit_solid_segment, project, stroke_phase,
     stroke_rgb,
 };
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::presentation::target_lines::TacticalViewport;
 use crate::render::surface_line::SurfaceStroke;
 use crate::sim::components::DriveCoord;
@@ -20,7 +20,7 @@ const REFUSED_RGB: [u8; 3] = [255, 64, 51];
 /// The pick-up and drop circles, each a closed one-pixel solid stroke. They
 /// are for the ground pass (`draw_passes`, "ground_strokes"): drawn on the
 /// finished ground and before the buildings and objects, which cover them.
-pub(super) fn build_rings(match_state: &MatchState, view: TacticalViewport) -> Vec<SurfaceStroke> {
+pub(super) fn build_rings(match_state: PresentationMatch<'_>, view: TacticalViewport) -> Vec<SurfaceStroke> {
     let mut out = Vec::new();
     let frame = match_state
         .match_presentation
@@ -98,7 +98,7 @@ impl PathStrokes {
 /// committed. Unlike Planning Mode's own lines these show without the mode:
 /// the ferry keeps its own waypoints.
 pub(super) fn build_paths(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     view: TacticalViewport,
     wall_ms: u32,
 ) -> Vec<SurfaceStroke> {

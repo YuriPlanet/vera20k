@@ -39,7 +39,10 @@ pub(crate) fn connection_shell_drawable(
     frontend.screen == crate::app::GameScreen::InGame
         && match_state.network_wait.dialog_open()
         && shell_art.skirmish_chrome().is_some()
-        && crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
+        && crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state.presentation_view(),
+            rules,
+        )
             .is_some_and(|atlas| atlas.in_game_shell.panel_tile.is_some())
         && in_game_shell::current_in_game_shell_layout(
             platform,

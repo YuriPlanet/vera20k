@@ -21,12 +21,15 @@ pub(crate) fn commit_prepared_load(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let frontend_view = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     crate::app::radar_movie::retire(
         &state.platform,
         &state.renderer,
         &state.diag,
-        &state.frontend,
-        &mut state.match_state,
+        frontend_view,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.process_assets,
@@ -37,7 +40,7 @@ pub(crate) fn commit_prepared_load(
     );
     crate::app::chrono_screen::retire(
         &state.frontend.screen,
-        &mut state.match_state,
+        &mut state.match_state.presentation_mut(),
         &mut state.audio,
         wall_ms,
     );
@@ -226,7 +229,10 @@ pub(crate) fn commit_prepared_load(
         state.match_state.sim_runtime.rules(),
     );
     state.match_state.match_presentation.has_radar =
-        crate::app::presentation::building_anim::local_has_radar(&state.match_state, rules);
+        crate::app::presentation::building_anim::local_has_radar(
+            state.match_state.presentation_view(),
+            rules,
+        );
     state.match_state.match_presentation.loaded_radar_housing = committed.radar_housing;
     // Load_Game's Set_View_Dimensions (`0x0067E7F9`): Init `0x005D3A60`
     // deletes every row and an open edit, and SetWidth `0x005D4AD0` leaves
@@ -407,12 +413,15 @@ pub(crate) fn commit_prepared_load(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let frontend_view = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         &state.platform,
         &state.renderer,
         &state.diag,
-        &state.frontend,
-        &mut state.match_state,
+        frontend_view,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.process_assets,

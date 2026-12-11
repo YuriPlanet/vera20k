@@ -879,14 +879,27 @@ impl OpeningCapture {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let software_cursor_active = crate::app::state::use_software_cursor(
+            &state.platform,
+            &state.renderer,
+            &state.shell_art,
+            &state.frontend,
+            &state.match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            ),
+            &state.settings,
+        );
         let cursor_instances_after =
             crate::app::presentation::ui_overlays::build_software_cursor_instances(
                 &state.platform,
                 &state.config,
                 &state.renderer,
-                &state.shell_art,
-                &state.frontend,
-                &mut state.match_state,
+                software_cursor_active,
+                &state.frontend.screen,
+                &mut state.match_state.presentation_mut(),
                 rules_source,
                 &state.shell_rules,
                 &state.settings,

@@ -249,10 +249,10 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
 /// The match state a unit's model draw reads.
 #[derive(Clone, Copy)]
 pub(super) struct ModelUnitContext<'a> {
-    pub platform: &'a crate::app::state::PlatformState,
+    pub platform: &'a crate::app::PlatformState,
     pub renderer: &'a crate::app::renderer_state::RendererState,
-    pub frontend: &'a crate::app::frontend::state::FrontendState,
-    pub match_state: &'a crate::app::match_runtime::state::MatchState,
+    pub screen: &'a crate::ui::game_screen::GameScreen,
+    pub match_state: crate::app::presentation::world::PresentationMatch<'a>,
     /// The active rules, resolved where the draw began.
     pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
     pub settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -327,7 +327,7 @@ pub(super) fn emit_model_unit(
     let draw_state = unit_body_draw_state(
         state.platform,
         state.renderer,
-        &state.frontend.screen,
+        state.screen,
         state.match_state,
         state.settings,
         draw.entity,

@@ -3,13 +3,13 @@
 //! Original constructor4D0EF0 and DrawAll4D1890 retain only type/frame records,
 //! house, and XYZ. Neither a source entity nor its current art state is read.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     ObjectLayerPass, ObjectPieceInstance, ObjectTexture, lower_fogged_object_pieces,
 };
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::map::houses::HouseColorMap;
 use crate::map::lighting::CellLightGrid;
 use crate::render::batch::{DepthAxis, SpriteInstance};
@@ -31,7 +31,7 @@ pub(crate) fn build_fogged_instances(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     high_terrain: HighTerrainLift,
 ) -> ObjectLayerPass {
@@ -41,7 +41,7 @@ pub(crate) fn build_fogged_instances(
     ) else {
         return ObjectLayerPass::default();
     };
-    if match_state.sandbox_full_visibility {
+    if match_state.sandbox_full_visibility() {
         return ObjectLayerPass::default();
     }
     let sim = &runtime.simulation;

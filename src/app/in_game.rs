@@ -132,12 +132,15 @@ impl App {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::radar_movie::retire(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -149,7 +152,7 @@ impl App {
         crate::app::commander_feedback::retire(&mut state.match_state.match_presentation);
         crate::app::chrono_screen::retire(
             &state.frontend.screen,
-            &mut state.match_state,
+            &mut state.match_state.presentation_mut(),
             &mut state.audio,
             wall_ms,
         );
@@ -943,12 +946,13 @@ impl App {
             &match_state.match_presentation,
         ) {
             let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+            let frontend_view = frontend.presentation_view(match_state.session_mode());
             crate::app::commander_feedback::skip_verdict_clip(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 process_assets,
@@ -1173,12 +1177,13 @@ impl App {
             super::external_launch::ExternalMatchResult::Quit,
         );
         //686570 clears the movie queue before its independent audio fade.
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::radar_movie::retire(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             process_assets,
@@ -1188,7 +1193,12 @@ impl App {
             wall_ms,
         );
         crate::app::commander_feedback::retire(&mut match_state.match_presentation);
-        crate::app::chrono_screen::retire(&frontend.screen, match_state, audio, wall_ms);
+        crate::app::chrono_screen::retire(
+            &frontend.screen,
+            &mut match_state.presentation_mut(),
+            audio,
+            wall_ms,
+        );
         let elapsed_seconds = match_state.scenario_elapsed_clock.stop(wall_ms);
         // gamemd provenance: battle abort teardown; verified
         // GameExit__BattleControlTerminated @ 0x00686570 starts Theme's fade
@@ -1312,12 +1322,13 @@ impl App {
         settings: &RetailOptionsProfile,
     ) {
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::radar_movie::retire(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             process_assets,
@@ -1327,7 +1338,12 @@ impl App {
             wall_ms,
         );
         crate::app::commander_feedback::retire(&mut match_state.match_presentation);
-        crate::app::chrono_screen::retire(&frontend.screen, match_state, audio, wall_ms);
+        crate::app::chrono_screen::retire(
+            &frontend.screen,
+            &mut match_state.presentation_mut(),
+            audio,
+            wall_ms,
+        );
         audio.fade_out_theme(wall_ms);
         frontend.quit_cascade = Some(crate::app::frontend::quit_cascade::QuitCascade::start(
             Instant::now(),

@@ -23,13 +23,13 @@
 //! ([`WindowUi::draw_screenshot_text`]). Outside a zoomed match, at the
 //! Normal Sidebar size, the frame is the window and everything stays in it.
 
+use crate::app::PlatformState;
 use crate::app::input::state::MatchInputState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_surface::{ColumnText, place_column_text};
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::window_ui_surface::WindowPass;
 use crate::render::batch::BatchTexture;
 use crate::render::bit_font::TextRaster;
@@ -41,7 +41,7 @@ pub(crate) fn sidebar_column_text(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> ColumnText {
     let input = &match_state.input;
@@ -79,13 +79,12 @@ pub(crate) fn zoom_raster(
 pub(crate) fn battlefield_raster(
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
 ) -> Option<TextRaster> {
-    use crate::ui::pause_menu::InGameMenuState;
-    if match_state.menus.in_game_menu() == InGameMenuState::Surrender {
+    if match_state.surrender_menu_open() {
         return None;
     }
-    zoom_raster(renderer, screen, &match_state.input)
+    zoom_raster(renderer, screen, match_state.input)
 }
 
 /// The raster for a dialog drawn over the battlefield at frame pixels with
@@ -158,7 +157,7 @@ pub(crate) fn draw_battlefield(
     platform: &PlatformState,
     renderer: &mut RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,

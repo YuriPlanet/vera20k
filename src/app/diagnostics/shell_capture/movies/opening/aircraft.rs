@@ -30,8 +30,8 @@ pub(super) fn observe(
     build_unit_instances(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        match_state.presentation_view(),
         rules,
         process_assets,
         settings,

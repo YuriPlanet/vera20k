@@ -4,13 +4,13 @@
 use super::*;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
+use crate::ui::game_screen::GameScreen;
 
 /// Where the command bar's twelve buttons take the pointer, in frame pixels
 /// (none: no button), and the thumb's id.
@@ -34,15 +34,15 @@ pub(crate) struct CommandBarPlaces {
 pub(crate) fn places(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> CommandBarPlaces {
     let layout = crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
         platform,
         renderer,
-        frontend,
+        screen,
         match_state,
         rules,
         settings,
@@ -58,7 +58,7 @@ pub(crate) fn places(
             platform,
             settings,
             renderer,
-            &frontend.screen,
+            screen,
             &match_state.match_presentation.sidebar_layout_spec,
         ),
     )
@@ -170,7 +170,7 @@ pub(super) enum CommandBarClick {
 
 /// A command-bar button fired: `id` its result id.
 pub(super) fn apply(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,

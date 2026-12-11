@@ -731,8 +731,8 @@ impl MapCommandBarGestureReceipt {
             crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
                 platform,
                 renderer,
-                frontend,
-                match_state,
+                &frontend.screen,
+                match_state.presentation_view(),
                 rules,
                 settings,
             )

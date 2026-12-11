@@ -76,7 +76,15 @@ pub(super) fn disguise_inputs(
         let voxel = instances::drawn_type_uses_voxel(entity, &chosen, sim.interner(), rules);
         observer.drawn_voxel = Some(voxel);
         let frame = (!voxel)
-            .then(|| instances::resolve_object_shp_frame(match_state, rules, &chosen, entity, None))
+            .then(|| {
+                instances::resolve_object_shp_frame(
+                    match_state.presentation_view(),
+                    rules,
+                    &chosen,
+                    entity,
+                    None,
+                )
+            })
             .flatten();
         let terrain_pair = frame.is_some_and(|frame| {
             match_state

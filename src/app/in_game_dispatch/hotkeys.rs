@@ -136,7 +136,7 @@ pub(crate) fn execute_type_select_tap(
                 platform,
                 renderer,
                 &frontend.screen,
-                match_state,
+                match_state.presentation_view(),
                 settings,
             );
         let map_order = map_entity_creation_order(sim.entities());
@@ -344,13 +344,14 @@ fn handle_hotkey_pressed_inner(
                     &frontend.screen,
                 );
                 let mut sounds = UiSounds::default();
-                let index = unit_tab_cycle_index(match_state, settings, true);
+                let index = unit_tab_cycle_index(match_state.presentation_view(), settings, true);
+                let frontend_view = frontend.presentation_view(match_state.session_mode());
                 select_sidebar_tab_command(
                     platform,
                     renderer,
                     diag,
-                    frontend,
-                    match_state,
+                    frontend_view,
+                    &mut match_state.presentation_mut(),
                     rules_source,
                     shell_rules,
                     strings,
@@ -405,12 +406,13 @@ fn handle_hotkey_pressed_inner(
     }
     let rules_source =
         crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         platform,
         renderer,
         diag,
-        frontend,
-        match_state,
+        frontend_view,
+        &mut match_state.presentation_mut(),
         rules_source,
         shell_rules,
         process_assets,
@@ -464,7 +466,7 @@ pub(crate) fn dispatch_retail_hotkey(
                     platform,
                     renderer,
                     &frontend.screen,
-                    match_state,
+                    match_state.presentation_view(),
                     settings,
                 )
             } else {
@@ -496,7 +498,7 @@ pub(crate) fn dispatch_retail_hotkey(
                     platform,
                     renderer,
                     &frontend.screen,
-                    match_state,
+                    match_state.presentation_view(),
                     settings,
                 )
             } else {
@@ -604,8 +606,8 @@ pub(crate) fn dispatch_retail_hotkey(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend.presentation_view(match_state.session_mode()),
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             strings,
@@ -617,8 +619,8 @@ pub(crate) fn dispatch_retail_hotkey(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend.presentation_view(match_state.session_mode()),
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             strings,
@@ -630,8 +632,8 @@ pub(crate) fn dispatch_retail_hotkey(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend.presentation_view(match_state.session_mode()),
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             strings,
@@ -643,13 +645,13 @@ pub(crate) fn dispatch_retail_hotkey(
         // Naval (Shift+R backwards via `HotkeyFallback::UnitTabBackward`);
         // with four it is the unit tab.
         HotkeyCommand::UnitTab => {
-            let index = unit_tab_cycle_index(match_state, settings, false);
+            let index = unit_tab_cycle_index(match_state.presentation_view(), settings, false);
             select_sidebar_tab_command(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend.presentation_view(match_state.session_mode()),
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 strings,
@@ -664,8 +666,8 @@ pub(crate) fn dispatch_retail_hotkey(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend.presentation_view(match_state.session_mode()),
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             strings,
@@ -677,8 +679,8 @@ pub(crate) fn dispatch_retail_hotkey(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend.presentation_view(match_state.session_mode()),
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             strings,
@@ -852,7 +854,7 @@ pub(crate) fn dispatch_retail_hotkey(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            &mut match_state.presentation_mut(),
             settings,
             WheelAction::SidebarUp,
         ),
@@ -860,7 +862,7 @@ pub(crate) fn dispatch_retail_hotkey(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            &mut match_state.presentation_mut(),
             settings,
             WheelAction::SidebarDown,
         ),
@@ -875,8 +877,8 @@ pub(crate) fn dispatch_retail_hotkey(
                 config,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend.presentation_view(match_state.session_mode()),
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 process_assets,
@@ -981,7 +983,7 @@ pub(crate) fn dispatch_retail_hotkey(
                     platform,
                     renderer,
                     &frontend.screen,
-                    match_state,
+                    match_state.presentation_view(),
                     settings,
                 )
             } else {
@@ -1057,8 +1059,8 @@ pub(crate) fn dispatch_retail_hotkey(
                     platform,
                     renderer,
                     diag,
-                    frontend,
-                    match_state,
+                    frontend.presentation_view(match_state.session_mode()),
+                    &mut match_state.presentation_mut(),
                     rules_source,
                     shell_rules,
                     strings,
@@ -1103,8 +1105,8 @@ pub(crate) fn dispatch_retail_hotkey(
                     platform,
                     renderer,
                     diag,
-                    frontend,
-                    match_state,
+                    frontend.presentation_view(match_state.session_mode()),
+                    &mut match_state.presentation_mut(),
                     rules_source,
                     shell_rules,
                     process_assets,
@@ -1129,7 +1131,7 @@ pub(crate) fn dispatch_retail_hotkey(
         }
         HotkeyCommand::FpsCounter => {
             crate::app::presentation::ares_tactical_text::execute_fps_counter(
-                match_state,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
             )
@@ -1171,8 +1173,8 @@ pub(crate) fn dispatch_retail_hotkey(
             config,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend.presentation_view(match_state.session_mode()),
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             process_assets,

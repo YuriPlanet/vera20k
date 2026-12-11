@@ -8,7 +8,7 @@
 //! Phase, catch-up and gadget state belong to `SidebarGadgetState`.
 
 use crate::app::input::commands::preferred_local_owner_name;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
@@ -79,7 +79,10 @@ pub(crate) fn sidebar_action_visits(
 }
 
 /// [`sidebar_action_visits`] for the running match's current pass.
-pub(crate) fn current_sidebar_action_visits(match_state: &MatchState, sidebar_action: bool) -> u64 {
+pub(crate) fn current_sidebar_action_visits(
+    match_state: PresentationMatch<'_>,
+    sidebar_action: bool,
+) -> u64 {
     let tick = match_state
         .sim_runtime
         .presentation()
@@ -104,7 +107,7 @@ pub(crate) fn current_sidebar_action_visits(match_state: &MatchState, sidebar_ac
 /// ([`sidebar_action_visits`]); the view is rebuilt from the moved row by the
 /// pass's republish that follows.
 pub(crate) fn update_sidebar_gadget_state(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     visits: u64,
@@ -122,7 +125,7 @@ pub(crate) fn update_sidebar_gadget_state(
     // A ready tab's completed object is the frame's (`presentation::frame`).
     match_state
         .match_presentation
-        .ensure_frame(&mut match_state.sim_runtime);
+        .ensure_frame(match_state.sim_runtime);
     let Some(frame) = match_state
         .match_presentation
         .frame(&match_state.sim_runtime)

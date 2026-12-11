@@ -1194,8 +1194,10 @@ impl TacticalCaptureSession {
                 SidebarTheme::Yuri
             }
         };
-        let actual_theme =
-            crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules);
+        let actual_theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
+            match_state.presentation_view(),
+            rules,
+        );
         let radar_phase_online = match_state
             .match_presentation
             .radar_anim

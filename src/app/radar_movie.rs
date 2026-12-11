@@ -15,13 +15,14 @@ use std::collections::VecDeque;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::SessionMode;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::movie_playback::{MovieActivity, MoviePlayback};
 use crate::app::movie_subtitles::{self, SubtitleTrack};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -161,7 +162,7 @@ impl RadarMovies {
 /// Request5BF390: campaign world, fixed catalogue ordinal, unlock progress
 /// before the asset check, source-preserving YR media resolution, then append.
 pub(crate) fn enqueue(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
     process_assets: &ProcessAssets,
     renderer: &crate::app::renderer_state::RendererState,
@@ -263,7 +264,7 @@ pub(crate) fn has_pending(presentation: &MatchPresentationState) -> bool {
 /// movie removal never rearms time while another offline pause still exists.
 fn reconcile_pause_clock(
     screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     wall_ms: u64,
 ) {
     if match_state.elapsed_clock_paused(screen) {
@@ -279,8 +280,8 @@ pub(crate) fn service(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -289,10 +290,10 @@ pub(crate) fn service(
     settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
-    if frontend.screen != crate::ui::game_screen::GameScreen::InGame {
+    if *frontend.screen != crate::ui::game_screen::GameScreen::InGame {
         return;
     }
-    if ai_runs(match_state) {
+    if ai_runs(match_state.as_view()) {
         radar_ai(
             audio,
             match_state,
@@ -352,9 +353,9 @@ fn radar_ai_runs(
         && !crate::app::match_runtime::scenario_pause::blocks_main_tick(mode, scenario_paused)
 }
 
-fn ai_runs(match_state: &MatchState) -> bool {
+fn ai_runs(match_state: PresentationMatch<'_>) -> bool {
     radar_ai_runs(
-        match_state.menus.is_open(),
+        match_state.menu_open(),
         match_state.session_mode(),
         match_state
             .sim_runtime
@@ -372,8 +373,8 @@ fn wind_down_retired(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -390,7 +391,7 @@ fn wind_down_retired(
     {
         return;
     }
-    let ai_runs = ai_runs(match_state);
+    let ai_runs = ai_runs(match_state.as_view());
     let eva = process_assets.audio_catalog().map(|catalog| catalog.eva());
     let (selected_done, _) = prelude_inputs(audio, eva);
     let Some(movie_on) = match_state
@@ -427,7 +428,7 @@ fn wind_down_retired(
         false,
     );
     set_detail_floor(
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         false,
     );
@@ -446,7 +447,7 @@ fn wind_down_retired(
             input,
         );
     }
-    reconcile_pause_clock(&frontend.screen, match_state, wall_ms);
+    reconcile_pause_clock(frontend.screen, match_state, wall_ms);
 }
 
 /// The movie half of `RadarClass::AI`: admission (`0x00653963`) and, in mode
@@ -455,7 +456,7 @@ fn wind_down_retired(
 /// a prelude's suspend, or one a retired movie left, lifts on the next pass.
 fn radar_ai(
     audio: &mut AppAudioRuntime,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -508,7 +509,7 @@ fn radar_ai(
             true,
         );
         set_detail_floor(
-            match_state,
+            match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -587,8 +588,8 @@ fn play_head(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -637,12 +638,12 @@ fn play_head(
             input,
         );
     }
-    reconcile_pause_clock(&frontend.screen, match_state, wall_ms);
+    reconcile_pause_clock(frontend.screen, match_state, wall_ms);
     let voice_volume = settings.voice_volume().clamp(0.0, 1.0);
     let activity = activity(
         platform,
         match_state.session_mode(),
-        match_state.menus.is_open(),
+        match_state.flags.menu_open,
     );
     if match_state
         .match_presentation
@@ -718,7 +719,6 @@ fn play_head(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -784,7 +784,7 @@ fn play_head(
                 false,
             );
             set_detail_floor(
-                match_state,
+                match_state.as_view(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -792,7 +792,7 @@ fn play_head(
                 ),
                 false,
             );
-            reconcile_pause_clock(&frontend.screen, match_state, wall_ms);
+            reconcile_pause_clock(frontend.screen, match_state, wall_ms);
         }
     }
     platform.window.request_redraw();
@@ -804,7 +804,7 @@ fn play_head(
 /// (`0x00657C71`). Retirement (`0x005BF450`) leaves it for the next
 /// scenario's `Fill_In_Data`, or for a failed load's wind-down.
 fn set_detail_floor(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     playing: bool,
 ) {
@@ -852,8 +852,8 @@ pub(crate) fn retire(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -886,8 +886,8 @@ pub(crate) fn retire(
         );
     }
     audio.retire_movie_audio(wall_ms);
-    if frontend.screen == crate::ui::game_screen::GameScreen::InGame {
-        reconcile_pause_clock(&frontend.screen, match_state, wall_ms);
+    if *frontend.screen == crate::ui::game_screen::GameScreen::InGame {
+        reconcile_pause_clock(frontend.screen, match_state, wall_ms);
     }
 }
 

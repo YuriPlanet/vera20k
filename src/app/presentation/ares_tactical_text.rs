@@ -19,11 +19,10 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::rules::ruleset::RuleSet;
@@ -49,7 +48,7 @@ pub(crate) struct PlacedLine {
 /// `FPSCounterCommandClass::Execute` (Ares.dll `100022F0`) flips the
 /// counter. The command exists only in a game Ares plays.
 pub(crate) fn execute_fps_counter(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
@@ -105,19 +104,19 @@ pub(crate) fn place_lines(
 pub(crate) fn build_instances(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     if !rules.is_some_and(RuleSet::ares)
-        || frontend.screen != GameScreen::InGame
+        || *screen != GameScreen::InGame
         || (platform.capture.running() && platform.capture.map_picture())
     {
         return (Vec::new(), Vec::new());
     }
-    let presentation = &match_state.match_presentation;
+    let presentation = match_state.match_presentation;
     let fps = presentation.ares_fps_counter.then(|| {
         let detail = presentation.detail.borrow();
         fps_text(detail.frame_rate(), detail.average_frame_rate())
@@ -127,7 +126,7 @@ pub(crate) fn build_instances(
     let (_, view_height) = crate::app::input::camera::tactical_viewport_size(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
@@ -140,8 +139,8 @@ pub(crate) fn build_instances(
     let camera = crate::app::input::camera::battlefield_lane_camera(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.input,
+        screen,
+        match_state.input,
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );

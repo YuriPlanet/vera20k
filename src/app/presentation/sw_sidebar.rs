@@ -5,13 +5,13 @@
 //! Membership is rebuilt at the same seams as the ordinary sidebar; draw
 //! state is refreshed from the live `SuperWeaponView` every frame.
 
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::game_screen::GameScreen;
 use crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
@@ -145,8 +145,8 @@ pub(crate) fn left_sidebar_published(
 pub(crate) fn plan(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -197,13 +197,13 @@ pub(crate) fn plan(
         platform,
         settings,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation.sidebar_layout_spec,
     );
     let [field_x, field_y, _, field_height] = field_parts::rect(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation,
         settings,
         FieldPart::Powers,
@@ -250,7 +250,7 @@ pub(crate) fn plan(
 
 /// Per-frame `can_fire`/progress/readiness refresh, matching `SWButtonClass::Draw`
 /// reading the live `SuperClass`.
-pub(crate) fn refresh_draw_state(match_state: &mut MatchState) {
+pub(crate) fn refresh_draw_state(match_state: &mut PresentationMatchMut<'_>) {
     let Some(runtime) = match_state.sim_runtime.presentation() else {
         return;
     };

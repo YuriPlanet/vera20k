@@ -12,11 +12,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
+use crate::ui::game_screen::GameScreen;
 use crate::map::lighting::CellLightGrid;
 use crate::map::overlay::OverlayEntry;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
@@ -207,7 +207,7 @@ pub(crate) fn build_bridge_body_instances_inner(
 /// Thin `MatchState` wrapper around `build_bridge_body_instances_inner`. Pulls
 /// the live fields the inner function needs out of `match_state` and forwards.
 pub(crate) fn build_bridge_body_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     sw: f32,
     sh: f32,
     out: &mut Vec<CellBody>,
@@ -465,8 +465,8 @@ pub(crate) fn build_bridge_shadow_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
@@ -497,7 +497,7 @@ pub(crate) fn build_bridge_shadow_instances(
     let (width, height) = crate::app::input::camera::tactical_centring_size(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
@@ -506,7 +506,7 @@ pub(crate) fn build_bridge_shadow_instances(
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
     // Translucent fog: the shadow sweep is a second overlay pass, so it needs
     // the same wall-cell concealment as the body sweep.
-    let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
+    let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility())
         .then(|| {
             let viewer =
                 crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)

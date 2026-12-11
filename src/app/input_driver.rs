@@ -1247,13 +1247,16 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::input::layout_edit::mouse(
             &state.platform,
             &state.config,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1388,12 +1391,15 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &state.frontend.screen,
             );
             let mut sounds = UiSounds::default();
+            let frontend_view = state
+                .frontend
+                .presentation_view(state.match_state.session_mode());
             per_factory_bar_action(
                 &state.platform,
                 &mut state.renderer,
                 &state.diag,
-                &state.frontend,
-                &mut state.match_state,
+                frontend_view,
+                &mut state.match_state.presentation_mut(),
                 rules_source,
                 &state.shell_rules,
                 &state.strings,
@@ -1418,13 +1424,16 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let left_sw_frontend = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     let handled_left_sw = pressed
         && handle_left_sw_bar_pointer(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            left_sw_frontend,
+            &mut state.match_state.presentation_mut(),
             left_sw_rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1563,12 +1572,15 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let frontend_view = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         &state.platform,
         &state.renderer,
         &state.diag,
-        &state.frontend,
-        &mut state.match_state,
+        frontend_view,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.process_assets,
@@ -1674,11 +1686,14 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::input::chrome_input::refresh_pointer(
             &state.platform,
             &state.renderer,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.strings,
@@ -1693,12 +1708,15 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::input::layout_edit::cursor_moved(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1902,7 +1920,7 @@ fn apply_watch_view_switched(
         minimap.mark_stale();
     }
     crate::app::presentation::building_anim::set_local_tactical_radar(
-        match_state,
+        &mut match_state.presentation_mut(),
         sfx_player,
         switched.radar_available,
     );

@@ -233,12 +233,13 @@ impl App {
         // frame, so a mid-flight resize simply lets it finish; no snap/cancel.
         Self::invalidate_main_menu_movie_if_base_changed(&renderer.gpu, frontend);
         Self::sync_zoom_pass(platform, renderer, settings);
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             process_assets,
@@ -814,20 +815,25 @@ impl App {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
+                let frontend_view = state
+                    .frontend
+                    .presentation_view(state.match_state.session_mode());
                 tooltips::on_mouse_move(
                     &state.platform,
                     &state.config,
                     &state.renderer,
                     &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
+                    frontend_view,
+                    &mut state.match_state.presentation_mut(),
                     rules_source,
                     &state.shell_rules,
                     &state.strings,
                     &state.settings,
                 )
             }
-            Input::Button(..) => tooltips::on_button_event(&state.diag, &mut state.match_state),
+            Input::Button(..) => {
+                tooltips::on_button_event(&state.diag, &mut state.match_state.presentation_mut())
+            }
             Input::Key(_) | Input::Wheel(_) => {}
         }
         let screen = match layer {
@@ -2298,7 +2304,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
-                    &mut state.match_state,
+                    &mut state.match_state.presentation_mut(),
                     &state.settings,
                     lines,
                 ) {
@@ -2322,12 +2328,15 @@ impl App {
                 } else if let Some(action) =
                     crate::app::presentation::sidebar_actions::wheel_notch(lines)
                 {
+                    let frontend_view = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
                     if !crate::app::presentation::sidebar_actions::sidebar_cameo_wheel(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
-                        &state.frontend,
-                        &mut state.match_state,
+                        frontend_view,
+                        &mut state.match_state.presentation_mut(),
                         crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
                             &state.frontend.screen,
@@ -2347,7 +2356,7 @@ impl App {
                             &state.platform,
                             &state.renderer,
                             &state.frontend.screen,
-                            &mut state.match_state,
+                            &mut state.match_state.presentation_mut(),
                             &state.settings,
                             action,
                         );
@@ -3369,12 +3378,15 @@ impl ApplicationHandler for App {
                         }
                     };
                     if replay_observer {
+                        let frontend_view = state
+                            .frontend
+                            .presentation_view(state.match_state.session_mode());
                         crate::app::input::chrome_input::scroll_sidebar(
                             &state.platform,
                             &state.renderer,
                             &state.diag,
-                            &state.frontend,
-                            &mut state.match_state,
+                            frontend_view,
+                            &mut state.match_state.presentation_mut(),
                             &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
@@ -3725,12 +3737,15 @@ impl ApplicationHandler for App {
                         &state.frontend.screen,
                     );
                     Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);
+                    let frontend_view = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
                     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
                         &state.platform,
                         &mut state.renderer,
                         &state.diag,
-                        &mut state.frontend,
-                        &mut state.match_state,
+                        frontend_view,
+                        &mut state.match_state.presentation_mut(),
                         rules_source,
                         &state.shell_rules,
                         &state.process_assets,
@@ -3904,7 +3919,10 @@ impl ApplicationHandler for App {
                 // `WM_SETCURSOR` with it), so VERA stops drawing mouse.shp rather
                 // than fighting it for the same pixel.
                 state.platform.pointer.leave_client();
-                crate::app::input::tooltips::on_button_event(&state.diag, &mut state.match_state);
+                crate::app::input::tooltips::on_button_event(
+                    &state.diag,
+                    &mut state.match_state.presentation_mut(),
+                );
                 state.platform.window.request_redraw();
             }
             WindowEvent::ModifiersChanged(_) => {

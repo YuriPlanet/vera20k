@@ -6,13 +6,13 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::PlatformState;
 use crate::app::input::commands::preferred_local_owner_name;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::audio::sfx::SfxPlayer;
 use crate::sim::production;
 use crate::ui::game_screen::GameScreen;
@@ -22,7 +22,7 @@ pub(crate) fn sound_listener(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> crate::audio::sfx::SpatialListener {
     let (tactical_width, tactical_height) = crate::app::input::camera::tactical_viewport_size(
@@ -57,7 +57,7 @@ pub(crate) fn refresh_coordinate_sound_gains(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
@@ -425,7 +425,7 @@ pub(crate) fn update_power_bar_anim(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     settings: &RetailOptionsProfile,
     wall_ms: u64,
     visits: u64,
@@ -518,7 +518,7 @@ fn radar_availability_sound(
 
 /// Whether the local player's House has the tactical radar.
 pub(crate) fn local_has_radar(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
     crate::app::match_runtime::tactical_queries::local_has_radar_for(
@@ -554,7 +554,7 @@ pub(crate) fn set_tactical_radar(
 /// the pass's sound drain: a threaded frame's recorded change, and a
 /// watcher's new view, whose House's radar no House update reports.
 pub(crate) fn set_local_tactical_radar(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     sfx_player: &mut Option<SfxPlayer>,
     available: bool,
 ) {
@@ -597,7 +597,7 @@ pub(crate) fn drain_sound_events(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
@@ -620,7 +620,7 @@ pub(crate) fn drain_pending_sound_events(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
@@ -641,7 +641,7 @@ fn drain_sound_events_inner(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
@@ -650,13 +650,13 @@ fn drain_sound_events_inner(
     use crate::audio::sfx::{SpatialSource, spatial_gain};
 
     let events = match_state.match_audio.sound_events.drain();
-    let listener = sound_listener(platform, renderer, screen, match_state, settings);
-    let local_owner = preferred_local_owner_name(&match_state.sim_runtime);
+    let listener = sound_listener(platform, renderer, screen, match_state.as_view(), settings);
+    let local_owner = preferred_local_owner_name(match_state.sim_runtime);
     // The bombs' and owners' coordinates are the frame's
     // (`presentation::frame`).
     match_state
         .match_presentation
-        .ensure_frame(&mut match_state.sim_runtime);
+        .ensure_frame(match_state.sim_runtime);
     let runtime = match_state.sim_runtime.presentation();
     let sim = runtime.map(|rt| rt.simulation.client_world());
     // The queue's sounds name the match rules' table: every producer runs

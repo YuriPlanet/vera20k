@@ -359,7 +359,7 @@ pub(crate) fn step_next_command(ctx: &mut MobileHudCtx<'_>) -> Option<HudStep> {
     #[cfg(target_os = "android")]
     let replay = ctx.match_state.match_diagnostics.is_replay_playback();
     #[cfg(target_os = "android")]
-    let watching = !replay && ctx.match_state.is_watching();
+    let watching = !replay && ctx.match_state.as_view().is_watching();
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
             continue;
@@ -605,7 +605,7 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
         Command::Menu => {
             if ctx.match_state.match_diagnostics.is_replay_playback() {
                 request_leave(LeaveRequest::Replay);
-            } else if ctx.match_state.is_watching() {
+            } else if ctx.match_state.as_view().is_watching() {
                 request_leave(LeaveRequest::Watching);
             } else {
                 return Some(HudStep::Action(HudDispatch::Hotkey(HotkeyCommand::Options)));

@@ -92,7 +92,7 @@ pub(crate) fn render_saved_game_loading<R>(
     let in_match = frontend.screen == crate::ui::game_screen::GameScreen::InGame;
     let side = in_match.then(|| {
         crate::app::presentation::sidebar_render::current_sidebar_theme(
-            match_state,
+            match_state.presentation_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
