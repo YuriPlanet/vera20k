@@ -48,6 +48,8 @@ pub(crate) use vera20k_app_leaf::app::audio_runtime;
 mod browser_lifecycle;
 pub(crate) mod campaign_defeat;
 pub(crate) mod campaign_victory;
+pub(crate) mod cheat_panel;
+pub(crate) mod cheat_panel_runtime;
 pub(crate) use vera20k_app_presentation::app::chrono_screen;
 mod cncnet;
 #[cfg(any(

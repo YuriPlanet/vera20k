@@ -8,6 +8,7 @@
 //! glyphs on screen are drawn into it again.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 use crate::render::atlas_growth::ShelfCursor;
 use crate::render::batch::{BatchRenderer, BatchTexture};
@@ -63,6 +64,10 @@ pub struct GlyphAtlas {
     /// `None` caches a glyph with no pixels, such as a space.
     glyphs: HashMap<GlyphKey, Option<AtlasGlyph>>,
     overflowed: bool,
+    /// Owner-scoped epoch token replaced whenever this atlas is created or
+    /// cleared on overflow, so retained glyph batches drop stale UVs without
+    /// global statics or pointer-reuse aliasing.
+    epoch: Arc<()>,
     gpu: Option<AtlasTexture>,
     /// The texture's alpha, kept so GPU-free tests can read drawn glyphs back.
     #[cfg(test)]
@@ -84,6 +89,7 @@ impl GlyphAtlas {
             shelf: ShelfCursor::with_padding(INITIAL_DIM, INITIAL_DIM, PADDING),
             glyphs: HashMap::new(),
             overflowed: false,
+            epoch: Arc::new(()),
             gpu: None,
             #[cfg(test)]
             alpha: vec![0; (INITIAL_DIM * INITIAL_DIM) as usize],
@@ -122,6 +128,12 @@ impl GlyphAtlas {
         self.gpu.as_ref().map(|gpu| &gpu.batch)
     }
 
+    /// Weak identity token for the current atlas contents; invalidated when
+    /// this atlas is replaced or cleared on overflow.
+    pub fn epoch(&self) -> Weak<()> {
+        Arc::downgrade(&self.epoch)
+    }
+
     /// Start a frame: after an overflow, empty the atlas, doubling it first
     /// while the device allows.
     pub fn begin_frame(&mut self, gpu: Option<(&wgpu::Device, &BatchRenderer)>) {
@@ -130,6 +142,7 @@ impl GlyphAtlas {
         }
         self.overflowed = false;
         self.glyphs.clear();
+        self.epoch = Arc::new(());
         if self.width < self.max_dim {
             self.width = (self.width * 2).min(self.max_dim);
             self.height = self.width;

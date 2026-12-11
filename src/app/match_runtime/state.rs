@@ -116,6 +116,9 @@ pub(crate) struct MatchState {
     /// [`Self::spectate_hold`] so the console can tell "waiting to start"
     /// from "paused while running".
     pub(crate) spectate_pause: bool,
+    /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
+    /// serialized or admitted in online play.
+    pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
 }
 
 impl MatchState {
@@ -135,6 +138,8 @@ impl MatchState {
                 .scenario_exit
                 .as_ref()
                 .and_then(|exit| exit.verdict()),
+            pointer_over_cheat_panel: false,
+            cheat_panel_dragging: self.cheat_panel.is_dragging(),
         }
     }
 
@@ -174,6 +179,67 @@ impl MatchState {
         }
     }
 
+    pub(crate) fn cheat_panel(&self) -> &crate::app::cheat_panel::CheatPanelState {
+        &self.cheat_panel
+    }
+
+    pub(crate) fn cheat_panel_mut(&mut self) -> &mut crate::app::cheat_panel::CheatPanelState {
+        &mut self.cheat_panel
+    }
+
+    pub(crate) fn input_and_cheat_panel_mut(
+        &mut self,
+    ) -> (
+        &crate::app::input::state::MatchInputState,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (&self.input, &mut self.cheat_panel)
+    }
+
+    #[allow(
+        clippy::type_complexity,
+        reason = "disjoint mutable tuple for Cheat Panel service tick"
+    )]
+    pub(crate) fn cheat_service_parts_mut(
+        &mut self,
+    ) -> (
+        &mut super::sim_host::SimHost,
+        &mut crate::app::match_diagnostics::MatchDiagnosticsState,
+        &mut crate::app::input::state::MatchInputState,
+        &crate::map::houses::HouseColorMap,
+        &mut bool,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (
+            &mut self.sim_runtime,
+            &mut self.match_diagnostics,
+            &mut self.input,
+            self.match_presentation.house_color_map(),
+            &mut self.sandbox_full_visibility,
+            &mut self.cheat_panel,
+        )
+    }
+
+    pub(crate) fn cheat_input_parts_mut(
+        &mut self,
+    ) -> (
+        &super::sim_host::SimHost,
+        &mut crate::app::input::state::MatchInputState,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (&self.sim_runtime, &mut self.input, &mut self.cheat_panel)
+    }
+
+    pub(crate) fn cheat_admission_facts(&self) -> crate::app::cheat_panel_runtime::AdmissionFacts {
+        crate::app::cheat_panel_runtime::AdmissionFacts {
+            session_mode: self.session_mode(),
+            live_network_active: self.live_network.is_some(),
+            replay_playback: self.match_diagnostics.is_replay_playback(),
+            watching_active: self.is_watching(),
+            frame_stopped: self.frame_stopped,
+            scenario_exiting: self.scenario_exit.is_some() || self.scenario_outcome.is_some(),
+        }
+    }
     /// Shared ScenarioPause684060 audio hold, independent of menu/debug pause.
     /// Main_Tick55D82C also gates offline world admission on its counter.
     pub(crate) fn presentation_paused(&self, screen: &crate::ui::game_screen::GameScreen) -> bool {
@@ -329,6 +395,7 @@ impl MatchState {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
+            cheat_panel_dragging: self.cheat_panel.is_dragging(),
         }
     }
 
@@ -346,6 +413,7 @@ impl MatchState {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
+            cheat_panel_dragging: self.cheat_panel.is_dragging(),
         };
         (&mut self.input, world)
     }
@@ -375,6 +443,9 @@ impl MatchState {
         locked: bool,
         was_locked: bool,
     ) {
+        if locked {
+            self.cheat_panel.cancel_gesture();
+        }
         let frontend_view = frontend.presentation_view(self.session_mode());
         self.presentation_mut().apply_lock_effect(
             platform,
@@ -962,8 +1033,16 @@ impl MatchState {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
-        self.presentation_view()
-            .cursor_presentation_facts(platform, renderer, &frontend.screen, rules, settings)
+        let mut view = self.presentation_view();
+        view.flags.pointer_over_cheat_panel =
+            crate::app::cheat_panel_runtime::pointer_over_panel(
+                renderer,
+                &frontend.screen,
+                &self.input,
+                &self.cheat_panel,
+                false,
+            );
+        view.cursor_presentation_facts(platform, renderer, &frontend.screen, rules, settings)
     }
 
     /// Read or reuse the kept cursor selection and hover targets (`sim_host::home_answer`).
@@ -989,7 +1068,16 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         targets: &crate::app::input::cursor::CursorTargets,
     ) -> Option<crate::app::types::CursorFeedbackKind> {
-        self.presentation_view().current_cursor_feedback_kind(
+        let mut view = self.presentation_view();
+        view.flags.pointer_over_cheat_panel =
+            crate::app::cheat_panel_runtime::pointer_over_panel(
+                renderer,
+                &frontend.screen,
+                &self.input,
+                &self.cheat_panel,
+                false,
+            );
+        view.current_cursor_feedback_kind(
             platform,
             config,
             renderer,

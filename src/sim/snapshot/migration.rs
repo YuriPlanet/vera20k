@@ -291,6 +291,15 @@ const ON_PARACHUTED: (&str, &[&str]) = ("ObjectFallState", &["on_parachuted"]);
 // gather animation it played. Empty lists are zero bytes and need no fill.
 const PHOBOS_ORE_GATHERING: u32 = 0x9991_E97E;
 const PROCESSED_TYPE_ORE_GATHERING: (&str, &[&str]) = ("ProcessedType", &["ore_gathering"]);
+// Each type's weapon offsets keep Phobos' own `AlternateFLHs`
+// (`WeaponOffsets::phobos_alternate_flhs`), which every rules pass that reads
+// the type appends to. No earlier writer kept them, so every older world's
+// processed rules convert with the list empty, and a Phobos game then answers
+// its ports as that writer did: the stock five, then `AlternateFLH5`. An
+// empty list is zero bytes and needs no fill.
+const PHOBOS_ALTERNATE_FLH_PORTS: u32 = 0xCFD7_1875;
+const WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS: (&str, &[&str]) =
+    ("WeaponOffsets", &["phobos_alternate_flhs"]);
 // Phobos' crate improvements keep five `[CrateRules]` values on `CrateRules`:
 // whether `FreeMCV` was written, `CrateOnlyOnLand`, `UnitCrateVehicleCap`,
 // `HealBaseNoScatter` and `FreeMCV.CreditsThreshold`. No earlier writer stored
@@ -300,6 +309,10 @@ const PHOBOS_HEAL_BASE_NO_SCATTER: u32 = 0xE73C_0D54;
 /// The crate-improvements writer stored the four earlier `[CrateRules]` values
 /// but not `HealBaseNoScatter`.
 const PHOBOS_CRATE_IMPROVEMENTS: u32 = 0xA0BB_A6FD;
+/// Both branches' writers: Phobos' `AlternateFLHs` and the five crate values.
+/// This writer is newer than either branch's own layout, so a save from either
+/// branch converts by filling only the field that branch lacked.
+const PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE: u32 = 0x84E5_8A65;
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
     "CrateRules",
     &[
@@ -365,7 +378,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_HEAL_BASE_NO_SCATTER
+        && snapshot_layout() == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2371,25 +2384,39 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PER_FACTORY_QUEUES
         | PHOBOS_FALLING_DAMAGE
         | PHOBOS_ORE_GATHERING
-        | PHOBOS_CRATE_IMPROVEMENTS => &[],
+        | PHOBOS_CRATE_IMPROVEMENTS
+        | PHOBOS_HEAL_BASE_NO_SCATTER
+        | PHOBOS_ALTERNATE_FLH_PORTS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
     // only the custom-insignia extension is newer. No earlier writer stores
     // the per-factory waiting orders, none before the falling-damage writer
     // stores `OnParachuted`, none before the harvester-gathering writer
-    // stores the `OreGathering.*` lists, and none before the crate-improvement
-    // writer stores the four Phobos `[CrateRules]` values.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_CRATE_IMPROVEMENTS {
-        &[HEAL_BASE_NO_SCATTER_FIELD]
-    } else if source == PHOBOS_ORE_GATHERING {
+    // stores the `OreGathering.*` lists, and none before the alternate FLH
+    // ports writer stores Phobos' own `AlternateFLHs`.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ALTERNATE_FLH_PORTS {
         &[CRATE_RULES_FIELDS]
+    } else if source == PHOBOS_HEAL_BASE_NO_SCATTER {
+        &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS]
+    } else if source == PHOBOS_CRATE_IMPROVEMENTS {
+        &[
+            HEAL_BASE_NO_SCATTER_FIELD,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+        ]
+    } else if source == PHOBOS_ORE_GATHERING {
+        &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
     } else if source == PHOBOS_FALLING_DAMAGE {
-        &[PROCESSED_TYPE_ORE_GATHERING, CRATE_RULES_FIELDS]
+        &[
+            PROCESSED_TYPE_ORE_GATHERING,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+            CRATE_RULES_FIELDS,
+        ]
     } else if source == PER_FACTORY_QUEUES {
         &[
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
         ]
     } else if source == PHOBOS_JUMPJET_CLIMB {
@@ -2397,6 +2424,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
         ]
     } else if source == PHOBOS_INSIGNIA {
@@ -2405,6 +2433,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
         ]
     } else if source == PHOBOS_PIP_SCALE {
@@ -2414,6 +2443,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
         ]
     } else if source == PHOBOS_ORE_SPAWNERS {
@@ -2424,6 +2454,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
         ]
     } else {
@@ -2435,6 +2466,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
         ]
     };
@@ -2487,7 +2519,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PER_FACTORY_QUEUES
             | PHOBOS_FALLING_DAMAGE
             | PHOBOS_ORE_GATHERING
-            | PHOBOS_CRATE_IMPROVEMENTS => &[],
+            | PHOBOS_CRATE_IMPROVEMENTS
+            | PHOBOS_HEAL_BASE_NO_SCATTER
+            | PHOBOS_ALTERNATE_FLH_PORTS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2532,7 +2566,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PER_FACTORY_QUEUES
             | PHOBOS_FALLING_DAMAGE
             | PHOBOS_ORE_GATHERING
-            | PHOBOS_CRATE_IMPROVEMENTS => &[],
+            | PHOBOS_CRATE_IMPROVEMENTS
+            | PHOBOS_HEAL_BASE_NO_SCATTER
+            | PHOBOS_ALTERNATE_FLH_PORTS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2564,7 +2600,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
     if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_HEAL_BASE_NO_SCATTER
+        || target != PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -2723,7 +2759,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_HEAL_BASE_NO_SCATTER
+            || snapshot_layout() != PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2828,7 +2864,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_HEAL_BASE_NO_SCATTER);
+        assert_eq!(snapshot_layout(), PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE);
     }
 
     #[test]
@@ -2893,6 +2929,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
             ]
         );
@@ -2930,6 +2967,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
             ]
         );
@@ -2957,6 +2995,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
             ]
         );
@@ -2975,6 +3014,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
             ]
         );
@@ -2994,6 +3034,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
             ]
         );
@@ -3009,17 +3050,22 @@ mod tests {
         assert!(decoded.demands().is_empty());
     }
 
-    /// The falling-damage writer lacks only the harvester gathering lists,
-    /// and the zero bytes an absent field reads are their empty default.
+    /// The falling-damage writer lacks the harvester gathering lists and
+    /// Phobos' alternate FLH list, and the zero bytes an absent field reads
+    /// are the gathering lists' empty default.
     #[test]
-    fn the_falling_damage_writer_lacks_only_the_ore_gathering_lists() {
+    fn the_falling_damage_writer_lacks_the_ore_gathering_lists_and_phobos_ports() {
         let previous = previous_layout(PHOBOS_FALLING_DAMAGE).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[PROCESSED_TYPE_ORE_GATHERING, CRATE_RULES_FIELDS]
+            &[
+                PROCESSED_TYPE_ORE_GATHERING,
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+                CRATE_RULES_FIELDS
+            ]
         );
 
         let empty = crate::rules::object_type::PhobosOreGathering::default();
@@ -3030,16 +3076,68 @@ mod tests {
         assert_eq!(decoded, empty);
     }
 
-    /// The ore-gathering writer lacks only the five Phobos crate-rule values,
-    /// and converts them with the constructor defaults: absent, off, 50,
-    /// absent and 1500.
+    /// The harvester-gathering writer lacks Phobos' alternate FLH list.
+    /// Its processed rules decode without it, and a Phobos game answers as
+    /// that writer did: the stock five, then `AlternateFLH5`, then nothing.
+    /// With Phobos off the sixth port is the stock zero one.
     #[test]
-    fn the_ore_gathering_writer_lacks_only_the_crate_rules_improvements() {
+    fn the_ore_gathering_writer_lacks_phobos_alternate_flhs() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
         let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[CRATE_RULES_FIELDS]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
+        );
+
+        let processed =
+            RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"))
+                .process_with_fixed_art(&IniFile::from_str(
+                    "[A]\nAlternateFLH0=10,0,0\nAlternateFLH5=60,0,0\nAlternateFLH6=70,0,0\n",
+                ))
+                .unwrap();
+        let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert!(!missing.is_empty(), "every type's Phobos list is absent");
+
+        let port = |layers: &ProcessedRulesLayers, port: usize, phobos: bool| {
+            let flh = RuleSet::from_processed_rules(layers)
+                .unwrap()
+                .object("T")
+                .unwrap()
+                .alternate_fire_flh(port, phobos);
+            [flh.forward, flh.lateral, flh.height]
+        };
+        assert_eq!(port(&processed, 6, true), [70, 0, 0]);
+        assert_eq!(port(&decoded, 0, true), [10, 0, 0]);
+        assert_eq!(port(&decoded, 5, true), [60, 0, 0]);
+        assert_eq!(
+            port(&decoded, 6, true),
+            [0; 3],
+            "the converted world has no seventh port"
+        );
+        assert_eq!(port(&decoded, 0, false), [10, 0, 0]);
+        assert_eq!(port(&decoded, 5, false), [0; 3]);
+    }
+
+    /// The ore-gathering writer also lacks the five Phobos crate-rule values,
+    /// and converts them with the constructor defaults: absent, off, 50,
+    /// absent and 1500.
+    #[test]
+    fn the_ore_gathering_writer_lacks_the_crate_rules_improvements() {
+        let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
+        assert_eq!(
+            previous.common_absent_fields,
+            &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
+        );
 
         // The fills are the codec's encoding of the values, not hand bytes.
         assert_eq!(save_codec::serialize(&50i32).unwrap(), VEHICLE_CAP_FIFTY);
@@ -3073,6 +3171,81 @@ mod tests {
         assert_eq!(decoded.unit_crate_vehicle_cap, 50);
         assert_eq!(decoded.heal_base_no_scatter, None);
         assert_eq!(decoded.free_mcv_credits_threshold, 1500);
+    }
+
+    /// The alternate-FLH writer predates the crate values: its world gains
+    /// all five with the Phobos constructor defaults.
+    #[test]
+    fn the_alternate_flh_writer_lacks_only_the_crate_rules() {
+        let previous = previous_layout(PHOBOS_ALTERNATE_FLH_PORTS).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[CRATE_RULES_FIELDS]);
+
+        let mut current = crate::rules::crate_rules::CrateRules::default();
+        current.free_mcv_present = true;
+        current.crate_only_on_land = true;
+        current.unit_crate_vehicle_cap = 7;
+        current.heal_base_no_scatter = Some(true);
+        current.free_mcv_credits_threshold = 9;
+        let old = save_codec::serialize_previous(&current, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::rules::crate_rules::CrateRules, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 5);
+        assert!(!decoded.free_mcv_present);
+        assert!(!decoded.crate_only_on_land);
+        assert_eq!(decoded.unit_crate_vehicle_cap, 50);
+        assert_eq!(decoded.heal_base_no_scatter, None);
+        assert_eq!(decoded.free_mcv_credits_threshold, 1500);
+    }
+
+    /// The crate writer predates Phobos' `AlternateFLHs`: its world gains an
+    /// empty list and answers its ports as it played.
+    #[test]
+    fn the_heal_base_writer_lacks_only_phobos_alternate_flhs() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
+        let previous = previous_layout(PHOBOS_HEAL_BASE_NO_SCATTER).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS]
+        );
+
+        let processed =
+            RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"))
+                .process_with_fixed_art(&IniFile::from_str(
+                    "[A]\nAlternateFLH0=10,0,0\nAlternateFLH5=60,0,0\nAlternateFLH6=70,0,0\n",
+                ))
+                .unwrap();
+        let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert!(!missing.is_empty());
+        let object = RuleSet::from_processed_rules(&decoded).unwrap();
+        let object = object.object("T").unwrap();
+        let sixth = object.alternate_fire_flh(6, true);
+        assert_eq!([sixth.forward, sixth.lateral, sixth.height], [0; 3]);
+        let fifth = object.alternate_fire_flh(5, true);
+        assert_eq!([fifth.forward, fifth.lateral, fifth.height], [60, 0, 0]);
+    }
+
+    #[test]
+    fn the_crate_improvements_writer_lacks_heal_base_and_alternate_flhs() {
+        let previous = previous_layout(PHOBOS_CRATE_IMPROVEMENTS).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                HEAL_BASE_NO_SCATTER_FIELD,
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS
+            ]
+        );
     }
 
     #[test]
@@ -3634,7 +3807,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_HEAL_BASE_NO_SCATTER);
+            assert_eq!(migrated.layout, PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3726,7 +3899,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_HEAL_BASE_NO_SCATTER
+            || snapshot_layout() != PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

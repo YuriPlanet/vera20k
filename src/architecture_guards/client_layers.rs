@@ -126,6 +126,8 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/browser_lifecycle.rs", Layer::Entry),
     ("app/campaign_defeat.rs", Layer::Entry),
     ("app/campaign_victory.rs", Layer::Entry),
+    ("app/cheat_panel/", Layer::Leaf),
+    ("app/cheat_panel_runtime.rs", Layer::Input),
     ("app/chrono_screen.rs", Layer::Presentation),
     ("app/cncnet.rs", Layer::Entry),
     ("app/commander_feedback.rs", Layer::Presentation),

@@ -193,6 +193,16 @@ fn edit_target<R>(
     }
     [
         (
+            ImeTarget::CheatPanel,
+            crate::app::cheat_panel_runtime::ime_edit_rect(
+                &frontend.screen,
+                match_state.cheat_panel(),
+                match_state.menus.is_open(),
+                match_state.paused(),
+                match_state.is_input_locked(),
+            ),
+        ),
+        (
             ImeTarget::InGameChat,
             crate::app::input::messages::ime_edit_rect(
                 renderer,
@@ -262,6 +272,15 @@ fn edit_target<R>(
 /// (`ui::shell::controller`, `util::android_ime`).
 #[cfg(target_os = "android")]
 fn edit_target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
+    if let Some(rect) = crate::app::cheat_panel_runtime::ime_edit_rect(
+        &state.frontend.screen,
+        state.match_state.cheat_panel(),
+        state.match_state.menus.is_open(),
+        state.match_state.paused(),
+        state.match_state.is_input_locked(),
+    ) {
+        return Some((ImeTarget::CheatPanel, rect));
+    }
     if let Some(rect) = crate::app::input::messages::ime_edit_rect(
         &state.renderer,
         &state.frontend.screen,
@@ -702,6 +721,11 @@ mod android {
     /// hides what it holds (a password box), and whether it is ASCII-only.
     fn seed(state: &AppState, focused: ImeTarget) -> Option<(String, usize, bool, bool)> {
         match focused {
+            ImeTarget::CheatPanel => state
+                .match_state
+                .cheat_panel()
+                .focused_field_ime_state()
+                .map(|(text, caret, byte_only)| (text.to_owned(), caret, false, byte_only)),
             ImeTarget::InGameChat => {
                 crate::app::input::messages::ime_edit_state(&state.match_state.messages)
                     .map(|(text, caret)| (text, caret, false, false))
@@ -791,7 +815,7 @@ mod android {
             // The shell edit deletes whole characters. In-game chat pops one
             // UTF-16 unit at a time and its caret is always at the end.
             let backspaces = match focused {
-                ImeTarget::Gui => removed,
+                ImeTarget::Gui | ImeTarget::CheatPanel => removed,
                 ImeTarget::InGameChat => {
                     text.chars().rev().take(removed).map(char::len_utf16).sum()
                 }
@@ -823,6 +847,7 @@ mod android {
     /// One Backspace, through the screen's own key path.
     fn backspace(state: &mut AppState, focused: ImeTarget) {
         match focused {
+            ImeTarget::CheatPanel => state.match_state.cheat_panel_mut().backspace_focused(),
             ImeTarget::InGameChat => crate::app::input_driver::chat_backspace(state),
             ImeTarget::Gui => gui_key(state, Some(winit::keyboard::KeyCode::Backspace), None),
         }
@@ -859,6 +884,9 @@ pub(crate) fn event(state: &mut AppState, event: Ime) {
 /// WM_IME_CHAR's consumers: each screen's own text path.
 fn commit(state: &mut AppState, text: &str) {
     match target(state).map(|(target, _)| target) {
+        Some(ImeTarget::CheatPanel) => {
+            state.match_state.cheat_panel_mut().insert_text(text);
+        }
         Some(ImeTarget::InGameChat) => crate::app::input_driver::chat_commit_text(state, text),
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::LanLobbyChat) => crate::app::shell_lan::key_press(state, None, Some(text)),

@@ -27,10 +27,17 @@ pub struct WeaponOffsets {
     base: [WeaponSlotGeometry; WEAPON_SLOT_COUNT],
     elite: [WeaponSlotGeometry; WEAPON_SLOT_COUNT],
     alternate: [[i32; 3]; 5],
-    /// Phobos ART `AlternateFLH5=`; the sixth port is read only by the
-    /// extension, so its absence stays distinct from a zero coordinate.
+    /// Phobos ART `AlternateFLH5=` as each read that names it leaves it,
+    /// absence distinct from a zero coordinate. The config digest covers
+    /// it, and a world converted from a writer before
+    /// `phobos_alternate_flhs` answers its sixth port from it.
     #[serde(default)]
     alternate5: Option<[i32; 3]>,
+    /// Phobos `TechnoTypeExt::AlternateFLHs`: each ART read appends its
+    /// ports, `AlternateFLH0` and up, after the earlier reads' ones. A
+    /// Phobos game answers every port from it.
+    #[serde(default)]
+    phobos_alternate_flhs: Vec<[i32; 3]>,
     /// Phobos UnitType ART `ExtraTurretCount=`; extra turrets past the first.
     #[serde(default)]
     extra_turret_count: i32,
@@ -133,14 +140,33 @@ impl WeaponOffsets {
         for (port, offset) in self.alternate.iter_mut().enumerate() {
             *offset = art.read_coord3(&format!("AlternateFLH{port}"), self.base[0].flh);
         }
-        // Phobos `TechnoTypeExt::LoadFromINIFile`, `Ext/TechnoType/Body.cpp:
-        // 1345-1366`: the loop reads a sixth `AlternateFLH5` only when the key
-        // is present; an absent key leaves the vector at the stock five ports.
         self.alternate5 = crate::rules::phobos_switch::phobos_read(|| {
             art.read_phobos_nullable_coord3("AlternateFLH5", self.alternate5)
         });
+        // Phobos `TechnoTypeExt::LoadFromINIFile` (`Ext/TechnoType/Body.cpp`)
+        // reads `AlternateFLH0` and up, each into a fresh `Nullable` with its
+        // own parser: one of the first five left unset takes the Weapon[0]
+        // coordinate, and the first one after them left unset (absent, empty,
+        // cleared or not three numbers) ends the loop. Its
+        // `AlternateFLHs.size() < i` test never holds, so each read appends
+        // its ports after the earlier reads' ones.
+        for port in 0usize.. {
+            let key = format!("AlternateFLH{port}");
+            let read = || art.read_phobos_nullable_coord3(&key, None);
+            // The first five are the stock keys; Phobos' own start at the sixth.
+            let offset = if port < 5 {
+                read()
+            } else {
+                crate::rules::phobos_switch::phobos_read(read)
+            };
+            match offset {
+                Some(offset) => self.phobos_alternate_flhs.push(offset),
+                None if port < 5 => self.phobos_alternate_flhs.push(self.base[0].flh),
+                None => break,
+            }
+        }
         // Phobos `TechnoTypeExt::LoadFromINIFile`, `Ext/TechnoType/Body.cpp:
-        // 1365-1366`: two ART `Nullable<bool>` reads. `phobos_read` records a
+        // 1343-1344`: two ART `Nullable<bool>` reads. `phobos_read` records a
         // present key as the extension's, so the key alone turns Phobos on.
         self.alternate_flh_on_turret = crate::rules::phobos_switch::phobos_read(|| {
             art.read_phobos_nullable_bool("AlternateFLH.OnTurret", self.alternate_flh_on_turret)
@@ -309,21 +335,43 @@ impl WeaponOffsets {
         }
     }
 
-    /// GetFLH6F3AF5..6F3B21: ports beyond the five stored coordinates are
-    /// zero, unless Phobos supplied the sixth `AlternateFLH5` port.
-    pub fn alternate(&self, port: usize) -> Flh {
-        if port < self.alternate.len() {
-            self.alternate[port].into()
+    /// GetFLH6F3AF5..6F3B21: the stock game has five ports and answers zero
+    /// past them, whatever ART holds. Phobos' `TechnoClass_GetFLH` hook
+    /// (`Ext/Techno/Hooks.Firing.cpp`) answers every port from its
+    /// `AlternateFLHs` instead, and zero past the last one.
+    pub fn alternate(&self, port: usize, phobos: bool) -> Flh {
+        let offset = if !phobos {
+            self.alternate.get(port)
+        } else if !self.phobos_alternate_flhs.is_empty() {
+            self.phobos_alternate_flhs.get(port)
         } else if port == 5 {
-            self.alternate5.unwrap_or_default().into()
+            // Every type a rules pass read has the list. A world converted
+            // from a writer before it answers as that writer did: the stock
+            // five, then `AlternateFLH5`.
+            self.alternate5.as_ref()
         } else {
-            Flh::default()
-        }
+            self.alternate.get(port)
+        };
+        offset.copied().unwrap_or_default().into()
     }
 
-    /// The Phobos sixth port, when ART supplied it.
+    /// The latest ART read's Phobos `AlternateFLH5=`, for the config digest
+    /// and for a world converted from an older save, which has no Phobos list.
+    /// Shots take the sixth port from [`Self::alternate`]: under Phobos that
+    /// answers from the list, which keeps the first read's value.
     pub fn alternate5(&self) -> Option<Flh> {
         self.alternate5.map(Flh::from)
+    }
+
+    /// Phobos' `AlternateFLHs` where they answer some port apart from the
+    /// stock five and `alternate5`, which the config digest covers already:
+    /// a later rules pass appended its ports, a key after `AlternateFLH5`
+    /// added one, or Phobos' parser read a stock port apart. `None` for a
+    /// type read once without any of these, and for a converted world.
+    pub fn distinct_phobos_alternate_flhs(&self) -> Option<&[[i32; 3]]> {
+        let ports = &self.phobos_alternate_flhs;
+        let stock = self.alternate.iter().chain(&self.alternate5);
+        (!ports.is_empty() && !ports.iter().eq(stock)).then_some(ports.as_slice())
     }
 
     /// Phobos UnitType `ExtraTurretCount=`.
@@ -514,6 +562,175 @@ mod tests {
             RuleSet::from_processed_rules(&processed).unwrap().phobos(),
             "AlternateFLH.ApplyVehicle alone must turn Phobos on"
         );
+    }
+
+    fn port(offsets: &WeaponOffsets, port: usize, phobos: bool) -> [i32; 3] {
+        let flh = offsets.alternate(port, phobos);
+        [flh.forward, flh.lateral, flh.height]
+    }
+
+    /// Phobos' `AlternateFLH%u` loop reads the five stock ports with its own
+    /// parser, an unset one taking the Weapon[0] coordinate, then runs on
+    /// from `AlternateFLH5` until a key sets nothing. Each rules pass that
+    /// reads the type appends its ports again; the stock game keeps five
+    /// ports, which each pass reads anew.
+    #[test]
+    fn phobos_alternate_flhs_run_on_and_each_read_appends() {
+        const W: [i32; 3] = [1, 2, 3];
+        let mut layers =
+            RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"));
+        let art = IniFile::from_str(
+            "[A]\nPrimaryFireFLH=1,2,3\nAlternateFLH0=10,0,0\nAlternateFLH1=$20,1Ah,0\n\
+             AlternateFLH5=50,0,0\nAlternateFLH6=60,0,0\nAlternateFLH7=70,1,2\n\
+             AlternateFLH9=90,0,0\n\
+             [B]\nAlternateFLH0=15,0,0\nAlternateFLH5=55,0,0\n\
+             [C]\nAlternateFLH5=<default>\nAlternateFLH6=99,0,0\n",
+        );
+        let first = layers.process_with_fixed_art(&art).unwrap();
+        assert!(RuleSet::from_processed_rules(&first).unwrap().phobos());
+        let restored: ProcessedRulesLayers =
+            save_codec::deserialize(&save_codec::serialize(&first).unwrap()).unwrap();
+        for state in [&first, &restored] {
+            let offsets = offsets(state, "T");
+            assert_eq!(
+                offsets.phobos_alternate_flhs,
+                [
+                    [10, 0, 0],
+                    [20, 26, 0],
+                    W,
+                    W,
+                    W,
+                    [50, 0, 0],
+                    [60, 0, 0],
+                    [70, 1, 2]
+                ]
+            );
+            assert_eq!(
+                port(offsets, 1, false),
+                W,
+                "the stock reader rejects `$20,1Ah,0`"
+            );
+            assert_eq!(port(offsets, 1, true), [20, 26, 0]);
+            assert_eq!(port(offsets, 7, true), [70, 1, 2]);
+            assert_eq!(
+                port(offsets, 8, true),
+                [0; 3],
+                "the missing AlternateFLH8 ends the ports"
+            );
+            assert_eq!(
+                port(offsets, 9, true),
+                [0; 3],
+                "a key past the gap is never read"
+            );
+            assert_eq!(
+                port(offsets, 5, false),
+                [0; 3],
+                "Phobos off keeps the stock five"
+            );
+        }
+
+        // A game mode that reads T again appends its new image's ports after
+        // the first read's: the ninth port is B's AlternateFLH0. The stock
+        // five follow the latest read.
+        layers.push(
+            RulesLayerKind::GameMode,
+            IniFile::from_str("[T]\nImage=B\n"),
+        );
+        let second = layers.process_with_fixed_art(&art).unwrap();
+        let offsets_b = offsets(&second, "T");
+        assert_eq!(offsets_b.phobos_alternate_flhs.len(), 8 + 6);
+        assert_eq!(port(offsets_b, 0, true), [10, 0, 0]);
+        assert_eq!(port(offsets_b, 0, false), [15, 0, 0]);
+        assert_eq!(port(offsets_b, 5, true), [50, 0, 0]);
+        assert_eq!(port(offsets_b, 8, true), [15, 0, 0]);
+        assert_eq!(port(offsets_b, 13, true), [55, 0, 0]);
+        assert_eq!(port(offsets_b, 14, true), [0; 3]);
+        assert_eq!(offsets_b.alternate5, Some([55, 0, 0]));
+
+        // A cleared `AlternateFLH5` ends a read after its five stock ports.
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[T]\nImage=C\n"),
+        );
+        let third = layers.process_with_fixed_art(&art).unwrap();
+        let offsets_c = offsets(&third, "T");
+        assert_eq!(offsets_c.phobos_alternate_flhs.len(), 8 + 6 + 5);
+        assert_eq!(offsets_c.phobos_alternate_flhs[14..], [W; 5]);
+        assert_eq!(port(offsets_c, 19, true), [0; 3]);
+        assert_eq!(offsets_c.alternate5, None);
+    }
+
+    /// An unset one of the first five takes the Weapon[0] FLH that the weapon
+    /// block left, `Weapon1FLH` on a type with turrets. A later pass without
+    /// the type's own section does not read it again, so it appends nothing.
+    #[test]
+    fn phobos_alternate_flhs_default_to_weapon1_and_skip_passes_without_the_type() {
+        const W1: [i32; 3] = [4, 5, 6];
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[VehicleTypes]\n0=T\n[T]\nImage=A\nTurretCount=1\nWeaponCount=1\n",
+        ));
+        let art = IniFile::from_str(
+            "[A]\nPrimaryFireFLH=9,9,9\nWeapon1FLH=4,5,6\nAlternateFLH1=7,0,0\n\
+             AlternateFLH5=50,0,0\n",
+        );
+        let expected = [W1, [7, 0, 0], W1, W1, W1, [50, 0, 0]];
+        let first = layers.process_with_fixed_art(&art).unwrap();
+        assert_eq!(offsets(&first, "T").phobos_alternate_flhs, expected);
+        for kind in [RulesLayerKind::GameMode, RulesLayerKind::Scenario] {
+            layers.push(kind, IniFile::from_str("[OTHER]\nStrength=1\n"));
+            let later = layers.process_with_fixed_art(&art).unwrap();
+            assert_eq!(
+                offsets(&later, "T").phobos_alternate_flhs,
+                expected,
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// The first key after the stock five that sets nothing ends the run,
+    /// whatever follows: an empty value, a clearing token or text that is
+    /// not three numbers. Without a set `AlternateFLH5`, `AlternateFLH6` is
+    /// never read, so it neither adds a port nor turns Phobos on.
+    #[test]
+    fn phobos_alternate_flhs_end_at_the_first_key_that_sets_nothing() {
+        let read = |art: &str| {
+            RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"))
+                .process_with_fixed_art(&IniFile::from_str(art))
+                .unwrap()
+        };
+        for (stop, value) in [
+            (5, ""),
+            (5, "1,2"),
+            (6, "none"),
+            (6, "<default>"),
+            (6, "60,0,x"),
+            (7, "<none>"),
+        ] {
+            let keys: String = (5..9)
+                .map(|port| {
+                    if port == stop {
+                        format!("AlternateFLH{port}={value}\n")
+                    } else {
+                        format!("AlternateFLH{port}={port}0,0,0\n")
+                    }
+                })
+                .collect();
+            let processed = read(&format!("[A]\n{keys}"));
+            let offsets = offsets(&processed, "T");
+            assert_eq!(
+                offsets.phobos_alternate_flhs.len(),
+                stop,
+                "AlternateFLH{stop}={value}"
+            );
+            assert_eq!(port(offsets, stop, true), [0; 3]);
+        }
+
+        let processed = read("[A]\nAlternateFLH6=60,0,0\n");
+        let offsets = offsets(&processed, "T");
+        assert!(offsets.alternate5().is_none());
+        assert_eq!(offsets.phobos_alternate_flhs, [[0; 3]; 5]);
+        assert_eq!(port(offsets, 6, true), [0; 3]);
+        assert!(!RuleSet::from_processed_rules(&processed).unwrap().phobos());
     }
 
     #[test]

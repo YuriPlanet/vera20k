@@ -161,6 +161,14 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
         .scroll_text(session_mode);
     let modifiers = state.match_state.input.hotkey_modifiers();
     let skirmish_available = skirmish_input_available(&state.match_state);
+    let spawn_cancel_available = chat::spawn_cancel_allowed(
+        session_mode,
+        state.match_state.match_diagnostics.is_replay_playback(),
+        state.match_state.frame_stopped,
+        state.match_state.paused(),
+        state.match_state.sim_runtime.campaign_input_locked(session_mode),
+        state.match_state.sim_runtime.house_outcome_wait_pending(),
+    );
     let skirmish_cheats_enabled = state.settings.skirmish_cheats();
     let skirmish_spawn_armed = state.match_state.input.skirmish_spawn.is_some();
     let mut effects = ChatEffects::default();
@@ -195,6 +203,7 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
             session_mode,
             modifiers,
             skirmish_available,
+            spawn_cancel_available,
             skirmish_cheats_enabled,
             skirmish_spawn_armed,
             edge,
@@ -569,6 +578,16 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
     ready_skirmish_cheats(state)?;
     match parse_skirmish_command(line)? {
         SkirmishCommand::Help => Ok(crate::i18n::tr("VERA:CheatHelp")),
+        SkirmishCommand::TogglePanel => {
+            if !state.match_state.cheat_panel().admitted() {
+                return Err("VERA:CheatUnavailable");
+            }
+            if state.match_state.cheat_panel_mut().toggle_open() {
+                Ok("Cheat Panel opened.".to_owned())
+            } else {
+                Ok("Cheat Panel closed.".to_owned())
+            }
+        }
         SkirmishCommand::Apply(command) => {
             apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
         }
@@ -610,6 +629,8 @@ fn cancel_skirmish_spawn(
         return false;
     }
     match_state.input.tactical_mouse.release();
+    let cancelled = crate::i18n::tr("VERA:CheatSpawnCancelled");
+    match_state.cheat_panel_mut().set_status(cancelled.clone());
     let mut ctx = match_state.message_ctx(
         platform,
         renderer,
@@ -619,10 +640,7 @@ fn cancel_skirmish_spawn(
         shell_rules,
         settings,
     );
-    crate::app::input::messages::post_selection_navigation_text(
-        &mut ctx,
-        &crate::i18n::tr("VERA:CheatSpawnCancelled"),
-    );
+    crate::app::input::messages::post_selection_navigation_text(&mut ctx, &cancelled);
     true
 }
 
@@ -673,6 +691,11 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
             if !matches!(result, Err("VERA:CheatPointAtMap")) {
                 state.match_state.input.skirmish_spawn = None;
             }
+            let feedback = result.unwrap_or_else(crate::i18n::tr);
+            state
+                .match_state
+                .cheat_panel_mut()
+                .set_status(feedback.clone());
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -686,10 +709,7 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
                 &state.shell_rules,
                 &state.settings,
             );
-            crate::app::input::messages::post_selection_navigation_text(
-                &mut ctx,
-                &result.unwrap_or_else(crate::i18n::tr),
-            );
+            crate::app::input::messages::post_selection_navigation_text(&mut ctx, &feedback);
         }
         (MouseButton::Right, true) => {
             let cursor = state.match_state.input.cursor_position();
@@ -721,6 +741,23 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
     true
 }
 
+fn offline_trainer_spawn_available(
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+) -> bool {
+    let mode = match_state.session_mode();
+    matches!(mode, SessionMode::Campaign | SessionMode::Skirmish)
+        && settings.skirmish_cheats()
+        && !match_state.match_diagnostics.is_replay_playback()
+        && match_state.live_network.is_none()
+        && !match_state.frame_stopped
+        && !match_state.paused()
+        && !match_state.sim_runtime.campaign_input_locked(mode)
+        && !match_state.sim_runtime.house_outcome_wait_pending()
+        && match_state.scenario_exit.is_none()
+        && match_state.scenario_outcome.is_none()
+}
+
 fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
     use crate::app::match_runtime::sim_tick;
     // Preserve the point in the displayed camera before joining an outstanding tick.
@@ -734,7 +771,28 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         state.match_state.pointer_over_chrome(),
     )
     .ok_or("VERA:CheatPointAtMap")?;
-    ready_skirmish_cheats(state)?;
+    // Offline Campaign spawns and spawns targeted at another house route
+    // through the offline trainer, while self-targeted offline Skirmish spawns
+    // preserve the replay-recorded SkirmishCheat path.
+    let is_campaign = state.match_state.session_mode() == SessionMode::Campaign;
+    let has_target_house = state
+        .match_state
+        .input
+        .skirmish_spawn
+        .as_ref()
+        .is_some_and(|order| order.target_house().is_some());
+    let use_trainer = is_campaign || has_target_house;
+    if use_trainer {
+        if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+            return Err("VERA:CheatUnavailable");
+        }
+        crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+        if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+            return Err("VERA:CheatUnavailable");
+        }
+    } else {
+        ready_skirmish_cheats(state)?;
+    }
     let sim = &state
         .match_state
         .sim_runtime
@@ -749,6 +807,66 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         .skirmish_spawn
         .as_ref()
         .ok_or("VERA:CheatUnavailable")?;
+    if use_trainer {
+        let type_id = order.type_id().to_owned();
+        let count = order.count();
+        let target_house = order.target_house().map(str::to_owned);
+        let target_label = order.target_label().map(str::to_owned);
+        // Pre-validate read-only so rejected placements (e.g. map border,
+        // defeated recipient) never terminate replay recording or take a write lock.
+        let Some(home) = state.match_state.sim_runtime.home_runtime() else {
+            return Err("VERA:CheatUnavailable");
+        };
+        home.simulation.can_trainer_spawn_units(
+            &type_id,
+            count,
+            Some(cell),
+            target_house.as_deref(),
+            &home.resources.rules,
+        )?;
+        if !home.simulation.trainer_modified() {
+            sim_tick::close_home_replay_segment_for_new_timeline(
+                &state.match_state.sim_runtime,
+                &mut state.match_state.match_diagnostics,
+                state.match_state.frame_stopped,
+            );
+        }
+        let Some(rt) = state
+            .match_state
+            .sim_runtime
+            .write_sim(crate::app::match_runtime::sim_host::SimWrite::Debug)
+        else {
+            return Err("VERA:CheatUnavailable");
+        };
+        let effect = rt.simulation.trainer_spawn_units(
+            &type_id,
+            count,
+            Some(cell),
+            target_house.as_deref(),
+            &rt.resources.rules,
+        )?;
+        return Ok(match effect {
+            crate::sim::skirmish_cheats::CheatEffect::Spawned {
+                placed,
+                requested,
+                type_id,
+            } => {
+                if let Some(label) = target_label {
+                    format!("Spawned {placed}/{requested} {type_id} for {label}")
+                } else {
+                    crate::i18n::tr_fill(
+                        "VERA:CheatSpawn",
+                        &[
+                            ("placed", &placed),
+                            ("count", &requested),
+                            ("unit", &type_id),
+                        ],
+                    )
+                }
+            }
+            _ => String::new(),
+        });
+    }
     // The replay owns the confirmed order. Keep the cursor armed if the map
     // rejects the cell, so the player can click again without retyping.
     let command = SkirmishCheat::SpawnAt {
@@ -874,6 +992,58 @@ pub(crate) fn in_game_key_edge(
             state.match_state.input.release_held_key(scroll_key);
         }
     }
+    // Floating offline Cheat Panel text inputs own keys while focused so
+    // typing numbers or unit IDs never triggers gameplay hotkeys, while
+    // respecting the match's pause/lock/menu gates and still allowing the
+    // CheatPanel toggle chord (Ctrl+Alt+C) to close the panel immediately.
+    let menu_open = state.match_state.menus.is_open();
+    let locked_at_event = state.match_state.is_input_locked();
+    if state.match_state.cheat_panel().is_typing()
+        && !paused_at_event
+        && !locked_at_event
+        && !menu_open
+    {
+        if !edge.state.is_pressed() {
+            state.match_state.input.release_held_key(edge.physical);
+            if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
+                state.match_state.input.release_held_key(scroll_key);
+            }
+            return;
+        }
+        let binding_key =
+            hotkeys::binding_logical_key(edge.logical, edge.unmodified, edge.location);
+        if state.match_state.input.hotkey_bindings.resolve_event(
+            binding_key,
+            edge.location,
+            state.match_state.input.hotkey_modifiers(),
+        ) == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::CheatPanel)
+        {
+            if !edge.repeat {
+                let facts = state.match_state.cheat_admission_facts();
+                crate::app::cheat_panel_runtime::toggle_open(
+                    &state.frontend.screen,
+                    facts,
+                    state.match_state.cheat_panel_mut(),
+                    &state.settings,
+                );
+            }
+            return;
+        }
+        let modifiers = state.match_state.input.hotkey_modifiers();
+        let ctrl_or_meta = modifiers.control_key() || modifiers.super_key();
+        let (sim_runtime, input, panel) = state.match_state.cheat_input_parts_mut();
+        if crate::app::cheat_panel_runtime::key_press_while_typing(
+            sim_runtime,
+            input,
+            panel,
+            menu_open,
+            edge.logical,
+            edge.text,
+            ctrl_or_meta,
+        ) {
+            return;
+        }
+    }
     // Native chat owns its edit keys before game-local chords or hotkeys.
     if chat_key_edge(state, &edge) {
         if !edge.state.is_pressed() {
@@ -891,6 +1061,22 @@ pub(crate) fn in_game_key_edge(
     }
     let is_escape = matches!(edge.logical, Key::Named(NamedKey::Escape));
     let locked = state.match_state.is_input_locked();
+    // Esc dismisses the floating offline Cheat Panel before module nodes or
+    // the game's Pause menu.
+    if is_escape
+        && edge.state.is_pressed()
+        && !edge.repeat
+        && !locked
+        && !paused_at_event
+    {
+        let menu_open = state.match_state.menus.is_open();
+        if crate::app::cheat_panel_runtime::key_escape(
+            state.match_state.cheat_panel_mut(),
+            menu_open,
+        ) {
+            return;
+        }
+    }
     // Esc dismisses a client module's node before the game's own Escape
     // (RFC 0001 section 10, `Dismiss`).
     if is_escape
@@ -1281,6 +1467,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         if !pressed {
             state.match_state.input.cancel_tactical_drag();
             crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
+            state.match_state.cheat_panel_mut().cancel_gesture();
         }
         match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
@@ -1322,7 +1509,26 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     // ScrollHandleMouse6930A0 refuses ordinary pointer messages while the
     // Scenario input lock is active; capture cancellation already ran in46.
     if state.match_state.is_input_locked() {
+        state.match_state.cheat_panel_mut().cancel_gesture();
         return;
+    }
+    // Offline floating Cheat Panel sits above the battlefield and sidebar:
+    // clicks inside it (or on its collapsed chip) never leak into gameplay.
+    let menu_open = state.match_state.menus.is_open();
+    {
+        let (sim_runtime, input, panel) = state.match_state.cheat_input_parts_mut();
+        if crate::app::cheat_panel_runtime::pointer_button(
+            &state.renderer,
+            &state.frontend.screen,
+            sim_runtime,
+            input,
+            panel,
+            menu_open,
+            button,
+            pressed,
+        ) {
+            return;
+        }
     }
     // Client module nodes lie over the match: a press on a clickable one, a
     // press that dismisses one, or a map click a module captures never
@@ -1684,6 +1890,26 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             return;
         }
         Some(ModalPage::ShellError | ModalPage::ShellMessageBox) | None => {}
+    }
+    // Floating offline Cheat Panel tracks hover & free dragging before sidebar
+    // chrome hover so dragging over the sidebar never flickers sidebar buttons
+    // and requests an immediate redraw for silky-smooth motion.
+    if !state.match_state.paused()
+        && !state.match_state.is_input_locked()
+        && !crate::app::input::layout_edit::active(&state.match_state.match_presentation)
+    {
+        let menu_open = state.match_state.menus.is_open();
+        let (input, panel) = state.match_state.input_and_cheat_panel_mut();
+        if crate::app::cheat_panel_runtime::pointer_moved(
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            panel,
+            menu_open,
+        ) {
+            state.platform.window.request_redraw();
+            return;
+        }
     }
     // The chrome's hover and its held button's pushed look follow the
     // cursor (G7, G22 rows 2/3), the layout edit mode included.

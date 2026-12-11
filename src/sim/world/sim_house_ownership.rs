@@ -30,7 +30,6 @@ use crate::sim::attach_effect::phobos_attach_effects_on_owner_change;
 use crate::sim::bounty::flush_bounty_display;
 use crate::sim::building_art::enable_building_after_owner_change;
 use crate::sim::cell_neighbors::foot_neighbors_after_owner_change;
-#[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
@@ -402,13 +401,10 @@ impl Simulation {
             building_services_require_discovery(&self.session, &self.houses[&owner]);
         let unit_power =
             power_system::unit_power_totals_for_house(&self.houses[&owner], rules, &self.interner);
-        #[cfg(feature = "debug-tools")]
         let debug_full_power =
             debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).infinite_power;
         let state = self.power_states.house_mut(owner);
-        #[cfg(feature = "debug-tools")]
         state.set_debug_full_power(debug_full_power);
-        #[cfg(feature = "debug-tools")]
         let debug_power_changed = state.take_debug_power_changed();
         let was_low_power = state.low_power();
         let assessed = power_system::assess_house_power(
@@ -433,9 +429,8 @@ impl Simulation {
             );
             // Power508DD5 compares the old/current ratio;508DDB invokes the
             // shared hold/revoke before the radar tail, only on that edge.
-            let power_changed = self.power_states[&owner].low_power() != was_low_power;
-            #[cfg(feature = "debug-tools")]
-            let power_changed = power_changed || debug_power_changed;
+            let power_changed =
+                self.power_states[&owner].low_power() != was_low_power || debug_power_changed;
             if power_changed
                 && let Some(mut walk) = crate::sim::superweapon::begin_owned_supers_walk(
                     &self.substrate.entities,

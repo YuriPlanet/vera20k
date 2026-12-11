@@ -91,13 +91,21 @@ impl ObjectType {
     }
 
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
-    pub fn alternate_fire_flh(&self, port: usize) -> crate::rules::flh::Flh {
-        self.weapon_offsets.alternate(port)
+    /// While `phobos` is on every port answers from Phobos' `AlternateFLHs`.
+    pub fn alternate_fire_flh(&self, port: usize, phobos: bool) -> crate::rules::flh::Flh {
+        self.weapon_offsets.alternate(port, phobos)
     }
 
-    /// Phobos `AlternateFLH5=`, the sixth port; `None` keeps the stock five.
+    /// The latest read's Phobos `AlternateFLH5=`, for the config digest. Shots
+    /// take the sixth port from [`Self::alternate_fire_flh`].
     pub(crate) fn alternate_fire_flh_five(&self) -> Option<crate::rules::flh::Flh> {
         self.weapon_offsets.alternate5()
+    }
+
+    /// Phobos' `AlternateFLHs` where they answer some port apart from the
+    /// stock five and `AlternateFLH5=`.
+    pub(crate) fn distinct_phobos_alternate_fire_flhs(&self) -> Option<&[[i32; 3]]> {
+        self.weapon_offsets.distinct_phobos_alternate_flhs()
     }
 
     /// Phobos UnitType `ExtraTurretCount=`.

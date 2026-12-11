@@ -282,6 +282,13 @@ impl BitFont {
         self.engine.borrow().uses_noto()
     }
 
+    /// Weak identity token for this font's current glyph atlas contents;
+    /// expires whenever the atlas is cleared on overflow or the font is
+    /// replaced, so retained UI views rebuild stale glyph UVs.
+    pub fn atlas_epoch(&self) -> std::sync::Weak<()> {
+        self.engine.borrow().atlas_epoch()
+    }
+
     /// Draw every text for `raster` from now on; returns the raster it
     /// replaces, for the caller to put back. Measurement is unchanged.
     pub fn set_raster(&self, raster: TextRaster) -> TextRaster {

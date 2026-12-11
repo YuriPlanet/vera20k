@@ -1203,6 +1203,15 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::persistence::options::persist_options_profile(config, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
+        HotkeyCommand::CheatPanel => {
+            let facts = match_state.cheat_admission_facts();
+            crate::app::cheat_panel_runtime::toggle_open(
+                &frontend.screen,
+                facts,
+                match_state.cheat_panel_mut(),
+                settings,
+            );
+        }
         // A held key: `input_driver::in_game_key_edge` tracks it.
         HotkeyCommand::FormationLine => {}
         HotkeyCommand::FormationLock => {

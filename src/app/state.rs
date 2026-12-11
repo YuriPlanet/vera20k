@@ -131,6 +131,7 @@ pub(crate) fn reset_scenario_exit_runtime(
         &match_state.sim_runtime,
         &mut match_state.match_presentation,
     );
+    match_state.cheat_panel_mut().reset_for_new_match();
     if let Some(report) = crate::app::lan_service::return_transport(
         &match_state.sim_runtime,
         &mut match_state.live_network,

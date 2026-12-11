@@ -28,7 +28,7 @@ const VK_DELETE: u16 = 0x2e;
 /// Alt+T.
 /// Retail `KEYBOARDMD.INI` binds none of these keys but F, which is its
 /// Follow; [`HotkeyBindings::move_follow_off_formation_key`] moves that.
-const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 17] = [
+const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 18] = [
     (HotkeyCommand::PerformanceStats, CTRL_BIT | ALT_BIT | 0x46),
     (HotkeyCommand::ThreadStats, CTRL_BIT | ALT_BIT | 0x47),
     (HotkeyCommand::LockCursor, CTRL_BIT | ALT_BIT | 0x4c),
@@ -37,6 +37,7 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 17] = [
     (HotkeyCommand::LayoutEdit, CTRL_BIT | ALT_BIT | 0x45),
     (HotkeyCommand::SuperweaponTimers, CTRL_BIT | ALT_BIT | 0x54),
     (HotkeyCommand::ConvenienceHelp, CTRL_BIT | ALT_BIT | 0x48),
+    (HotkeyCommand::CheatPanel, CTRL_BIT | ALT_BIT | 0x43),
     (HotkeyCommand::FormationLine, FORMATION_LINE_KEY),
     (HotkeyCommand::FormationLock, 0x4f),
     (HotkeyCommand::Ferry, 0x4a),
@@ -158,6 +159,9 @@ pub enum HotkeyCommand {
     /// more) above friendly buildings and units. Ctrl+Alt+H by default. Saved
     /// in `[VERA] ConvenienceHelp=`. Pure presentation; match only.
     ConvenienceHelp,
+    /// VERA: open or close the floating offline Cheat Panel (requires Allow
+    /// cheat codes in offline Skirmish or Campaign). Ctrl+Alt+C by default.
+    CheatPanel,
     /// VERA: toggle "relation colours" — recolour every house by its diplomatic
     /// relation to the local observer (self = blue, ally = green, enemy = red,
     /// neutral unchanged) to tell players apart in large melee matches. Pure

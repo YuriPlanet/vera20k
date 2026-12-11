@@ -433,6 +433,7 @@ fn run_options_page(
             PauseMenuButton::Resume,
         );
         let mut sounds = UiSounds::default();
+        match_state.cheat_panel_mut().cancel_gesture();
         let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::input::layout_edit::start(
             platform,

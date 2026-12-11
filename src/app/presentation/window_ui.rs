@@ -162,6 +162,7 @@ pub fn draw_battlefield(
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     software_cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
+    extra_pool_overlay: Option<(&'static str, &'static str)>,
 ) {
     let Some(zoom) = zoom_raster(renderer, screen, &match_state.input) else {
         return;
@@ -233,6 +234,10 @@ pub fn draw_battlefield(
             pass.draw(atlas, buffer, *count, *scissor);
         }
     }
+    if let Some((solid_key, text_key)) = extra_pool_overlay {
+        layer(&mut pass, white, solid_key, frame);
+        layer(&mut pass, Some(atlas), text_key, frame);
+    }
     if let (Some(texture), Some((buffer, count))) = (
         software_cursor.and_then(|draw| {
             crate::app::presentation::ui_overlays::software_cursor_texture(
@@ -246,6 +251,47 @@ pub fn draw_battlefield(
     }
     let draws = pass.end();
     renderer.window_ui.keep(draws);
+}
+
+/// Draw a solid + bit-font overlay pair from the shared instance pool directly
+/// onto the unzoomed window target right before the software cursor.
+pub fn draw_pool_overlay_unzoomed(
+    renderer: &mut RendererState,
+    match_presentation: &crate::app::presentation::state::MatchPresentationState,
+    solid_pool_key: &'static str,
+    text_pool_key: &'static str,
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+) {
+    let white = match_presentation
+        .atlases()
+        .selection_overlay()
+        .map(|overlay| overlay.white_texture());
+    let atlas = renderer.bit_font.atlas();
+    let pool = &renderer.instance_pool;
+    let window_scissor = full_window_scissor(renderer);
+    let mut pass = renderer.window_ui.begin_pass(renderer, encoder, view);
+    if let (Some(texture), Some((buffer, count))) = (white, pool.get(solid_pool_key)) {
+        pass.draw(texture, buffer, count, window_scissor);
+    }
+    if let Some((buffer, count)) = pool.get(text_pool_key) {
+        pass.draw(atlas, buffer, count, window_scissor);
+    }
+    let draws = pass.end();
+    renderer.window_ui.keep(draws);
+}
+
+fn full_window_scissor(renderer: &RendererState) -> ScissorRect {
+    let config = renderer.gpu.config();
+    ScissorRect::of(
+        TextRect {
+            x: 0,
+            y: 0,
+            w: config.width,
+            h: config.height,
+        },
+        TextRaster::NATIVE,
+    )
 }
 
 /// The frame's rect in the window, where a zoomed match shows it; the
