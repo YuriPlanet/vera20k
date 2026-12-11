@@ -1,0 +1,638 @@
+use crate::relay_probes::{PassOutcome, ProbeSchedule};
+use crate::vera_cli::RunningEngine;
+use futures_util::{SinkExt, StreamExt};
+use reqwest::header::{HeaderValue, AUTHORIZATION};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::watch;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message;
+use uuid::Uuid;
+
+use super::{
+    emit_lobby_status_alert, extract_api_error, normalize_lobby_url, status_from_session,
+    ActiveSession, LobbyEventsPayload, LobbyManager, GAME_QUICK_MATCH_FLAG,
+};
+
+pub fn build_events_ws_url(lobby_url: &str, after: u64) -> Result<String, String> {
+    let base = normalize_lobby_url(Some(lobby_url));
+    let ws_base = if let Some(rest) = base.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = base.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        return Err(format!("Invalid lobby URL scheme: {base}"));
+    };
+    Ok(format!("{ws_base}/v1/events/stream?after={after}"))
+}
+
+pub(super) fn find_watch_started_payload(events: &[Value], match_id: &str) -> Option<Value> {
+    events
+        .iter()
+        .filter(|e| e.get("kind").and_then(|k| k.as_str()) == Some("watch_started"))
+        .filter_map(|e| e.get("payload"))
+        .rfind(|p| p.get("match_id").and_then(|v| v.as_str()) == Some(match_id))
+        .cloned()
+}
+
+pub(super) fn record_watch_started_events(store: &mut HashMap<String, Value>, events: &[Value]) {
+    for ev in events {
+        if ev.get("kind").and_then(|k| k.as_str()) != Some("watch_started") {
+            continue;
+        }
+        let Some(payload) = ev.get("payload") else {
+            continue;
+        };
+        let Some(mid) = payload
+            .get("match_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if store.len() >= 16 && !store.contains_key(mid) {
+            store.clear();
+        }
+        store.insert(mid.to_string(), payload.clone());
+    }
+}
+
+/// Update session-tracked match and room start-term state (`room_tournament`,
+/// `room_quick_coop`, `active_match_id`, `watch_started`) from lobby events.
+pub(super) fn update_session_from_events(sess: &mut ActiveSession, events: &[Value]) {
+    record_watch_started_events(&mut sess.watch_started, events);
+    for ev in events {
+        let kind = ev.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+        let payload = ev.get("payload");
+        match kind {
+            "created" | "joined" | "room_reopened" => {
+                if kind == "room_reopened" {
+                    sess.active_match_id = None;
+                }
+                if payload
+                    .and_then(|p| p.get("visit"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    continue;
+                }
+                let channel = payload.and_then(|p| p.get("channel"));
+                let ch_kind = channel.and_then(|c| c.get("kind")).and_then(Value::as_u64);
+                if ch_kind == Some(41) {
+                    let tournament = channel
+                        .and_then(|c| c.get("tournament"))
+                        .and_then(Value::as_i64)
+                        .and_then(|v| i32::try_from(v).ok())
+                        .unwrap_or(0);
+                    let game_flags = channel
+                        .and_then(|c| c.get("game_flags"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    sess.room_tournament = tournament;
+                    // Quick Co-op rooms set GAME_QUICK_MATCH (`0x800`) with `tournament == 0`
+                    // (`docs/en/lobby-protocol.md`, `shell_wol::lobby::runners`).
+                    sess.room_quick_coop =
+                        (game_flags & u64::from(GAME_QUICK_MATCH_FLAG)) != 0 && tournament == 0;
+                } else if ch_kind.is_some() {
+                    sess.room_tournament = 0;
+                    sess.room_quick_coop = false;
+                }
+            }
+            "game_started" => {
+                if let Some(mid) = payload
+                    .and_then(|p| p.get("match_id"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    sess.active_match_id = Some(mid.to_string());
+                }
+            }
+            "channel_left" | "kicked" => {
+                sess.active_match_id = None;
+                sess.room_tournament = 0;
+                sess.room_quick_coop = false;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl LobbyManager {
+    pub(super) async fn await_watch_started(
+        &self,
+        app: &AppHandle,
+        match_id: &str,
+        initial_events: &[Value],
+    ) -> Result<Value, String> {
+        if let Some(payload) = find_watch_started_payload(initial_events, match_id) {
+            let mut guard = self.session.lock().await;
+            if let Some(sess) = guard.as_mut() {
+                sess.watch_started.remove(match_id);
+            }
+            return Ok(payload);
+        }
+        // The lobby's `POST /v1/commands` returns already-pending unread events first
+        // (`pendingResponse`), queuing `watch_started` at the next cursor, and the concurrent
+        // WebSocket stream may consume it in parallel. Drain /v1/events and check recorded grants.
+        for _ in 0..8 {
+            if let Some(payload) = {
+                let mut guard = self.session.lock().await;
+                guard
+                    .as_mut()
+                    .and_then(|sess| sess.watch_started.remove(match_id))
+            } {
+                return Ok(payload);
+            }
+            if let Err(poll_err) = self.poll_events_once(app).await {
+                if self.session.lock().await.is_none() {
+                    return Err(poll_err);
+                }
+            }
+            if let Some(payload) = {
+                let mut guard = self.session.lock().await;
+                guard
+                    .as_mut()
+                    .and_then(|sess| sess.watch_started.remove(match_id))
+            } {
+                return Ok(payload);
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        Err("Lobby did not return a watch_started grant for this match.".to_string())
+    }
+
+    /// The session's relay probe schedule (relay_probes.rs).
+    pub(super) fn probes(&self) -> std::sync::MutexGuard<'_, ProbeSchedule> {
+        self.probes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Another relay probe pass up to a minute from now, as after a reconnect
+    /// or the lobby clearing the session's reports.
+    pub(super) fn probe_again(&self) {
+        self.probes()
+            .request_reprobe(Instant::now(), crate::relay_probes::spread());
+    }
+
+    /// Starts a relay probe pass when one is due, never while a game starts
+    /// or runs.
+    pub(super) fn maybe_probe(&self, app: &AppHandle, base: &str, stop_rx: &watch::Receiver<bool>) {
+        if *stop_rx.borrow() {
+            return;
+        }
+        let engine_busy = app.try_state::<RunningEngine>().is_some_and(|r| r.busy());
+        let token = self.probes().start_due(Instant::now(), !engine_busy);
+        if let Some(token) = token {
+            self.spawn_relay_probe_task(app.clone(), base.to_string(), token, stop_rx.clone());
+        }
+    }
+
+    /// One relay probe pass: fetch the tickets, time the relays, report. It
+    /// ends in the schedule however it ends, as a failure unless it says
+    /// otherwise.
+    fn spawn_relay_probe_task(
+        &self,
+        app: AppHandle,
+        base: String,
+        token: String,
+        mut stop_rx: watch::Receiver<bool>,
+    ) {
+        struct PassEnd {
+            probes: Arc<std::sync::Mutex<ProbeSchedule>>,
+            token: String,
+            outcome: PassOutcome,
+        }
+        impl Drop for PassEnd {
+            fn drop(&mut self) {
+                self.probes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .finish(&self.token, self.outcome, Instant::now());
+            }
+        }
+        let probes = Arc::clone(&self.probes);
+        let mgr = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut end = PassEnd {
+                probes,
+                token: token.clone(),
+                outcome: PassOutcome::Failed,
+            };
+            let engine_running = || app.try_state::<RunningEngine>().is_some_and(|r| r.busy());
+            if *stop_rx.borrow() || engine_running() {
+                return;
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_watch = Arc::clone(&stop);
+            let watcher_handle = tauri::async_runtime::spawn(async move {
+                if !*stop_rx.borrow() {
+                    while stop_rx.changed().await.is_ok() {
+                        if *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+                stop_watch.store(true, Ordering::Release);
+            });
+            struct AbortOnDrop(Option<tauri::async_runtime::JoinHandle<()>>);
+            impl Drop for AbortOnDrop {
+                fn drop(&mut self) {
+                    if let Some(handle) = self.0.take() {
+                        handle.abort();
+                    }
+                }
+            }
+            let _watcher_guard = AbortOnDrop(Some(watcher_handle));
+
+            let res = match mgr
+                .http
+                .get(format!("{base}/v1/relay/probes"))
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .timeout(Duration::from_secs(10))
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            // A lobby with probes off: none for the rest of the session.
+            if res.status() == reqwest::StatusCode::NOT_FOUND {
+                end.outcome = PassOutcome::Refused;
+                return;
+            }
+            if !res.status().is_success() || stop.load(Ordering::Acquire) {
+                return;
+            }
+            let txt = res.text().await.unwrap_or_default();
+            let Ok(list) = serde_json::from_str::<crate::relay_probes::ProbeListResponse>(&txt)
+            else {
+                return;
+            };
+            let mut seen = HashSet::new();
+            let targets: Vec<crate::relay_probes::ProbeTarget> = list
+                .relays
+                .into_iter()
+                .filter_map(crate::relay_probes::ProbeTarget::decode)
+                .filter(|target| seen.insert(target.address()))
+                .take(crate::relay_probes::MAX_PROBED_RELAYS)
+                .collect();
+            if targets.is_empty() {
+                end.outcome = PassOutcome::Done;
+                return;
+            }
+            if stop.load(Ordering::Acquire) || engine_running() {
+                return;
+            }
+            let stop_probe = Arc::clone(&stop);
+            let measured = match tokio::task::spawn_blocking(move || {
+                crate::relay_probes::probe_relays(&targets, &stop_probe)
+            })
+            .await
+            {
+                Ok(results) if !results.is_empty() => results,
+                _ => return,
+            };
+            // A game that began meanwhile: measure again after it.
+            if stop.load(Ordering::Acquire) || engine_running() {
+                return;
+            }
+
+            let cursor = {
+                let guard = mgr.session.lock().await;
+                match guard.as_ref() {
+                    Some(sess) if sess.token == token => sess.cursor,
+                    _ => return,
+                }
+            };
+
+            let body =
+                crate::relay_probes::report_body(Uuid::new_v4().to_string(), cursor, &measured);
+            let cmd_res = match mgr
+                .http
+                .post(format!("{base}/v1/commands"))
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .json(&body)
+                .timeout(Duration::from_secs(10))
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            // The lobby refused the report itself: another would fare no better.
+            if cmd_res.status() == reqwest::StatusCode::BAD_REQUEST {
+                end.outcome = PassOutcome::Refused;
+                return;
+            }
+            if !cmd_res.status().is_success() {
+                return;
+            }
+            end.outcome = PassOutcome::Done;
+            let Ok(parsed) = cmd_res.json::<Value>().await else {
+                return;
+            };
+            let mut raw_events = parsed
+                .get("events")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if crate::relay_probes::take_probes_cleared(&mut raw_events) {
+                mgr.probe_again();
+            }
+            let new_cursor = parsed
+                .get("cursor")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(cursor);
+            let (still_same_session, fresh_events, effective_cursor) = {
+                let mut guard = mgr.session.lock().await;
+                if let Some(sess) = guard.as_mut() {
+                    if sess.token == token {
+                        let prev = sess.cursor;
+                        if new_cursor > sess.cursor {
+                            sess.cursor = new_cursor;
+                        }
+                        let fresh: Vec<Value> = raw_events
+                            .into_iter()
+                            .filter(|ev| {
+                                ev.get("sequence")
+                                    .and_then(|s| s.as_u64())
+                                    .is_none_or(|seq| seq > prev)
+                            })
+                            .collect();
+                        update_session_from_events(sess, &fresh);
+                        (true, fresh, sess.cursor)
+                    } else {
+                        (false, Vec::new(), 0)
+                    }
+                } else {
+                    (false, Vec::new(), 0)
+                }
+            };
+            if !still_same_session {
+                return;
+            }
+            if !fresh_events.is_empty() {
+                let _ = app.emit(
+                    "lobby-events",
+                    &LobbyEventsPayload {
+                        events: fresh_events,
+                        cursor: effective_cursor,
+                    },
+                );
+            }
+            // Refresh room list snapshot so room pings immediately reflect measured RTTs.
+            if let Ok(snap) = mgr.fetch_snapshot_internal().await {
+                let _ = app.emit("lobby-snapshot", &snap);
+            }
+        });
+    }
+
+    pub(super) async fn spawn_stream_worker(
+        &self,
+        app: AppHandle,
+        session_base: String,
+    ) -> watch::Receiver<bool> {
+        if let Some(old) = self.stop_tx.lock().await.take() {
+            let _ = old.send(true);
+        }
+        let (tx, mut rx) = watch::channel(false);
+        let initial_stop_rx = tx.subscribe();
+        *self.stop_tx.lock().await = Some(tx);
+
+        let mgr = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut backoff_secs = 5u64;
+            // The snapshot refresh also starts relay probe passes as they come
+            // due (`maybe_probe`), while the lobby answers.
+            let mut snapshot_tick = tokio::time::interval(Duration::from_secs(5));
+            // A stream that was up has dropped: probe again once it is back.
+            // A first connect that fails is not one; sign-in already probed.
+            let mut ws_disconnected = false;
+
+            loop {
+                if *rx.borrow() {
+                    break;
+                }
+                let sess_opt = mgr.session.lock().await.clone();
+                let Some(sess) = sess_opt else {
+                    break;
+                };
+
+                let ws_url = match build_events_ws_url(&sess.lobby_url, sess.cursor) {
+                    Ok(u) => u,
+                    Err(_) => break,
+                };
+
+                let mut req_ok = ws_url.into_client_request();
+                if let Ok(ref mut r) = req_ok {
+                    if let Ok(hv) = HeaderValue::from_str(&format!("Bearer {}", sess.token)) {
+                        r.headers_mut().insert("Authorization", hv);
+                    }
+                }
+
+                let ws_connect = match req_ok {
+                    Ok(r) => tokio_tungstenite::connect_async(r).await,
+                    Err(e) => Err(e),
+                };
+
+                match ws_connect {
+                    Ok((ws_stream, _)) => {
+                        backoff_secs = 5;
+                        mgr.set_stream_mode(&app, "ws").await;
+                        if ws_disconnected {
+                            mgr.probe_again();
+                        }
+                        let (mut ws_tx, mut ws_rx) = ws_stream.split();
+                        let mut ack_tick = tokio::time::interval(Duration::from_secs(15));
+                        ack_tick.tick().await; // skip immediate tick
+
+                        loop {
+                            tokio::select! {
+                                _ = rx.changed() => {
+                                    if *rx.borrow() {
+                                        let _ = ws_tx.close().await;
+                                        return;
+                                    }
+                                }
+                                _ = ack_tick.tick() => {
+                                    let cur = mgr.session.lock().await.as_ref().map(|s| s.cursor).unwrap_or(0);
+                                    let ack_msg = json!({ "ack": cur }).to_string();
+                                    if ws_tx.send(Message::Text(ack_msg.into())).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                _ = snapshot_tick.tick() => {
+                                    if let Ok(snap) = mgr.fetch_snapshot_internal().await {
+                                        let _ = app.emit("lobby-snapshot", &snap);
+                                        mgr.maybe_probe(&app, &session_base, &rx);
+                                    }
+                                }
+                                maybe_msg = ws_rx.next() => {
+                                    match maybe_msg {
+                                        Some(Ok(Message::Text(txt))) => {
+                                            if let Ok(parsed) = serde_json::from_str::<Value>(&txt) {
+                                                mgr.deliver_polled_frame(&app, parsed).await;
+                                            }
+                                        }
+                                        Some(Ok(Message::Ping(p))) => {
+                                            let _ = ws_tx.send(Message::Pong(p)).await;
+                                        }
+                                        Some(Ok(Message::Close(frame))) => {
+                                            let code = frame.as_ref().map(|f| u16::from(f.code)).unwrap_or(1000);
+                                            if code == 4401 || code == 4000 {
+                                                // Unauthorized or replaced by another login
+                                                let base = sess.lobby_url.clone();
+                                                let reason = frame.as_ref().map(|f| f.reason.to_string());
+                                                *mgr.session.lock().await = None;
+                                                let st = status_from_session(&None, &base, reason);
+                                                let _ = app.emit("lobby-status", &st);
+                                                return;
+                                            }
+                                            break;
+                                        }
+                                        Some(Err(_)) | None => break,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                        ws_disconnected = true;
+                    }
+                    Err(_) => {
+                        // Fall back to HTTP polling during reconnect window
+                        mgr.set_stream_mode(&app, "poll").await;
+                        let deadline = tokio::time::Instant::now() + Duration::from_secs(backoff_secs);
+                        let mut poll_tick = tokio::time::interval(Duration::from_secs(2));
+                        while tokio::time::Instant::now() < deadline {
+                            tokio::select! {
+                                _ = rx.changed() => {
+                                    if *rx.borrow() { return; }
+                                }
+                                _ = poll_tick.tick() => {
+                                    if mgr.poll_events_once(&app).await.is_err() {
+                                        return;
+                                    }
+                                }
+                                _ = snapshot_tick.tick() => {
+                                    if let Ok(snap) = mgr.fetch_snapshot_internal().await {
+                                        let _ = app.emit("lobby-snapshot", &snap);
+                                        mgr.maybe_probe(&app, &session_base, &rx);
+                                    }
+                                }
+                            }
+                        }
+                        backoff_secs = (backoff_secs * 2).min(60);
+                    }
+                }
+            }
+        });
+        initial_stop_rx
+    }
+
+    async fn set_stream_mode(&self, app: &AppHandle, mode: &str) {
+        let guard = {
+            let mut g = self.session.lock().await;
+            if let Some(s) = g.as_mut() {
+                s.stream_mode = mode.to_string();
+            }
+            g.clone()
+        };
+        if let Some(ref s) = guard {
+            let st = status_from_session(&guard, &s.lobby_url, None);
+            let _ = app.emit("lobby-status", &st);
+        }
+    }
+
+    async fn deliver_polled_frame(&self, app: &AppHandle, parsed: Value) {
+        let mut events = parsed
+            .get("events")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if crate::relay_probes::take_probes_cleared(&mut events) {
+            self.probe_again();
+        }
+        let new_cursor = parsed.get("cursor").and_then(|v| v.as_u64()).unwrap_or(0);
+        {
+            let mut guard = self.session.lock().await;
+            if let Some(sess) = guard.as_mut() {
+                if new_cursor > sess.cursor {
+                    sess.cursor = new_cursor;
+                }
+                update_session_from_events(sess, &events);
+            }
+        }
+        if !events.is_empty() {
+            let _ = app.emit(
+                "lobby-events",
+                &LobbyEventsPayload {
+                    events,
+                    cursor: new_cursor,
+                },
+            );
+        }
+    }
+
+    async fn poll_events_once(&self, app: &AppHandle) -> Result<(), String> {
+        let (base, token, cursor, active_match_id) = {
+            let guard = self.session.lock().await;
+            let Some(sess) = guard.as_ref() else {
+                return Err("signed_out".to_string());
+            };
+            (
+                sess.lobby_url.clone(),
+                sess.token.clone(),
+                sess.cursor,
+                sess.active_match_id.clone(),
+            )
+        };
+
+        let res = self
+            .http
+            .get(format!("{base}/v1/events?after={cursor}"))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .send()
+            .await;
+        if let Ok(r) = res {
+            let st = r.status();
+            if st == reqwest::StatusCode::UNAUTHORIZED {
+                *self.session.lock().await = None;
+                let status_ev = status_from_session(&None, &base, Some("Session expired".to_string()));
+                let _ = app.emit("lobby-status", &status_ev);
+                return Err("unauthorized".to_string());
+            }
+            if st == reqwest::StatusCode::GONE {
+                if let Some(mid) = active_match_id {
+                    if self.resume_match(app, &mid).await.is_ok() {
+                        return Ok(());
+                    }
+                }
+                // Cursor evicted outside an active match, or match resume failed:
+                // terminate the stale session cleanly instead of looping on 410 GONE.
+                *self.session.lock().await = None;
+                let status_ev = status_from_session(
+                    &None,
+                    &base,
+                    Some("Session cursor expired — please reconnect".to_string()),
+                );
+                let _ = app.emit("lobby-status", &status_ev);
+                return Err("cursor_expired".to_string());
+            }
+            if st == reqwest::StatusCode::UPGRADE_REQUIRED {
+                let txt = r.text().await.unwrap_or_default();
+                let err = extract_api_error(st, &txt);
+                emit_lobby_status_alert(app, st, &txt, &err);
+                return Ok(());
+            }
+            if st.is_success() {
+                if let Ok(parsed) = r.json::<Value>().await {
+                    self.deliver_polled_frame(app, parsed).await;
+                }
+            }
+        }
+        Ok(())
+    }
+}
