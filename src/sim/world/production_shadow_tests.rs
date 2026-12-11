@@ -4,13 +4,13 @@
 //! round trips, the per-step charge against the house wallet, cancel refunds and
 //! the delivery-gated queue advance.
 
-use super::Simulation;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::production::ProductionCategory;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::Simulation;
 
 /// Rules with a costed buildable vehicle (`GRIZZLY`, Cost 700) so the per-step charge
 /// machine actually moves credits. `BEAG` (Cost 600) gives a second category for the
@@ -44,7 +44,8 @@ fn arm(
     order: u64,
 ) {
     let cost = sim.object_type(ty, rules).map_or(0, |o| o.cost.max(0));
-    sim.production
+    sim.test_parts_mut()
+        .production
         .factories_mut()
         .test_enqueue_kernel(owner, cat, ty, order, cost);
 }
@@ -59,10 +60,15 @@ fn production_authoritative_hash_includes_factory_fields() {
     fn mid_build() -> Simulation {
         let mut sim = Simulation::new();
         let rules = vehicle_rules();
-        let owner = sim.interner.intern("Americans");
-        sim.houses
-            .register(HouseState::new(owner, 0, None, true, 1_000_000, 10));
-        let ty = sim.interner.intern("GRIZZLY");
+        let owner = {
+            let parts = sim.test_parts_mut();
+            let owner = parts.interner.intern("Americans");
+            parts
+                .houses
+                .register(HouseState::new(owner, 0, None, true, 1_000_000, 10));
+            owner
+        };
+        let ty = sim.test_parts_mut().interner.intern("GRIZZLY");
         arm(&mut sim, &rules, owner, ProductionCategory::Vehicle, ty, 1);
         sim
     }
@@ -80,7 +86,12 @@ fn production_authoritative_hash_includes_factory_fields() {
     ];
     for m in factory_muts {
         let mut sim = mid_build();
-        m(sim.production.factories_mut().test_first_mut().unwrap());
+        m(sim
+            .test_parts_mut()
+            .production
+            .factories_mut()
+            .test_first_mut()
+            .unwrap());
         assert_ne!(
             base,
             sim.state_hash(),
@@ -95,8 +106,9 @@ fn production_authoritative_hash_includes_factory_fields() {
     ];
     for m in econ_muts {
         let mut sim = mid_build();
-        let owner = sim.interner.intern("Americans");
-        m(sim.houses.get_mut(&owner).unwrap().economy_mut());
+        let parts = sim.test_parts_mut();
+        let owner = parts.interner.intern("Americans");
+        m(parts.houses.get_mut(&owner).unwrap().economy_mut());
         assert_ne!(
             base,
             sim.state_hash(),
@@ -112,11 +124,16 @@ fn production_authoritative_hash_includes_factory_fields() {
 fn snapshot_roundtrip_factory_registry() {
     let mut sim = Simulation::new();
     let rules = vehicle_rules();
-    let owner = sim.interner.intern("Americans");
-    sim.houses
-        .register(HouseState::new(owner, 0, None, true, 1_000_000, 10));
-    let ty = sim.interner.intern("GRIZZLY");
-    let next = sim.interner.intern("FV");
+    let (owner, ty, next) = {
+        let parts = sim.test_parts_mut();
+        let owner = parts.interner.intern("Americans");
+        parts
+            .houses
+            .register(HouseState::new(owner, 0, None, true, 1_000_000, 10));
+        let ty = parts.interner.intern("GRIZZLY");
+        let next = parts.interner.intern("FV");
+        (owner, ty, next)
+    };
     arm(&mut sim, &rules, owner, ProductionCategory::Vehicle, ty, 1); // SEED arm: balance = full cost
     arm(
         &mut sim,
@@ -128,19 +145,21 @@ fn snapshot_roundtrip_factory_registry() {
     ); // a tail entry to round-trip
     // Give the build non-trivial authoritative progress/balance/stats to round-trip.
     {
-        let f = sim.production.factories_mut().test_first_mut().unwrap();
+        let parts = sim.test_parts_mut();
+        let f = parts.production.factories_mut().test_first_mut().unwrap();
         f.set_progress_for_test(20);
         f.set_balance_for_test(300);
         f.set_step_timer_for_test(CdTimer::started(90, 12));
+        parts
+            .houses
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .set_score_for_test(12_345);
+        // Native in-scenario load resets Scenario RNG; isolate factory persistence
+        // by comparing against that same post-load baseline.
+        *parts.scenario_rng = crate::sim::rng::SimRng::new(0);
     }
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .economy_mut()
-        .set_score_for_test(12_345);
-    // Native in-scenario load resets Scenario RNG; isolate factory persistence
-    // by comparing against that same post-load baseline.
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let before = sim.state_hash();
 
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "test_map", 0);
@@ -169,20 +188,28 @@ fn factory_flip_determinism_over_scripted_commands() {
     fn run() -> Vec<u64> {
         let mut sim = Simulation::new();
         let rules = vehicle_rules();
-        let a = sim.interner.intern("Americans");
-        let b = sim.interner.intern("Russians");
-        sim.houses
-            .register(HouseState::new(a, 0, None, true, 1_000_000, 10));
-        sim.houses
-            .register(HouseState::new(b, 1, None, true, 1_000_000, 10));
-        let griz = sim.interner.intern("GRIZZLY");
-        let beag = sim.interner.intern("BEAG");
+        let (a, b, griz, beag) = {
+            let parts = sim.test_parts_mut();
+            let a = parts.interner.intern("Americans");
+            let b = parts.interner.intern("Russians");
+            parts
+                .houses
+                .register(HouseState::new(a, 0, None, true, 1_000_000, 10));
+            parts
+                .houses
+                .register(HouseState::new(b, 1, None, true, 1_000_000, 10));
+            let griz = parts.interner.intern("GRIZZLY");
+            let beag = parts.interner.intern("BEAG");
+            (a, b, griz, beag)
+        };
         // Owner A: a Vehicle build (order 1) + an Aircraft build (order 2).
         arm(&mut sim, &rules, a, ProductionCategory::Vehicle, griz, 1);
         arm(&mut sim, &rules, a, ProductionCategory::Aircraft, beag, 2);
         // Owner B: a Vehicle build (order 3).
         arm(&mut sim, &rules, b, ProductionCategory::Vehicle, griz, 3);
-        sim.production.set_next_enqueue_order_for_test(4);
+        sim.test_parts_mut()
+            .production
+            .set_next_enqueue_order_for_test(4);
 
         (0..160)
             .map(|i| {

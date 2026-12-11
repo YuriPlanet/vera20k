@@ -1975,10 +1975,6 @@ mod rng_routing_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod raw_record_convergence_tests;
 
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "production_shadow_tests.rs"]
-mod production_shadow_tests;
-
 #[cfg(any(test, feature = "test-support"))]
 pub mod factory_infantry_output_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -2074,9 +2070,6 @@ mod tibtre_oracle_tests;
 mod drop_as_bomb_integration_tests;
 
 mod airstrike_aircraft;
-
-#[cfg(all(test, tests_sim_world_p_s))]
-mod radiation_overlap_tests;
 
 #[cfg(all(test, tests_sim_world_a_b))]
 mod building_occupant_storage_tests;

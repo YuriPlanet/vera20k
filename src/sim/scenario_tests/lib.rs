@@ -90,6 +90,14 @@ pub mod sim {
     mod pathfinding_sim_tests;
 
     #[cfg(all(test, tests_sim_cross_system))]
+    #[path = "../world/production_shadow_tests.rs"]
+    mod production_shadow_tests;
+
+    #[cfg(all(test, tests_sim_cross_system))]
+    #[path = "../world/radiation_overlap_tests.rs"]
+    mod radiation_overlap_tests;
+
+    #[cfg(all(test, tests_sim_cross_system))]
     #[path = "../replay_determinism_tests.rs"]
     mod replay_determinism_tests;
 

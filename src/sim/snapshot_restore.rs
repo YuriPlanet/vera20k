@@ -783,7 +783,6 @@ mod tests {
         }
     }
 
-    mod gsi_17_04_tests;
     mod house_state_tests;
     mod lifecycle_and_occupancy_tests;
     mod map_restore_tests;

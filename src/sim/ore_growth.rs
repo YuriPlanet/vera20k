@@ -645,7 +645,7 @@ impl OreGrowthState {
     /// Mimic a snapshot written before the rect was serialized, whose
     /// `native_rect` deserializes to the serde default.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_native_rect_for_tests(&mut self, native_rect: (u16, u16)) {
+    pub fn set_native_rect_for_tests(&mut self, native_rect: (u16, u16)) {
         self.native_rect = native_rect;
     }
 

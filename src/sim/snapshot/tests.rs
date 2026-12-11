@@ -63,5 +63,6 @@ fn assert_zone_grids_equivalent(a: &ZoneGrid, b: &ZoneGrid) {
     }
 }
 
+mod gsi_17_04_tests;
 mod header_and_session_tests;
 mod manager_store_tests;

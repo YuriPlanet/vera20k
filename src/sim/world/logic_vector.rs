@@ -39,7 +39,7 @@ impl LogicMembership {
 
     /// Install a fixture's membership.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, member: bool) {
+    pub fn set_for_test(&mut self, member: bool) {
         self.member = member;
     }
 }
@@ -123,7 +123,7 @@ struct FirstSlot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LogicInsertError {
+pub enum LogicInsertError {
     Capacity,
     #[cfg(any(test, feature = "test-support"))]
     ForcedTestFailure,
@@ -142,6 +142,11 @@ impl LogicVector {
     /// `LayerClass__Insert @ 0x005519B0` with a zero sort argument, which
     /// appends the new element at the current tail after capacity succeeds.
     /// `kind` is the store that holds `id`, kept for [`Self::kind_of`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn try_push_for_test(&mut self, id: u64, kind: ObjectKind) -> Result<(), LogicInsertError> {
+        self.try_push_with_slot(id, kind, None)
+    }
+
     #[cfg(test)]
     pub(crate) fn try_push(&mut self, id: u64, kind: ObjectKind) -> Result<(), LogicInsertError> {
         self.try_push_with_slot(id, kind, None)

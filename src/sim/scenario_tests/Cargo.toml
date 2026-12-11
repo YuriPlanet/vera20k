@@ -27,6 +27,8 @@ sim-cross-system = [
     "sim::estimated_health_tests",
     "sim::global_parity_harness_tests",
     "sim::mastermind_overload_tests",
+    "sim::production_shadow_tests",
+    "sim::radiation_overlap_tests",
     "sim::replay_determinism_tests",
     "sim::slice6_retask_tests",
     "sim::stable_identity_tests",
