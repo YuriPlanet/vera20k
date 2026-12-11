@@ -72,6 +72,7 @@ and executes the saved command before it accepts the fixture.
 | `per-factory-5b310138a.sav` | `5b310138a` (experimental per-factory production queues) | `skirmish` |
 | `phobos-falling-damage-868d0ea91.sav` | `868d0ea91` (Phobos custom falling damage, PR #6031) | `skirmish` |
 | `phobos-ore-gathering-b60ed8ef4.sav` | `b60ed8ef4` (Phobos custom harvester gather animations, PR #6054) | `skirmish` |
+| `phobos-veinhole-b1302f710a.sav` | `b1302f710a` (Phobos veinhole monsters and vein attacks) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -189,6 +190,11 @@ The Phobos harvester-gathering writer `b60ed8ef4` is the merge of PR #6054 on
 lists (`ProcessedType::ore_gathering`) in every build, layout `0x9991E97E`.
 Earlier writers compiled the field out, so their worlds convert with the lists
 empty: the stock gather animation they played.
+
+The Phobos veinhole writer `b1302f710a` stores each Terrain monster's growth
+and shrink state (`TerrainObjectState::veinhole`) and the cell and centre
+indexes on the Terrain store, layout `0x82D3AE14`. Older worlds hold no
+veinhole monster: the field converts to `None` and both indexes to empty maps.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

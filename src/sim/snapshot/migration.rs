@@ -2415,6 +2415,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             TERRAIN_VEINHOLE,
             TERRAIN_VEINHOLE_STORE,
         ]
+    } else if source == PHOBOS_ORE_GATHERING {
+        // The ore-gathering writer already holds the spawner, weed-storage,
+        // insignia, crash-rotation, per-factory, parachute and gathering
+        // fields. Only the veinhole writer is newer.
+        &[TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE]
     } else {
         &[
             TERRAIN_READ_SPAWNER,
@@ -2810,6 +2815,10 @@ mod tests {
     #[test]
     fn the_ore_gathering_writer_gains_empty_veinhole_indexes() {
         let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
+        assert_eq!(
+            previous.common_absent_fields,
+            &[TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE]
+        );
         assert!(previous.common_absent_fields.contains(&TERRAIN_VEINHOLE));
         assert!(
             previous

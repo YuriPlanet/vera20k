@@ -98,6 +98,7 @@ released_saves! {
     per_factory_5b310138a: "per-factory-5b310138a", 0xD0D3_C2A0, Skirmish;
     phobos_falling_damage_868d0ea91: "phobos-falling-damage-868d0ea91", 0xF101_8E42, Skirmish;
     phobos_ore_gathering_b60ed8ef4: "phobos-ore-gathering-b60ed8ef4", 0x9991_E97E, Skirmish;
+    phobos_veinhole_b1302f710a: "phobos-veinhole-b1302f710a", 0x82D3_AE14, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
