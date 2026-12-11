@@ -1,0 +1,57 @@
+---
+layout: default
+title: "Optionale Phobos-Reparaturschrittkosten"
+lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
+# Optionale Phobos-Reparaturschrittkosten
+
+Diese Portierung teilt die Kosten eines Reparaturschritts auf die
+gebrochene `Strength / RepairStep`-Schrittzahl statt auf die abgeschnittene
+ganzzahlige Zahl des Originals, sodass die Gebühr der tatsächlich reparierten
+Gesundheit folgt.
+
+```ini
+[General]
+FixRepairStepCost=          ; boolean, Standard false behält die Originaldivision
+```
+
+Das Original `TechnoTypeClass::GetRepairStepCost @ 0x007120D0` teilt
+`Strength` bei `0x007120EC` per IDIV durch `RepairStep`, schneidet die
+Schrittzahl ab, teilt `GetCost()` dadurch und multipliziert bei `0x00712101`
+mit `RepairPercent=`. Ein Typ, dessen Strength kein Vielfaches von RepairStep
+ist, zahlt daher für ganze Schritte, die er nie repariert: 29 Gesundheit bei
+`RepairStep=10` zahlt den Anteil von zwei Schritten. Phobos' Hook bei
+`0x007120DD` teilt stattdessen in Gleitkomma
+(`cost / max(Strength / (double)RepairStep, 1.0)`), multipliziert dann den
+Prozentsatz und schneidet wie zuvor ab. `RepairStep=0` und eine Strength
+unter RepairStep behalten den Ein-Schritt-Mindestpreis.
+
+Quelle: `TechnoTypeClass_GetRepairStepCost` bei `0x007120DD`
+(`src/Misc/Hooks.BugFixes.cpp`, Hakenlänge 6, Sprung nach `0x71210C`) und die
+`RulesExt`-Lesung `[General] FixRepairStepCost` in
+`src/Ext/Rules/Body.cpp`. Der Schlüssel allein schaltet Phobos für sein Spiel
+ein; `[General] Phobos=no` behält die Original-Lesung.
+
+## Wo VERA20K es besitzt
+
+- `rules/ruleset/general.rs` — der `[General]`-Schlüssel, Standard false.
+- `rules/ruleset/country_side.rs` — `fix_repair_step_cost`, bleibt aus, bis
+  `[General] Phobos=` (oder der Schlüssel selbst) Phobos einschaltet.
+- `sim/production/production_repair.rs` — `repair_step_cost` mit dem
+  x87-Anteil des Originals und dem korrigierten binary64-Anteil.
+
+## Restpunkte
+
+- Nur die Kosten sind konfigurierbar. Die Gesundheit, die ein Reparaturschritt
+  hinzufügt, kommt weiterhin aus `RepairStep` (vt+0xB4, `0x00712120`).
+- Phobos-Builds mit x87 halten das Produkt in einem breiteren Wort, sodass ein
+  Anteil genau an einer Abschneidegrenze um einen Credit von diesem
+  binary64-Ergebnis abweichen kann (100 x 15% ist hier 15 und im
+  x87-Originalzweig 14 bei einer Strength unter RepairStep). Der korrigierte
+  Wert geht in den Konfigurationsdigest ein, solange Phobos spielt, sodass
+  abweichende Peers abgelehnt werden.
