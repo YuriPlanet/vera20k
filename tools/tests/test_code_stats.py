@@ -46,6 +46,7 @@ mod tests {
         self.assertEqual(m.prod_unwraps, 1)
         self.assertEqual(m.prod_clones, 1)
         self.assertEqual(m.todo_markers, 1)
+        self.assertEqual(m.test_fns, 1)
 
     def test_vera_test_group_cfgs_and_external_test_mod_declarations(self) -> None:
         src = b"""\

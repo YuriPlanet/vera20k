@@ -111,7 +111,7 @@ and review. We study how the original game behaves, reimplement compatible mecha
 formats in Rust, and verify compatibility with [comparison tools](tools/native_oracle.md) and
 playtesting. Agents follow [AGENTS.md](AGENTS.md).
 
-<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K repository statistics: lines of Rust, AI code quality, technical debt and 150-day trends" width="100%"></a>
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K repository statistics: lines of Rust over 150 days, automated tests, crates, unsafe footprint and refactoring counters" width="100%"></a>
 
 ## Customization
 
@@ -216,7 +216,7 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 ## Documentation
 
 - [Documentation Atlas](https://yuriplanet.github.io/vera20k/atlas/): browse all documentation in the browser by topic — gameplay, extensions, build, rules, interface and multiplayer.
-- [Engine Stats & Rust Health](https://yuriplanet.github.io/vera20k/stats/): lines of code, 150-day trends and AI-graded Rust quality and technical debt.
+- [Repository Statistics](https://yuriplanet.github.io/vera20k/stats/): lines of Rust over 150 days, test counts, unsafe footprint and subsystem refactoring targets.
 - [WebAssembly preview](docs/en/wasm.md): an opt-in single-player build that runs in a browser.
 - [Modding guide](docs/en/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
 - [INI profiles](docs/en/ini-roots.md): choosing rules, art and AI files.

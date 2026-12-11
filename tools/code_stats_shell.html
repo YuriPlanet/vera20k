@@ -32,8 +32,9 @@ h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; border-top: 1px solid #e5e7eb; }
 th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
-th { font-weight: 600; color: #4b5563; background: #fafafa; border-bottom: 1px solid #e5e7eb; }
-.num { font-variant-numeric: tabular-nums; white-space: nowrap; color: #374151; }
+th { font-weight: 600; color: #4b5563; background: #fafafa; border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; color: #374151; text-align: right; }
+th.num { text-align: right; }
 .note { color: #4b5563; }
 .note code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #111827; }
 
@@ -53,18 +54,20 @@ th { font-weight: 600; color: #4b5563; background: #fafafa; border-bottom: 1px s
     </div>
   </header>
 
-  <img class="figure" src="./repo-stats.svg" alt="VERA20K lines of Rust and code quality gauges">
+  <img class="figure" src="./repo-stats.svg" alt="VERA20K lines of Rust and repository metrics">
 
-  <h2 id="subsystems">Subsystems</h2>
+  <h2 id="subsystems">Subsystems (Sorted by Engine Size)</h2>
   <table>
     <thead>
       <tr>
         <th>Subsystem</th>
-        <th>Engine</th>
-        <th>Tests</th>
-        <th>Score</th>
-        <th>Debt</th>
-        <th class="hide-sm">Top Refactoring Target</th>
+        <th class="num">Files</th>
+        <th class="num">Engine</th>
+        <th class="num">Tests</th>
+        <th class="num">≥1.5k</th>
+        <th class="num">Unsafe</th>
+        <th class="num">Unwrap/1k</th>
+        <th class="hide-sm">Largest Hotspot / Refactoring Note</th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -95,20 +98,26 @@ th { font-weight: 600; color: #4b5563; background: #fafafa; border-bottom: 1px s
   document.getElementById("updated-meta").textContent = S.date + " · " + S.commit;
 
   var subs = DATA.subsystems.slice().sort(function(a, b) {
-    return (b.ai.tech_debt_pct || 0) - (a.ai.tech_debt_pct || 0) || b.total_sloc - a.total_sloc;
+    return b.prod_sloc - a.prod_sloc || b.total_sloc - a.total_sloc;
   });
 
   document.getElementById("rows").innerHTML = subs.map(function(s) {
-    var item = (s.ai.debt_items && s.ai.debt_items.length) ? s.ai.debt_items[0] : null;
-    var noteHtml = item
-      ? (item.file ? '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(item.file) + '"><code>' + esc(item.file) + '</code></a>: ' : '') + esc(item.issue)
-      : esc(s.ai.summary || "");
+    var item = (s.ai && s.ai.debt_items && s.ai.debt_items.length) ? s.ai.debt_items[0] : null;
+    var hot = (s.hotspots && s.hotspots.length) ? s.hotspots[0] : null;
+    var noteHtml = "";
+    if (item && item.file) {
+      noteHtml = '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(item.file) + '"><code>' + esc(item.file) + '</code></a>: ' + esc(item.issue);
+    } else if (hot) {
+      noteHtml = '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(hot.file) + '"><code>' + esc(hot.file) + '</code></a> (' + hot.raw_lines.toLocaleString("en-US") + ' lines)';
+    }
     return '<tr>' +
       '<td>' + esc(s.id) + '</td>' +
+      '<td class="num">' + s.files + '</td>' +
       '<td class="num">' + fmtCompact(s.prod_sloc) + '</td>' +
       '<td class="num">' + fmtCompact(s.test_sloc) + '</td>' +
-      '<td class="num">' + (s.ai.score != null ? Math.round(s.ai.score) : "—") + '</td>' +
-      '<td class="num">' + (s.ai.tech_debt_pct != null ? Math.round(s.ai.tech_debt_pct) + "%" : "—") + '</td>' +
+      '<td class="num">' + s.large_files_1500 + '</td>' +
+      '<td class="num">' + s.unsafe_blocks + '</td>' +
+      '<td class="num">' + Number(s.unwrap_per_1k || 0).toFixed(1) + '</td>' +
       '<td class="note hide-sm">' + noteHtml + '</td>' +
     '</tr>';
   }).join("");
