@@ -127,6 +127,21 @@ pub const fn super_ref(house: usize, index: usize) -> i64 {
     SUPER_REF_BIT | ((house as i64) << 16) | index as i64
 }
 
+/// Trigger and modifier handles: kind 0 with bit 45 set over
+/// `(frame << 16) | n`, `n` counting the handles made in that frame
+/// ([`Simulation::allocate_module_handle`]). They come from no object's
+/// counter: a handle drawn from it would renumber every object made after
+/// it, and objects' serials steer play (an object's random draws in its
+/// turn come from a stream its serial keys, `SimRng`'s turn streams), so a
+/// module that only watches, such as a bot with a `Killed` trigger, would
+/// play a different match. Unique against every serial (far below 2^45)
+/// and every house and superweapon reference (bits 47 and 46 clear), and
+/// ascending in creation order, the order the trigger and modifier stores
+/// keep.
+pub const MODULE_HANDLE_BIT: u64 = 1 << 45;
+/// Bits of a module handle below its frame: handles one frame can make.
+const MODULE_HANDLE_FRAME_SHIFT: u32 = 16;
+
 /// A type reference: name kind and ID.
 #[inline]
 pub const fn type_ref(kind: i32, id: u32) -> i64 {
@@ -582,6 +597,10 @@ pub struct ExtModules {
     /// The `Commanded` serials of the current frame (`orders`); not
     /// saved, as a save resumes at a frame boundary.
     command_serial: order_types::CommandSerial,
+    /// The next trigger or modifier handle
+    /// ([`Simulation::allocate_module_handle`]). Not saved: a loaded match
+    /// starts past the live handles of its frame instead.
+    next_module_handle: u64,
     /// Client messages waiting for `on_message` and the rate counts
     /// ([`messages`]).
     messages: messages::ClientMessages,
@@ -1049,6 +1068,45 @@ pub(crate) fn forget_ext_module_object(ext_modules: &mut ExtModules, stable_id: 
 }
 
 impl Simulation {
+    /// A new trigger or modifier handle ([`MODULE_HANDLE_BIT`]): this
+    /// frame's next one, and past every live handle of the frame, as the
+    /// count is not saved. A match loaded from a save made before its first
+    /// module phase runs that phase in frame 0, where the mod's INI
+    /// triggers were made; a save also falls after the frame's pending
+    /// deletes, which run in the next frame's number and can fire `Modify`
+    /// actions. Residual: a handle drawn in the save's frame and already
+    /// gone (a refused modifier, a removed one) can be drawn again after
+    /// the load, where the match played on would draw the next. Every peer
+    /// that loads the save draws alike. Draws no object serial. `None` once
+    /// this frame has made 65,536 handles, or from frame 2^29 on.
+    pub fn allocate_module_handle(&mut self) -> Option<u64> {
+        let frame = u64::from(self.session.binary_frame());
+        if frame >> (45 - MODULE_HANDLE_FRAME_SHIFT) != 0 {
+            return None;
+        }
+        let first = MODULE_HANDLE_BIT | frame << MODULE_HANDLE_FRAME_SHIFT;
+        let frame_handles = first..=first | ((1 << MODULE_HANDLE_FRAME_SHIFT) - 1);
+        let live = self
+            .trigger_runtime
+            .module_triggers()
+            .last_handle_in(frame_handles.clone())
+            .max(
+                self.ext_modules
+                    .modifiers
+                    .last_handle_in(frame_handles.clone()),
+            );
+        let handle = self
+            .ext_modules
+            .next_module_handle
+            .max(live.map_or(first, |last| last + 1))
+            .max(first);
+        if !frame_handles.contains(&handle) {
+            return None;
+        }
+        self.ext_modules.next_module_handle = handle + 1;
+        Some(handle)
+    }
+
     /// Shows `text`, a Wasm module's log line or load notice, to the
     /// players (`ExtModuleNotice`).
     pub fn post_module_notice(&mut self, text: String) {
