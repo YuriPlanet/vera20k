@@ -114,6 +114,23 @@ impl Sight {
     }
 }
 
+impl View {
+    /// Whether this commander fairly knows the static buildings on `cell`:
+    /// currently in sight, or previously explored when Fog of War is off and
+    /// not hidden under a hostile Gap Generator.
+    pub(crate) fn knows_static_cell(
+        &self,
+        cell: (u16, u16),
+        memory: &Memory,
+        fog_of_war: bool,
+    ) -> bool {
+        self.sight.sees(cell)
+            || (!fog_of_war
+                && (memory.is_explored(cell) || memory.seen_frame(cell) > 0)
+                && !self.sight.in_hostile_gap(cell))
+    }
+}
+
 /// Cells of the map that see as far as their radius, in buckets of
 /// [`Sources::BUCKET`] cells a side. A cell asks only the sources in its
 /// own bucket and the eight around it, so a source of a radius up to the
