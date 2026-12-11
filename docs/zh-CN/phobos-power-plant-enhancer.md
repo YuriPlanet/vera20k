@@ -16,7 +16,8 @@ support:
 
 ```ini
 [SOMEBUILDING]                     ; rulesmd.ini BuildingType
-PowerPlantEnhancer.PowerPlants=    ; 此建筑增强的 BuildingTypes
+PowerPlantEnhancer.AffectTypes=    ; 此建筑增强的 TechnoTypes
+PowerPlantEnhancer.PowerPlants=    ; 已弃用的别名；AffectTypes 存在时替换它
 PowerPlantEnhancer.Range=0         ; 格数，0 表示任意距离
 PowerPlantEnhancer.Amount=0        ; 加到每座被增强的电厂
 PowerPlantEnhancer.Factor=1.0      ; 乘到每座被增强的电厂
@@ -36,13 +37,15 @@ ShowPowerPlantEnhancerRange=false
 - 所有者的每个增强器，只要处于活动状态、有电、其列表点名了该电厂（或已装升级）的类型、与电厂的 `ObjectClass::Distance_To` 距离（`0x5F6440`，平面距离，再减去电厂地基）在 `Range` 以内，且数量未超过该类型的 `MaxCount`，就对输出乘以 `Factor` 并加上 `Amount`（`BuildingTypeExt::GetEnhancedPower`）；
 - 乘过系数的输出先取整，再按健康度经 `DamageFactor` 缩放，`Amount` 在健康度缩放之后才相加。
 
+同一份 `AffectTypes` 列表也会在 `[General] UnitPowerDrain=yes` 时增强在场的步兵、载具和飞机：每个存活实例的正向产出由 `BuildingTypeExt::GetUnitPower` 替换，消耗保持不变。见[单位耗电](phobos-unit-power.md#单位上的电厂增强器)。
+
 放置建筑时，当前玩家的每个活动增强器，只要点名了正在放置的类型且设有范围，就会画出自己的范围环——前提是两个开关都开着，且增强器位于地基中心 1.5 个范围以内（`TacticalClass_DrawRadialIndicator_Building_Extras`、`0x6DBEA3`）。
 
 ## VERA20K 的归属
 
 - `rules/object_type.rs`：逐类型的键，用 Phobos 的读取器读取（`Valueable<Leptons>` 走 `ReadDouble`，`Factor` 用 `Nullable<float>`，其 `<default>` 与 `none` 会把它重置为 0）。
 - `rules/phobos_power_plant_enhancer.rs`：`[AudioVisual]` 开关。
-- `sim/power_system.rs`：阵营电力评估中的 `enhanced_power` 与 `scaled_power_plant_output`；`util/native_x87.rs` 的 `object_planar_distance` 是共用的 `0x5F6440` 算术。
+- `sim/power_system.rs`：阵营电力评估中的 `enhanced_power`、`enhanced_unit_power` 与 `scaled_power_plant_output`；`util/native_x87.rs` 的 `object_planar_distance` 是共用的 `0x5F6440` 算术。
 - `app/presentation/radial_indicators.rs`：放置时的范围环；`app/persistence/phobos_settings.rs` 读取客户端开关。
 
 ## 残留

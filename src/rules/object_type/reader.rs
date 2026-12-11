@@ -1491,15 +1491,21 @@ impl ObjectType {
             cloak_stop: section.read_bool("CloakStop", false),
             cloak_radius_in_cells: section.read_int("CloakRadiusInCells", 20) as i8,
             cloak_generator: section.read_bool("CloakGenerator", false),
-            // Phobos `BuildingTypeExt::ExtData::LoadFromINIFile` reads these
-            // through INI_EX and its 2048-byte buffer. A value found here turns
-            // Phobos on for the game (`rules::phobos_switch`), so a mod that
-            // sets one of these keys gets the enhancer without a special build.
-            power_plant_enhancer_power_plants: phobos_read(|| {
-                section
+            // Phobos `BuildingTypeExt::LoadFromINIFile` reads the deprecated
+            // `PowerPlants` first, then `AffectTypes`; the latter replaces the
+            // former when present. Both are Phobos reads, so either key turns
+            // the extension on for the game (`rules::phobos_switch`).
+            power_plant_enhancer_affect_types: phobos_read(|| {
+                let mut names = section
                     .read_list("PowerPlantEnhancer.PowerPlants", 0x800)
                     .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-                    .unwrap_or_default()
+                    .unwrap_or_default();
+                if let Some(affect_types) =
+                    section.read_list("PowerPlantEnhancer.AffectTypes", 0x800)
+                {
+                    names = affect_types.into_iter().map(str::to_owned).collect();
+                }
+                names
             }),
             power_plant_enhancer_range: (phobos_read(|| {
                 section.read_phobos_double("PowerPlantEnhancer.Range", 0.0)
