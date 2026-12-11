@@ -25,7 +25,6 @@ use crate::sim::ares_firestorm::ares_firestorm_placement_shadow;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_upgrades::can_install_building_upgrade;
 use crate::sim::cell_rect::PlayfieldBounds;
-#[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -1342,11 +1341,6 @@ pub fn is_within_build_area(
     rx: u16,
     ry: u16,
 ) -> bool {
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = houses;
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = debug_tools;
-    #[cfg(feature = "debug-tools")]
     if interner
         .get(owner)
         .is_some_and(|id| debug_flags_for(session, debug_tools, houses, id).build_anywhere)

@@ -184,6 +184,8 @@ pub enum StillFrame {
         /// the draw already holds, and a button the pointer came over,
         /// left, held down or let go.
         modules: Option<((usize, u64), u64, u64, u64)>,
+        /// The floating offline Cheat Panel's visual revision (0 when hidden).
+        cheat_panel: u64,
         /// Whether the shown performance panel has new figures.
         panel_due: bool,
         fonts: usize,
@@ -496,6 +498,7 @@ mod tests {
             talk_bubble: bubble,
             atlas_growths: 0,
             modules: None,
+            cheat_panel: 0,
             panel_due: false,
             fonts: 0,
         }

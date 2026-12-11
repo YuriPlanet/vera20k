@@ -64,11 +64,9 @@ impl PowerHealthSample {
 /// values through its IHouse interface, rather than reassessing on a query.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PowerState {
-    /// Derived debug override: real totals and outage timers remain untouched.
-    #[cfg(feature = "debug-tools")]
+    /// Derived trainer override: real totals and outage timers remain untouched.
     #[serde(skip)]
     debug_full_power: bool,
-    #[cfg(feature = "debug-tools")]
     #[serde(skip)]
     debug_power_changed: bool,
     /// Signed retained generation at House+53A4. `Power_Output4F6A00`
@@ -128,9 +126,7 @@ pub(crate) struct AresHousePower {
 impl Default for PowerState {
     fn default() -> Self {
         Self {
-            #[cfg(feature = "debug-tools")]
             debug_full_power: false,
-            #[cfg(feature = "debug-tools")]
             debug_power_changed: false,
             total_output: 0,
             total_drain: 0,
@@ -403,7 +399,6 @@ impl PowerState {
     /// otherwise signed produced/drained is compared with1. With finite i32
     /// operands, a negative denominator reverses the strict less-than result.
     pub fn has_full_power(&self) -> bool {
-        #[cfg(feature = "debug-tools")]
         if self.debug_full_power {
             return true;
         }
@@ -417,7 +412,6 @@ impl PowerState {
     /// Gameplay-facing reading; retained native totals stay available for
     /// persistence and diagnostics even while the trainer supplies power.
     pub fn effective_totals(&self) -> (i32, i32) {
-        #[cfg(feature = "debug-tools")]
         if self.debug_full_power {
             return (self.total_output.max(self.total_drain), self.total_drain);
         }
@@ -436,14 +430,12 @@ impl PowerState {
     }
 
     pub fn low_power(&self) -> bool {
-        #[cfg(feature = "debug-tools")]
         if self.debug_full_power {
             return false;
         }
         self.is_low_power
     }
 
-    #[cfg(feature = "debug-tools")]
     pub(crate) fn set_debug_full_power(&mut self, enabled: bool) -> bool {
         if self.debug_full_power == enabled {
             return false;
@@ -454,7 +446,6 @@ impl PowerState {
         true
     }
 
-    #[cfg(feature = "debug-tools")]
     pub(crate) fn take_debug_power_changed(&mut self) -> bool {
         std::mem::take(&mut self.debug_power_changed)
     }
@@ -498,7 +489,6 @@ impl PowerStates {
         self.by_house.iter()
     }
 
-    #[cfg(feature = "debug-tools")]
     pub(crate) fn iter_mut(
         &mut self,
     ) -> std::collections::btree_map::IterMut<'_, InternedId, PowerState> {

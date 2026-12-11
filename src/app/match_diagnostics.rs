@@ -606,7 +606,6 @@ impl MatchDiagnosticsState {
         // Trainer changes are deliberately outside the ordinary command log.
         // The caller closes the valid prefix before the first such mutation;
         // never emit an apparently replayable continuation afterward.
-        #[cfg(feature = "debug-tools")]
         if sim.trainer_modified() {
             self.replay_log = None;
             return None;

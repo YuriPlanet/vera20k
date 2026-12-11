@@ -122,7 +122,7 @@ impl Simulation {
         }
     }
 
-    fn spawn_skirmish_units(
+    pub(crate) fn spawn_skirmish_units(
         &mut self,
         owner: InternedId,
         type_id: &str,

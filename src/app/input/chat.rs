@@ -916,9 +916,24 @@ pub(crate) struct SpawnOrder {
     count: u16,
 }
 
+impl SpawnOrder {
+    pub(crate) fn new(type_id: String, count: u16) -> Self {
+        Self { type_id, count }
+    }
+
+    pub(crate) fn type_id(&self) -> &str {
+        &self.type_id
+    }
+
+    pub(crate) fn count(&self) -> u16 {
+        self.count
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum SkirmishCommand {
     Help,
+    TogglePanel,
     Apply(SkirmishCheat),
     Place(SpawnOrder),
 }
@@ -932,6 +947,8 @@ fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static str> {
         .ok_or(USAGE)?;
     let command = if name.eq_ignore_ascii_case("help") {
         SkirmishCommand::Help
+    } else if name.eq_ignore_ascii_case("cheats") || name.eq_ignore_ascii_case("cheat") {
+        SkirmishCommand::TogglePanel
     } else if name.eq_ignore_ascii_case("spysat") {
         SkirmishCommand::Apply(SkirmishCheat::SpySat)
     } else if name.eq_ignore_ascii_case("money") {
@@ -975,6 +992,13 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
     ready_skirmish_cheats(state)?;
     match parse_skirmish_command(line)? {
         SkirmishCommand::Help => Ok(crate::i18n::tr("VERA:CheatHelp")),
+        SkirmishCommand::TogglePanel => {
+            if state.match_state.cheat_panel_mut().toggle_open() {
+                Ok("Cheat Panel opened.".to_owned())
+            } else {
+                Ok("Cheat Panel closed.".to_owned())
+            }
+        }
         SkirmishCommand::Apply(command) => {
             apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
         }
@@ -1077,6 +1101,8 @@ pub(crate) fn skirmish_spawn_mouse(
             if !matches!(result, Err("VERA:CheatPointAtMap")) {
                 state.match_state.input.skirmish_spawn = None;
             }
+            let feedback = result.unwrap_or_else(crate::i18n::tr);
+            state.match_state.cheat_panel_mut().set_status(feedback.clone());
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -1090,7 +1116,7 @@ pub(crate) fn skirmish_spawn_mouse(
                 rules_source,
                 &state.shell_rules,
                 &state.settings,
-                &result.unwrap_or_else(crate::i18n::tr),
+                &feedback,
             );
         }
         (MouseButton::Right, true) => {
@@ -1134,7 +1160,23 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         &state.settings,
     )
     .ok_or("VERA:CheatPointAtMap")?;
-    ready_skirmish_cheats(state)?;
+    // Offline Campaign spawn placement (armed from the Cheat Panel) routes
+    // through the offline trainer, while offline Skirmish preserves the
+    // replay-recorded SkirmishCheat path.
+    let is_campaign = state.match_state.session_mode() == SessionMode::Campaign;
+    if is_campaign {
+        if !state.settings.skirmish_cheats()
+            || state.match_state.match_diagnostics.is_replay_playback()
+            || state.match_state.frame_stopped
+            || state.match_state.paused()
+            || crate::app::input::campaign_input::is_locked(&state.match_state)
+        {
+            return Err("VERA:CheatUnavailable");
+        }
+        crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    } else {
+        ready_skirmish_cheats(state)?;
+    }
     let sim = &state
         .match_state
         .sim_runtime
@@ -1149,6 +1191,35 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         .skirmish_spawn
         .as_ref()
         .ok_or("VERA:CheatUnavailable")?;
+    if is_campaign {
+        let type_id = order.type_id.clone();
+        let count = order.count;
+        let Some(rt) = state
+            .match_state
+            .sim_runtime
+            .write_sim(crate::app::match_runtime::sim_host::SimWrite::Debug)
+        else {
+            return Err("VERA:CheatUnavailable");
+        };
+        let effect = rt
+            .simulation
+            .trainer_spawn_units(&type_id, count, Some(cell), &rt.resources.rules)?;
+        return Ok(match effect {
+            crate::sim::skirmish_cheats::CheatEffect::Spawned {
+                placed,
+                requested,
+                type_id,
+            } => crate::i18n::tr_fill(
+                "VERA:CheatSpawn",
+                &[
+                    ("placed", &placed),
+                    ("count", &requested),
+                    ("unit", &type_id),
+                ],
+            ),
+            _ => String::new(),
+        });
+    }
     // The replay owns the confirmed order. Keep the cursor armed if the map
     // rejects the cell, so the player can click again without retyping.
     let command = SkirmishCheat::SpawnAt {

@@ -219,6 +219,15 @@ fn find_cursor_feedback_kind(
     if match_state.match_presentation.in_game_menu.is_open() {
         return None;
     }
+    if crate::app::cheat_panel_runtime::pointer_over_panel(
+        renderer,
+        &frontend.screen,
+        &match_state.input,
+        match_state.cheat_panel(),
+        false,
+    ) {
+        return Some(CursorFeedbackKind::Default);
+    }
     let (x, y) = (match_state.input.cursor_x, match_state.input.cursor_y);
     if let Some(kind) = scroll_or_arrow_cursor(
         over_radar_top_button(platform, renderer, &frontend.screen, match_state, settings)

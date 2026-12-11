@@ -2294,6 +2294,18 @@ impl App {
                 if !state.match_state.paused()
                     && !crate::app::input::campaign_input::is_locked(&state.match_state) =>
             {
+                let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+                let (input, panel) = state.match_state.input_and_cheat_panel_mut();
+                if crate::app::cheat_panel_runtime::mouse_wheel(
+                    &state.renderer,
+                    &state.frontend.screen,
+                    input,
+                    panel,
+                    menu_open,
+                    lines,
+                ) {
+                    return;
+                }
                 if crate::app::presentation::super_timers::wheel(
                     &state.platform,
                     &state.renderer,

@@ -105,6 +105,29 @@ pub(crate) fn in_game_key_edge(
             state.match_state.input.keys_held.remove(&scroll_key);
         }
     }
+    // Floating offline Cheat Panel text inputs own keys while focused so
+    // typing numbers or unit IDs never triggers gameplay hotkeys.
+    if state.match_state.cheat_panel().is_typing() {
+        if !edge.state.is_pressed() {
+            state.match_state.input.keys_held.remove(&edge.physical);
+            if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
+                state.match_state.input.keys_held.remove(&scroll_key);
+            }
+            return;
+        }
+        let ctrl_or_meta = state.match_state.input.hotkey_modifiers.control_key()
+            || state.match_state.input.hotkey_modifiers.super_key();
+        let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+        if crate::app::cheat_panel_runtime::key_press_while_typing(
+            state.match_state.cheat_apply_context(),
+            menu_open,
+            edge.logical,
+            edge.text,
+            ctrl_or_meta,
+        ) {
+            return;
+        }
+    }
     // Native chat owns its edit keys before game-local chords or hotkeys.
     if crate::app::input::chat::key_edge(state, &edge) {
         if !edge.state.is_pressed() {
@@ -122,6 +145,22 @@ pub(crate) fn in_game_key_edge(
     }
     let is_escape = matches!(edge.logical, Key::Named(NamedKey::Escape));
     let locked = crate::app::input::campaign_input::is_locked(&state.match_state);
+    // Esc dismisses the floating offline Cheat Panel before module nodes or
+    // the game's Pause menu.
+    if is_escape
+        && edge.state.is_pressed()
+        && !edge.repeat
+        && !locked
+        && !paused_at_event
+    {
+        let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+        if crate::app::cheat_panel_runtime::key_escape(
+            state.match_state.cheat_panel_mut(),
+            menu_open,
+        ) {
+            return;
+        }
+    }
     // Esc dismisses a client module's node before the game's own Escape
     // (RFC 0001 section 10, `Dismiss`).
     if is_escape

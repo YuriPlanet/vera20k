@@ -45,7 +45,7 @@ pub(crate) fn service(state: &mut crate::app::AppState) {
     {
         return;
     }
-    let active = state.diag.telemetry_active()
+    let active = (state.diag.telemetry_active() || state.settings.skirmish_cheats())
         && state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
         && state.match_state.scenario_exit.is_none()
         && state.match_state.scenario_outcome.is_none();

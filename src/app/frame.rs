@@ -531,6 +531,44 @@ impl App {
             &mut state.diag,
             &mut state.match_state,
         );
+        {
+            let tactical_viewport = crate::app::input::camera::tactical_viewport_px(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                &state.match_state.match_presentation,
+                &state.settings,
+            );
+            let facts = state.match_state.cheat_admission_facts();
+            let watching_whole_map =
+                crate::app::match_runtime::watching::whole_map(&state.match_state);
+            #[cfg(feature = "debug-tools")]
+            let extra_debug_active = state.diag.telemetry_active();
+            #[cfg(not(feature = "debug-tools"))]
+            let extra_debug_active = false;
+            #[cfg(feature = "telemetry-dashboard")]
+            let spectator_map_view = state.diag.map_view.is_active();
+            #[cfg(not(feature = "telemetry-dashboard"))]
+            let spectator_map_view = false;
+            let (sim_runtime, input, sandbox_full_visibility, panel) =
+                state.match_state.cheat_service_parts_mut();
+            crate::app::cheat_panel_runtime::service(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                tactical_viewport,
+                facts,
+                sim_runtime,
+                input,
+                sandbox_full_visibility,
+                watching_whole_map,
+                panel,
+                &state.strings,
+                &state.settings,
+                extra_debug_active,
+                spectator_map_view,
+            );
+        }
         #[cfg(feature = "debug-tools")]
         crate::app::debug_tools::service(state);
         // HouseClass keeps simulating for SavourDelay, then blocks on the
@@ -2741,6 +2779,10 @@ impl App {
                         &output.texture,
                     );
                     if !hide_ui {
+                        crate::app::presentation::window_ui::prepare_cheat_panel(
+                            &mut state.renderer,
+                            &mut state.match_state,
+                        );
                         crate::app::presentation::window_ui::draw_battlefield(
                             &state.platform,
                             &mut state.renderer,
@@ -2778,6 +2820,19 @@ impl App {
                         state
                             .renderer
                             .copy_game_frame_to(&mut encoder, &output.texture);
+                        if !hide_ui
+                            && crate::app::presentation::window_ui::prepare_cheat_panel(
+                                &mut state.renderer,
+                                &mut state.match_state,
+                            )
+                        {
+                            crate::app::presentation::window_ui::draw_cheat_panel_unzoomed(
+                                &mut state.renderer,
+                                &state.match_state,
+                                &mut encoder,
+                                &view,
+                            );
+                        }
                         if !hide_cursor {
                             render::draw_software_cursor(
                                 &state.renderer,

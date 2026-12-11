@@ -1466,6 +1466,7 @@ impl App {
                         spectate_hold: false,
                         spectate_pause: false,
                         ui_modules: None,
+                        cheat_panel: crate::app::cheat_panel::CheatPanelState::new(),
                     },
 
                     frontend: crate::app::frontend::state::FrontendState {

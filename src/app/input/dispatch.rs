@@ -351,6 +351,19 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if crate::app::input::campaign_input::is_locked(&state.match_state) {
         return;
     }
+    // Offline floating Cheat Panel sits above the battlefield and sidebar:
+    // clicks inside it (or on its collapsed chip) never leak into gameplay.
+    let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+    if crate::app::cheat_panel_runtime::pointer_button(
+        &state.renderer,
+        &state.frontend.screen,
+        state.match_state.cheat_apply_context(),
+        menu_open,
+        button,
+        pressed,
+    ) {
+        return;
+    }
     // Client module nodes lie over the match: a press on a clickable one, a
     // press that dismisses one, or a map click a module captures never
     // reaches the chrome or the battlefield (RFC 0001 section 10).
@@ -2539,6 +2552,20 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             }
         }
         return;
+    }
+    // Floating offline Cheat Panel tracks hover & title-bar dragging first.
+    {
+        let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+        let (input, panel) = state.match_state.input_and_cheat_panel_mut();
+        if crate::app::cheat_panel_runtime::pointer_moved(
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            panel,
+            menu_open,
+        ) {
+            return;
+        }
     }
     // Client module nodes follow the pointer (`Hover`) before the game does.
     crate::app::ui_modules::pointer_moved(state);

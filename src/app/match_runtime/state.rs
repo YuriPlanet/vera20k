@@ -112,9 +112,70 @@ pub(crate) struct MatchState {
     /// [`Self::spectate_hold`] so the console can tell "waiting to start"
     /// from "paused while running".
     pub(crate) spectate_pause: bool,
+    /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
+    /// serialized or admitted in online play.
+    pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
 }
 
 impl MatchState {
+    pub(crate) fn cheat_panel(&self) -> &crate::app::cheat_panel::CheatPanelState {
+        &self.cheat_panel
+    }
+
+    pub(crate) fn cheat_panel_mut(&mut self) -> &mut crate::app::cheat_panel::CheatPanelState {
+        &mut self.cheat_panel
+    }
+
+    pub(crate) fn input_and_cheat_panel_mut(
+        &mut self,
+    ) -> (
+        &crate::app::input::state::MatchInputState,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (&self.input, &mut self.cheat_panel)
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn cheat_service_parts_mut(
+        &mut self,
+    ) -> (
+        &mut super::sim_host::SimHost,
+        &crate::app::input::state::MatchInputState,
+        &mut bool,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (
+            &mut self.sim_runtime,
+            &self.input,
+            &mut self.sandbox_full_visibility,
+            &mut self.cheat_panel,
+        )
+    }
+
+    pub(crate) fn cheat_admission_facts(&self) -> crate::app::cheat_panel_runtime::AdmissionFacts {
+        crate::app::cheat_panel_runtime::AdmissionFacts {
+            session_mode: self.session_mode(),
+            replay_playback: self.match_diagnostics.is_replay_playback(),
+            watching_active: crate::app::match_runtime::watching::active(self),
+            frame_stopped: self.frame_stopped,
+            scenario_exiting: self.scenario_exit.is_some() || self.scenario_outcome.is_some(),
+        }
+    }
+
+    pub(crate) fn cheat_apply_context(
+        &mut self,
+    ) -> crate::app::cheat_panel_runtime::CheatApplyContext<'_> {
+        let watching_whole_map = crate::app::match_runtime::watching::whole_map(self);
+        crate::app::cheat_panel_runtime::CheatApplyContext {
+            sim_runtime: &mut self.sim_runtime,
+            match_diagnostics: &mut self.match_diagnostics,
+            input: &mut self.input,
+            sandbox_full_visibility: &mut self.sandbox_full_visibility,
+            watching_whole_map,
+            frame_stopped: self.frame_stopped,
+            panel: &mut self.cheat_panel,
+        }
+    }
     /// Shared ScenarioPause684060 audio hold, independent of menu/debug pause.
     /// Main_Tick55D82C also gates offline world admission on its counter.
     pub(crate) fn presentation_paused(&self, screen: &crate::ui::game_screen::GameScreen) -> bool {

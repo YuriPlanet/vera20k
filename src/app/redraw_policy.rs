@@ -165,6 +165,7 @@ pub(crate) fn still_frame<R>(
                 modules: match_state.ui_modules.as_ref().map(|ui| {
                     crate::app::ui_modules::paint::layers_key(presentation.dialog_ui.gui(), ui)
                 }),
+                cheat_panel: match_state.cheat_panel().revision(),
                 panel_due,
                 fonts,
             })

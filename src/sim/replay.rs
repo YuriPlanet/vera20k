@@ -1421,7 +1421,6 @@ impl ReplayPlayback {
         replay: std::sync::Arc<ReplayLog>,
         tick_ms: u32,
     ) -> Result<Self> {
-        #[cfg(feature = "debug-tools")]
         runtime
             .simulation
             .set_debug_session_context(crate::sim::cheats::DebugSessionContext::Replay);
@@ -1717,7 +1716,6 @@ impl ReplayRunner {
         tick_ms: u32,
         poll_triggers: bool,
     ) -> Vec<Option<u64>> {
-        #[cfg(feature = "debug-tools")]
         sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Replay);
         // The diagnostic playback must be constructed from the recorded seed.
         assert_eq!(

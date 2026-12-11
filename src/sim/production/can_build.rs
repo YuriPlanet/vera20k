@@ -27,7 +27,6 @@ use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::rule_policy::DoubleOwnedPolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
-#[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
@@ -140,9 +139,7 @@ pub fn can_build(
     if brutal_vera_bans_civilian(houses, owner, obj) {
         return CanBuild::No;
     }
-    #[cfg(feature = "debug-tools")]
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
-    #[cfg(feature = "debug-tools")]
     if trainer.tech_all {
         return build_limit(
             entities,
@@ -436,14 +433,7 @@ pub(crate) fn requirements_met(
     house: &HouseState,
     obj: &ObjectType,
 ) -> RequirementStatus {
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = houses;
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = debug_tools;
-    #[cfg(feature = "debug-tools")]
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = owner;
     let player_rules = house.uses_player_rules(session.rule_policy());
     let override_on_map = obj.prerequisite_override.iter().any(|&entry| {
         if rules.ares_form() {
@@ -532,10 +522,7 @@ pub(crate) fn requirements_met(
     {
         return RequirementStatus::Forbidden;
     }
-    #[cfg(feature = "debug-tools")]
     let exceeds_tech_level = type_tech_level > house.tech_level() && !trainer.tech_boost;
-    #[cfg(not(feature = "debug-tools"))]
-    let exceeds_tech_level = type_tech_level > house.tech_level();
     if exceeds_tech_level {
         return RequirementStatus::Incomplete;
     }

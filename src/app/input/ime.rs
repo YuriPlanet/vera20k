@@ -845,7 +845,14 @@ pub(crate) fn event(state: &mut AppState, event: Ime) {
         }
         Ime::Commit(text) => {
             state.platform.ime.cancel();
-            commit(state, &text);
+            let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+            if !crate::app::cheat_panel_runtime::ime_commit(
+                state.match_state.cheat_panel_mut(),
+                menu_open,
+                &text,
+            ) {
+                commit(state, &text);
+            }
         }
         Ime::Disabled => state.platform.ime.cancel(),
         Ime::Enabled => {}
