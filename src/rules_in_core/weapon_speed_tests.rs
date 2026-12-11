@@ -153,6 +153,50 @@ fn full_process_speed_uses_prior_gravity_across_absent_sections_and_owner_handof
 }
 
 #[test]
+fn per_projectile_gravity_drives_weapon_speed_only_while_phobos_plays() {
+    use crate::util::native_ballistics::{BallisticGravity, ballistic_launch_speed};
+    use crate::util::native_x87::NativeF64Bits;
+
+    let rules = |phobos: &str| {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPhobos={phobos}\n[AudioVisual]\nGravity=3\n\
+             [VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n\
+             [GUN]\nSpeed=1\nRange=4\nProjectile=SHELL\n\
+             [SHELL]\nROT=0\nFloater=no\nGravity=12\n"
+        )))
+        .process()
+        .unwrap();
+        RuleSet::from_processed_rules(&processed).unwrap()
+    };
+
+    let on = rules("yes");
+    assert!(on.phobos());
+    assert_eq!(
+        on.weapon("GUN").unwrap().speed,
+        ballistic_launch_speed(
+            on.weapon("GUN").unwrap().range_leptons,
+            BallisticGravity::Value(NativeF64Bits::from_bits(12.0f64.to_bits())),
+            false
+        )
+    );
+
+    let off = rules("no");
+    assert!(!off.phobos());
+    assert_eq!(
+        off.weapon("GUN").unwrap().speed,
+        ballistic_launch_speed(
+            off.weapon("GUN").unwrap().range_leptons,
+            BallisticGravity::Rules(3),
+            false
+        )
+    );
+    assert_ne!(
+        on.weapon("GUN").unwrap().speed,
+        off.weapon("GUN").unwrap().speed
+    );
+}
+
+#[test]
 fn type_reset_keeps_rules_gravity_but_discards_weapon_values() {
     let processed = RulesLayerStack::new(IniFile::from_str(
         "[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n[GUN]\nSpeed=40\n[AudioVisual]\nGravity=12\n",

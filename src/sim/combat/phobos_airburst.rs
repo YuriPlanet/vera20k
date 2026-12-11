@@ -29,8 +29,10 @@
 //! `CanTargetHouses`, WeaponTypeExt's `CanTarget`,
 //! `CanTarget.MinHealth/MaxHealth` and `CanTargetVeterancy`, the AttachEffect
 //! gates (through the shared `Simulation::weapon_attach_effects_allow`) and
-//! the split projectile's `AA`/`AAOnly`. Phobos' `SkipWeaponPicking` early
-//! return is equivalent to the all-default case this code evaluates directly.
+//! the split projectile's `AA`/`AAOnly`. `SkipWeaponPicking` is derived from
+//! the weapon's target filters; when it is set, the individual TechnoType
+//! filters are skipped as Phobos' early return does. The default filters
+//! accept every target, so the all-default case still passes the same way.
 //!
 //! RESIDUAL (visual): `LaserPositionUpdate` tracking is not modeled. Phobos
 //! updates a tracked laser's endpoints every frame through LaserRT (FLH,
