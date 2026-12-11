@@ -512,6 +512,11 @@
       "sourceHash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
       "translationHash": "eefbd10cf85fbabd8fb47f3a707332a15139d98786fe0d07846af40fa889cbbb"
     },
+    "de/phobos-art-image-swap.md": {
+      "source": "en/phobos-art-image-swap.md",
+      "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
+      "translationHash": "c50074ca1a911a4ec52cbfbe1081b76f5bcfaabd98ccbce5808197b5a6dc349c"
+    },
     "de/phobos-attach-effect.md": {
       "source": "en/phobos-attach-effect.md",
       "sourceHash": "82c06fbaa8b1eb1b9a58bb6bc19dacb0672c50f930dd1fe5053ccf339da508d6",
@@ -684,8 +689,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "dcc77dd1164b33bcaa3c1c5ac6d61d02690d5430b240656c054677543e911f55",
-      "translationHash": "ca947c8b83f8890e7370ae4dace457ac79de0e3affc747ece2051e157911693d"
+      "sourceHash": "cb8bfd1692f89b6897108a5d54e4366b4d52aa0a7755925e1699628f1e8dc55d",
+      "translationHash": "1616e2bc3445e1a3095c327fe4c00509bd0468c63fafdc56a83c87b169e18b00"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1402,6 +1407,11 @@
       "sourceHash": "7168e55c692d93fe542b79ba90b24700be930e90b059641ab5f84cc3623ae379",
       "translationHash": "599dd222aff64eff96fb1ea8a2bcce3017d183e54024ba0d99db91bf85dd9732"
     },
+    "zh-CN/phobos-art-image-swap.md": {
+      "source": "en/phobos-art-image-swap.md",
+      "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
+      "translationHash": "d2c046cd6d0db22995965b1b6dc630f044761ed86684bf3ccb1454fdc26fb664"
+    },
     "zh-CN/phobos-allow-damage-on-self.md": {
       "source": "en/phobos-allow-damage-on-self.md",
       "sourceHash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
@@ -1579,8 +1589,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "dcc77dd1164b33bcaa3c1c5ac6d61d02690d5430b240656c054677543e911f55",
-      "translationHash": "95ce07abcfd55c14fcfd68f1c07eeba435f74a79c238d28960cf855a47da4815"
+      "sourceHash": "cb8bfd1692f89b6897108a5d54e4366b4d52aa0a7755925e1699628f1e8dc55d",
+      "translationHash": "bd7a5999e577e4336c91a72931e489e38a172de2de3dc3a934b6170a8b02bd93"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",

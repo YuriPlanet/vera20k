@@ -22,7 +22,7 @@ match reach the same answer from the same rules, mode and map
 - [Target zone scan](phobos-target-zone.md)
 - [Target scan and guard ranges](phobos-guard-range.md)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
-- The image swap (`[General] ArtImageSwap`)
+- [The image swap](phobos-art-image-swap.md) (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike target eligibility](phobos-airstrike-targets.md)
 - [Alternate fire FLH](phobos-alternate-flh.md)

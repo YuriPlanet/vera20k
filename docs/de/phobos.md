@@ -23,7 +23,7 @@ Diese Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und sp
 - [Target zone scan](phobos-target-zone.md)
 - [Zielsuch- und Wachreichweiten](phobos-guard-range.md)
 - [Kraftwerksverstärker](phobos-power-plant-enhancer.md)
-- Der Bildtausch (`[General] ArtImageSwap`)
+- [Der Bildtausch](phobos-art-image-swap.md) (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Eignung für Luftangriffsziele](phobos-airstrike-targets.md)
 - [AlternateFLH-Raumwahl](phobos-alternate-flh.md)
