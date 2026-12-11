@@ -182,7 +182,7 @@ use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
@@ -868,9 +868,12 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
         &state.external_launch,
         &state.match_state.session,
     );
-    if !App::prepare_multiplayer_settings(
-        &mut state.frontend,
-        &mut state.match_state,
+    if !crate::app::shell_main_menu::prepare_multiplayer_settings(
+        &mut state.frontend.main_menu,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.multiplayer_shell_runtime,
+        &mut state.match_state.session,
+        &mut state.match_state.sim_runtime,
         &mut state.shell_rules,
         &mut state.process_assets,
         &state.random,
@@ -914,7 +917,11 @@ impl App {
             frontend.main_menu.main_menu_shell_state_mut(),
             settings,
         );
-        Self::destroy_current_shell_dialog(frontend, dialogs);
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut frontend.chrome,
+            &mut frontend.main_menu,
+            dialogs,
+        );
         // The message boxes paint from the skirmish chrome atlas.
         let _ = Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         read_wol_settings(frontend, settings);
@@ -1023,10 +1030,10 @@ impl App {
                     leaf::Pointer::Up => Some(false),
                 };
                 let mut sounds = UiSounds::default();
-                let pressed = Self::shell_box_pointer(
-                    &state.frontend,
+                let pressed = super::shell_main_menu::shell_box_pointer(
+                    &state.frontend.main_menu,
                     &mut state.dialogs,
-                    &state.match_state,
+                    &state.match_state.input,
                     &mut sounds,
                     &shell_box,
                     &parts,
@@ -1492,7 +1499,7 @@ impl App {
             // The Options page's Cancel: it slides out and the lobby comes back.
             1 => {
                 use crate::app::frontend::shell_transition::ShellSlideKind;
-                let step = crate::app::shell_main_menu::ClientStep::Leave(
+                let step = crate::app::online_steps::ClientStep::Leave(
                     ShellSlideKind::WolOptions,
                     Box::new(|state: &mut AppState| {
                         options::commit_close(
@@ -1698,7 +1705,11 @@ impl App {
         page::close_stale(&state.frontend, &mut state.dialogs);
         state.frontend.wol_art.clear();
         state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
-        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
+            &mut state.dialogs,
+        );
         state
             .dialogs
             .reset_to(crate::ui::shell::descriptor::DialogResourceId(0x00E2));

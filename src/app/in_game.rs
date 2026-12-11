@@ -17,7 +17,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_movies_credits::MovieReturn;
+use crate::app::shell_driver::MovieReturn;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::shell::controller::DialogController;
@@ -1435,7 +1435,7 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::shell_movies_credits::MovieReturn::CampaignResult(Box::new(
+                crate::app::shell_driver::MovieReturn::CampaignResult(Box::new(
                     destination,
                 )),
             );
@@ -1463,10 +1463,13 @@ impl App {
                 )
                 .then(|| crate::app::match_runtime::sim_tick_driver::flush_replay_log(state))
                 .flatten();
-                Self::open_score_page(
+                super::shell_main_menu::open_score_page(
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.scores,
+                    &mut state.frontend.replays,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &state.process_assets,
@@ -1482,9 +1485,10 @@ impl App {
                 detail,
                 model,
             } => {
-                Self::open_campaign_score_page(
+                super::shell_main_menu::open_campaign_score_page(
                     &state.renderer,
-                    &mut state.frontend,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.scores,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &state.process_assets,

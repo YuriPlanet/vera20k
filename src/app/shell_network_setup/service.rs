@@ -1445,8 +1445,8 @@ pub(crate) fn fail_go_handoff(state: &mut AppState) {
 
 /// GO's delivery failed: the step that fails the handoff with the
 /// not-responding notice.
-pub(crate) fn fail_go_delivery() -> crate::app::shell_main_menu::ClientStep {
-    crate::app::shell_main_menu::ClientStep::Now(Box::new(|state: &mut AppState| {
+pub(crate) fn fail_go_delivery() -> crate::app::online_steps::ClientStep {
+    crate::app::online_steps::ClientStep::Now(Box::new(|state: &mut AppState| {
         fail_go_handoff_with_notice(
             state,
             "TXT_SYSTEM_NOT_RESPONDING",

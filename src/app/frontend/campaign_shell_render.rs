@@ -329,7 +329,7 @@ pub(crate) fn render_campaign_page(
             rows,
         ));
     }
-    if !crate::app::App::ensure_campaign_art(renderer, campaign_shell, shell_layout, process_assets) {
+    if !crate::app::shell_campaign::ensure_campaign_art(renderer, campaign_shell, shell_layout, process_assets) {
         return Ok(false);
     }
     let wide = shell_layout.wide();

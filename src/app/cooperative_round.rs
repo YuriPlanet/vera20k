@@ -311,9 +311,9 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         log::warn!("co-op round countries: {error:#}");
     }
     // 0x0072D300 (Scenario+0x34B8's palette) and 0x0060CF00's SCRBK.
-    App::prepare_campaign_score_art(
+    crate::app::shell_main_menu::prepare_campaign_score_art(
         &state.renderer,
-        &mut state.frontend,
+        &mut state.frontend.scores,
         &state.shell_layout,
         &state.process_assets,
         model.side,
@@ -920,9 +920,10 @@ fn finish(state: &mut AppState) {
                 &mut state.match_state.sim_runtime,
                 &fallback_name,
             );
-            App::open_campaign_end_page(
+            crate::app::shell_main_menu::open_campaign_end_page(
                 &state.renderer,
-                &mut state.frontend,
+                &mut state.frontend.chrome,
+                &mut state.frontend.scores,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.process_assets,

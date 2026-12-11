@@ -254,9 +254,10 @@ impl CampaignScoreCapture {
                 )?
             {
                 if self.campaign_end {
-                    App::open_campaign_end_page(
+                    crate::app::shell_main_menu::open_campaign_end_page(
                         &state.renderer,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.scores,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.process_assets,
@@ -264,9 +265,10 @@ impl CampaignScoreCapture {
                         synthetic_campaign_end_model(self.fixture.side),
                     );
                 } else {
-                    App::open_campaign_score_page(
+                    crate::app::shell_main_menu::open_campaign_score_page(
                         &state.renderer,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.scores,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.process_assets,
@@ -296,7 +298,11 @@ impl CampaignScoreCapture {
             "campaign capture did not render the production score page"
         );
         ensure!(
-            App::campaign_score_shell_active(&state.shell_art, &state.frontend),
+            crate::app::shell_main_menu::campaign_score_shell_active(
+                &state.shell_art,
+                &state.frontend.chrome,
+                &state.frontend.scores,
+            ),
             "campaign score capture left its page"
         );
         let held = self.phase == CampaignScorePhase::CampaignScore
@@ -371,9 +377,10 @@ impl CampaignScoreCapture {
                         &state.settings,
                     ))?
                 {
-                    App::open_campaign_score_page(
+                    crate::app::shell_main_menu::open_campaign_score_page(
                         &state.renderer,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.scores,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.process_assets,
@@ -408,7 +415,11 @@ impl CampaignScoreCapture {
             | CampaignAnimationPhase::WaitingForNextFrame => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
+                        && crate::app::shell_main_menu::campaign_score_shell_active(
+                            &state.shell_art,
+                            &state.frontend.chrome,
+                            &state.frontend.scores,
+                        ),
                     "campaign animation sequence left the production 0x103 page"
                 );
                 if animation.phase == CampaignAnimationPhase::WaitingForFirstFrame
@@ -428,7 +439,11 @@ impl CampaignScoreCapture {
             CampaignAnimationPhase::Continue => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
+                        && crate::app::shell_main_menu::campaign_score_shell_active(
+                            &state.shell_art,
+                            &state.frontend.chrome,
+                            &state.frontend.scores,
+                        ),
                     "campaign Continue probe did not start on dialog 0x103"
                 );
                 click_campaign_continue(state)?;
@@ -455,9 +470,10 @@ impl CampaignScoreCapture {
                             && state.frontend.scores.campaign_score_art().is_none(),
                         "campaign score page or art survived the Continue close"
                     );
-                    App::open_campaign_score_page(
+                    crate::app::shell_main_menu::open_campaign_score_page(
                         &state.renderer,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.scores,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.process_assets,
@@ -488,7 +504,11 @@ impl CampaignScoreCapture {
             CampaignAnimationPhase::WaitingForReopenedFrame => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
+                        && crate::app::shell_main_menu::campaign_score_shell_active(
+                            &state.shell_art,
+                            &state.frontend.chrome,
+                            &state.frontend.scores,
+                        ),
                     "campaign animation reopen did not render dialog 0x103"
                 );
             }
@@ -533,7 +553,11 @@ impl CampaignScoreCapture {
         };
         ensure!(
             rendered == PresentedShell::Score
-                && App::campaign_score_shell_active(shell_art, frontend),
+                && crate::app::shell_main_menu::campaign_score_shell_active(
+                    shell_art,
+                    &frontend.chrome,
+                    &frontend.scores,
+                ),
             "campaign animation sample was requested outside rendered dialog 0x103"
         );
         let Some(emblem_frame) = frontend
@@ -592,7 +616,11 @@ impl CampaignScoreCapture {
             .take()
             .context("campaign animation readback has no post-render snapshot")?;
         ensure!(
-            App::campaign_score_shell_active(shell_art, frontend),
+            crate::app::shell_main_menu::campaign_score_shell_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.scores,
+            ),
             "campaign score page closed before its sample readback completed"
         );
         let roi_pixels = crop_bgra_roi(pixels, width, height, pending.roi)?;
@@ -766,7 +794,11 @@ impl CampaignScoreCapture {
             return Ok(false);
         }
         ensure!(
-            App::campaign_score_shell_active(shell_art, frontend),
+            crate::app::shell_main_menu::campaign_score_shell_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.scores,
+            ),
             "campaign score capture left its page"
         );
         ensure!(
@@ -1019,10 +1051,13 @@ impl ScoreCapture {
                     let rows = model.rows.clone();
                     model.rows = rows.into_iter().cycle().take(count).collect();
                 }
-                App::open_score_page(
+                crate::app::shell_main_menu::open_score_page(
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.scores,
+                    &mut state.frontend.replays,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &state.process_assets,
@@ -1038,7 +1073,11 @@ impl ScoreCapture {
             return Ok(());
         }
         ensure!(
-            App::score_shell_active(&state.shell_art, &state.frontend),
+            crate::app::shell_main_menu::score_shell_active(
+                &state.shell_art,
+                &state.frontend.chrome,
+                &state.frontend.scores,
+            ),
             "score capture left the score page"
         );
         let entry_tick = state
@@ -1141,7 +1180,11 @@ impl ScoreCapture {
             return Ok(false);
         }
         ensure!(
-            App::score_shell_active(shell_art, frontend),
+            crate::app::shell_main_menu::score_shell_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.scores,
+            ),
             "score capture left the score page"
         );
         Ok(match self.target {

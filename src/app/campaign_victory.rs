@@ -155,13 +155,17 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::shell_movies_credits::MovieReturn::CampaignVictory(Box::new(victory)),
+                crate::app::shell_driver::MovieReturn::CampaignVictory(Box::new(victory)),
             );
             return;
         }
         match victory.then {
             VictoryEnd::Shell => {
-                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                );
                 state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
                 Self::resume_shell_after_match(state);
             }
@@ -178,13 +182,17 @@ impl App {
                     crate::ui::main_menu_dialogs::map_select_failure(&|key, fallback| {
                         state.strings.label(key, fallback)
                     });
-                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                );
                 state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
-                Self::open_shell_message_box(
+                super::shell_main_menu::open_shell_message_box(
                     &state.platform.window,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &mut state.frontend.main_menu,
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.settings,

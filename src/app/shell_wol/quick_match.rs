@@ -483,7 +483,7 @@ use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_network_setup::agreement::{
     OriginalGameChange, changed_files_text, online_original_game_changes,
 };

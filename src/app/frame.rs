@@ -16,7 +16,7 @@ use super::match_runtime::state::MatchState;
 use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
 use super::renderer_state::RendererState;
-use super::shell_movies_credits::MovieReturn;
+use super::shell_driver::MovieReturn;
 use super::strings::Strings;
 use super::{
     ActiveEventLoop, App, AppState, GameScreen, Instant, PlatformState, Result,
@@ -745,7 +745,7 @@ impl App {
                         if state.frontend.replays.playing() {
                             Self::apply_step(
                                 state,
-                                crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                                crate::app::online_steps::ClientStep::ReturnToReplays,
                             );
                         } else {
                             run.exit();
@@ -923,7 +923,7 @@ impl App {
                     if state.frontend.replays.playing() {
                         Self::apply_step(
                             state,
-                            crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                            crate::app::online_steps::ClientStep::ReturnToReplays,
                         );
                     } else {
                         run.exit();
@@ -1862,7 +1862,7 @@ impl App {
         // An open Options page follows the system's playback devices.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         crate::app::shell_main_menu::follow_audio_outputs(
-            &mut state.frontend,
+            &mut state.frontend.main_menu,
             &mut state.match_state.menus,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
@@ -2028,7 +2028,7 @@ impl App {
                 Self::start_fullscreen_movie(
                     state,
                     crate::app::frontend::fullscreen_movie::STARTUP_INTRO_MOVIE,
-                    crate::app::shell_movies_credits::MovieReturn::StartupIntro,
+                    crate::app::shell_driver::MovieReturn::StartupIntro,
                 );
             }
         }
@@ -2291,8 +2291,11 @@ impl App {
         // next screen's first frame. Native queues/maintains [INTRO] before
         // arming the 0xE2 first-paint owner.
         Self::drive_shell_exit(state);
-        Self::maintain_main_menu_intro(
-            &state.frontend,
+        super::shell_main_menu::maintain_main_menu_intro(
+            state.frontend.chrome.screen(),
+            state.frontend.quit_cascade.is_some(),
+            state.frontend.wol.is_some(),
+            &state.frontend.main_menu,
             &state.movie_player,
             &state.movies,
             &state.process_assets,
@@ -2302,9 +2305,9 @@ impl App {
         if let Some(visit) = state.frontend.wol.as_mut() {
             visit.wide_menus = state.shell_layout.wide();
         }
-        Self::sync_campaign_score_art(
+        super::shell_main_menu::sync_campaign_score_art(
             &state.renderer,
-            &mut state.frontend,
+            &mut state.frontend.scores,
             &state.shell_layout,
             &state.process_assets,
         );
@@ -2467,10 +2470,10 @@ impl App {
             state.frontend.chrome.screen(),
             GameScreen::MainMenu | GameScreen::MissionResult { .. }
         ) {
-            Self::ensure_main_menu_shell_chrome(
+            super::shell_main_menu::ensure_main_menu_shell_chrome(
                 &state.renderer,
                 &mut state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.main_menu,
                 &state.process_assets,
             );
         }
@@ -2704,14 +2707,7 @@ impl App {
                 painted?;
             }
             _ if screen_page == ScreenPage::FullscreenMovie => {
-                let step = Self::advance_fullscreen_movie(
-                    &state.renderer.gpu,
-                    &mut state.movie_player,
-                    &mut state.audio,
-                    &state.settings,
-                );
-                if let Some(step) = step {
-                    Self::apply_step(state, step);
+                if Self::advance_fullscreen_movie(state) {
                     let _ = sim_tick_driver::resume_interrupted_frame(
                         state,
                         sim_tick::InterruptedFrame::TriggerMovie,
@@ -2736,16 +2732,7 @@ impl App {
                 }
             }
             _ if screen_page == ScreenPage::CreditsRoll => {
-                let step = Self::advance_credits_roll(
-                    &mut state.frontend,
-                    &mut state.movies,
-                    &mut state.dialogs,
-                    &mut state.audio,
-                    &mut state.settings,
-                );
-                if let Some(step) = step {
-                    Self::apply_step(state, step);
-                }
+                Self::advance_credits_roll(state);
                 if state.movies.credits_rolling() {
                     crate::app::frontend::movies_credits_render::render_credits_roll(
                         state.platform.focus.window_active(),

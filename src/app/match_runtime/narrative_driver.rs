@@ -12,7 +12,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_movies_credits::MovieReturn;
+use crate::app::shell_driver::MovieReturn;
 use crate::app::strings::Strings;
 use crate::app::{App, AppState, GameScreen, PlatformState};
 use crate::net::lan_messages::extended_setup::campaign::Signal;
@@ -257,16 +257,13 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                 },
             );
         }
-        let step = App::finish_fullscreen_movie(&mut state.movie_player, &mut state.audio);
-        if let Some(step) = step {
-            App::apply_step(state, step);
-        }
+        App::finish_fullscreen_movie(state);
         App::return_disconnected_to_main_menu(state);
-        App::open_shell_notice(
+        crate::app::shell_main_menu::open_shell_notice(
             &state.platform.window,
             &state.renderer,
             &mut state.shell_art,
-            &mut state.frontend,
+            &mut state.frontend.main_menu,
             &mut state.dialogs,
             &state.process_assets,
             &state.strings,

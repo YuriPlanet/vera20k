@@ -30,7 +30,7 @@ use crate::util::time::{Duration, Instant};
 use super::WolPage;
 use super::service::{self, WolServiceEvent, WolServiceRequest};
 use crate::app::frontend::{shell_layout, shell_transition};
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_network_setup as setup;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState, PlatformState};

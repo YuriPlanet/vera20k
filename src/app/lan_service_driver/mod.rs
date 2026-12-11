@@ -16,7 +16,7 @@ use crate::app::lan_service::{
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
-use crate::app::shell_main_menu::{ClientStep, ServiceStep};
+use crate::app::online_steps::{ClientStep, ServiceStep};
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
 use crate::net::lan_messages::{

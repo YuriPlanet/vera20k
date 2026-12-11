@@ -1146,9 +1146,12 @@ fn connect_succeeded(state: &mut AppState) {
         visit.page = WolPage::Backdrop { wait: None };
     }
     // ReadMultiPlayerSettings 0x006980C0.
-    if !App::prepare_multiplayer_settings(
-        &mut state.frontend,
-        &mut state.match_state,
+    if !crate::app::shell_main_menu::prepare_multiplayer_settings(
+        &mut state.frontend.main_menu,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.multiplayer_shell_runtime,
+        &mut state.match_state.session,
+        &mut state.match_state.sim_runtime,
         &mut state.shell_rules,
         &mut state.process_assets,
         &state.random,

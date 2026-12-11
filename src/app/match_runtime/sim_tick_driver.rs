@@ -3726,7 +3726,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     crate::app::App::start_fullscreen_movie(
                         state,
                         &name,
-                        crate::app::shell_movies_credits::MovieReturn::RunningScenario,
+                        crate::app::shell_driver::MovieReturn::RunningScenario,
                     );
                 }
             }

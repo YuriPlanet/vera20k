@@ -71,7 +71,7 @@ pub(crate) struct AppState {
     pub(crate) maps: crate::app::maps::Maps,
     /// The full-screen movie that plays, and its caller's return.
     pub(crate) movie_player: crate::app::frontend::fullscreen_movie::MoviePlayer<
-        crate::app::shell_movies_credits::MovieReturn,
+        crate::app::shell_driver::MovieReturn,
     >,
     /// Movies & Credits' movie list and its retained row, and the credits
     /// roll.

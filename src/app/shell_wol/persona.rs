@@ -18,7 +18,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::wol_profile::{WolInfoFile, WolPersona};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};

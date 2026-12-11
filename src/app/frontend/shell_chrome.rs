@@ -261,3 +261,15 @@ impl ShellChromeOwner {
         self.first_paint_slide = None;
     }
 }
+
+/// Forget the destroyed/recreated 0xE2 dialog instance at an actual route
+/// boundary, even when the destination never reaches a paint, so a collapsed
+/// 0xE2 -> 0x100 -> Back round trip makes a fresh 0xE2 entry edge (new
+/// statics, new slide) instead of inheriting the old terminal title.
+pub(crate) fn invalidate_main_menu_dialog_instance(
+    chrome: &mut ShellChromeOwner,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+) {
+    chrome.invalidate_dialog_instance();
+    dialogs.restart_instance(crate::ui::main_menu_shell::MAIN_MENU_DIALOG);
+}

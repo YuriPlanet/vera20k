@@ -282,7 +282,7 @@ fn pointer(
     let (x, y) = match_state.input.cursor_px();
     let event = crate::app::input::dialog_page::event_at(x, y, down);
     dialogs.on_input(event);
-    let events = App::shell_page_events(dialogs, sounds, false);
+    let events = crate::app::shell_main_menu::shell_page_events(dialogs, sounds, false);
     events.into_iter().rev().find_map(|event| match event {
         PageEvent::Activated(id) => Some(id),
         _ => None,

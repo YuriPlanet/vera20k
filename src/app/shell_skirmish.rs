@@ -18,7 +18,7 @@ use crate::app::process_exit::ProcessExit;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::scenario_catalog::ScenarioCatalog;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
@@ -37,6 +37,73 @@ const VALIDATION_BOX: crate::ui::shell::descriptor::DialogResourceId =
     crate::ui::shell::descriptor::DialogResourceId(0x00CE);
 
 /// The open Choose Map dialog.
+pub(crate) fn ensure_skirmish_shell_chrome(
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    process_assets: &ProcessAssets,
+    options_profile: &RetailOptionsProfile,
+) -> bool {
+    let yr_original_style = options_profile.plays_yr_original_style();
+    // VERA: the wide pages' art comes and goes with `[VERA] WideMainMenu=`.
+    let wide = options_profile.wide_main_menu();
+    if shell_art
+        .skirmish_chrome()
+        .is_some_and(|atlas| atlas.yr_original_style == yr_original_style && atlas.wide == wide)
+    {
+        return true;
+    }
+
+    // Drop a stale derived atlas before trying to build the requested
+    // style. A failed rebuild must not keep painting the old profile.
+    shell_art.drop_skirmish_chrome();
+    let Some(assets) = process_assets.manager() else {
+        log::warn!(
+            "Could not prepare Skirmish shell chrome: process asset manager is unavailable"
+        );
+        return false;
+    };
+
+    // Ares' country flags join the atlas when Ares.dll is loaded (the
+    // game is read the Ares way).
+    let ares = process_assets.reads_ares_way();
+    let extra_flags = if ares {
+        process_assets
+            .native_rules()
+            .map(|rules| rules.country_flag_files())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    // The player's pictures sit beside VERA.INI.
+    let config = wide
+        .then(|| crate::util::config::GameConfig::load().ok())
+        .flatten();
+    let started = crate::util::time::Instant::now();
+    // With the dialog background the last game load resolved.
+    let ready = shell_art.build_skirmish_chrome(
+        renderer,
+        assets,
+        yr_original_style,
+        &extra_flags,
+        wide,
+        config.as_ref().map(|config| config.paths.settings_dir()),
+    );
+    if ready {
+        // The pack above logged the atlas size; this is the whole build,
+        // the decoding of its SHPs included.
+        log::info!(
+            "Skirmish shell chrome built in {:.0} ms",
+            started.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    if !ready {
+        log::warn!(
+            "Could not prepare Skirmish shell chrome from the registered retail archives"
+        );
+    }
+    ready
+}
+
 fn chooser(skirmish_shell: &mut SkirmishShellState) -> Option<&mut ChooseMapModalState> {
     skirmish_shell.choose_map_modal_mut()
 }
@@ -392,7 +459,12 @@ impl App {
     ) {
         frontend.multiplayer_shell_runtime.persist_snapshot();
         Self::teardown_skirmish_shell(shell_art, frontend, dialogs);
-        Self::open_single_player_shell(frontend, dialogs, repository);
+        super::shell_main_menu::open_single_player_shell(
+            &mut frontend.chrome,
+            &mut frontend.main_menu,
+            dialogs,
+            repository,
+        );
     }
 
     /// `0x102` closes: its boxes and the name edit's focus go with it.
@@ -471,65 +543,7 @@ impl App {
         process_assets: &ProcessAssets,
         options_profile: &RetailOptionsProfile,
     ) -> bool {
-        let yr_original_style = options_profile.plays_yr_original_style();
-        // VERA: the wide pages' art comes and goes with `[VERA] WideMainMenu=`.
-        let wide = options_profile.wide_main_menu();
-        if shell_art
-            .skirmish_chrome()
-            .is_some_and(|atlas| atlas.yr_original_style == yr_original_style && atlas.wide == wide)
-        {
-            return true;
-        }
-
-        // Drop a stale derived atlas before trying to build the requested
-        // style. A failed rebuild must not keep painting the old profile.
-        shell_art.drop_skirmish_chrome();
-        let Some(assets) = process_assets.manager() else {
-            log::warn!(
-                "Could not prepare Skirmish shell chrome: process asset manager is unavailable"
-            );
-            return false;
-        };
-
-        // Ares' country flags join the atlas when Ares.dll is loaded (the
-        // game is read the Ares way).
-        let ares = process_assets.reads_ares_way();
-        let extra_flags = if ares {
-            process_assets
-                .native_rules()
-                .map(|rules| rules.country_flag_files())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        // The player's pictures sit beside VERA.INI.
-        let config = wide
-            .then(|| crate::util::config::GameConfig::load().ok())
-            .flatten();
-        let started = crate::util::time::Instant::now();
-        // With the dialog background the last game load resolved.
-        let ready = shell_art.build_skirmish_chrome(
-            renderer,
-            assets,
-            yr_original_style,
-            &extra_flags,
-            wide,
-            config.as_ref().map(|config| config.paths.settings_dir()),
-        );
-        if ready {
-            // The pack above logged the atlas size; this is the whole build,
-            // the decoding of its SHPs included.
-            log::info!(
-                "Skirmish shell chrome built in {:.0} ms",
-                started.elapsed().as_secs_f64() * 1e3
-            );
-        }
-        if !ready {
-            log::warn!(
-                "Could not prepare Skirmish shell chrome from the registered retail archives"
-            );
-        }
-        ready
+        ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile)
     }
 
     /// A `0x102` button's action; Start Game, Back and Choose Map return
@@ -1745,10 +1759,10 @@ impl App {
         );
         let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
         let mut sounds = UiSounds::default();
-        let pressed = Self::shell_box_pointer(
-            &state.frontend,
+        let pressed = super::shell_main_menu::shell_box_pointer(
+            &state.frontend.main_menu,
             &mut state.dialogs,
-            &state.match_state,
+            &state.match_state.input,
             &mut sounds,
             &shell_box,
             &parts,
@@ -2250,7 +2264,16 @@ impl App {
         let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
         dialogs.ensure_active(VALIDATION_BOX);
         let event = vera20k_gui::InputEvent::Key(key);
-        if Self::shell_box_input(frontend, dialogs, sounds, &shell_box, &parts, event).is_none() {
+        if super::shell_main_menu::shell_box_input(
+            &frontend.main_menu,
+            dialogs,
+            sounds,
+            &shell_box,
+            &parts,
+            event,
+        )
+        .is_none()
+        {
             return false;
         }
         Self::close_validation_modal_from_controller(frontend, dialogs);
@@ -2280,10 +2303,10 @@ impl App {
         );
         let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
         dialogs.ensure_active(shell_box.dialog);
-        if Self::shell_box_pointer(
-            frontend,
+        if super::shell_main_menu::shell_box_pointer(
+            &frontend.main_menu,
             dialogs,
-            match_state,
+            &match_state.input,
             sounds,
             &shell_box,
             &parts,

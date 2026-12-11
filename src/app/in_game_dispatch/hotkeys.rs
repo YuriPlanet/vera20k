@@ -1382,7 +1382,10 @@ fn follow_performance_stats(
     if let Some(page) = menus.options_page_mut() {
         page.dialog.sync_performance_stats(shown);
     }
-    crate::app::App::shell_menu_follow_performance_stats(frontend.main_menu.shell_message_box_mut(), shown);
+    crate::app::shell_menu::shell_menu_follow_performance_stats(
+        frontend.main_menu.shell_message_box_mut(),
+        shown,
+    );
     log::info!(
         "Performance stats: {}",
         if shown { "shown" } else { "hidden" }
@@ -1425,7 +1428,7 @@ pub(crate) fn run_window_command(
             }
             log::info!("Thread stats: {}", if rows { "shown" } else { "hidden" });
         }
-        HotkeyCommand::StringKeys => crate::app::shell_main_menu::toggle_string_keys_view(
+        HotkeyCommand::StringKeys => crate::app::shell_driver::toggle_string_keys_view(
             &platform.window,
             frontend,
             maps,

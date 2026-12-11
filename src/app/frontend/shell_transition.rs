@@ -234,7 +234,7 @@ pub(crate) fn advance_shell_exit<R>(
         // The last slide-out frame stays on screen while the voice plays.
         let completed_at = *exit.completed_at.get_or_insert(now);
         if now < completed_at + CAMPAIGN_VOICE_WAIT
-            && crate::app::App::campaign_voice_playing(sfx_player)
+            && crate::app::shell_campaign::campaign_voice_playing(sfx_player)
         {
             return None;
         }
@@ -279,13 +279,10 @@ pub(crate) fn invalidate_main_menu_dialog_instance(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
 ) {
-    frontend.chrome.set_slide_active_shell(None);
-    frontend.chrome.set_first_paint_slide(None);
-    // A new 0xE2 starts with no press or hover: its status line stays empty
-    // until a hover message arrives from the real cursor position. The
-    // controller's 0xE2 instance is cleared wherever it sits, under a message
-    // box included.
-    dialogs.restart_instance(crate::ui::main_menu_shell::MAIN_MENU_DIALOG);
+    crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(
+        &mut frontend.chrome,
+        dialogs,
+    );
 }
 
 /// Drive the entry slide before the frame is drawn: a newly showing dialog
@@ -467,7 +464,7 @@ fn show_completion(
                 page.start_presentation(frames, now);
             }
             if let Some(sound) = sound {
-                crate::app::App::play_campaign_score_anim_sound(
+                crate::app::shell_main_menu::play_campaign_score_anim_sound(
                     process_assets,
                     sfx_player,
                     Some(&sound),
@@ -575,10 +572,18 @@ pub(crate) fn current_shell_slide_target<R>(
     use crate::ui::game_screen::GameScreen;
     // The score dialog runs after the game, before the shell resumes.
     if matches!(frontend.chrome.screen(), GameScreen::MissionResult { .. }) {
-        if crate::app::App::score_shell_active(shell_art, frontend) {
+        if crate::app::shell_main_menu::score_shell_active(
+            shell_art,
+            &frontend.chrome,
+            &frontend.scores,
+        ) {
             return Some(ShellSlideKind::Score);
         }
-        if crate::app::App::campaign_score_shell_active(shell_art, frontend) {
+        if crate::app::shell_main_menu::campaign_score_shell_active(
+            shell_art,
+            &frontend.chrome,
+            &frontend.scores,
+        ) {
             return Some(ShellSlideKind::campaign_score(
                 frontend
                     .scores.campaign_score_page()
@@ -614,7 +619,11 @@ pub(crate) fn current_shell_slide_target<R>(
     }
     // Only the native page slides; the assetless fallback does not.
     if frontend.main_menu.options_dialog().is_some() {
-        return crate::app::App::native_launcher_options_active(shell_art, frontend)
+        return crate::app::shell_main_menu::native_launcher_options_active(
+            shell_art,
+            &frontend.chrome,
+            &frontend.main_menu,
+        )
             .then_some(ShellSlideKind::Options);
     }
     use crate::app::shell_route::ShellRoute;

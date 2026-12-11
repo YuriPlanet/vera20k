@@ -592,7 +592,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     let from_browser = state.match_state.menus.saved_game_browser().is_some();
     let result = restore_save_file(state, path);
     if from_menu {
-        crate::app::App::finish_load_saved_game_from_menu(
+        crate::app::shell_load_saved_game::finish_load_saved_game_from_menu(
             state.frontend.chrome.screen(),
             &mut state.saved_games,
             &mut state.match_state.menus,

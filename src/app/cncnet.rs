@@ -558,7 +558,11 @@ impl App {
         }
         state.external_launch.begin(progress);
         state.settings.choose_game_speed(request.game_speed);
-        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
+            &mut state.dialogs,
+        );
         state.frontend.chrome.set_first_paint_slide(None);
         let mut clock = SpawnSeedClock { seed: request.seed };
         match request.game {
@@ -831,7 +835,11 @@ impl App {
             state.match_state.session.leave_network();
         }
         state.frontend.network_setup_protocol = None;
-        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
+            &mut state.dialogs,
+        );
         state.exit.begin_browser_exit();
     }
 
@@ -1042,7 +1050,11 @@ impl App {
             GameScreen::MissionResult { .. } => {
                 if action == SpawnAction::Leave {
                     log::info!("Spawn action: pressing Continue on the score screen");
-                    if Self::score_shell_active(&state.shell_art, &state.frontend) {
+                    if super::shell_main_menu::score_shell_active(
+                        &state.shell_art,
+                        &state.frontend.chrome,
+                        &state.frontend.scores,
+                    ) {
                         Self::leave_shell_dialog(
                             state,
                             crate::app::frontend::shell_transition::ShellSlideKind::Score,

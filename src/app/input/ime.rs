@@ -702,7 +702,28 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         GuiScreen::LoadSavedGame | GuiScreen::InGameSavedGame => {
             crate::app::App::saved_game_key(state, code, text)
         }
-        GuiScreen::ModName => crate::app::App::name_dialog_input(state, code, text),
+        GuiScreen::ModName => {
+            let on_mods_page = crate::app::input::precedence::route_page(
+                &state.frontend,
+                &state.saved_games,
+                &state.movies,
+            ) == crate::app::input::precedence::ScreenPage::Mods;
+            crate::app::shell_mods::name_dialog_input(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+                on_mods_page,
+                code,
+                text,
+            );
+        }
     }
 }
 

@@ -1310,7 +1310,12 @@ fn show_dialog(
     dialog: SetupDialog,
 ) {
     let route = crate::app::shell_route::ShellRoute::NetworkSetup;
-    App::show_shell_page(frontend, dialogs, route, dialog.page().dialog);
+    crate::app::shell_movies_credits::show_shell_page(
+        &mut frontend.chrome,
+        dialogs,
+        route,
+        dialog.page().dialog,
+    );
     frontend.skirmish_shell_state.set_choose_map_modal(None);
     shell_art.clear_map_preview();
     shell_transition::invalidate_main_menu_dialog_instance(frontend, dialogs);

@@ -72,7 +72,7 @@ pub(crate) fn commit_action(action: Action, state: &mut AppState, event_loop: &A
         Action::BackToMenu => App::leave_mission_result_screen(state),
         Action::WatchReplay => App::apply_step(
             state,
-            crate::app::shell_main_menu::ClientStep::WatchReplay(
+            crate::app::online_steps::ClientStep::WatchReplay(
                 crate::app::frontend::shell_transition::ShellSlideKind::Score,
             ),
         ),

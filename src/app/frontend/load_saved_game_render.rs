@@ -67,7 +67,8 @@ pub(crate) fn render_load_saved_game_page(
             .page_title_mut()
             .set_text(&heading, crate::util::time::Instant::now());
     }
-    let status_key = crate::app::App::load_saved_game_status_key(saved_games.browser());
+    let status_key =
+        crate::app::shell_load_saved_game::load_saved_game_status_key(saved_games.browser());
     let panel = page_panel_state(
         shell_art,
         chrome,

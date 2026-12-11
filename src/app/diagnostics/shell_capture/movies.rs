@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::shell_movies_credits::MovieReturn;
+use crate::app::shell_driver::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -431,11 +431,12 @@ impl MoviesCapture {
             };
             let started = std::time::Instant::now();
             while reading(state) && started.elapsed() < std::time::Duration::from_secs(60) {
-                App::poll_mod_files(
+                crate::app::shell_mods::poll_mod_files(
                     &state.platform.window,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.strings,
@@ -463,7 +464,7 @@ impl MoviesCapture {
             } else {
                 (list.top - index).div_ceil(3) as f32
             };
-            App::campaign_catalog_wheel(&mut state.dialogs, notches);
+            crate::app::shell_campaign::campaign_catalog_wheel(&mut state.dialogs, notches);
         }
         let (geometry, list) = view(state)?;
         let visible = index
@@ -487,12 +488,13 @@ impl MoviesCapture {
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             );
-            App::handle_campaign_mouse_move(
+            crate::app::shell_campaign::handle_campaign_mouse_move(
                 &state.renderer.gpu,
-                &mut state.frontend,
+                &mut state.frontend.chrome,
+                &mut state.frontend.campaign_shell,
                 &mut state.dialogs,
                 &state.shell_layout,
-                &state.match_state,
+                &state.match_state.input,
                 rules,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
@@ -505,12 +507,13 @@ impl MoviesCapture {
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             );
-            App::handle_campaign_mouse_down(
+            crate::app::shell_campaign::handle_campaign_mouse_down(
                 &state.renderer.gpu,
-                &mut state.frontend,
+                &mut state.frontend.chrome,
+                &mut state.frontend.campaign_shell,
                 &mut state.dialogs,
                 &state.shell_layout,
-                &state.match_state,
+                &state.match_state.input,
                 rules,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
@@ -722,13 +725,13 @@ impl MoviesCapture {
                     state.platform.modifiers.live().is_empty(),
                     "movie skip requires bare Escape"
                 );
-                App::fullscreen_movie_key(
+                crate::app::shell_movies_credits::fullscreen_movie_key(
                     state.platform.modifiers.live(),
                     &mut state.movie_player,
                     winit::keyboard::KeyCode::Escape,
                     true,
                 );
-                App::fullscreen_movie_key(
+                crate::app::shell_movies_credits::fullscreen_movie_key(
                     state.platform.modifiers.live(),
                     &mut state.movie_player,
                     winit::keyboard::KeyCode::Escape,
@@ -1008,16 +1011,30 @@ impl MoviesCapture {
                     self.route.push(
                         json!({"dialog": 0x101, "frame": frame, "action": format!("{action:?}")}),
                     );
-                    let step = App::handle_movies_credits_action(
+                    if let Some(effect) = crate::app::shell_movies_credits::handle_movies_credits_action(
                         &state.renderer.gpu,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
                         &mut state.movies,
                         &mut state.dialogs,
                         &state.settings,
                         action,
-                    );
-                    if let Some(step) = step {
-                        App::apply_step(state, step);
+                    ) {
+                        match effect {
+                            crate::app::shell_movies_credits::MoviesCreditsEffect::SneakPeeks => {
+                                App::start_fullscreen_movie(
+                                    state,
+                                    crate::app::shell_movies_credits::SNEAK_PEEK_MOVIE,
+                                    MovieReturn::MoviesAndCredits,
+                                )
+                            }
+                            crate::app::shell_movies_credits::MoviesCreditsEffect::ViewCredits => {
+                                App::start_credits_roll(
+                                    state,
+                                    crate::app::frontend::credits_roll::CreditsReturn::MoviesAndCredits,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1132,13 +1149,14 @@ impl MoviesCapture {
                             layout.browser.action,
                         );
                         for pressed in [true, false] {
-                            let results = App::handle_load_saved_game_mouse(
-                                &state.renderer.gpu,
-                                &state.shell_layout,
-                                &state.match_state.input,
-                                &mut state.saved_games,
-                                pressed,
-                            );
+                            let results =
+                                crate::app::shell_load_saved_game::handle_load_saved_game_mouse(
+                                    &state.renderer.gpu,
+                                    &state.shell_layout,
+                                    &state.match_state.input,
+                                    &mut state.saved_games,
+                                    pressed,
+                                );
                             App::apply_saved_game_input(state, results);
                         }
                         ensure!(
@@ -1161,13 +1179,14 @@ impl MoviesCapture {
                             negative: Some("No".into()),
                         });
                     }
-                    let results = App::handle_load_saved_game_mouse_move(
-                        &state.renderer.gpu,
-                        &mut state.frontend,
-                        &state.shell_layout,
-                        &state.match_state.input,
-                        &mut state.saved_games,
-                    );
+                    let results =
+                        crate::app::shell_load_saved_game::handle_load_saved_game_mouse_move(
+                            &state.renderer.gpu,
+                            &mut state.frontend.chrome,
+                            &state.shell_layout,
+                            &state.match_state.input,
+                            &mut state.saved_games,
+                        );
                     App::apply_saved_game_input(state, results);
                     self.route.push(
                         json!({"dialog": 0xb7, "frame": frame, "action": "pointer at neutral"}),
@@ -1315,12 +1334,13 @@ impl MoviesCapture {
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
                         );
-                        App::handle_campaign_mouse_move(
+                        crate::app::shell_campaign::handle_campaign_mouse_move(
                             &state.renderer.gpu,
-                            &mut state.frontend,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.campaign_shell,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &state.match_state,
+                            &state.match_state.input,
                             rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
@@ -1333,12 +1353,13 @@ impl MoviesCapture {
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
                         );
-                        App::handle_campaign_mouse_down(
+                        crate::app::shell_campaign::handle_campaign_mouse_down(
                             &state.renderer.gpu,
-                            &mut state.frontend,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.campaign_shell,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &state.match_state,
+                            &state.match_state.input,
                             rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
@@ -1377,12 +1398,13 @@ impl MoviesCapture {
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
                         );
-                        App::handle_campaign_mouse_move(
+                        crate::app::shell_campaign::handle_campaign_mouse_move(
                             &state.renderer.gpu,
-                            &mut state.frontend,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.campaign_shell,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &state.match_state,
+                            &state.match_state.input,
                             rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
@@ -1395,12 +1417,13 @@ impl MoviesCapture {
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
                         );
-                        App::handle_campaign_mouse_down(
+                        crate::app::shell_campaign::handle_campaign_mouse_down(
                             &state.renderer.gpu,
-                            &mut state.frontend,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.campaign_shell,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &state.match_state,
+                            &state.match_state.input,
                             rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
@@ -1450,12 +1473,13 @@ impl MoviesCapture {
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
                             );
-                            App::handle_campaign_mouse_move(
+                            crate::app::shell_campaign::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
-                                &mut state.frontend,
+                                &mut state.frontend.chrome,
+                                &mut state.frontend.campaign_shell,
                                 &mut state.dialogs,
                                 &state.shell_layout,
-                                &state.match_state,
+                                &state.match_state.input,
                                 rules,
                                 &state.process_assets,
                                 &mut state.audio.sfx_player,
@@ -1468,12 +1492,13 @@ impl MoviesCapture {
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
                             );
-                            App::handle_campaign_mouse_down(
+                            crate::app::shell_campaign::handle_campaign_mouse_down(
                                 &state.renderer.gpu,
-                                &mut state.frontend,
+                                &mut state.frontend.chrome,
+                                &mut state.frontend.campaign_shell,
                                 &mut state.dialogs,
                                 &state.shell_layout,
-                                &state.match_state,
+                                &state.match_state.input,
                                 rules,
                                 &state.process_assets,
                                 &mut state.audio.sfx_player,
@@ -1487,12 +1512,13 @@ impl MoviesCapture {
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
                             );
-                            App::handle_campaign_mouse_move(
+                            crate::app::shell_campaign::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
-                                &mut state.frontend,
+                                &mut state.frontend.chrome,
+                                &mut state.frontend.campaign_shell,
                                 &mut state.dialogs,
                                 &state.shell_layout,
-                                &state.match_state,
+                                &state.match_state.input,
                                 rules,
                                 &state.process_assets,
                                 &mut state.audio.sfx_player,
@@ -1512,12 +1538,13 @@ impl MoviesCapture {
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
                         );
-                        App::handle_campaign_mouse_down(
+                        crate::app::shell_campaign::handle_campaign_mouse_down(
                             &state.renderer.gpu,
-                            &mut state.frontend,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.campaign_shell,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &state.match_state,
+                            &state.match_state.input,
                             rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
@@ -1538,12 +1565,13 @@ impl MoviesCapture {
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
                     );
-                    App::handle_campaign_mouse_move(
+                    crate::app::shell_campaign::handle_campaign_mouse_move(
                         &state.renderer.gpu,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.campaign_shell,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.match_state,
+                        &state.match_state.input,
                         rules,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
@@ -1711,16 +1739,7 @@ impl MoviesCapture {
                     // as the routing applies it.
                     let list_mouse = |state: &mut AppState, down: Option<bool>| {
                         let mut sounds = UiSounds::default();
-                        let step = App::handle_movie_list_mouse(
-                            &state.renderer.gpu,
-                            &mut state.frontend,
-                            &mut state.movies,
-                            &mut state.dialogs,
-                            &state.match_state,
-                            &mut sounds,
-                            state.settings.wide_main_menu(),
-                            down,
-                        );
+                        App::handle_movie_list_mouse(state, &mut sounds, down);
                         play_ui_sounds(
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
@@ -1734,9 +1753,6 @@ impl MoviesCapture {
                             &mut state.audio.sfx_player,
                             sounds,
                         );
-                        if let Some(step) = step {
-                            App::apply_step(state, step);
-                        }
                     };
                     // The points are the 800x600 list's; a larger window's
                     // list grows them with it.
@@ -1792,8 +1808,9 @@ impl MoviesCapture {
                             state,
                             crate::app::frontend::shell_transition::ShellSlideKind::MovieList,
                             |state| {
-                                App::open_movies_credits_page(
-                                    &mut state.frontend,
+                                crate::app::shell_movies_credits::open_movies_credits_page(
+                                    &mut state.frontend.chrome,
+                                    &mut state.frontend.main_menu,
                                     &mut state.movies,
                                     &mut state.dialogs,
                                 )
@@ -3091,8 +3108,9 @@ fn initial_save_receipt(
         !pending_speed,
         "automatic save retained already-consumed Options input"
     );
-    let browser = App::open_saved_game_rows(
-        match_state,
+    let browser = crate::app::shell_load_saved_game::open_saved_game_rows(
+        match_state.session_mode(),
+        &match_state.campaign_names,
         strings,
         repository,
         crate::ui::skirmish_shell::SavedSeedMode::Save,

@@ -674,7 +674,7 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
         return;
     }
     let mut sounds = UiSounds::default();
-    let events = App::shell_page_events(&mut state.dialogs, &mut sounds, false);
+    let events = crate::app::shell_main_menu::shell_page_events(&mut state.dialogs, &mut sounds, false);
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

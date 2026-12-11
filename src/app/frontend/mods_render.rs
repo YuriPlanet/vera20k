@@ -159,9 +159,9 @@ pub(crate) fn render_mods_page(
     let rect_of = |id| layout.rect_of(id);
     let tree = page_tree(dialogs, dialog, mods_shell::nodes, rect_of, &enabled);
     // Android: the name dialog's widgets; the dialog itself is drawn after
-    // the page, in `App::draw_name_dialog_over`.
+    // the page, in `shell_mods::draw_name_dialog_over`.
     #[cfg(target_os = "android")]
-    crate::app::App::sync_name_dialog(&renderer.gpu, shell_art, mods, dialogs);
+    crate::app::shell_mods::sync_name_dialog(&renderer.gpu, shell_art, mods, dialogs);
     sync_texts(mods, dialogs, selected);
     let status = mods_status_key(dialogs);
     let kind = ShellSlideKind::Mods;
@@ -316,7 +316,7 @@ pub(crate) fn render_mods_page(
     // Android: New Mod's dialog goes over the finished page, as a message box
     // would, so the page's own text cannot cover it.
     #[cfg(target_os = "android")]
-    crate::app::App::draw_name_dialog_over(
+    crate::app::shell_mods::draw_name_dialog_over(
         platform,
         renderer,
         shell_art,

@@ -15,7 +15,7 @@ use crate::app::match_runtime::session::{
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
@@ -216,9 +216,12 @@ impl App {
             frontend.main_menu.main_menu_shell_state_mut(),
             settings,
         );
-        if !Self::prepare_multiplayer_settings(
-            frontend,
-            match_state,
+        if !super::shell_main_menu::prepare_multiplayer_settings(
+            &mut frontend.main_menu,
+            &mut frontend.skirmish_shell_state,
+            &mut frontend.multiplayer_shell_runtime,
+            &mut match_state.session,
+            &mut match_state.sim_runtime,
             shell_rules,
             process_assets,
             random,
@@ -272,9 +275,18 @@ impl App {
             sfx_player,
             sounds,
         );
-        App::destroy_current_shell_dialog(frontend, dialogs);
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut frontend.chrome,
+            &mut frontend.main_menu,
+            dialogs,
+        );
         let route = ShellRoute::LanLobby;
-        App::show_shell_page(frontend, dialogs, route, PAGE.dialog);
+        super::shell_movies_credits::show_shell_page(
+            &mut frontend.chrome,
+            dialogs,
+            route,
+            PAGE.dialog,
+        );
         frontend.chrome.set_first_paint_slide(None);
     }
 
@@ -296,7 +308,11 @@ impl App {
         #[cfg(target_os = "android")]
         crate::util::lan_network::release();
         match_state.session.leave_network();
-        Self::close_single_player_shell(frontend, dialogs);
+        super::shell_main_menu::close_single_player_shell(
+            &mut frontend.chrome,
+            &mut frontend.main_menu,
+            dialogs,
+        );
         dialogs.reset_to(DialogResourceId(0xE2));
         frontend.chrome.set_first_paint_slide(None);
     }
@@ -1815,7 +1831,7 @@ fn lobby_command(
 fn handle_events(state: &mut AppState) {
     // The games and players lists play their own GenericClick.
     let mut sounds = UiSounds::default();
-    let events = App::shell_page_events(&mut state.dialogs, &mut sounds, false);
+    let events = crate::app::shell_main_menu::shell_page_events(&mut state.dialogs, &mut sounds, false);
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

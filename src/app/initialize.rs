@@ -222,54 +222,7 @@ fn startup_asset_or_error<T>(result: Result<T>, error: &mut Option<String>) -> O
 }
 
 /// A startup failure in the language in use, for the error card.
-///
-/// `std::io::Error`'s own message is in the host's language, which need not
-/// be the player's. This walks the `anyhow` chain and states each I/O link
-/// from the language files, as our own context strings already are.
-pub(super) fn describe_startup_error(err: &anyhow::Error) -> String {
-    use crate::assets::error::AssetError;
-
-    let mut parts: Vec<String> = Vec::new();
-    for cause in err.chain() {
-        let part = if let Some(asset) = cause.downcast_ref::<AssetError>() {
-            match asset {
-                AssetError::Io(io) => describe_io_error(io),
-                other => other.to_string(),
-            }
-        } else if let Some(io) = cause.downcast_ref::<std::io::Error>() {
-            describe_io_error(io)
-        } else {
-            cause.to_string()
-        };
-        // The same I/O failure arrives through several context layers; say it
-        // once.
-        if parts.last() != Some(&part) {
-            parts.push(part);
-        }
-    }
-    parts.join(": ")
-}
-
-/// One I/O failure in the language in use, with the numeric code kept for
-/// the log search.
-fn describe_io_error(err: &std::io::Error) -> String {
-    use std::io::ErrorKind;
-
-    let text = crate::i18n::tr(match err.kind() {
-        ErrorKind::NotFound => "VERA:IoNotFound",
-        ErrorKind::PermissionDenied => "VERA:IoPermissionDenied",
-        ErrorKind::AlreadyExists => "VERA:IoAlreadyExists",
-        ErrorKind::InvalidData => "VERA:IoInvalidData",
-        ErrorKind::InvalidInput => "VERA:IoInvalidInput",
-        ErrorKind::UnexpectedEof => "VERA:IoTruncated",
-        ErrorKind::WouldBlock => "VERA:IoInUse",
-        _ => "VERA:IoUnreadable",
-    });
-    match err.raw_os_error() {
-        Some(code) => crate::i18n::tr_fill("VERA:IoOsError", &[("text", &text), ("code", &code)]),
-        None => text,
-    }
-}
+pub(super) use crate::app::shell_main_menu::describe_startup_error;
 
 fn select_startup_options_load<LoadProfile>(
     capture_dimensions: Option<(u32, u32)>,
@@ -1448,7 +1401,7 @@ impl App {
                         Self::start_fullscreen_movie(
                             &mut state,
                             crate::app::frontend::fullscreen_movie::STARTUP_LOGO_MOVIE,
-                            crate::app::shell_movies_credits::MovieReturn::StartupLogo,
+                            crate::app::shell_driver::MovieReturn::StartupLogo,
                         );
                     }
                 }

@@ -246,7 +246,7 @@ pub(super) fn pointer_quiet(
             controller.on_pointer_up(x, y);
         }
     }
-    let events = App::shell_page_events(dialogs, sounds, false);
+    let events = crate::app::shell_main_menu::shell_page_events(dialogs, sounds, false);
     window.request_redraw();
     events
 }

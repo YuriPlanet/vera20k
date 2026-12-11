@@ -624,13 +624,13 @@ impl RestartCapture {
                     return Ok(()); // Exercise ordinary EOF, not an injected completion.
                 }
             }
-            App::fullscreen_movie_key(
+            crate::app::shell_movies_credits::fullscreen_movie_key(
                 state.platform.modifiers.live(),
                 &mut state.movie_player,
                 winit::keyboard::KeyCode::Escape,
                 true,
             );
-            App::fullscreen_movie_key(
+            crate::app::shell_movies_credits::fullscreen_movie_key(
                 state.platform.modifiers.live(),
                 &mut state.movie_player,
                 winit::keyboard::KeyCode::Escape,
@@ -816,7 +816,11 @@ impl RestartCapture {
             }
             Step::AwaitVictoryScore => {
                 if rendered == PresentedShell::Score
-                    && App::campaign_score_shell_active(&state.shell_art, &state.frontend)
+                    && crate::app::shell_main_menu::campaign_score_shell_active(
+                        &state.shell_art,
+                        &state.frontend.chrome,
+                        &state.frontend.scores,
+                    )
                     && state
                         .frontend
                         .scores.campaign_score_page()

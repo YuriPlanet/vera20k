@@ -68,7 +68,7 @@ pub(super) fn forget_deleted_account(
 /// external launch (`external_launch`).
 pub(super) fn lobby_says_outdated(frontend: &mut FrontendState, external_launch: bool) {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    crate::app::updater::lobby_outdated(frontend, external_launch);
+    crate::app::updater::lobby_outdated(&mut frontend.updater, external_launch);
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     let _ = (frontend, external_launch);
 }

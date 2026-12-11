@@ -21,7 +21,7 @@ pub(crate) use super::progress_state::{
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::shell_movies_credits::MovieReturn;
+use crate::app::shell_driver::MovieReturn;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use render::push_progress_meter;
 pub(crate) use screen::LoadingScreen;
@@ -3344,14 +3344,14 @@ fn fail_loading_with(
     if state.frontend.replays.playing() {
         crate::app::App::apply_step(
             state,
-            crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+            crate::app::online_steps::ClientStep::ReturnToReplays,
         );
         if notify {
-            crate::app::App::replay_error(
+            crate::app::shell_movies_credits::replay_error(
                 &state.platform,
                 &state.renderer,
                 &mut state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.main_menu,
                 &mut state.dialogs,
                 &state.process_assets,
                 &state.strings,
@@ -3385,11 +3385,11 @@ fn fail_loading_with(
                 .map(crate::i18n::tr)
                 .or_else(|| failed_load_notice(policy, &err))
         {
-            crate::app::App::open_shell_notice(
+            crate::app::shell_main_menu::open_shell_notice(
                 &state.platform.window,
                 &state.renderer,
                 &mut state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.main_menu,
                 &mut state.dialogs,
                 &state.process_assets,
                 &state.strings,

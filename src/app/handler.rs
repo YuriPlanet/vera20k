@@ -231,7 +231,10 @@ impl App {
         renderer.resize_surface(size.width, size.height);
         // The frame-index wave is driven by wall-clock ticks and repaints every
         // frame, so a mid-flight resize simply lets it finish; no snap/cancel.
-        Self::invalidate_main_menu_movie_if_base_changed(&renderer.gpu, frontend);
+        super::shell_main_menu::invalidate_main_menu_movie_if_base_changed(
+            &renderer.gpu,
+            &mut frontend.main_menu,
+        );
         Self::sync_zoom_pass(platform, renderer, settings);
         let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
@@ -342,7 +345,7 @@ impl App {
         if let Some(page) = menus.options_page_mut() {
             page.dialog.sync_full_screen(full_screen);
         }
-        Self::shell_menu_follow_full_screen(
+        super::shell_menu::shell_menu_follow_full_screen(
             config,
             frontend.main_menu.shell_message_box_mut(),
             settings,
@@ -451,16 +454,7 @@ impl App {
             },
             ScreenPage::MovieList if left => {
                 let mut sounds = UiSounds::default();
-                let step = Self::handle_movie_list_mouse(
-                    &state.renderer.gpu,
-                    &mut state.frontend,
-                    &mut state.movies,
-                    &mut state.dialogs,
-                    &state.match_state,
-                    &mut sounds,
-                    state.settings.wide_main_menu(),
-                    down,
-                );
+                Self::handle_movie_list_mouse(state, &mut sounds, down);
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
@@ -474,26 +468,9 @@ impl App {
                     &mut state.audio.sfx_player,
                     sounds,
                 );
-                if let Some(step) = step {
-                    Self::apply_step(state, step);
-                }
             }
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
-            ScreenPage::Replays if left => {
-                if let Some(step) = Self::handle_replays_mouse(
-                    &state.renderer,
-                    &state.shell_layout,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.match_state,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &mut state.audio,
-                    down,
-                ) {
-                    Self::apply_step(state, step);
-                }
-            }
+            ScreenPage::Replays if left => Self::handle_replays_mouse(state, down),
             ScreenPage::Campaign if left => match down {
                 None => {
                     let rules = crate::app::shell_rules::active_rules(
@@ -504,12 +481,13 @@ impl App {
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
                     );
-                    Self::handle_campaign_mouse_move(
+                    super::shell_campaign::handle_campaign_mouse_move(
                         &state.renderer.gpu,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.campaign_shell,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.match_state,
+                        &state.match_state.input,
                         rules,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
@@ -524,12 +502,13 @@ impl App {
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
                     );
-                    Self::handle_campaign_mouse_down(
+                    super::shell_campaign::handle_campaign_mouse_down(
                         &state.renderer.gpu,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.campaign_shell,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.match_state,
+                        &state.match_state.input,
                         rules,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
@@ -539,14 +518,14 @@ impl App {
             },
             ScreenPage::LoadSavedGame if left => {
                 let results = match down {
-                    None => Self::handle_load_saved_game_mouse_move(
+                    None => super::shell_load_saved_game::handle_load_saved_game_mouse_move(
                         &state.renderer.gpu,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
                         &state.shell_layout,
                         &state.match_state.input,
                         &mut state.saved_games,
                     ),
-                    Some(pressed) => Self::handle_load_saved_game_mouse(
+                    Some(pressed) => super::shell_load_saved_game::handle_load_saved_game_mouse(
                         &state.renderer.gpu,
                         &state.shell_layout,
                         &state.match_state.input,
@@ -884,7 +863,7 @@ impl App {
                 match input {
                     Input::Key(event) => {
                         if let PhysicalKey::Code(code) = event.physical_key {
-                            Self::raise_shell_message_box(&state.frontend, &mut state.dialogs);
+                            super::shell_main_menu::raise_shell_message_box(&state.frontend.main_menu, &mut state.dialogs);
                             Self::handle_main_menu_dialog_key(
                                 state,
                                 code,
@@ -904,7 +883,7 @@ impl App {
                         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                         super::shell_mod_import::cursor_moved(
                             &state.renderer,
-                            &mut state.frontend,
+                            &mut state.frontend.main_menu,
                             &mut state.dialogs,
                             &state.match_state.input,
                         );
@@ -930,12 +909,12 @@ impl App {
                         );
                     }
                     Input::Button(MouseButton::Left, edge) => {
-                        Self::raise_shell_message_box(&state.frontend, &mut state.dialogs);
+                        super::shell_main_menu::raise_shell_message_box(&state.frontend.main_menu, &mut state.dialogs);
                         // Add Mod's parts list takes its own presses.
                         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                         if super::shell_mod_import::pointer_button(
                             &state.renderer,
-                            &mut state.frontend,
+                            &mut state.frontend.main_menu,
                             &mut state.dialogs,
                             edge.is_pressed(),
                         ) {
@@ -956,7 +935,7 @@ impl App {
                         super::shell_mod_import::wheel(
                             &state.platform.window,
                             &state.renderer,
-                            &mut state.frontend,
+                            &mut state.frontend.main_menu,
                             &mut state.dialogs,
                             _lines,
                         );
@@ -1235,7 +1214,7 @@ impl App {
             .is_some()
         {
             use crate::app::frontend::shell_transition::ShellSlideKind;
-            let step = crate::app::shell_main_menu::ClientStep::Leave(
+            let step = crate::app::online_steps::ClientStep::Leave(
                 ShellSlideKind::RandomMap,
                 Box::new(|state: &mut AppState| {
                     Self::cancel_random_map_setup(state.config.game_config(), &mut state.frontend)
@@ -1251,7 +1230,7 @@ impl App {
             .is_some()
         {
             use crate::app::frontend::shell_transition::ShellSlideKind;
-            let step = crate::app::shell_main_menu::ClientStep::Leave(
+            let step = crate::app::online_steps::ClientStep::Leave(
                 ShellSlideKind::ChooseMap,
                 Box::new(|state: &mut AppState| {
                     Self::close_choose_map_modal(&mut state.frontend, &mut state.dialogs)
@@ -1265,7 +1244,25 @@ impl App {
             return true;
         }
         if state.frontend.mods.name_dialog().is_some() {
-            Self::answer_name_dialog(state, false);
+            let on_mods_page = crate::app::input::precedence::route_page(
+                &state.frontend,
+                &state.saved_games,
+                &state.movies,
+            ) == ScreenPage::Mods;
+            super::shell_mods::answer_name_dialog(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+                on_mods_page,
+                false,
+            );
             return true;
         }
         false
@@ -1358,7 +1355,7 @@ impl App {
         if state.frontend.replays.playing() {
             Self::apply_step(
                 state,
-                crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                crate::app::online_steps::ClientStep::ReturnToReplays,
             );
             return;
         }
@@ -1417,38 +1414,44 @@ impl App {
             }
             ScreenPage::MoviesAndCredits => {
                 Self::leave_shell_dialog(state, ShellSlideKind::MoviesAndCredits, |state| {
-                    if let Some(step) = Self::handle_movies_credits_action(
+                    let _ = super::shell_movies_credits::handle_movies_credits_action(
                         &state.renderer.gpu,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
                         &mut state.movies,
                         &mut state.dialogs,
                         &state.settings,
                         crate::ui::movies_credits_shell::MoviesCreditsAction::MainMenu,
-                    ) {
-                        Self::apply_step(state, step);
-                    }
+                    );
                 })
             }
             // The movie list's Back reopens Movies & Credits.
             ScreenPage::MovieList => {
                 Self::leave_shell_dialog(state, ShellSlideKind::MovieList, |state| {
-                    Self::open_movies_credits_page(
-                        &mut state.frontend,
+                    super::shell_movies_credits::open_movies_credits_page(
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
                         &mut state.movies,
                         &mut state.dialogs,
                     )
                 })
             }
             ScreenPage::Replays => {
-                Self::apply_step(state, crate::app::shell_main_menu::ClientStep::CloseReplays)
+                Self::apply_step(state, crate::app::online_steps::ClientStep::CloseReplays)
             }
             ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
-                Self::close_mods_page(&mut state.frontend, &mut state.dialogs);
-                Self::open_launcher_options_dialog(
+                super::shell_mods::close_mods_page(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                );
+                super::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.strings,
@@ -1463,8 +1466,10 @@ impl App {
             }
             ScreenPage::Campaign => {
                 Self::leave_shell_dialog(state, ShellSlideKind::Campaign, |state| {
-                    Self::commit_campaign_back(
-                        &mut state.frontend,
+                    super::shell_campaign::commit_campaign_back(
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.campaign_shell,
                         &mut state.dialogs,
                         &state.persistence.repository,
                     )
@@ -1558,13 +1563,13 @@ impl App {
             // credits roll ends.
             ScreenPage::FullscreenMovie => {
                 let modifiers = winit::keyboard::ModifiersState::empty();
-                Self::fullscreen_movie_key(
+                super::shell_movies_credits::fullscreen_movie_key(
                     modifiers,
                     &mut state.movie_player,
                     KeyCode::Escape,
                     true,
                 );
-                Self::fullscreen_movie_key(
+                super::shell_movies_credits::fullscreen_movie_key(
                     modifiers,
                     &mut state.movie_player,
                     KeyCode::Escape,
@@ -1692,7 +1697,20 @@ impl App {
         }
         #[cfg(target_os = "android")]
         if screen == ScreenPage::Mods && state.frontend.mods.name_dialog().is_some() {
-            crate::app::App::name_dialog_key(state, event);
+            super::shell_mods::name_dialog_key(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+                true,
+                event,
+            );
             return;
         }
         // For Choose Map's search guard below; the guards before it only read.
@@ -1927,7 +1945,7 @@ impl App {
         }
         match screen {
             ScreenPage::FullscreenMovie => {
-                return Self::fullscreen_movie_key(
+                return super::shell_movies_credits::fullscreen_movie_key(
                     state.platform.modifiers.live(),
                     &mut state.movie_player,
                     code,
@@ -1953,8 +1971,9 @@ impl App {
             return;
         }
         let mut sounds = UiSounds::default();
-        let typed_code = Self::handle_main_menu_typed_code_key(
-            &mut state.frontend,
+        let typed_code = super::shell_main_menu::handle_main_menu_typed_code_key(
+            &state.frontend.chrome,
+            &mut state.frontend.main_menu,
             &mut sounds,
             &mut state.settings,
             event,
@@ -2015,11 +2034,11 @@ impl App {
                     match code {
                         KeyCode::Escape => Self::apply_step(
                             state,
-                            crate::app::shell_main_menu::ClientStep::CloseReplays,
+                            crate::app::online_steps::ClientStep::CloseReplays,
                         ),
                         KeyCode::Enter | KeyCode::NumpadEnter => Self::apply_step(
                             state,
-                            crate::app::shell_main_menu::ClientStep::WatchReplay(
+                            crate::app::online_steps::ClientStep::WatchReplay(
                                 crate::app::frontend::shell_transition::ShellSlideKind::Replays,
                             ),
                         ),
@@ -2203,19 +2222,19 @@ impl App {
             // A mission catalog's list. gamemd's list has no wheel case
             // (`0x00618D40`), so Ares's list does not scroll.
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
-                Self::campaign_catalog_wheel(&mut state.dialogs, lines)
+                super::shell_campaign::campaign_catalog_wheel(&mut state.dialogs, lines)
             }
-            ScreenPage::Mods => Self::handle_mods_wheel(
+            ScreenPage::Mods => super::shell_mods::handle_mods_wheel(
                 &state.renderer.gpu,
-                &state.frontend,
+                &state.frontend.mods,
                 &mut state.dialogs,
                 &state.shell_layout,
                 lines,
             ),
-            ScreenPage::Replays => Self::handle_replays_wheel(
+            ScreenPage::Replays => super::shell_movies_credits::handle_replays_wheel(
                 &state.renderer,
                 &state.shell_layout,
-                &state.frontend,
+                &state.frontend.replays,
                 &mut state.dialogs,
                 lines,
             ),
@@ -2390,18 +2409,31 @@ impl App {
     ) -> Option<Instant> {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
             ScreenPage::MovieList | ScreenPage::Mods | ScreenPage::Replays => {
-                Self::poll_family_list(window, dialogs)
+                super::shell_movies_credits::poll_family_list(window, dialogs)
             }
             // A mission catalog's or Ares's list, which shows no emblem.
             ScreenPage::Campaign
                 if process_assets.client_campaigns().is_some()
                     || (frontend.campaign_shell.state()).is_some_and(|c| c.menu().list().is_some()) =>
             {
-                Self::poll_family_list(window, dialogs)
+                super::shell_movies_credits::poll_family_list(window, dialogs)
             }
-            ScreenPage::Campaign => Self::poll_campaign(frontend, process_assets, sfx_player),
+            ScreenPage::Campaign => {
+                let slide_running =
+                    crate::app::frontend::shell_transition::shell_slide_running(frontend);
+                super::shell_campaign::poll_campaign(
+                    &mut frontend.campaign_shell,
+                    slide_running,
+                    process_assets,
+                    sfx_player,
+                )
+            }
             ScreenPage::LoadSavedGame => {
-                Self::update_load_saved_game_scroll(renderer, saved_games, shell_layout);
+                super::shell_load_saved_game::update_load_saved_game_scroll(
+                    renderer,
+                    saved_games,
+                    shell_layout,
+                );
                 None
             }
             _ => None,
@@ -2412,7 +2444,11 @@ impl App {
         shell_art: &ShellArt,
         frontend: &FrontendState,
     ) -> Option<Instant> {
-        if Self::campaign_score_shell_active(shell_art, frontend) {
+        if super::shell_main_menu::campaign_score_shell_active(
+            shell_art,
+            &frontend.chrome,
+            &frontend.scores,
+        ) {
             frontend
                 .scores.campaign_score_page()
                 .and_then(|page| page.next_emblem_animation_tick())
@@ -2572,7 +2608,7 @@ impl App {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 if self.shell_capture.is_none() && self.hidden_run.is_none() {
                     crate::app::updater::launch(
-                        &mut state.frontend,
+                        &mut state.frontend.updater,
                         state.external_launch.is_external(),
                     );
                 }
@@ -3236,7 +3272,7 @@ impl ApplicationHandler for App {
                             if pressed && !event.repeat && state.frontend.replays.playing() {
                                 Self::apply_step(
                                     state,
-                                    crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                                    crate::app::online_steps::ClientStep::ReturnToReplays,
                                 );
                             } else if pressed && !state.frontend.replays.playing() {
                                 event_loop.exit();
@@ -3779,11 +3815,15 @@ impl ApplicationHandler for App {
                     state.platform.refresh_pointer_in_client();
                     state.platform.apply_cursor_confinement();
                     // Back from the folder, perhaps with a new mod in it.
-                    Self::refresh_mods_page(
-                        state.config.game_config(),
+                    let on_mods_page = crate::app::input::precedence::route_page(
+                        &state.frontend,
                         &state.saved_games,
-                        &mut state.frontend,
                         &state.movies,
+                    ) == ScreenPage::Mods;
+                    super::shell_mods::refresh_mods_page(
+                        state.config.game_config(),
+                        on_mods_page,
+                        &mut state.frontend.mods,
                         &mut state.dialogs,
                     );
                 }
@@ -3799,7 +3839,7 @@ impl ApplicationHandler for App {
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     super::shell_mod_import::pointer_button(
                         &state.renderer,
-                        &mut state.frontend,
+                        &mut state.frontend.main_menu,
                         &mut state.dialogs,
                         false,
                     );
@@ -3861,7 +3901,7 @@ impl ApplicationHandler for App {
                     {
                         state.dialogs.gui_mut().cancel_pointer();
                     }
-                    Self::release_campaign_slider(&mut state.dialogs);
+                    super::shell_campaign::release_campaign_slider(&mut state.dialogs);
                 }
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
@@ -3984,11 +4024,11 @@ impl ApplicationHandler for App {
                 Self::route_input(state, Input::Wheel(lines));
             }
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-            WindowEvent::DroppedFile(path) => Self::mod_import_drop(
+            WindowEvent::DroppedFile(path) => super::shell_mod_import::mod_import_drop(
                 &state.platform.window,
                 &state.renderer,
                 &mut state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.main_menu,
                 &mut state.dialogs,
                 &state.process_assets,
                 &state.settings,
@@ -4289,11 +4329,12 @@ impl ApplicationHandler for App {
                     )
                 },
                 |state| {
-                    Self::poll_mod_files(
+                    super::shell_mods::poll_mod_files(
                         &state.platform.window,
                         &state.renderer,
                         &mut state.shell_art,
-                        &mut state.frontend,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.mods,
                         &mut state.dialogs,
                         &state.process_assets,
                         &state.strings,
@@ -4307,24 +4348,48 @@ impl ApplicationHandler for App {
                     target_os = "android"
                 ))]
                 |state| {
-                    Self::poll_mod_import(
+                    let on_mods_page = crate::app::input::precedence::route_page(
+                        &state.frontend,
+                        &state.saved_games,
+                        &state.movies,
+                    ) == ScreenPage::Mods;
+                    let (next, should_quit) = super::shell_mod_import::poll_mod_import(
                         &state.platform,
                         &state.config,
                         &state.renderer,
-                        &state.diag,
                         &mut state.shell_art,
-                        &mut state.frontend,
-                        &state.movies,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.mods,
                         &mut state.dialogs,
-                        &mut state.match_state,
-                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
-                        &mut state.audio,
                         &state.settings,
-                        &state.saved_games,
+                        on_mods_page,
                         &mut state.exit,
-                    )
+                    );
+                    if should_quit {
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
+                        );
+                        Self::confirm_quit(
+                            &state.platform,
+                            &state.config,
+                            &state.renderer,
+                            &state.diag,
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                            &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &state.strings,
+                            &mut state.audio,
+                            &state.settings,
+                        );
+                    }
+                    next
                 },
                 |state| {
                     Self::poll_choose_map_scroll(
@@ -4432,11 +4497,11 @@ impl ApplicationHandler for App {
                         crate::app::mods::ModPoll::Idle => None,
                         crate::app::mods::ModPoll::RetryAt(due) => Some(due),
                         crate::app::mods::ModPoll::OpenNotice(text) => {
-                            crate::app::App::open_shell_notice(
+                            crate::app::shell_main_menu::open_shell_notice(
                                 &state.platform.window,
                                 &state.renderer,
                                 &mut state.shell_art,
-                                &mut state.frontend,
+                                &mut state.frontend.main_menu,
                                 &mut state.dialogs,
                                 &state.process_assets,
                                 &state.strings,
@@ -4448,7 +4513,7 @@ impl ApplicationHandler for App {
                     }
                 },
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                crate::app::updater::poll,
+                Self::poll_updater,
             ];
             let live = self.shell_capture.is_none() && self.hidden_run.is_none();
             polls

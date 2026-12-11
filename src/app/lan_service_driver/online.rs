@@ -5,7 +5,7 @@ use crate::app::AppState;
 use crate::app::lan_service::LanService;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use crate::app::lan_service::DirectAdmission;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 
 /// Enter a direct multiplayer spawn (docs/en/spawn.md): the launcher's session
 /// as a LAN setup without a dialog, every endpoint bound from the launch

@@ -893,7 +893,7 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
     };
     let events = verify.pointer(&layout, ok, at, down);
     let mut sounds = UiSounds::default();
-    let events = App::take_page_cues(&mut sounds, events, false);
+    let events = crate::app::shell_main_menu::take_page_cues(&mut sounds, events, false);
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

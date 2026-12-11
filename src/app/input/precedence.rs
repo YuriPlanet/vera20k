@@ -103,7 +103,11 @@ impl Layers {
             route_page: route_page(frontend, saved_games, movies),
             fullscreen_movie: movie_player.is_playing(),
             credits_roll: movies.credits_rolling(),
-            launcher_options: App::native_launcher_options_active(shell_art, frontend),
+            launcher_options: crate::app::shell_main_menu::native_launcher_options_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.main_menu,
+            ),
             in_game_menu: match_state.menus.in_game_menu(),
             in_game_shell: crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                 platform,
@@ -117,8 +121,16 @@ impl Layers {
                 settings,
             ),
             coop_score: crate::app::input::coop_score::active(frontend),
-            campaign_score: App::campaign_score_shell_active(shell_art, frontend),
-            score: App::score_shell_active(shell_art, frontend),
+            campaign_score: crate::app::shell_main_menu::campaign_score_shell_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.scores,
+            ),
+            score: crate::app::shell_main_menu::score_shell_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.scores,
+            ),
         }
     }
 

@@ -933,16 +933,17 @@ pub(crate) fn commit_keyboard_close(
     };
     let rules_source = RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen());
     match parent {
-        KeyboardParent::Launcher => App::open_launcher_options_dialog(
-            &mut state.platform,
+        KeyboardParent::Launcher => crate::app::shell_main_menu::open_launcher_options_dialog(
+            &state.platform,
             &state.renderer,
             &mut state.shell_art,
-            &mut state.frontend,
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
             &mut state.dialogs,
             &state.process_assets,
             &state.strings,
-            &mut state.audio,
-            &mut state.settings,
+            &state.audio,
+            &state.settings,
         ),
         KeyboardParent::GameControls => App::enter_in_game_menu_state(
             &mut state.platform,
@@ -1364,9 +1365,9 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             }
             SavedGameEffect::RefreshMainMenuHover => {
                 if *state.frontend.chrome.screen() == GameScreen::MainMenu {
-                    let results = App::handle_load_saved_game_mouse_move(
+                    let results = crate::app::shell_load_saved_game::handle_load_saved_game_mouse_move(
                         &state.renderer.gpu,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
                         &state.shell_layout,
                         &state.match_state.input,
                         &mut state.saved_games,
@@ -1377,9 +1378,10 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             SavedGameEffect::LeaveMainMenuLoadPage => {
                 let slide = crate::app::frontend::shell_transition::ShellSlideKind::LoadSavedGame;
                 App::leave_shell_dialog(state, slide, |state| {
-                    App::commit_load_saved_game_back(
+                    crate::app::shell_load_saved_game::commit_load_saved_game_back(
                         &mut state.saved_games,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
                         &mut state.dialogs,
                         &state.persistence.repository,
                     )

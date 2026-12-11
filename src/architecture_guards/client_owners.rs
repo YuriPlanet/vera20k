@@ -249,12 +249,8 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/mod.rs", 6),
     ("app/network_goodbye.rs", 3),
     ("app/persistence/commands.rs", 3),
-    ("app/shell_campaign.rs", 6),
+    ("app/shell_driver.rs", 41),
     ("app/shell_lan.rs", 8),
-    ("app/shell_main_menu.rs", 24),
-    ("app/shell_menu.rs", 2),
-    ("app/shell_mods.rs", 4),
-    ("app/shell_movies_credits.rs", 3),
     ("app/shell_network_setup.rs", 7),
     ("app/shell_network_setup/actions.rs", 3),
     ("app/shell_network_setup/service.rs", 5),
@@ -284,7 +280,6 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/shell_wol_driver/mod.rs", 1),
     ("app/shell_wol_driver/test_service.rs", 11),
     ("app/telemetry_capture.rs", 3),
-    ("app/updater/mod.rs", 2),
     ("web.rs", 1),
     ("web/loop_wake.rs", 12),
 ];
@@ -356,12 +351,8 @@ const APP_STATE_CLOSURES: &[(&str, usize)] = &[
     ("app/lan_service_driver/mod.rs", 1),
     ("app/lan_service_driver/online.rs", 1),
     ("app/menus_driver.rs", 2),
-    ("app/shell_campaign.rs", 2),
+    ("app/shell_driver.rs", 16),
     ("app/shell_lan.rs", 3),
-    ("app/shell_main_menu.rs", 9),
-    ("app/shell_menu.rs", 1),
-    ("app/shell_mods.rs", 1),
-    ("app/shell_movies_credits.rs", 6),
     ("app/shell_network_setup/actions.rs", 1),
     ("app/shell_network_setup/service.rs", 2),
     ("app/shell_random_map.rs", 3),
@@ -374,7 +365,6 @@ const APP_STATE_CLOSURES: &[(&str, usize)] = &[
     ("app/shell_wol/my_info.rs", 1),
     ("app/shell_wol/options.rs", 4),
     ("app/shell_wol/persona.rs", 3),
-    ("app/updater/mod.rs", 1),
 ];
 
 /// The cell kinds the client keeps only with a reason.

@@ -901,7 +901,11 @@ impl SkirmishCapture {
     ) -> Result<()> {
         if matches!(frontend.chrome.screen(), GameScreen::MissionResult { .. }) {
             ensure!(
-                App::score_shell_active(shell_art, frontend),
+                crate::app::shell_main_menu::score_shell_active(
+                    shell_art,
+                    &frontend.chrome,
+                    &frontend.scores,
+                ),
                 "the defeat reached a result screen without the score page"
             );
             let page = frontend.scores.score_page().context("score page missing")?;
@@ -2433,7 +2437,7 @@ impl SkirmishCapture {
                     }));
                     App::apply_step(
                         state,
-                        crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                        crate::app::online_steps::ClientStep::ReturnToReplays,
                     );
                     Self::set_pointer(&mut state.match_state.input, self.rest_point());
                     ensure!(
@@ -2478,19 +2482,7 @@ impl SkirmishCapture {
                 Self::set_pointer(&mut state.match_state.input, point);
                 for down in [None, Some(true), Some(false)] {
                     {
-                        if let Some(step) = App::handle_replays_mouse(
-                            &state.renderer,
-                            &state.shell_layout,
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &state.match_state,
-                            &state.shell_rules,
-                            &state.process_assets,
-                            &mut state.audio,
-                            down,
-                        ) {
-                            App::apply_step(state, step);
-                        }
+                        App::handle_replays_mouse(state, down);
                     };
                 }
                 Self::set_pointer(&mut state.match_state.input, self.rest_point());
@@ -2887,7 +2879,11 @@ impl SkirmishCapture {
         if self.loading == Some(LoadingTarget::DefeatScore) {
             return Ok(self.phase == Phase::Scoring
                 && self.last_presented == Some(PresentedShell::Score)
-                && App::score_shell_active(shell_art, frontend)
+                && crate::app::shell_main_menu::score_shell_active(
+                    shell_art,
+                    &frontend.chrome,
+                    &frontend.scores,
+                )
                 && Self::score_settled(frontend));
         }
         if self.loading == Some(LoadingTarget::DefeatContinue) {
