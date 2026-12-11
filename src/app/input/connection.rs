@@ -1,22 +1,26 @@
-//! Physical input of the connection dialog 0xEA (proc 0x0064AE50). While it
-//! is open the wait loop services no tactical input (0x006497EC), so every
-//! pointer event belongs to it.
+//! Physical input and layout sync for the multiplayer connection-wait dialog (`Layer::Menus`).
 
 use super::dialog_page::InGameDialog;
 use crate::app::PlatformState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::menus_state::MatchMenusState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::network_match::NetworkMatchWait;
+use crate::app::match_runtime::session::MatchSession;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
+use crate::rules::ruleset::RuleSet;
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::connection::{self, ConnectionButton, ConnectionLayout, connection_layout};
 use crate::ui::shell::page::PageEvent;
 use winit::event::MouseButton;
 
-/// 0xEA: no title, Quit Game as the lower right-panel button, on its own
-/// controller.
-pub(crate) const DIALOG: InGameDialog = InGameDialog {
+/// Connection-wait dialog descriptor: no title, Quit Game as lower right button,
+/// on its own controller.
+pub const DIALOG: InGameDialog = InGameDialog {
     id: connection::DIALOG,
     title: None,
     lower: (0x2, connection::QUIT_LABEL),
@@ -27,62 +31,69 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
     help_fallback: |_| "",
 };
 
-/// Whether 0xEA is open; its controls start afresh on a new dialog.
-fn open_controls(match_state: &mut MatchState) -> bool {
-    let Some(page) = match_state.network_wait.page_mut() else {
+/// Whether the connection-wait dialog is open; reset controls on a fresh open.
+fn open_controls(network_wait: &mut NetworkMatchWait, menus: &mut MatchMenusState) -> bool {
+    let Some(page) = network_wait.page_mut() else {
         return false;
     };
     if !std::mem::replace(&mut page.controls_built, true) {
-        match_state.menus.reset_connection_ui();
+        menus.reset_connection_ui();
     }
     true
 }
 
-/// Makes 0xEA's nodes current without input (rects, the bars, the list):
-/// its renderer's call every drawn frame before it paints from them.
-pub(crate) fn sync(
+/// Synchronize the connection-wait dialog's nodes before painting.
+pub fn sync(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    network_wait: &mut NetworkMatchWait,
+    menus: &mut MatchMenusState,
+    rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<ConnectionLayout> {
     let layout = super::dialog_page::layout(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        screen,
+        sim_runtime,
+        presentation,
+        menus,
+        rules,
         settings,
         connection_layout,
     )?;
-    if !open_controls(match_state) {
+    if !open_controls(network_wait, menus) {
         return None;
     }
-    let match_state = match_state;
-    let wait = &match_state.network_wait;
-    let page = wait.page()?;
-    let ui = match_state.menus.connection_ui_mut();
+    let page = network_wait.page()?;
+    let ui = menus.connection_ui_mut();
     super::dialog_page::sync_dialog(
         ui,
         connection::DIALOG,
         connection::spec,
         |id| page.rect(&layout, id),
-        |gui, root| connection::sync_nodes(gui, root, page, |source| wait.bar_timing(source)),
+        |gui, root| {
+            connection::sync_nodes(gui, root, page, |source| network_wait.bar_timing(source))
+        },
     );
     Some(layout)
 }
 
-/// One pointer message on 0xEA (`down`: `None` moves).
+/// Route one pointer message (`down`: `None` for move) on the connection-wait dialog.
 fn pointer(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    input: &MatchInputState,
+    presentation: &MatchPresentationState,
+    session: &mut MatchSession,
+    network_wait: &mut NetworkMatchWait,
+    menus: &mut MatchMenusState,
+    rules: Option<&RuleSet>,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -91,9 +102,11 @@ fn pointer(
     let Some(layout) = super::dialog_page::layout(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        screen,
+        sim_runtime,
+        presentation,
+        menus,
+        rules,
         settings,
         connection_layout,
     ) else {
@@ -102,60 +115,55 @@ fn pointer(
     let event = super::dialog_page::shell_event(
         platform,
         renderer,
-        &frontend.screen,
-        match_state,
+        screen,
+        input,
+        presentation,
         settings,
         down,
     );
-    if !open_controls(match_state) {
+    if !open_controls(network_wait, menus) {
         return;
     }
-    let match_state = match_state;
-    let wait = &match_state.network_wait;
-    let Some(page) = wait.page() else {
+    let Some(page) = network_wait.page() else {
         return;
     };
-    let ui = match_state.menus.connection_ui_mut();
+    let ui = menus.connection_ui_mut();
     let events = super::dialog_page::route(
         ui,
         connection::DIALOG,
         connection::spec,
         |id| page.rect(&layout, id),
-        |gui, root| connection::sync_nodes(gui, root, page, |source| wait.bar_timing(source)),
+        |gui, root| {
+            connection::sync_nodes(gui, root, page, |source| network_wait.bar_timing(source))
+        },
         event,
     );
-    // Owner-draw buttons play GUIMainButtonSound at button-down
-    // (0x0061374B..0x00613771).
     for event in super::dialog_page::take_cues(sounds, events) {
         let PageEvent::Activated(id) = event else {
             continue;
         };
-        let Some(button) = match_state
-            .network_wait
-            .page()
-            .and_then(|page| page.button(id))
-        else {
+        let Some(button) = network_wait.page().and_then(|page| page.button(id)) else {
             continue;
         };
         match button {
-            ConnectionButton::Quit => crate::app::match_runtime::network_match::request_leave(
-                &mut match_state.network_wait,
-            ),
+            ConnectionButton::Quit => {
+                crate::app::match_runtime::network_match::request_leave(network_wait);
+            }
             ConnectionButton::Player(row) => {
                 crate::app::match_runtime::network_match::propose_kick(
                     &renderer.bit_font,
                     layout.list,
-                    &mut match_state.session,
-                    &mut match_state.network_wait,
+                    session,
+                    network_wait,
                     strings,
                     row,
-                )
+                );
             }
             ConnectionButton::PreviousPage | ConnectionButton::NextPage => {
-                if let Some(page) = match_state.network_wait.page_mut()
+                if let Some(page) = network_wait.page_mut()
                     && page.change_page(button == ConnectionButton::NextPage)
                 {
-                    let ui = match_state.menus.connection_ui_mut();
+                    let ui = menus.connection_ui_mut();
                     ui.restart_instance(connection::DIALOG);
                 }
                 platform.window.request_redraw();
@@ -164,13 +172,17 @@ fn pointer(
     }
 }
 
-pub(crate) fn cursor_moved(
+pub fn cursor_moved(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    input: &MatchInputState,
+    presentation: &MatchPresentationState,
+    session: &mut MatchSession,
+    network_wait: &mut NetworkMatchWait,
+    menus: &mut MatchMenusState,
+    rules: Option<&RuleSet>,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -178,10 +190,14 @@ pub(crate) fn cursor_moved(
     pointer(
         platform,
         renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
+        screen,
+        sim_runtime,
+        input,
+        presentation,
+        session,
+        network_wait,
+        menus,
+        rules,
         strings,
         sounds,
         settings,
@@ -189,13 +205,17 @@ pub(crate) fn cursor_moved(
     );
 }
 
-pub(crate) fn mouse(
+pub fn mouse(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    input: &MatchInputState,
+    presentation: &MatchPresentationState,
+    session: &mut MatchSession,
+    network_wait: &mut NetworkMatchWait,
+    menus: &mut MatchMenusState,
+    rules: Option<&RuleSet>,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -206,10 +226,14 @@ pub(crate) fn mouse(
         pointer(
             platform,
             renderer,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+            screen,
+            sim_runtime,
+            input,
+            presentation,
+            session,
+            network_wait,
+            menus,
+            rules,
             strings,
             sounds,
             settings,

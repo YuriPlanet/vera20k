@@ -261,30 +261,7 @@ impl App {
         renderer: &mut RendererState,
         profile: &RetailOptionsProfile,
     ) {
-        // The whole-map spectator composes the match in one target at its own
-        // 1080p size (`telemetry_map_view`); a zoom pass would compose it
-        // again against the window and hand the window passes frame-pixel
-        // rects. The stream never starts over one (`refresh`), and the paths
-        // that re-sync the pass mid-match (the pause menu, a resize) keep it
-        // off while the spectator holds the frame.
-        #[cfg(feature = "telemetry-dashboard")]
-        if renderer.spectator_view_size().is_some() {
-            renderer.upscale_pass = None;
-            return;
-        }
-        let (width, height) = (renderer.gpu.config().width, renderer.gpu.config().height);
-        let geometry =
-            crate::app::renderer_state::match_zoom_geometry(platform, &renderer.gpu, profile);
-        if geometry.is_whole_window(width, height) {
-            renderer.upscale_pass = None;
-        } else if let Some(pass) = renderer.upscale_pass.as_mut() {
-            pass.set_geometry(&renderer.gpu, geometry);
-        } else {
-            renderer.upscale_pass = Some(crate::render::upscale_pass::UpscalePass::new(
-                &renderer.gpu,
-                geometry,
-            ));
-        }
+        crate::app::renderer_state::sync_zoom_pass(platform, renderer, profile);
     }
 
     /// Present by the Options page's VSync box (`[VERA] VSync=`). A sealed
@@ -723,26 +700,35 @@ impl App {
                     Input::Key(event) => network_failure::key(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
+                        &state.frontend.screen,
                         &mut state.dialogs,
-                        &mut state.match_state,
+                        &state.match_state.sim_runtime,
+                        &mut state.match_state.input,
+                        &mut state.match_state.match_presentation,
+                        &mut state.match_state.network_failure,
                         &mut sounds,
                         event,
                     ),
                     Input::Move => network_failure::cursor_moved(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
+                        &state.frontend.screen,
                         &mut state.dialogs,
-                        &mut state.match_state,
+                        &state.match_state.sim_runtime,
+                        &mut state.match_state.input,
+                        &mut state.match_state.match_presentation,
+                        &mut state.match_state.network_failure,
                         &mut sounds,
                     ),
                     Input::Button(button, edge) => network_failure::mouse(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
+                        &state.frontend.screen,
                         &mut state.dialogs,
-                        &mut state.match_state,
+                        &state.match_state.sim_runtime,
+                        &mut state.match_state.input,
+                        &mut state.match_state.match_presentation,
+                        &mut state.match_state.network_failure,
                         &mut sounds,
                         button,
                         edge.is_pressed(),
@@ -847,30 +833,28 @@ impl App {
                     Input::Key(event) => release_held_key(&mut state.match_state.input, event),
                     Input::Move => {
                         let mut sounds = UiSounds::default();
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                        let rules = crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
                         );
                         crate::app::input::connection::cursor_moved(
                             &state.platform,
                             &state.renderer,
-                            &state.frontend,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &state.frontend.screen,
+                            &state.match_state.sim_runtime,
+                            &state.match_state.input,
+                            &state.match_state.match_presentation,
+                            &mut state.match_state.session,
+                            &mut state.match_state.network_wait,
+                            &mut state.match_state.menus,
+                            rules,
                             &state.strings,
                             &mut sounds,
                             &state.settings,
                         );
                         play_ui_sounds(
-                            crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
-                                ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules(),
-                            ),
+                            rules,
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
@@ -884,14 +868,14 @@ impl App {
                 return;
             }
             InputLayer::Page(ModalPage::Keyboard) => {
-                use crate::app::input::keyboard;
+                use crate::app::menus_driver;
                 match input {
-                    Input::Key(event) => keyboard::key(state, event),
-                    Input::Move => keyboard::cursor_moved(state),
+                    Input::Key(event) => menus_driver::keyboard_key(state, event),
+                    Input::Move => menus_driver::keyboard_cursor_moved(state),
                     Input::Button(button, edge) => {
-                        keyboard::mouse(state, button, edge.is_pressed())
+                        menus_driver::keyboard_mouse(state, button, edge.is_pressed())
                     }
-                    Input::Wheel(lines) => keyboard::wheel(state, lines),
+                    Input::Wheel(lines) => menus_driver::keyboard_wheel(state, lines),
                 }
                 return;
             }
@@ -1129,7 +1113,9 @@ impl App {
         // The network cards: the failure box has one button, which finishes it,
         // and the connection wait's only lower button is Quit.
         if state.match_state.network_failure.is_some() {
-            crate::app::match_runtime::network_failure::acknowledge(&mut state.match_state);
+            crate::app::match_runtime::network_failure::acknowledge(
+                &mut state.match_state.network_failure,
+            );
             return true;
         }
         if state.match_state.network_wait.page().is_some() {
@@ -1278,7 +1264,7 @@ impl App {
             return true;
         }
         if state.frontend.keyboard_dialog.is_some() {
-            crate::app::input::keyboard::cancel(state);
+            crate::app::menus_driver::keyboard_cancel(state);
             return true;
         }
         if state.frontend.mods.name_dialog.is_some() {
@@ -1924,12 +1910,20 @@ impl App {
                 || modifiers.control_key()
                 || modifiers.alt_key()
                 || modifiers.super_key())
-            && crate::app::input::pause_menu::multiplayer_control(&state.match_state).is_some()
+            && crate::app::input::pause_menu::multiplayer_control(
+                &state.match_state.sim_runtime,
+                state.match_state.live_network.as_ref(),
+            )
+            .is_some()
         {
             if fresh_press {
+                let match_ending = state.match_state.scenario_exit.is_some()
+                    || state.match_state.scenario_outcome.is_some();
                 crate::app::input::pause_menu::toggle_multiplayer_pause(
                     &state.platform.window,
-                    &mut state.match_state,
+                    &state.match_state.sim_runtime,
+                    &mut state.match_state.live_network,
+                    match_ending,
                 );
             }
             return;
@@ -2052,7 +2046,7 @@ impl App {
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::surrender::key(
+                    Self::apply_in_game_modal_outcome(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
@@ -2069,6 +2063,7 @@ impl App {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
+                        crate::app::input::surrender::key(),
                     );
                 }
                 return;
@@ -2092,7 +2087,7 @@ impl App {
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::abort::activate(
+                    crate::app::menus_driver::activate_abort(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
@@ -2280,8 +2275,11 @@ impl App {
                 if let Some(layout) = crate::app::input::pause_menu::options_page_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    state.match_state.live_network.as_ref(),
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 ) {
@@ -4230,7 +4228,7 @@ impl ApplicationHandler for App {
                 |state| {
                     crate::app::input::keyboard::poll_scroll_repeat(
                         &state.platform.window,
-                        &mut state.frontend,
+                        &mut state.frontend.keyboard_dialog,
                     )
                 },
                 |state| {

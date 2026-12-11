@@ -750,8 +750,11 @@ impl RestartCapture {
                     let layout = crate::app::input::pause_menu::current_layout(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
-                        &state.match_state,
+                        &state.frontend.screen,
+                        &state.match_state.sim_runtime,
+                        &state.match_state.match_presentation,
+                        state.match_state.live_network.as_ref(),
+                        &state.match_state.menus,
                         rules,
                         &state.settings,
                     )
@@ -1323,8 +1326,10 @@ impl RestartCapture {
                     && crate::app::input::abort::current_abort_layout(
                         platform,
                         renderer,
-                        frontend,
-                        match_state,
+                        &frontend.screen,
+                        &match_state.sim_runtime,
+                        &match_state.match_presentation,
+                        &match_state.menus,
                         rules,
                         settings,
                     )

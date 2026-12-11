@@ -45,8 +45,15 @@ pub(crate) fn render_network_failure<R>(
     );
     let (body, button) = labels(&match_state.sim_runtime);
     let shell_box = crate::ui::shell::modal::ShellBox::notice(
-        vera_body(frontend, match_state, process_assets, external_launch)
-            .unwrap_or_else(|| strings.label(body.0, body.1)),
+        vera_body(
+            &frontend.mods,
+            &match_state.sim_runtime,
+            match_state.session_mode(),
+            match_state.frame_stopped,
+            process_assets,
+            external_launch,
+        )
+        .unwrap_or_else(|| strings.label(body.0, body.1)),
         strings.label(button.0, button.1),
     )
     .on_screen();

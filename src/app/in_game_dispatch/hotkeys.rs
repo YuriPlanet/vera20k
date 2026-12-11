@@ -317,7 +317,7 @@ fn handle_hotkey_pressed_inner(
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
             let rules_source =
                 crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
-            crate::app::input::diplomacy::open(
+            crate::app::menus_driver::open_diplomacy(
                 platform,
                 config,
                 renderer,
@@ -1006,11 +1006,14 @@ pub(crate) fn dispatch_retail_hotkey(
                 kind,
             );
         }
-        HotkeyCommand::ToggleAlliance => crate::app::input::diplomacy::toggle_alliance_hotkey(
-            match_state,
-            rules_source,
-            shell_rules,
-        ),
+        HotkeyCommand::ToggleAlliance => {
+            crate::app::input::diplomacy::toggle_alliance_hotkey(
+                &mut match_state.sim_runtime,
+                &match_state.input,
+                rules_source,
+                shell_rules,
+            );
+        }
         // `TauntCommandClass::Execute 0x00536350`; the command's +4
         // parameter is the catalog's `n + 1`.
         HotkeyCommand::Taunt(n) => {

@@ -94,6 +94,71 @@ pub fn moved<T: PartialEq>(opened: Option<T>, now: T) -> Option<T> {
     (opened.as_ref() != Some(&now)).then_some(now)
 }
 
+/// Resolve the Options dialog captions from the active string table and language.
+pub fn launcher_options_labels(
+    shell_route: crate::app::shell_route::ShellRoute,
+    strings: &crate::app::strings::Strings,
+) -> LauncherOptionsLabels {
+    let mut labels = LauncherOptionsLabels::resolve(&|key| {
+        // Built-in fallback labels stand in while no string table is loaded.
+        strings.table().is_some().then(|| strings.text(key))
+    });
+    // Opening Options over a non-main-menu page labels the return button Back.
+    if shell_route != crate::app::shell_route::ShellRoute::MainMenu {
+        labels.set("GUI:MainMenu", strings.label("GUI:Back", "Back"));
+    }
+    labels
+}
+
+/// Fill `dialog`'s Output Device list with the playback devices the system has
+/// now, `saved` being the pick it shows.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn read_audio_outputs(dialog: &mut OptionsDialogState, saved: String) {
+    use crate::ui::main_menu_dialogs::options::AudioOutputChoice;
+    let (outputs, default) = crate::audio::output_health::list_outputs();
+    let choice = |output: crate::audio::output_health::OutputDevice| AudioOutputChoice {
+        id: output.id,
+        name: output.name,
+        short: output.short,
+    };
+    dialog.set_audio_outputs(
+        outputs.into_iter().map(choice).collect(),
+        default.map(choice),
+        saved,
+    );
+}
+
+/// Build an Options dialog snapshot from live platform, display, audio and profile state.
+pub fn launcher_options_from_state(
+    platform: &crate::app::state::PlatformState,
+    performance_overlay: &crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    shell_route: crate::app::shell_route::ShellRoute,
+    strings: &crate::app::strings::Strings,
+    launcher_audio_available: bool,
+    options_profile: &RetailOptionsProfile,
+) -> OptionsDialogState {
+    let labels = launcher_options_labels(shell_route, strings);
+    // Read currently attached displays so newly connected/removed screens appear accurately.
+    let displays = crate::app::display_target::current_displays(&platform.window)
+        .iter()
+        .map(|display| display.choice().clone())
+        .collect();
+    let mut dialog = launcher_dialog_from_profile(
+        options_profile,
+        labels,
+        platform.window.fullscreen().is_some(),
+        performance_overlay.is_visible(),
+        launcher_audio_available,
+        displays,
+    );
+    dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    read_audio_outputs(&mut dialog, options_profile.audio_output().to_owned());
+    let launch = platform.launch_window.size();
+    dialog.set_launch_window_size((launch.width, launch.height));
+    dialog
+}
+
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;

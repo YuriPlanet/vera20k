@@ -977,8 +977,19 @@ fn advance_in_game_runtime_mode(
         .sync_multiplayer_pause_clock(crate::app::match_runtime::frame_pacer::wall_clock_ms());
     // ExecuteDoList64CD0C is a blocking message box inside this frame. Even
     // exact-step diagnostics must not admit another Logic pass while it waits.
-    if super::network_failure::pending(&state.frontend.screen, &state.match_state) {
-        super::network_failure::show(&state.platform, &mut state.dialogs, &mut state.match_state);
+    if super::network_failure::pending(
+        &state.frontend.screen,
+        state.match_state.frame_stopped,
+        &state.match_state.sim_runtime,
+    ) {
+        super::network_failure::show(
+            &state.platform,
+            &mut state.dialogs,
+            &state.match_state.sim_runtime,
+            &mut state.match_state.input,
+            &mut state.match_state.match_presentation,
+            &mut state.match_state.network_failure,
+        );
         return false;
     }
     if crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime) {
@@ -1384,11 +1395,18 @@ fn advance_in_game_runtime_mode(
         if crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime) {
             return false;
         }
-        if super::network_failure::pending(&state.frontend.screen, &state.match_state) {
+        if super::network_failure::pending(
+            &state.frontend.screen,
+            state.match_state.frame_stopped,
+            &state.match_state.sim_runtime,
+        ) {
             super::network_failure::show(
                 &state.platform,
                 &mut state.dialogs,
-                &mut state.match_state,
+                &state.match_state.sim_runtime,
+                &mut state.match_state.input,
+                &mut state.match_state.match_presentation,
+                &mut state.match_state.network_failure,
             );
             return false;
         }
@@ -1545,7 +1563,11 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
 
 fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
     if crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
-        || super::network_failure::pending(&state.frontend.screen, &state.match_state)
+        || super::network_failure::pending(
+            &state.frontend.screen,
+            state.match_state.frame_stopped,
+            &state.match_state.sim_runtime,
+        )
         || pending_trigger_movie(&state.match_state.sim_runtime)
     {
         return;
@@ -1972,7 +1994,11 @@ fn advance_one_simulation_frame(
     };
     if threaded_finished.is_some()
         && (crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
-            || super::network_failure::pending(&state.frontend.screen, &state.match_state)
+            || super::network_failure::pending(
+                &state.frontend.screen,
+                state.match_state.frame_stopped,
+                &state.match_state.sim_runtime,
+            )
             || state.match_state.frame_stopped
             || pending_trigger_movie(&state.match_state.sim_runtime)
             || pending_network_wait(&state.match_state.sim_runtime))

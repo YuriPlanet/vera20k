@@ -15,7 +15,6 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::SaveRepository;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
@@ -165,7 +164,14 @@ impl App {
             saved_games.close();
             return;
         };
-        Self::report_saved_game_load_error(screen, saved_games, menus, strings, path, &error);
+        crate::app::shell_saved_games::report_saved_game_load_error(
+            screen,
+            saved_games,
+            menus,
+            strings,
+            path,
+            &error,
+        );
     }
 
     /// Status help of the control under the cursor (`0x006040B0`): the list,
@@ -177,17 +183,17 @@ impl App {
     }
 
     /// The description a new save of the running match gets by default.
-    /// Pause Save4F1416 selects retained Scenario+13DA in GameMode0.
+    /// Pause Save selects retained campaign title in campaign mode.
     pub(super) fn current_save_description(match_state: &MatchState, strings: &Strings) -> String {
-        if match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Campaign {
-            match_state.campaign_names.save_title()
-        } else {
-            strings.label("GUI:SkirmishGame", "Skirmish Game")
-        }
+        crate::app::shell_saved_games::current_save_description(
+            match_state.session_mode(),
+            &match_state.campaign_names,
+            strings,
+        )
     }
 
     /// Rows for a saved-game browser: every readable save with its header
-    /// description, newest first (`0x005596A0`).
+    /// description, newest first.
     pub(super) fn open_saved_game_rows(
         match_state: &MatchState,
         strings: &Strings,
@@ -196,69 +202,15 @@ impl App {
         visible_rows: usize,
         conversion_source: Option<PathBuf>,
     ) -> SavedSeedBrowserState<PathBuf> {
-        let other_version = crate::i18n::tr("VERA:SaveFromOtherVersion");
-        let mut description = if conversion_source.is_some() {
-            String::new()
-        } else {
-            Self::current_save_description(match_state, strings)
-        };
-        let entries = repository
-            .browser_entries()
-            .into_iter()
-            .map(|(entry, last_write_time)| {
-                if conversion_source.as_ref() == Some(&entry.path) {
-                    description = entry.header.description.clone();
-                }
-                let mut row = saved_game_row(entry, last_write_time, mode, &other_version);
-                // The conversion chooser lists old saves as read-only alongside writable slots.
-                row.visible |= conversion_source.is_some();
-                row
-            })
-            .collect();
-        // Existing rows still keep their own saved descriptions.
-        let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
-        let mut browser = SavedSeedBrowserState::open_rows(
+        crate::app::shell_saved_games::open_saved_game_rows(
+            match_state.session_mode(),
+            &match_state.campaign_names,
+            strings,
+            repository,
             mode,
-            entries,
-            description.into(),
-            empty.into(),
-            crate::map::rmg::saved_seeds::new_slot_file_time(crate::util::time::SystemTime::now()),
             visible_rows,
-        );
-        if let Some(source) = conversion_source {
-            browser.set_conversion_source(source, visible_rows);
-        }
-        browser
-    }
-}
-
-/// One saved game's browser row. gamemd hides a save whose internal version
-/// differs (`0x005599DF`), and its version never changes; every VERA build
-/// that changes a saved type has a new layout id, so hiding would empty the
-/// list after an update. VERA-only: Load and Delete keep such a row, marked
-/// with `other_version` and not loadable. Save still hides it, so its marked
-/// text never becomes a new save's description.
-fn saved_game_row(
-    entry: crate::app::persistence::SaveEntry,
-    last_write_time: u64,
-    mode: SavedSeedMode,
-    other_version: &str,
-) -> crate::ui::skirmish_shell::SavedSeedBrowserRow<PathBuf> {
-    let loadable = entry.header.is_compatible();
-    let migratable = mode == SavedSeedMode::Load
-        && crate::app::persistence::SaveRepository::can_migrate(&entry.header);
-    let description = if loadable {
-        entry.header.description
-    } else {
-        format!("{} {other_version}", entry.header.description)
-    };
-    crate::ui::skirmish_shell::SavedSeedBrowserRow {
-        visible: loadable || mode != SavedSeedMode::Save,
-        loadable,
-        migratable,
-        file_name: Some(entry.path),
-        description: description.into(),
-        last_write_time,
+            conversion_source,
+        )
     }
 }
 
@@ -287,7 +239,12 @@ mod tests {
             };
             SavedSeedBrowserState::open_rows(
                 mode,
-                vec![saved_game_row(entry, 5, mode, "(other version)")],
+                vec![crate::app::shell_saved_games::saved_game_row(
+                    entry,
+                    5,
+                    mode,
+                    "(other version)",
+                )],
                 "Current".into(),
                 "[EMPTY SLOT]".into(),
                 9,

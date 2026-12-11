@@ -128,23 +128,7 @@ pub(crate) fn side_item_data_for_country(country: LaunchCountry) -> i32 {
     i32::from(country.raw_index())
 }
 
-pub(crate) fn flag_pcx_for_side_item_data(item_data: i32) -> Option<&'static str> {
-    match item_data {
-        -3 => Some("obsi.pcx"),
-        -2 => Some("rani.pcx"),
-        0 => Some("usai.pcx"),
-        1 => Some("japi.pcx"),
-        2 => Some("frai.pcx"),
-        3 => Some("geri.pcx"),
-        4 => Some("gbri.pcx"),
-        5 => Some("djbi.pcx"),
-        6 => Some("arbi.pcx"),
-        7 => Some("lati.pcx"),
-        8 => Some("rusi.pcx"),
-        9 => Some("yrii.pcx"),
-        _ => None,
-    }
-}
+pub(crate) use crate::app::frontend::shell_layout::flag_pcx_for_side_item_data;
 
 fn flag_name_for_country(country: LaunchCountry) -> Option<&'static str> {
     flag_pcx_for_side_item_data(side_item_data_for_country(country))

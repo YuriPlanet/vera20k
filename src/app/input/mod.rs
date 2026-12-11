@@ -33,6 +33,7 @@ pub(crate) mod connection;
 pub(crate) mod dialog_page;
 pub(crate) mod diplomacy;
 pub(crate) mod in_game_options;
+pub(crate) mod in_game_shell_layout;
 pub(crate) mod keyboard;
 pub(crate) mod menus_state;
 pub(crate) mod pause_menu;

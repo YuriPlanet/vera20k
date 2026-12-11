@@ -38,16 +38,7 @@ pub(crate) fn sync_in_game_options_speed_from_sim(
 
 /// [`sync_in_game_options_speed_from_sim`] on `options`: `world`'s speed after
 /// its next frame's speed events, when it has a selectable one.
-pub(crate) fn mirror_world_speed(
-    options: &mut crate::ui::shell::in_game_options_state::InGameOptionsState,
-    world: Option<&crate::sim::world::Simulation>,
-) {
-    if let Some(game_speed) =
-        world.and_then(crate::sim::world::Simulation::projected_in_game_options_speed)
-    {
-        options.game_speed = u32::from(game_speed);
-    }
-}
+pub(crate) use crate::app::input::in_game_options::mirror_world_speed;
 
 pub(crate) fn fallback_map_load_result() -> init::MapLoadResult {
     init::MapLoadResult {

@@ -116,6 +116,7 @@ pub use vera20k_app_match::app::match_bootstrap;
 pub(crate) use vera20k_app_match::app::match_diagnostics;
 pub(crate) use vera20k_app_match::app::match_protocol;
 pub(crate) mod match_runtime;
+pub(crate) mod menus_driver;
 pub(crate) use vera20k_app_leaf::app::mod_additions;
 pub(crate) use vera20k_app_leaf::app::mod_files;
 #[cfg(any(

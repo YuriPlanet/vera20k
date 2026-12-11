@@ -924,7 +924,8 @@ impl App {
                     || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                     || crate::app::match_runtime::network_failure::pending(
                         &state.frontend.screen,
-                        &state.match_state,
+                        state.match_state.frame_stopped,
+                        &state.match_state.sim_runtime,
                     )
                 {
                     return false;
@@ -963,7 +964,7 @@ impl App {
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
-                        crate::app::input::abort::activate(
+                        crate::app::menus_driver::activate_abort(
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
@@ -989,7 +990,7 @@ impl App {
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
-                        crate::app::input::abort::activate(
+                        crate::app::menus_driver::activate_abort(
                             &mut state.platform,
                             &state.config,
                             &state.renderer,

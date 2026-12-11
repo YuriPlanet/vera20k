@@ -73,13 +73,20 @@ pub(crate) fn render_connection_shell<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     crate::app::input::connection::sync(
         platform,
         renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
+        &frontend.screen,
+        &match_state.sim_runtime,
+        &match_state.match_presentation,
+        &mut match_state.network_wait,
+        &mut match_state.menus,
+        rules,
         settings,
     )
     .expect("active 0xEA geometry");

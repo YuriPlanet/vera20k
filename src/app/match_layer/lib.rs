@@ -57,7 +57,8 @@ pub mod app {
     // Leaf modules re-exported at their exact `crate::app::...` paths.
     pub use vera20k_app_leaf::app::{
         PlatformState, audio_runtime, config, diagnostics, frontend, mod_additions, mod_files,
-        mods, persistence, process_assets, recent_replays, session_types, strings, types,
+        mods, persistence, process_assets, recent_replays, scenario_catalog, session_types,
+        strings, types,
     };
 
     pub mod match_audio;

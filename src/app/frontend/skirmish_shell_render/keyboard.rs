@@ -128,10 +128,18 @@ pub(crate) fn render_keyboard_shell<R>(
     let layout = crate::app::input::keyboard::sync(
         platform,
         renderer,
-        frontend,
+        &frontend.screen,
         shell_layout,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        &mut frontend.keyboard_dialog,
+        &match_state.sim_runtime,
+        &match_state.input,
+        &match_state.match_presentation,
+        &match_state.menus,
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         strings,
         settings,
     )

@@ -1735,6 +1735,14 @@ fn current_sidebar_resolution<'a>(
     current_sidebar_resolution_parts(&match_state.sim_runtime, &match_state.match_presentation, rules)
 }
 
+pub fn current_sidebar_chrome_parts<'a>(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    presentation: &'a MatchPresentationState,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+) -> Option<&'a crate::render::sidebar_chrome::SidebarChromeAtlas> {
+    current_sidebar_resolution_parts(sim_runtime, presentation, rules).map(|resolved| resolved.atlas)
+}
+
 pub fn current_sidebar_chrome<'a>(
     match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,

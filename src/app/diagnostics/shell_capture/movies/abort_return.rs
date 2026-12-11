@@ -220,8 +220,11 @@ impl AbortReturnInput {
                 let mut layout = crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    state.match_state.live_network.as_ref(),
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -254,8 +257,11 @@ impl AbortReturnInput {
                             layout = crate::app::input::pause_menu::current_layout(
                                 &state.platform,
                                 &state.renderer,
-                                &state.frontend,
-                                &state.match_state,
+                                &state.frontend.screen,
+                                &state.match_state.sim_runtime,
+                                &state.match_state.match_presentation,
+                                state.match_state.live_network.as_ref(),
+                                &state.match_state.menus,
                                 rules,
                                 &state.settings,
                             )
@@ -300,8 +306,12 @@ impl AbortReturnInput {
                     .with_context(|| format!("the in-game menu has no {press:?}"))?;
                 let point = press_in_game(state, rect);
                 ensure!(
-                    crate::app::input::pause_menu::button_states(&state.match_state)
-                        [press as usize]
+                    crate::app::input::pause_menu::button_states(
+                        &state.match_state.sim_runtime,
+                        &state.match_state.match_presentation,
+                        state.match_state.live_network.as_ref(),
+                        &state.match_state.menus,
+                    )[press as usize]
                         .pressed,
                     "physical {press:?} press missed its loaded control"
                 );
@@ -314,8 +324,12 @@ impl AbortReturnInput {
             AbortInputPhase::AbortPressed => {
                 ensure!(
                     state.match_state.menus.in_game_menu() == InGameMenuState::Menu
-                        && crate::app::input::pause_menu::button_states(&state.match_state)
-                            [PauseMenuButton::Abort as usize]
+                        && crate::app::input::pause_menu::button_states(
+                            &state.match_state.sim_runtime,
+                            &state.match_state.match_presentation,
+                            state.match_state.live_network.as_ref(),
+                            &state.match_state.menus,
+                        )[PauseMenuButton::Abort as usize]
                             .pressed,
                     "the menu press changed before its presented release"
                 );
@@ -375,8 +389,10 @@ impl AbortReturnInput {
                 let layout = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -502,8 +518,10 @@ impl AbortReturnInput {
                 let secondary = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -593,8 +611,10 @@ impl AbortReturnInput {
                 let destructs = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )

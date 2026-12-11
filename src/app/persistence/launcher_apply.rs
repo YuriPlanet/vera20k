@@ -375,7 +375,7 @@ pub(crate) fn dispatch_launcher_parent_result(
         }
         LauncherParentResult::Keyboard => {
             use crate::ui::shell::keyboard::KeyboardParent;
-            crate::app::input::keyboard::open(
+            crate::app::menus_driver::open_keyboard(
                 platform,
                 config,
                 renderer,

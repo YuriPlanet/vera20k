@@ -1657,9 +1657,13 @@ impl MoviesCapture {
                         let rect = crate::app::input::keyboard::layout(
                             &state.platform,
                             &state.renderer,
-                            &state.frontend,
+                            &state.frontend.screen,
                             &state.shell_layout,
-                            &state.match_state,
+                            state.frontend.keyboard_dialog.as_ref(),
+                            &state.match_state.sim_runtime,
+                            &state.match_state.input,
+                            &state.match_state.match_presentation,
+                            &state.match_state.menus,
                             rules,
                             &state.settings,
                         )
@@ -1667,8 +1671,8 @@ impl MoviesCapture {
                         .context("A3 category")?;
                         state.match_state.input.set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
                         let left = winit::event::MouseButton::Left;
-                        crate::app::input::keyboard::mouse(state, left, true);
-                        crate::app::input::keyboard::mouse(state, left, false);
+                        crate::app::menus_driver::keyboard_mouse(state, left, true);
+                        crate::app::menus_driver::keyboard_mouse(state, left, false);
                         ensure!(
                             (state.frontend.keyboard_dialog.as_ref())
                                 .is_some_and(|dialog| dialog.category_open()),
@@ -1679,7 +1683,7 @@ impl MoviesCapture {
                         &state.renderer.gpu,
                         &mut state.match_state.input,
                     );
-                    crate::app::input::keyboard::cursor_moved(state);
+                    crate::app::menus_driver::keyboard_cursor_moved(state);
                     self.phase = Phase::Settling(SETTLE_FRAMES);
                 }
             }
