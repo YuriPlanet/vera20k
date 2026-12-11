@@ -77,7 +77,7 @@ pub(super) fn blow_bridges(
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     dangers: Option<&Dangers>,
     home_reach: Option<Reach>,
     enemy_home: Option<(u16, u16)>,
@@ -229,7 +229,7 @@ fn stop_blowing(state: &mut ArmyState, frame: u32, why: &str, log: &mut Vec<Stri
 /// Its units still firing on a bridge ([`blow_bridges`]) that are not in
 /// `keep` stop and go back to the army's post: the engine keeps a unit
 /// firing on a cell till it is told otherwise.
-fn cease_fire(state: &mut ArmyState, orders: &mut Orders, units: &[&Own], keep: &[&Own]) {
+fn cease_fire(state: &mut ArmyState, orders: &mut Orders<'_>, units: &[&Own], keep: &[&Own]) {
     let firing: Vec<&Own> = units
         .iter()
         .copied()
@@ -273,7 +273,7 @@ pub(super) fn engineers(
     view: &View,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     dangers: Option<&Dangers>,
     home_reach: Option<Reach>,
     log: &mut Vec<String>,
@@ -354,7 +354,7 @@ pub(super) fn engineers(
         });
 
         let try_huts = |state: &mut ArmyState,
-                        orders: &mut Orders,
+                        orders: &mut Orders<'_>,
                         claimed_huts: &mut Vec<u64>,
                         blocked: &mut Vec<(u16, u16)>,
                         log: &mut Vec<String>|
@@ -395,7 +395,7 @@ pub(super) fn engineers(
             (false, false)
         };
         let try_tech = |state: &mut ArmyState,
-                        orders: &mut Orders,
+                        orders: &mut Orders<'_>,
                         claimed_tech: &mut Vec<u64>,
                         log: &mut Vec<String>|
          -> bool {
@@ -429,7 +429,7 @@ pub(super) fn engineers(
         };
 
         let try_fogged_trip = |state: &mut ArmyState,
-                               orders: &mut Orders,
+                               orders: &mut Orders<'_>,
                                claimed_tech: &mut Vec<u64>,
                                claimed_huts: &mut Vec<u64>|
          -> bool {
@@ -859,7 +859,7 @@ pub(super) fn engineer_goes(
     sim: &Simulation,
     profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     dangers: Option<&Dangers>,
     engineer: &Own,
     id: u64,
@@ -910,7 +910,7 @@ fn engineer_moves_toward(
     sim: &Simulation,
     profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     dangers: Option<&Dangers>,
     engineer: &Own,
     cell: (u16, u16),

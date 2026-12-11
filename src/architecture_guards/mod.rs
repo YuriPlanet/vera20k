@@ -700,9 +700,6 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "observer_houses",
             &[
-                // Launch marks each observer House MultiplayPassive; every peer
-                // holds the same observer list from the room and reads it here.
-                ("sim/scenario_bootstrap/launch_houses.rs", 1),
                 ("sim/scenario_session.rs", 1),
                 ("sim/snapshot/simulation_restore.rs", 1),
                 // `only_ai_play` asks offline whether the match seats an
@@ -723,9 +720,16 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
                 ("sim/superweapon/mod.rs", 1),
+                // Telemetry reports mark seated observers passive so dashboard
+                // tables exclude them from combatant party rows.
+                ("sim/telemetry.rs", 1),
                 // The third is `only_ai_play`: it asks of every House,
                 // and each peer holds the same observer list from the room.
                 ("sim/world/house_defeat.rs", 3),
+                // LAN AI-only observer matches keep their seated observer host
+                // eligible as network timing publisher after frame-1 defeat;
+                // every peer shares the same observer list from room launch.
+                ("sim/world/network_commands.rs", 1),
             ],
         ),
         (

@@ -139,7 +139,9 @@ pub fn network_timing_host_house(session: &ScenarioSession, houses: &Houses) -> 
                 .and_then(|index| houses.order().get(index))
                 .and_then(|owner| houses.get(owner))
                 .is_some_and(|house| {
-                    house.is_human() && !house.left_game() && (wol || !house.is_defeated())
+                    house.is_human()
+                        && !house.left_game()
+                        && (wol || !house.is_defeated() || session.is_observer_house(house.name()))
                 })
     };
     if wol && eligible(timing.host_house()) {

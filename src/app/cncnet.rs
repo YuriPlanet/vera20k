@@ -150,11 +150,13 @@ fn running_match_result(
     sim: Option<&crate::sim::world::Simulation>,
 ) -> Option<(ExternalMatchResult, Option<Vec<String>>)> {
     let sim = sim.filter(|sim| sim.session().started())?;
-    let local = sim
-        .session()
-        .current_house()
-        .and_then(|owner| sim.houses().get(&owner));
+    let local_owner = sim.session().current_house();
+    let local_observer = local_owner.is_some_and(|owner| sim.session().is_observer_house(owner));
+    let local = local_owner.and_then(|owner| sim.houses().get(&owner));
     let result = match (result, local) {
+        (ExternalMatchResult::Quit | ExternalMatchResult::Disconnected, _) if local_observer => {
+            result
+        }
         (ExternalMatchResult::Quit | ExternalMatchResult::Disconnected, Some(house))
             if house.has_won() =>
         {
@@ -1275,5 +1277,32 @@ mod tests {
         assert!(opponents_left(&launch, &[0, 1]));
         // Only the ally remains with the local player: still opponents gone.
         assert!(opponents_left(&launch, &[0]));
+    }
+
+    #[test]
+    fn seated_observer_quit_keeps_quit_instead_of_lost() {
+        use crate::sim::house_state::HouseState;
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::with_seed(17);
+        let observer = sim.intern("Observer");
+        sim.register_house(HouseState::new(observer, 0, Some(observer), true, 0, 10));
+        sim.houses_mut_for_test()
+            .get_mut(&observer)
+            .unwrap()
+            .set_is_defeated_for_test(true);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(observer));
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![observer]);
+        sim.publish_scenario_started();
+
+        let session = crate::app::match_runtime::session::MatchSession::default();
+        let (quit, _) =
+            running_match_result(ExternalMatchResult::Quit, &session, Some(&sim)).unwrap();
+        assert_eq!(quit, ExternalMatchResult::Quit);
+        let (disc, _) =
+            running_match_result(ExternalMatchResult::Disconnected, &session, Some(&sim)).unwrap();
+        assert_eq!(disc, ExternalMatchResult::Disconnected);
     }
 }

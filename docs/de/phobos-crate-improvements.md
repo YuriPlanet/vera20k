@@ -12,7 +12,7 @@ support:
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Alle Builds enthalten diese Funktion; sie wird über den Phobos-Schalter aktiviert. Fünf Schlüssel ändern, wo Kisten erscheinen und was die Einheiten-Kiste liefert: Kisten lassen sich vom Wasser fernhalten, die Fahrzeugobergrenze wird konfigurierbar, einem Haus ohne Gebäude kann der freie MCV verweigert werden, und ein gezogener Goodie kann neu ausgewürfelt werden. Läuft Phobos, zieht der Zufallsplatzierer außerdem gleichmäßig über die spielbaren Zellen der Szene statt im Stock-`MapRect`-Quadrat.
+Alle Builds enthalten diese Funktion; sie wird über den Phobos-Schalter aktiviert. Sechs Schlüssel ändern, wo Kisten erscheinen und was die Einheiten-Kiste liefert: Kisten lassen sich vom Wasser fernhalten, die Fahrzeugobergrenze wird konfigurierbar, einem Haus ohne Gebäude kann der freie MCV verweigert werden, ein HealBase-Empfänger mit voller Gesundheit streut nicht mehr, und ein gezogener Goodie kann neu ausgewürfelt werden. Läuft Phobos, zieht der Zufallsplatzierer außerdem gleichmäßig über die spielbaren Zellen der Szene statt im Stock-`MapRect`-Quadrat.
 
 ```ini
 [CrateRules]                     ; rulesmd.ini
@@ -20,12 +20,13 @@ CrateOnlyOnLand=no               ; Boolean, Standard no
 UnitCrateVehicleCap=50           ; Integer, Standard 50; negativ = keine Obergrenze
 FreeMCV=no                       ; Stock-Boolean; unter Phobos bedeutet fehlend yes
 FreeMCV.CreditsThreshold=1500    ; Integer, Standard 1500
+HealBaseNoScatter=yes            ; Boolean, Standard yes
 
 [UNIT]                           ; ein [VehicleTypes]-Eintrag
 CrateGoodie.RerollChance=0.0     ; Double, Standard 0.0
 ```
 
-Das Lesen von `CrateOnlyOnLand`, `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold` oder `CrateGoodie.RerollChance` ist eine Phobos-Eingabe und schaltet Phobos für dieses Spiel ein. `FreeMCV` ist das Stock-Byte und schaltet allein nichts ein. `[General] Phobos=no` hält alle fünf Schlüssel aus dem Spiel, und die Starteinstellung ist die äußere Antwort. Ein Spielstand, ein Replay und jeder Spieler im Onlinematch tragen dieselben geparsten Werte mit den Regeln.
+Das Lesen von `CrateOnlyOnLand`, `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold`, `HealBaseNoScatter` oder `CrateGoodie.RerollChance` ist eine Phobos-Eingabe und schaltet Phobos für dieses Spiel ein. `FreeMCV` ist das Stock-Byte und schaltet allein nichts ein. `[General] Phobos=no` hält alle sechs Schlüssel aus dem Spiel, und die Starteinstellung ist die äußere Antwort. Ein Spielstand, ein Replay und jeder Spieler im Onlinematch tragen dieselben geparsten Werte mit den Regeln.
 
 ## `CrateOnlyOnLand`
 
@@ -40,6 +41,12 @@ Der Einheiten-Zweig ist zulässig, solange die verfolgte Fahrzeugzahl des Hauses
 Mit der Lobby-Option Bases wird ein Haus ohne verfolgtes Gebäude, ohne verfolgten ersten eigenen `BaseUnit=` und mit mehr als der Credit-Untergrenze auf den Einheiten-Slot gezwungen, der dann diese Basiseinheit vergibt. Das Stock-Aufnehmen ignoriert `FreeMCV=` und nutzt 1500 als Untergrenze. Unter Phobos liest der Hook `CellClass_GoodieCheck_FreeMCV @ 0x481BB8` das Byte, und Phobos patcht den Konstruktor-Standard auf yes (`0x6656B3`), sodass ein fehlender Schlüssel den MCV weiterhin erzwingt; `FreeMCV=no` unterdrückt ihn. `FreeMCV.CreditsThreshold` ersetzt 1500, und der Test ist strikt: genau die Schwelle reicht nicht.
 
 `FreeMCV` allein schaltet Phobos nicht ein: ein Spiel ohne anderen Phobos-Schlüssel behält das Stock-Verhalten, das das Byte ignoriert.
+
+## `HealBaseNoScatter`
+
+Der HealBase-Zweig sendet jedem Empfänger desselben Hauses `Health - Type.Strength` über `ReceiveDamage(.., C4Warhead=, ..)` (`0x00482C61`). Stock sendet null an einen Empfänger mit voller Gesundheit, und die Streuprüfung des Schadensschwanzes läuft anschließend. Mit diesem Schlüssel sendet Phobos stattdessen `-1`, sodass ein voller oder überheilter Empfänger als Treffer verbucht wird und seine Position behält. Der Standard ist yes; `no` stellt das Stock-Paket mit null Schaden wieder her. Das Streuen selbst ist Stock: Eine Einheit mit null Schaden durchläuft den SCATTER-Schwanz von `TechnoClass::ReceiveDamage` (`0x00702B47..0x00702D0B`); wenn dessen Gates es zulassen (ein Computer-Besitzer, `[CombatDamage] PlayerScatter=yes` oder die Scatter-Fähigkeit des Rangs), bewegt sie sich auf eine nahe passierbare Zelle. Gebäude haben keinen Locomotor und streuen daher in beiden Fällen nicht.
+
+VERAs direkter Empfänger führt diesen SCATTER-Schwanz bei einem Null-Paket bereits aus; das Aufnehmen ändert nur das Paket: `no` (oder Phobos aus) behält 0, und die Gates des Schwanzes entscheiden, während `yes` `-1` sendet und der Schwanz nicht läuft.
 
 ## `CrateGoodie.RerollChance`
 

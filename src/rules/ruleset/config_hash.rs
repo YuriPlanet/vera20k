@@ -1969,11 +1969,12 @@ impl RuleSet {
                 b"phobos-allow-damage-on-self-global-v1".hash(&mut hasher);
                 true.hash(&mut hasher);
             }
-            b"phobos-crate-rules-v1".hash(&mut hasher);
+            b"phobos-crate-rules-v2".hash(&mut hasher);
             (
                 !self.crate_rules.free_mcv_present || self.crate_rules.free_mcv,
                 self.crate_rules.crate_only_on_land,
                 self.crate_rules.unit_crate_vehicle_cap,
+                self.crate_rules.heal_base_no_scatter.unwrap_or(true),
                 self.crate_rules.free_mcv_credits_threshold,
             )
                 .hash(&mut hasher);

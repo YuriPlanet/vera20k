@@ -97,7 +97,7 @@ pub(super) fn manage_flank_wing(
     tuning: &BrainTuning,
     dangers: Option<&Dangers>,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     main: &[&Own],
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
@@ -114,7 +114,7 @@ pub(super) fn manage_flank_wing(
             .filter(|unit| wing.units.contains(&unit.id))
             .collect();
         let release_to_rally = |state: &mut ArmyState,
-                                orders: &mut Orders,
+                                orders: &mut Orders<'_>,
                                 members: &[&Own],
                                 cell: (u16, u16),
                                 record_fail: bool|
@@ -540,7 +540,7 @@ pub(super) fn manage_siege_choppers(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     log: &mut Vec<String>,
 ) {
     if !tuning.multi_tactics
@@ -672,7 +672,7 @@ pub(super) fn focus_siege_standoff(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     group: &[&Own],
 ) -> Vec<u64> {
     if !tuning.multi_tactics {
@@ -725,7 +725,7 @@ pub(super) fn manage_drain_fliers(
     tuning: &BrainTuning,
     dangers: Option<&Dangers>,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     fliers: &[&Own],
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     raided: bool,
@@ -864,7 +864,7 @@ pub(super) fn manage_spies(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
 ) {
@@ -1027,7 +1027,7 @@ pub(super) fn manage_c4(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     units: &[&Own],
     log: &mut Vec<String>,
 ) {

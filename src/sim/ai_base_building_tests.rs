@@ -852,7 +852,7 @@ const CLEAN_WALL_RULES: &str = "[General]\nAIAlternateProductionCreditCutoff=200
     [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n0=TANK\n\
     [BuildingTypes]\n0=YARD\n1=WALL\n2=GUARDED\n\
     [YARD]\nStrength=1000\nConstructionYard=yes\n\
-    [WALL]\nStrength=300\nWall=yes\n\
+    [WALL]\nStrength=300\nWall=yes\nGuardRange=4\n\
     [GUARDED]\nStrength=500\nProtectWithWall=yes\n\
     [TANK]\nStrength=300\nSpeed=5\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
     [Clear]\nBuildable=yes\n";
@@ -868,7 +868,7 @@ fn clean_wall_fixture() -> (
     let rules = RuleSet::from_ini_with_fixed_art_for_test(
         &IniFile::from_str(CLEAN_WALL_RULES),
         &IniFile::from_str(
-            "[YARD]\nFoundation=2x2\n[WALL]\nFoundation=1x1\n[GUARDED]\nFoundation=1x1\n",
+            "[YARD]\nFoundation=2x2\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n[GUARDED]\nFoundation=1x1\n",
         ),
     )
     .unwrap();
@@ -983,6 +983,60 @@ fn a_wall_run_starts_only_from_a_base_node() {
         wall,
         (20, 20)
     ));
+}
+
+/// Phobos `AINodeWallsOnly=yes`: `autofill_walls` extends a run into a
+/// direction only when the adjacent cell is a matching base node; with the
+/// key off both cardinal directions extend.
+#[test]
+fn ai_node_walls_only_extends_the_run_into_a_matching_node() {
+    for (gate, west_wall) in [(true, false), (false, true)] {
+        let (mut sim, mut rules, registry, owner, _yard, _product) = clean_wall_fixture();
+        rules.general.ai_node_walls_only = gate;
+        rules.set_phobos_for_test(true);
+        let wall_type = rules.building_type_index("WALL").unwrap();
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .base_plan_mut()
+            .set_nodes_for_test(vec![BasePlanNode {
+                type_or_control: wall_type,
+                packed_cell: pack_base_plan_cell(17, 16),
+                filled: false,
+                retry_count: 0,
+            }]);
+        let wall = rules.object("WALL").unwrap();
+        let wall_overlay = registry.id_for_name("WALL").expect("wall overlay");
+        // `flat_ground` builds a 32x32 resolved terrain.
+        sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        for x in [14, 18] {
+            let cell = sim
+                .map
+                .overlay_grid
+                .as_mut()
+                .expect("overlay grid")
+                .cell_mut_for_test(x, 16);
+            cell.overlay_id = Some(wall_overlay);
+            cell.wall_owner = Some(owner);
+        }
+        crate::sim::production::autofill_walls(
+            &mut sim,
+            &rules,
+            &registry,
+            wall,
+            (16, 16),
+            owner,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let has_wall = |x, y| {
+            sim.map.overlay_grid.as_ref().is_some_and(|grid| {
+                let cell = grid.cell(x, y);
+                cell.overlay_id == Some(wall_overlay) && cell.wall_owner == Some(owner)
+            })
+        };
+        assert!(has_wall(17, 16), "gate={gate}: east run");
+        assert_eq!(has_wall(15, 16), west_wall, "gate={gate}: west run");
+    }
 }
 
 /// Phobos `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @ 0x42EB8E`: the

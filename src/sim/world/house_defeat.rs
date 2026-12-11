@@ -1055,10 +1055,10 @@ fn multiplayer_decision(
         })
         .collect();
     // 0x004FC62C's final human scan checks only Defeated (+0x1F5) before
-    // IsHumanPlayer (+0x1EC) or PlayerControl (+0x1ED), so a living passive
-    // human House counts: VERA's observer keeps a match going while the
-    // person behind it watches. Counted from `alive`, which drops passive
-    // Houses, a watched match ended at the first defeated computer.
+    // IsHumanPlayer (+0x1EC) or PlayerControl (+0x1ED), so any non-observer
+    // living passive human House (such as sim-bench harnesses) still counts.
+    // Seated lobby observers enter MPlayer_Defeated on frame 1; pure AI-only
+    // observer matches are kept running by `only_ai_play` below.
     let living_humans = houses
         .order()
         .iter()

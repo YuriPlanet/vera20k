@@ -350,14 +350,6 @@ pub fn initialize_skirmish_launch_houses(
         .collect();
     sim.session
         .install_multiplayer_house_identity(session.mode.class, observers);
-    // An observer owns no starting forces. Without MultiplayPassive the
-    // native defeat gate would declare that empty House defeated on its first
-    // frame and end the match; that gate already skips passive Houses. This
-    // is the same marker the headless AI-vs-AI benchmark gives its local
-    // house. Matches without an observer are unchanged.
-    for observer in sim.session.observer_houses().to_vec() {
-        sim.make_house_multiplay_passive(observer);
-    }
     // 688109..10F sets player-control only for the local source node;
     // remote human Houses remain human without acquiring local control.
     for slot in &slots {

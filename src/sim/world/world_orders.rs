@@ -75,6 +75,13 @@ impl<'a> ControlProjection<'a> {
         }
     }
 
+    /// Whether `viewer` is a defeated house (including seated observers after
+    /// frame 1), whose entire map is revealed without FogOfWar hiding live
+    /// buildings.
+    pub fn viewer_is_defeated(&self, viewer: Option<InternedId>) -> bool {
+        crate::sim::world::viewer_is_defeated(self.houses, viewer)
+    }
+
     pub(super) fn uses_player_pointer(&self) -> bool {
         self.session.native_player_identity() == NativePlayerIdentity::PlayerPointer
     }

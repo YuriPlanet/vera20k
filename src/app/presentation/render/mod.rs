@@ -838,7 +838,7 @@ pub(crate) fn render_game<S>(
                     Some(sim.fog()),
                     rx,
                     ry,
-                    sim.session().game_options().fog_of_war,
+                    crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
                     sim.resolved_terrain(),
                 )
             })
@@ -884,7 +884,7 @@ pub(crate) fn render_game<S>(
                         [coord.x, coord.y, coord.z],
                         local_owner.as_deref(),
                         viewer,
-                        sim.session().game_options().fog_of_war,
+                        crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
                     );
                 }
                 !effect_hidden(coord.x, coord.y)
