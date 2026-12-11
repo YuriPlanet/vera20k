@@ -164,10 +164,9 @@ pub(crate) fn install_world_presentation(
     if let Some(names) = map.campaign_names {
         match_state.campaign_names = names;
     }
-    match_state.map_basic = map.basic;
-    match_state.map_ranking = map.ranking;
-    match_state.loaded_map_source = Some(map.source);
-    match_state.loaded_map_hash = map.map_hash;
+    match_state
+        .map_meta
+        .install(map.basic, map.ranking, Some(map.source), map.map_hash);
     match_state.match_presentation.map_view_mut().install_map(
         map.terrain_grid,
         map.overlays,
@@ -563,7 +562,7 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
     result
         .scenario
         .basic
-        .resolve_retained_destinations(&state.match_state.map_basic);
+        .resolve_retained_destinations(state.match_state.map_meta.basic());
     let action_movie = result.scenario.startup.campaign().and_then(|startup| {
         // Start_Scenario683D9C tests its DL argument before the movie.
         if !startup.plays_action_movie() {
@@ -833,7 +832,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
         runtime
             .simulation
-            .set_input_delay_ticks(state.match_state.configured_input_delay_ticks);
+            .set_input_delay_ticks(state.match_state.control.configured_input_delay_ticks());
     }
 
     // Map load hands over a world anchor point; the transition applies the
@@ -863,7 +862,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         state.match_state.input.zoom_level(),
     );
     crate::app::input::camera::reset_camera_for_new_scenario(&mut state.match_state.input);
-    state.match_state.input.cursor_visibility.reset();
+    state.match_state.input.cursor_visibility_mut().reset();
     crate::app::input::camera::set_camera_position(
         &mut state.match_state.input,
         (camera_x, camera_y),
@@ -960,7 +959,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .gadgets_mut()
         .clear_for_new_scenario();
     state.match_state.input.cancel_minimap_press();
-    state.match_state.input.tactical_mouse.reset_for_new_view();
+    state.match_state.input.tactical_mouse_mut().reset_for_new_view();
     state.match_state.input.clear_held_keys();
     state.match_state.input.set_cursor_position(tactical_x as f32 + tactical_width as f32 * 0.5, tactical_y as f32 + tactical_height as f32 * 0.5);
     state.platform.frame_pacer.reset_for_new_world();
@@ -973,7 +972,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .input
         .set_queued_order_mode(render::OrderMode::Move);
     state.match_state.match_audio.reset_for_new_match();
-    state.match_state.sandbox_full_visibility = result.scenario.sandbox_full_visibility;
+    state.match_state.control.set_sandbox_full_visibility(result.scenario.sandbox_full_visibility);
     // The match's client modules, now that the world, its rules modules and
     // its chrome exist: loaded and `client_init` run here, `client_on_start`
     // with the first frame the match draws (`ui_modules::render_frame`).
@@ -1017,7 +1016,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
     if let Some(assets) = state.process_assets.manager() {
         state.audio.request_scenario_theme(
-            state.match_state.map_basic.theme.as_deref(),
+            state.match_state.map_meta.basic().theme.as_deref(),
             assets,
             music_now_ms,
         );
@@ -1102,8 +1101,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             state.match_state.startup.clear();
             let playback = match (
                 state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle),
-                state.match_state.loaded_map_source.as_ref(),
-                state.match_state.loaded_map_hash,
+                state.match_state.map_meta.source(),
+                state.match_state.map_meta.hash(),
             ) {
                 (Some(runtime), Some(source), Some(map_hash)) => state
                     .match_state

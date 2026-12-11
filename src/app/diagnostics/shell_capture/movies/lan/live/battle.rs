@@ -870,7 +870,7 @@ impl BattleOpening {
             Step::RallyPending => {
                 let index = usize::from(!host);
                 ensure!(
-                    !state.match_state.input.planning.active(),
+                    !state.match_state.input.planning().active(),
                     "Planning remained active before E1 production input"
                 );
                 if self.rally_executions[index].is_some()
@@ -3315,7 +3315,7 @@ fn gi_rally_snapshot(entity: &crate::sim::game_entity::GameEntity, frame: u32) -
 
 fn rally_eva_requests(match_audio: &MatchAudioState) -> usize {
     match_audio
-        .sound_events
+        .sound_events()
         .iter()
         .filter(|event| {
             matches!(event,
@@ -3881,7 +3881,7 @@ fn selected_stop_with_keyboard_timed(
 ) -> Result<crate::app::match_diagnostics::ObservationTime> {
     let key = Key::Character("s".into());
     ensure!(
-        state.match_state.input.hotkey_bindings.resolve_event(
+        state.match_state.input.hotkey_bindings().resolve_event(
             &key,
             KeyLocation::Standard,
             state.match_state.input.hotkey_modifiers()
@@ -3897,7 +3897,7 @@ fn selected_stop_with_keyboard_timed(
 pub(super) fn combatants_with_keyboard(state: &mut AppState) -> Result<()> {
     let key = Key::Character("p".into());
     ensure!(
-        state.match_state.input.hotkey_bindings.resolve_event(
+        state.match_state.input.hotkey_bindings().resolve_event(
             &key,
             KeyLocation::Standard,
             state.match_state.input.hotkey_modifiers()
@@ -4028,13 +4028,13 @@ fn repair_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
         let key = Key::Character("k".into());
         let input = &state.match_state.input;
         ensure!(
-            input.hotkey_bindings.resolve_event(
+            input.hotkey_bindings().resolve_event(
                 &key,
                 KeyLocation::Standard,
                 input.hotkey_modifiers()
             ) == HotkeyResolution::Command(HotkeyCommand::ToggleRepair),
             "loaded K does not resolve Repair; current binding={:?}",
-            input.hotkey_bindings.first_key(HotkeyCommand::ToggleRepair)
+            input.hotkey_bindings().first_key(HotkeyCommand::ToggleRepair)
         );
         chat_key(state, KeyCode::KeyK, &key, Some("k"));
     }
@@ -4075,13 +4075,13 @@ fn sell_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
         let key = Key::Character("l".into());
         let input = &state.match_state.input;
         ensure!(
-            input.hotkey_bindings.resolve_event(
+            input.hotkey_bindings().resolve_event(
                 &key,
                 KeyLocation::Standard,
                 input.hotkey_modifiers()
             ) == HotkeyResolution::Command(HotkeyCommand::ToggleSell),
             "loaded L does not resolve Sell; current binding={:?}",
-            input.hotkey_bindings.first_key(HotkeyCommand::ToggleSell)
+            input.hotkey_bindings().first_key(HotkeyCommand::ToggleSell)
         );
         chat_key(state, KeyCode::KeyL, &key, Some("l"));
     }
@@ -4127,7 +4127,7 @@ fn repair_with_mouse(state: &mut AppState, producer: u64) -> Result<()> {
 
 fn planning_rally_with_mouse(state: &mut AppState, id: u64, cell: (u16, u16)) -> Result<usize> {
     ensure!(
-        !state.match_state.input.planning.active(),
+        !state.match_state.input.planning().active(),
         "rally gesture began with Planning active"
     );
     let sim = simulation(&state.match_state.sim_runtime)?;
@@ -4140,11 +4140,11 @@ fn planning_rally_with_mouse(state: &mut AppState, id: u64, cell: (u16, u16)) ->
     let input = &state.match_state.input;
     ensure!(
         input
-            .hotkey_bindings
+            .hotkey_bindings()
             .resolve_event(&key, KeyLocation::Standard, input.hotkey_modifiers())
             == HotkeyResolution::Command(HotkeyCommand::PlanningMode),
         "loaded Z binding does not resolve PlanningMode; current binding={:?}",
-        input.hotkey_bindings.first_key(HotkeyCommand::PlanningMode)
+        input.hotkey_bindings().first_key(HotkeyCommand::PlanningMode)
     );
     let key_edge = |state: &mut AppState, edge| {
         crate::app::input_driver::in_game_key_edge(
@@ -4170,13 +4170,13 @@ fn planning_rally_with_mouse(state: &mut AppState, id: u64, cell: (u16, u16)) ->
     crate::app::input_driver::handle_mouse_input(state, MouseButton::Left, ElementState::Pressed);
     key_edge(state, ElementState::Pressed);
     ensure!(
-        state.match_state.input.planning.active(),
+        state.match_state.input.planning().active(),
         "real Planning key press did not enter Planning"
     );
     let before = rally_eva_requests(&state.match_state.match_audio);
     crate::app::input_driver::handle_mouse_input(state, MouseButton::Left, ElementState::Released);
     ensure!(
-        state.match_state.input.planning.active(),
+        state.match_state.input.planning().active(),
         "Planning was inactive at the rally mouse release/EVA observation"
     );
     let after = rally_eva_requests(&state.match_state.match_audio);
@@ -4192,7 +4192,7 @@ fn planning_rally_with_mouse(state: &mut AppState, id: u64, cell: (u16, u16)) ->
     );
     key_edge(state, ElementState::Released);
     ensure!(
-        !state.match_state.input.planning.active(),
+        !state.match_state.input.planning().active(),
         "real Planning key release did not leave Planning before E1 production"
     );
     Ok(after - before)

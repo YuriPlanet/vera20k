@@ -122,7 +122,7 @@ pub(crate) fn reset_scenario_exit_runtime(
         .effects_mut()
         .reset_outcome_banner_presentation();
     match_state.network_failure = None;
-    match_state.frame_stopped = false;
+    match_state.control.set_frame_stopped(false);
     // A new world or a restored save starts without the outgoing match's
     // client modules or their nodes (`ui_modules::install` builds the
     // incoming one's).

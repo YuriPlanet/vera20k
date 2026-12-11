@@ -70,7 +70,7 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
     let session_tick = match replay_flush_facts(
         &mut active.sim_runtime,
         active.match_diagnostics.replay_log_mut(),
-        active.frame_stopped,
+        active.control.frame_stopped(),
         can_finish_queue,
     ) {
         ReplayFlush::Sealed(tick) => tick,
@@ -82,7 +82,7 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
             seal_replay_log(
                 &active.sim_runtime,
                 active.match_diagnostics.replay_log_mut(),
-                active.frame_stopped,
+                active.control.frame_stopped(),
             )
         }
     };
@@ -101,7 +101,7 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
             crate::app::recent_replays::archive(
                 &path,
                 &map_name,
-                active.loaded_map_source.as_ref(),
+                active.map_meta.source(),
             )
             .unwrap_or_else(|error| {
                 log::warn!("Could not archive recent replay: {error:#}");
@@ -135,7 +135,7 @@ pub(crate) fn close_replay_segment_for_new_timeline(state: &mut AppState) {
     sim_tick::close_home_replay_segment_for_new_timeline(
         &active.sim_runtime,
         &mut active.match_diagnostics,
-        active.frame_stopped,
+        active.control.frame_stopped(),
     );
 }
 
@@ -402,7 +402,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
         super::scenario_exit::scenario_exit_destination(
             state.match_state.session_mode(),
             outcome,
-            state.match_state.map_basic.skip_score.unwrap_or(false),
+            state.match_state.map_meta.basic().skip_score.unwrap_or(false),
             cooperative,
             title,
             detail,
@@ -512,7 +512,7 @@ fn build_campaign_score_screen_model(
     let mut model = build_campaign_score_screen_model_from_sources(
         elapsed_score_ticks,
         difficulty,
-        &match_state.map_ranking,
+        match_state.map_meta.ranking(),
         houses.unwrap_or_default(),
         side,
         |key| resolve_campaign_score_label(strings, key),
@@ -883,7 +883,7 @@ pub(crate) fn main_tick_owns_audio_pump(
             && simulation_allowed
             && match_state.startup.admits_ordinary_tick(),
         match_state.menus.is_open()
-            || match_state.debug_pause
+            || match_state.control.debug_pause()
             || match_state.scenario_exit.is_some()
             || match_state.scenario_outcome.is_some()
             || crate::app::App::local_outcome_exit_ready(match_state),
@@ -979,7 +979,7 @@ fn advance_in_game_runtime_mode(
     // exact-step diagnostics must not admit another Logic pass while it waits.
     if super::network_failure::pending(
         &state.frontend.screen,
-        state.match_state.frame_stopped,
+        state.match_state.control.frame_stopped(),
         &state.match_state.sim_runtime,
     ) {
         super::network_failure::show(
@@ -1121,7 +1121,7 @@ fn advance_in_game_runtime_mode(
     let service_live = matches!(mode, RuntimeAdvanceMode::WallClock { .. })
         && !replaying
         && !state.match_state.menus.is_open()
-        && !state.match_state.debug_pause
+        && !state.match_state.control.debug_pause()
         && !crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
     if service_live {
         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -1356,7 +1356,7 @@ fn advance_in_game_runtime_mode(
         // the same frame transaction; the pacer interval is unchanged.
         for frame in 1..=debug_frames {
             // A stopped frame's world must not run again.
-            if state.match_state.frame_stopped
+            if state.match_state.control.frame_stopped()
                 || state.match_state.scenario_outcome.is_some()
                 || state.match_state.scenario_exit.is_some()
                 || crate::app::App::local_outcome_exit_ready(&state.match_state)
@@ -1397,7 +1397,7 @@ fn advance_in_game_runtime_mode(
         }
         if super::network_failure::pending(
             &state.frontend.screen,
-            state.match_state.frame_stopped,
+            state.match_state.control.frame_stopped(),
             &state.match_state.sim_runtime,
         ) {
             super::network_failure::show(
@@ -1565,7 +1565,7 @@ fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
     if crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
         || super::network_failure::pending(
             &state.frontend.screen,
-            state.match_state.frame_stopped,
+            state.match_state.control.frame_stopped(),
             &state.match_state.sim_runtime,
         )
         || pending_trigger_movie(&state.match_state.sim_runtime)
@@ -1996,10 +1996,10 @@ fn advance_one_simulation_frame(
         && (crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
             || super::network_failure::pending(
                 &state.frontend.screen,
-                state.match_state.frame_stopped,
+                state.match_state.control.frame_stopped(),
                 &state.match_state.sim_runtime,
             )
-            || state.match_state.frame_stopped
+            || state.match_state.control.frame_stopped()
             || pending_trigger_movie(&state.match_state.sim_runtime)
             || pending_network_wait(&state.match_state.sim_runtime))
     {
@@ -2054,8 +2054,8 @@ fn advance_one_simulation_frame(
                 &state.match_state.session,
                 &state.match_state.startup,
                 &mut state.match_state.match_diagnostics,
-                state.match_state.loaded_map_source.as_ref(),
-                state.match_state.loaded_map_hash,
+                state.match_state.map_meta.source(),
+                state.match_state.map_meta.hash(),
                 state
                     .match_state
                     .live_network
@@ -2135,7 +2135,7 @@ fn advance_one_simulation_frame(
         ))
     .then(|| {
         super::deferred_effects::DeferredClientEffects::take(
-            state.match_state.input.planning.active(),
+            state.match_state.input.planning().active(),
             state.audio.sfx_player.as_mut(),
             &state.process_assets,
             &state.match_state.scenario_outcome,
@@ -2335,7 +2335,7 @@ fn advance_one_simulation_frame(
         ) {
             Ok(output) => output,
             Err(error) => {
-                stop_failed_frame(&mut state.match_state.frame_stopped, false, &error);
+                stop_failed_frame(state.match_state.control.frame_stopped_mut(), false, &error);
                 return threaded_finished.unwrap_or(false);
             }
         }
@@ -2426,17 +2426,16 @@ fn advance_one_simulation_frame(
              text: crate::sim::bounty::BountyText| {
                 flying_credits.admit(sim, rules, text);
             };
+        let (sound_events, quiet_sounds) = state.match_state.match_audio.parts_mut();
+        let (planning, selection_state) = state.match_state.input.planning_and_selection_mut();
         let mut boundary = super::frame_effects::FrameClientBoundary::new(
             playback,
             finish.local_owner_name.as_deref(),
-            &mut state.match_state.match_audio.sound_events,
+            sound_events,
             &mut admit_radar,
         )
         .with_tactical_radar(&mut set_tactical_radar)
-        .with_planning(
-            &mut state.match_state.input.planning,
-            &mut state.match_state.input.selection_state,
-        )
+        .with_planning(planning, selection_state)
         .with_latency_fudge(state.match_state.session.latency_fudge())
         .with_frame_checksums(frame_checksums)
         .with_live_network(state.match_state.live_network.as_mut())
@@ -2454,7 +2453,7 @@ fn advance_one_simulation_frame(
         .with_replay_playback(replaying)
         .with_deferred_verdict(defer_verdict_to_clip)
         .with_eva_text(detailed_eva_text.then_some(&mut finish.prefix_eva_text))
-        .with_quiet_sounds(&mut state.match_state.match_audio.quiet);
+        .with_quiet_sounds(quiet_sounds);
         let effects = FrameEffects::for_client(&mut boundary)
             .with_trigger_movie_hold(!replaying)
             .with_production_strip(&production_visits)
@@ -2482,7 +2481,7 @@ fn advance_one_simulation_frame(
             match resume.run(rt, &due_commands, tick_lane, &mut effects) {
                 Ok(advanced) => advanced,
                 Err(error) => {
-                    stop_failed_frame(&mut state.match_state.frame_stopped, network, &error);
+                    stop_failed_frame(state.match_state.control.frame_stopped_mut(), network, &error);
                     return false;
                 }
             }
@@ -2577,7 +2576,7 @@ fn finish_threaded_output(
     let output = match output {
         Ok(output) => output,
         Err(error) => {
-            stop_failed_frame(&mut state.match_state.frame_stopped, network, &error);
+            stop_failed_frame(state.match_state.control.frame_stopped_mut(), network, &error);
             return false;
         }
     };
@@ -2762,7 +2761,7 @@ fn finish_simulation_frame(
                         })
                     };
                     let delivered = output.sound_events_delivered;
-                    let quiet = &mut state.match_state.match_audio.quiet;
+                    let (sound_events, quiet) = state.match_state.match_audio.parts_mut();
                     super::sound_dispatch::dispatch_sim_sound_events(
                         std::mem::take(&mut output.sound_events)
                             .into_iter()
@@ -2779,7 +2778,7 @@ fn finish_simulation_frame(
                         rules,
                         local_owner_name.as_deref(),
                         &mut admit_radar,
-                        &mut state.match_state.match_audio.sound_events,
+                        sound_events,
                         detailed_eva_text.then_some(&mut hud_messages),
                     );
                 }
@@ -2976,7 +2975,7 @@ fn finish_simulation_frame(
             // option is on. A disabled switch passes None, so the dispatch
             // never builds a fact and no rules/CSF lookup follows.
             let mut eva_text_messages = Vec::new();
-            let quiet = &mut state.match_state.match_audio.quiet;
+            let (sound_events, quiet) = state.match_state.match_audio.parts_mut();
             super::sound_dispatch::dispatch_sim_sound_events(
                 frame_sound_events
                     .into_iter()
@@ -2995,7 +2994,7 @@ fn finish_simulation_frame(
                 &resources.rules,
                 local_owner_name.as_deref(),
                 &mut admit_radar,
-                &mut state.match_state.match_audio.sound_events,
+                sound_events,
                 detailed_eva_text.then_some(&mut eva_text_messages),
             );
             // Frame order: the synchronously delivered prefix precedes the
@@ -3014,7 +3013,7 @@ fn finish_simulation_frame(
                     &resources.rules,
                 ),
                 local_owner_name.as_deref(),
-                &mut state.match_state.match_audio.sound_events,
+                state.match_state.match_audio.sound_events_mut(),
             );
         }
         // The client writes a deferred frame recorded, in order, now that the
@@ -3196,7 +3195,7 @@ fn finish_simulation_frame(
                     node_id,
                     next_node,
                 } => {
-                    state.match_state.input.planning.node_deleted(
+                    state.match_state.input.planning_mut().node_deleted(
                         node_id,
                         if Some(owner) == local_house {
                             next_node
@@ -3347,7 +3346,7 @@ fn finish_simulation_frame(
                     state
                         .match_state
                         .input
-                        .category_navigation
+                        .category_navigation_mut()
                         .pointer_expired(stable_id);
                 }
                 LifecycleOutput::LogicVisit => {
@@ -3525,7 +3524,7 @@ fn finish_simulation_frame(
                 state.match_state.match_presentation.map_view().terrain_grid(),
                 state.match_state.match_presentation.atlases().tile_atlas(),
                 &state.match_state.sim_runtime,
-                state.match_state.sandbox_full_visibility,
+                state.match_state.control.sandbox_full_visibility(),
             );
         }
 

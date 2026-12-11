@@ -1279,7 +1279,6 @@ impl App {
                         session: Default::default(),
                         network_wait: Default::default(),
                         network_failure: None,
-                        frame_stopped: false,
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
@@ -1318,23 +1317,14 @@ impl App {
                         report_history: Default::default(),
                         #[cfg(feature = "telemetry-dashboard")]
                         telemetry_tick_rate: Default::default(),
-                        map_basic: BasicSection::default(),
-                        map_ranking: crate::map::ranking::RankingSection::default(),
-                        loaded_map_source: None,
-                        loaded_map_hash: None,
+                        map_meta: Default::default(),
+                        control: crate::app::match_runtime::state::MatchControlState::new(
+                            input_delay_ticks,
+                        ),
                         scenario_outcome: None,
                         scenario_exit: None,
-                        scenario_restart_requested: false,
                         scenario_elapsed_clock:
                             crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::new(),
-                        configured_input_delay_ticks: input_delay_ticks,
-                        sandbox_full_visibility: false,
-                        debug_pause: false,
-                        // A dashboard launch's hold is taken when a match
-                        // installs (`app::match_hold::arm`): a save load and a
-                        // netgame must never wait for it.
-                        spectate_hold: false,
-                        spectate_pause: false,
                         ui_modules: None,
                         cheat_panel: crate::app::cheat_panel::CheatPanelState::new(),
                     },

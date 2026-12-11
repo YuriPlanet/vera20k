@@ -183,18 +183,18 @@ impl App {
     /// routed to the region that captured it (the release that would free it
     /// was lost).
     pub(crate) fn release_in_game_pointer_state(match_state: &mut MatchState) {
-        match_state.input.tactical_mouse.reset_on_focus_loss();
-        match_state.input.selection_state.cancel_drag();
+        match_state.input.tactical_mouse_mut().reset_on_focus_loss();
+        match_state.input.selection_state_mut().cancel_drag();
         // VERA right-click orders: a double-click cannot span a focus change.
         match_state.input.clear_selection_click_chain();
         // VERA formation line: a line being drawn goes with the band box.
-        match_state.input.formation_line.cancel();
+        match_state.input.formation_line_mut().cancel();
         match_state.input.cancel_minimap_press();
         // A touch stream can end without an `Ended` when the window loses
         // focus with fingers down, and the live gesture owns the edge-scroll
         // inhibit, so it dies on the same edge as the rest of the pointer
         // state.
-        match_state.input.touch_mapper.reset();
+        match_state.input.touch_mapper_mut().reset();
         #[cfg(any(
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -1012,7 +1012,7 @@ impl App {
         if !event.state.is_pressed()
             && frontend.screen == GameScreen::InGame
             && let PhysicalKey::Code(code) = event.physical_key
-            && match_state.input.planning.owns_key(code)
+            && match_state.input.planning().owns_key(code)
         {
             let (input, mut bus, match_audio, _) = match_state.planning_ctx(
                 platform,
@@ -1072,7 +1072,7 @@ impl App {
             );
             match_state
                 .input
-                .hotkey_bindings
+                .hotkey_bindings()
                 .window_command(logical, event.location, modifiers)
         });
         // A capture keeps its fixed surface, and its Full Screen key
@@ -2992,9 +2992,9 @@ impl ApplicationHandler for App {
                         &state.frontend.screen,
                         state.match_state.menus.is_open(),
                     );
-                    state.match_state.input.touch_mapper.set_touch_hud(hud);
+                    state.match_state.input.touch_mapper().set_touch_hud(hud);
                 }
-                let output = state.match_state.input.touch_mapper.translate(
+                let output = state.match_state.input.touch_mapper_mut().translate(
                     touch,
                     Instant::now(),
                     in_game,
@@ -3122,12 +3122,12 @@ impl ApplicationHandler for App {
                             crate::app::mobile_hud::long_press(&ctx)
                         };
                         if handled {
-                            state.match_state.input.touch_mapper.end_held();
+                            state.match_state.input.touch_mapper().end_held();
                         } else {
                             let events = state
                                 .match_state
                                 .input
-                                .touch_mapper
+                                .touch_mapper()
                                 .begin_held_box(touch.device_id);
                             for event in events.into_iter().flatten() {
                                 self.window_event(event_loop, _id, event);
@@ -3585,7 +3585,7 @@ impl ApplicationHandler for App {
             state
                 .match_state
                 .input
-                .tactical_mouse
+                .tactical_mouse_mut()
                 .record_physical_button(*button, edge.is_pressed());
         }
 

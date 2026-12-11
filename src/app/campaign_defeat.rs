@@ -39,7 +39,7 @@ impl App {
             Self::prepare_campaign_restart(&state.match_state, &state.settings).map(Box::new);
         let movie = state
             .match_state
-            .map_basic
+            .map_meta.basic()
             .lose
             .as_deref()
             .and_then(|name| {

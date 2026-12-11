@@ -558,7 +558,7 @@ fn command_input_context(match_state: &MatchState) -> Result<Value> {
         "network_failure":sim.pending_network_failure(),
         "network_interruption":sim.pending_network_interruption(),
         "chat_editing":match_state.messages.list().editing(),
-        "planning":match_state.input.planning.active()}))
+        "planning":match_state.input.planning().active()}))
 }
 fn simulation(sim_runtime: &SimHost) -> Result<&crate::sim::world::Simulation> {
     Ok(&sim_runtime.runtime().context("mass simulation")?.simulation)

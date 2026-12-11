@@ -149,7 +149,7 @@ pub fn advance_sidebar_credits(
     };
     match_state
         .match_audio
-        .sound_events
+        .sound_events_mut()
         .push(crate::audio::events::GameSoundEvent::CreditTick { sound_id });
 }
 

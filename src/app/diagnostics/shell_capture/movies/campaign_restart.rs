@@ -221,7 +221,7 @@ impl RestartCapture {
         save_directory: &Path,
     ) -> Result<Self> {
         let before = Mission::observe(&state.match_state)?;
-        let saved_basic = state.match_state.map_basic.clone();
+        let saved_basic = state.match_state.map_meta.basic().clone();
         // Controlled reachable counter lag; the wallet is unchanged. Preserve
         // this display through warm and cold ordinary saved-game admission.
         let saved_counter = if target == RestartTarget::SavedVictory {
@@ -383,7 +383,7 @@ impl RestartCapture {
                 "save load did not commit"
             );
             ensure!(
-                state.match_state.map_basic == saved_basic,
+                *state.match_state.map_meta.basic() == saved_basic,
                 "save load changed Basic metadata"
             );
             ensure!(
@@ -402,13 +402,13 @@ impl RestartCapture {
         };
         let win_movie = if target == RestartTarget::SavedVictory {
             state.process_assets.native_rules().and_then(|rules| {
-                let name = state.match_state.map_basic.win.as_deref()?;
+                let name = state.match_state.map_meta.basic().win.as_deref()?;
                 rules
                     .movies()
                     .name(rules.movies().find_index(name))
                     .map(|name| WinMovieCheck {
                         name: name.to_owned(),
-                        skip_score: state.match_state.map_basic.skip_score.unwrap_or(false),
+                        skip_score: state.match_state.map_meta.basic().skip_score.unwrap_or(false),
                         first_frame: None,
                         last_movie_frame: None,
                         returned_frame: None,
@@ -1211,7 +1211,7 @@ impl RestartCapture {
                                 .is_some_and(|record| record.globals()[0]),
                             "victory lost incoming global0"
                         );
-                        let views = &state.match_state.input.view_bookmarks;
+                        let views = state.match_state.input.view_bookmarks();
                         for slot in 0..4 {
                             ensure!(
                                 views.get(slot) == Some((107, 109)),
@@ -1230,7 +1230,7 @@ impl RestartCapture {
                             "countdown expired before victory"
                         );
                         ensure!(
-                            state.match_state.map_basic.timer_inherit == Some(true),
+                            state.match_state.map_meta.basic().timer_inherit == Some(true),
                             "isolated SOV02 must enable TimerInherit"
                         );
                         ensure!(

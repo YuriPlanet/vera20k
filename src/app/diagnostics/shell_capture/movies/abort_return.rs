@@ -561,7 +561,7 @@ impl AbortReturnInput {
                 } else {
                     ensure!(
                         state.match_state.menus.in_game_menu() == InGameMenuState::Closed
-                            && state.match_state.scenario_restart_requested,
+                            && state.match_state.control.scenario_restart_requested(),
                         "physical Restart did not close B6 and raise the restart request"
                     );
                     route.push(

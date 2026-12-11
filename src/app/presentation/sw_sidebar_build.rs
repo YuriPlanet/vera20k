@@ -279,7 +279,7 @@ fn draw(
             .then(|| {
                 match_state
                     .input
-                    .hotkey_bindings
+                    .hotkey_bindings()
                     .first_key(crate::app::input::hotkeys::HotkeyCommand::FireTacticalSw(
                         entry.column_button,
                     ))

@@ -63,9 +63,9 @@ fn start(diag: &mut DiagnosticsState, renderer: &mut RendererState, match_state:
         camera_y: input.camera_y(),
         zoom_level: input.zoom_level(),
         zoom_target: input.zoom_target(),
-        full_visibility: match_state.sandbox_full_visibility,
+        full_visibility: match_state.control.sandbox_full_visibility(),
     };
-    match_state.sandbox_full_visibility = true;
+    match_state.control.set_sandbox_full_visibility(true);
     let framing = build_view(&match_state.sim_runtime);
     if let Some(view) = framing {
         renderer.set_spectator_view_size(Some(view.size));
@@ -96,7 +96,7 @@ fn stop(diag: &mut DiagnosticsState, renderer: &mut RendererState, match_state: 
         input.set_camera_position(saved.camera_x, saved.camera_y);
         input.set_zoom_level(saved.zoom_level);
         input.set_zoom_target(saved.zoom_target);
-        match_state.sandbox_full_visibility = saved.full_visibility;
+        match_state.control.set_sandbox_full_visibility(saved.full_visibility);
     }
     renderer.set_spectator_view_size(None);
     log::info!("Whole-map spectator stream disabled");
@@ -136,7 +136,7 @@ fn arm_view(diag: &DiagnosticsState, renderer: &RendererState, match_state: &mut
     crate::app::input::camera::set_camera_position(&mut match_state.input, camera);
     let input = &mut match_state.input;
     input.set_zoom_immediate(zoom);
-    match_state.sandbox_full_visibility = true;
+    match_state.control.set_sandbox_full_visibility(true);
 }
 
 /// Called immediately after `render_game`, before the frame is presented.

@@ -160,8 +160,8 @@ pub fn capture_snapshot(
             .and_then(|owner| sim.ready_outcome_for_owner(owner))
             .map(|outcome| outcome.kind),
         build_stamp: BUILD_STAMP.to_owned(),
-        held: match_state.spectate_hold,
-        paused: match_state.spectate_pause,
+        held: match_state.control.spectate_hold(),
+        paused: match_state.control.spectate_pause(),
         world_paused: match_state.paused(),
         // InGame is the match on screen. `started` alone outlives the match:
         // the runtime is retained past the score page, so the screen is what
@@ -297,11 +297,11 @@ pub(crate) fn service_match_start(state: &mut crate::app::state::AppState) {
     if !requested {
         return;
     }
-    if !state.match_state.spectate_hold {
+    if !state.match_state.control.spectate_hold() {
         log::info!("Dashboard start ignored: the match is not held");
         return;
     }
-    state.match_state.spectate_hold = false;
+    state.match_state.control.set_spectate_hold(false);
     // The held span must not buy a catch-up frame or a burst of ticks.
     state.platform.frame_pacer.reset_for_immediate_frame();
     state.platform.window.request_redraw();
@@ -325,14 +325,14 @@ pub(crate) fn service_match_pause(state: &mut crate::app::state::AppState) {
     else {
         return;
     };
-    if state.match_state.spectate_hold {
+    if state.match_state.control.spectate_hold() {
         log::info!("Dashboard pause ignored: the match is still waiting to start");
         return;
     }
-    if state.match_state.spectate_pause == pause {
+    if state.match_state.control.spectate_pause() == pause {
         return;
     }
-    state.match_state.spectate_pause = pause;
+    state.match_state.control.set_spectate_pause(pause);
     // Neither edge may buy a catch-up frame or a burst of ticks on resume.
     state.platform.frame_pacer.reset_for_immediate_frame();
     state.platform.window.request_redraw();
@@ -634,7 +634,7 @@ fn capture_debug(
             terrain_costs: overlays.shows(DebugOverlay::TerrainCosts),
             heightmap: overlays.shows(DebugOverlay::Heightmap),
             cell_grid: overlays.shows(DebugOverlay::CellGrid),
-            fog: !match_state.sandbox_full_visibility,
+            fog: !match_state.control.sandbox_full_visibility(),
             foot_path: overlays.shows(DebugOverlay::FootPath),
             paused: match_state.paused(),
             #[cfg(feature = "debug-tools")]

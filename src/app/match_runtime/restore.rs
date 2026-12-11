@@ -178,7 +178,7 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .resume_pause(&state.frontend.screen, &mut state.audio, wall_ms);
-    state.match_state.sandbox_full_visibility = false;
+    state.match_state.control.set_sandbox_full_visibility(false);
     let runtime = state
         .match_state
         .sim_runtime
@@ -468,7 +468,7 @@ pub(crate) fn commit_prepared_load(
     // match does; `client_on_start` comes with its first frame.
     let ui_sources = match (
         state.process_assets.manager(),
-        state.match_state.loaded_map_source.as_ref(),
+        state.match_state.map_meta.source(),
     ) {
         (Some(assets), Some(map_source)) => crate::app::ui_modules::UiModuleSources::read_restored(
             assets,

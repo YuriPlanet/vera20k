@@ -275,7 +275,7 @@ fn prepare_save<'a>(
         .runtime()
         .ok_or(SaveCommandError::MissingSimulation)?;
     let map_hash = match_state
-        .loaded_map_hash
+        .map_meta.hash()
         .ok_or(SaveCommandError::MissingMapHash)?;
     let sim = &runtime.simulation;
     let now = crate::util::time::SystemTime::now()
@@ -316,8 +316,7 @@ fn prepare_save<'a>(
         .ok_or(SaveCommandError::MissingResources("terrain template"))?
         .capture_saved_template()?;
     let source = match_state
-        .loaded_map_source
-        .as_ref()
+        .map_meta.source()
         .ok_or(SaveCommandError::MissingResources("map source"))?;
     let presentation = &match_state.match_presentation;
     let mut local_view = match_state.input.capture_saved_local_view(
@@ -352,8 +351,8 @@ fn prepare_save<'a>(
     let map = crate::sim::snapshot::scenario_resources::SavedMapMetadata::capture(
         map_hash,
         source,
-        &match_state.map_basic,
-        &match_state.map_ranking,
+        match_state.map_meta.basic(),
+        match_state.map_meta.ranking(),
         &match_state.campaign_names,
         presentation.map_view().terrain_objects(),
         presentation.colors().house_roster(),

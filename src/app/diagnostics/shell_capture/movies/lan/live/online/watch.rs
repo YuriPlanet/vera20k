@@ -258,7 +258,7 @@ impl LiveRoundFlow {
             "the watched match started as a player's world"
         );
         ensure!(
-            !match_state.sandbox_full_visibility,
+            !match_state.control.sandbox_full_visibility(),
             "the watched match started on the whole map, not its followed player's sight"
         );
         let native = native_frame(&match_state.sim_runtime)?;
@@ -365,7 +365,7 @@ impl LiveRoundFlow {
             );
             // Only the observer's sidebar sees the whole map; a player's view
             // sees what that player sees.
-            let whole = match_state.sandbox_full_visibility;
+            let whole = match_state.control.sandbox_full_visibility();
             ensure!(
                 whole == (view == OBSERVER_VIEW),
                 "{view} {} the whole map",

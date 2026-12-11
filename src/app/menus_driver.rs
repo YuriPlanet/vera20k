@@ -770,7 +770,7 @@ pub(crate) fn open_diplomacy(
     if let Some(next) = crate::app::input::diplomacy::open_plan(
         &match_state.session,
         &match_state.sim_runtime,
-        match_state.loaded_map_source.as_ref(),
+        match_state.map_meta.source(),
         process_assets,
         strings,
         &mut match_state.menus,

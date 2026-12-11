@@ -2523,7 +2523,7 @@ impl MoviesCapture {
                 match_state,
                 rules,
                 settings,
-            ) && match_state.input.cursor_visibility.is_visible()
+            ) && match_state.input.cursor_visibility().is_visible()
             {
                 "software-composited"
             } else {
@@ -2566,7 +2566,7 @@ impl MoviesCapture {
                 | CampaignStartTarget::ExplicitFirstLive(_)
                 | CampaignStartTarget::AbortReturn
                 | CampaignStartTarget::Opening(_)
-                | CampaignStartTarget::Restart(_) => match_state.loaded_map_source.as_ref(),
+                | CampaignStartTarget::Restart(_) => match_state.map_meta.source(),
             }
             .context("campaign selected map source missing at readback")?;
             // Readiness is queried before the first loading render prepares
@@ -3214,8 +3214,8 @@ fn installed_campaign_runtime_receipt(
             "saved_world_restored": match_state.startup.restored()},
         "seed": sim.session().seed(), "map_name": sim.session().map_name(), "theater": sim.session().theater(),
         "game_mode_nonzero": sim.session().game_mode_nonzero(), "campaign_mission_counter": mission_counter,
-        "destinations": {"next": match_state.map_basic.next_scenario,
-            "alternate": match_state.map_basic.alt_next_scenario},
+        "destinations": {"next": match_state.map_meta.basic().next_scenario,
+            "alternate": match_state.map_meta.basic().alt_next_scenario},
         "campaign_difficulty_rows": {"player": player_difficulty as i32, "computer": computer_difficulty as i32},
         "current_house": {"name": sim.interner().resolve(current), "native_unique_id": current_native_id},
         "fog": {"enabled": sim.session().game_options().fog_of_war,
@@ -3252,6 +3252,6 @@ fn installed_campaign_runtime_receipt(
             "zoom": match_state.input.zoom_level(),
             "tactical_centre_cell": crate::app::input::camera::tactical_centre_cell(platform, renderer, screen, &match_state.input, match_state.camera_world(), settings),
             "view_bookmarks": (0..crate::app::input::camera::VIEW_BOOKMARK_SLOTS)
-                .map(|slot| match_state.input.view_bookmarks.get(slot)).collect::<Vec<_>>()},
+                .map(|slot| match_state.input.view_bookmarks().get(slot)).collect::<Vec<_>>()},
     }))
 }

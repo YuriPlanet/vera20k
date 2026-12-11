@@ -561,7 +561,7 @@ pub(crate) fn service_wait(
         || match_state.live_network.is_none()
         || super::network_failure::pending(
             &frontend.screen,
-            match_state.frame_stopped,
+            match_state.control.frame_stopped(),
             &match_state.sim_runtime,
         )
     {

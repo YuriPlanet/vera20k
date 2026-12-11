@@ -73,19 +73,19 @@ pub(crate) fn handle_type_select_key_edge(
         if !is_type_select {
             return false;
         }
-        match_state.input.type_select.press(
+        match_state.input.type_select_mut().press(
             physical_code,
             crate::util::time::Instant::now(),
             repeat,
         );
         return true;
     }
-    if !is_type_select && !match_state.input.type_select.owns_key(physical_code) {
+    if !is_type_select && !match_state.input.type_select().owns_key(physical_code) {
         return false;
     }
     let execute_tap = match_state
         .input
-        .type_select
+        .type_select_mut()
         .release(physical_code, crate::util::time::Instant::now());
     if execute_tap {
         execute_type_select_tap(
@@ -125,7 +125,7 @@ pub(crate) fn execute_type_select_tap(
     {
         return;
     }
-    match_state.input.type_select.prepare_tap_scope();
+    match_state.input.type_select_mut().prepare_tap_scope();
     let result = {
         let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
             return;
@@ -149,7 +149,7 @@ pub(crate) fn execute_type_select_tap(
             match_state.input.selection_order(),
             match_state.input.selection_order_pending(),
         );
-        let fog = (!match_state.sandbox_full_visibility)
+        let fog = (!match_state.control.sandbox_full_visibility())
             .then_some((sim.fog(), sim.house_alliances().as_map()));
         compute_type_select_tap_with_playfield(
             sim,
@@ -164,7 +164,7 @@ pub(crate) fn execute_type_select_tap(
                 match_state.sim_runtime.rules(),
             ),
             Some(sim.interner()),
-            match_state.input.type_select.across_map(),
+            match_state.input.type_select().across_map(),
             sim.playfield_bounds().is_some(),
         )
     };
@@ -187,7 +187,7 @@ pub(crate) fn execute_type_select_tap(
     );
     match_state
         .input
-        .type_select
+        .type_select_mut()
         .finish_tap(outcome, across_map);
     let mut ctx = match_state.message_ctx(
         platform,
@@ -231,7 +231,7 @@ pub(crate) fn handle_hotkey_pressed(
 ) {
     if crate::app::match_runtime::sim_tick::network_failure_pending(
         &frontend.screen,
-        match_state.frame_stopped,
+        match_state.control.frame_stopped(),
         &match_state.sim_runtime,
     ) {
         return;
@@ -1669,7 +1669,7 @@ fn toggle_debug_pause(frame_pacer: &mut LocalFramePacer, match_state: &mut Match
     let other_paused = match_state.paused_excluding_debug_pause();
     crate::app::input::dispatch::toggle_debug_pause_flags(
         frame_pacer,
-        &mut match_state.debug_pause,
+        match_state.control.debug_pause_mut(),
         other_paused,
     );
 }
@@ -1788,22 +1788,23 @@ fn handle_dev_hotkey_pressed(
             #[cfg(feature = "debug-tools")]
             {
                 let live_network_present = match_state.live_network.is_some();
-                let frame_stopped = match_state.frame_stopped;
+                let frame_stopped = match_state.control.frame_stopped();
                 crate::app::debug_tools::toggle_reveal(
                     &match_state.session,
                     live_network_present,
                     &mut match_state.sim_runtime,
                     &mut match_state.match_diagnostics,
                     frame_stopped,
-                    &mut match_state.sandbox_full_visibility,
+                    match_state.control.sandbox_full_visibility_mut(),
                 );
             }
             #[cfg(not(feature = "debug-tools"))]
             {
-                match_state.sandbox_full_visibility = !match_state.sandbox_full_visibility;
+                let next = !match_state.control.sandbox_full_visibility();
+                match_state.control.set_sandbox_full_visibility(next);
                 log::info!(
                     "Fog of war: {}",
-                    if match_state.sandbox_full_visibility {
+                    if next {
                         "OFF (full visibility)"
                     } else {
                         "ON"
@@ -1820,7 +1821,7 @@ fn handle_dev_hotkey_pressed(
                 match_state.match_presentation.map_view().terrain_grid(),
                 match_state.match_presentation.atlases().tile_atlas(),
                 &match_state.sim_runtime,
-                match_state.sandbox_full_visibility,
+                match_state.control.sandbox_full_visibility(),
             );
         }
         KeyCode::KeyJ => {

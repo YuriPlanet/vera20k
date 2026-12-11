@@ -49,7 +49,7 @@ pub(crate) fn render_network_failure<R>(
             &frontend.mods,
             &match_state.sim_runtime,
             match_state.session_mode(),
-            match_state.frame_stopped,
+            match_state.control.frame_stopped(),
             process_assets,
             external_launch,
         )

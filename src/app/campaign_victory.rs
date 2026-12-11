@@ -264,7 +264,7 @@ impl App {
         }
         let movies = process_assets.native_rules().map(|rules| rules.movies());
         let (queue, branch) = victory_plan(
-            &match_state.map_basic,
+            match_state.map_meta.basic(),
             |name| {
                 let movies = movies?;
                 movies.name(movies.find_index(name)).map(str::to_owned)
@@ -294,9 +294,9 @@ impl App {
                             ))
                     });
                 let current = sim.session().map_name();
-                let skip = match_state.map_basic.skip_map_select.unwrap_or(false);
+                let skip = match_state.map_meta.basic().skip_map_select.unwrap_or(false);
                 let next =
-                    skip_map_select_destination(&match_state.map_basic, &sim.global_variables());
+                    skip_map_select_destination(match_state.map_meta.basic(), &sim.global_variables());
                 let pick = map_select(
                     mapsel.as_ref().map(|selected| &selected.ini),
                     side,

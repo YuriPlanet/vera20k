@@ -86,7 +86,7 @@ fn unit_draw_clock(
         && !exact
         && !match_state.paused()
         && !sim.session().scenario_paused()
-        && !match_state.frame_stopped
+        && !match_state.control.frame_stopped()
         && !sim.pending_network_wait()
         && sim.pending_network_failure().is_none()
         && match_state.scenario_exit.is_none()
@@ -406,7 +406,7 @@ impl App {
                 || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 || crate::app::match_runtime::network_failure::pending(
                     &state.frontend.screen,
-                    state.match_state.frame_stopped,
+                    state.match_state.control.frame_stopped(),
                     &state.match_state.sim_runtime,
                 )
                 || !crate::app::match_runtime::frame_pacer::LocalFramePacer::permits_catch_up(
@@ -599,8 +599,10 @@ impl App {
             let scenario_exit_or_outcome = state.match_state.scenario_exit.is_some()
                 || state.match_state.scenario_outcome.is_some();
             let live_network_present = state.match_state.live_network.is_some();
-            let frame_stopped = state.match_state.frame_stopped;
+            let frame_stopped = state.match_state.control.frame_stopped();
             let other_paused = state.match_state.paused_excluding_debug_pause();
+            let (sandbox_full_visibility, debug_pause) =
+                state.match_state.control.debug_toggles_mut();
             let mut ctx = crate::app::debug_tools::DebugToolsContext {
                 frame_pacer: &mut state.platform.frame_pacer,
                 diag: &mut state.diag,
@@ -611,8 +613,8 @@ impl App {
                 match_diagnostics: &mut state.match_state.match_diagnostics,
                 scenario_exit_or_outcome,
                 frame_stopped,
-                sandbox_full_visibility: &mut state.match_state.sandbox_full_visibility,
-                debug_pause: &mut state.match_state.debug_pause,
+                sandbox_full_visibility,
+                debug_pause,
                 other_paused,
             };
             crate::app::debug_tools::service(&mut ctx);
@@ -947,7 +949,7 @@ impl App {
             .sync_multiplayer_pause_clock(scenario_now_ms);
         if crate::app::match_runtime::network_failure::pending(
             &state.frontend.screen,
-            state.match_state.frame_stopped,
+            state.match_state.control.frame_stopped(),
             &state.match_state.sim_runtime,
         ) {
             // ExecuteDoList64CD0C blocks inside ShellMessageBox5D3490. Its
@@ -975,7 +977,7 @@ impl App {
                 scenario_now_ms,
                 None,
             );
-            let frame_stopped = state.match_state.frame_stopped;
+            let frame_stopped = state.match_state.control.frame_stopped();
             let session_mode = state.match_state.session_mode();
             if let Some(problem_line) =
                 crate::app::match_runtime::network_failure::take_acknowledged(
@@ -1071,7 +1073,7 @@ impl App {
             if !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 && !crate::app::match_runtime::network_failure::pending(
                     &state.frontend.screen,
-                    state.match_state.frame_stopped,
+                    state.match_state.control.frame_stopped(),
                     &state.match_state.sim_runtime,
                 )
             {
@@ -1349,7 +1351,7 @@ impl App {
             if Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 || crate::app::match_runtime::network_failure::pending(
                     &state.frontend.screen,
-                    state.match_state.frame_stopped,
+                    state.match_state.control.frame_stopped(),
                     &state.match_state.sim_runtime,
                 )
             {
@@ -1431,7 +1433,7 @@ impl App {
             || Self::house_outcome_wait_pending(&match_state.sim_runtime)
             || crate::app::match_runtime::network_failure::pending(
                 &frontend.screen,
-                match_state.frame_stopped,
+                match_state.control.frame_stopped(),
                 &match_state.sim_runtime,
             )
             || match_state.network_wait.dialog_open()
@@ -1705,7 +1707,7 @@ impl App {
                         match_state,
                         rules,
                         settings,
-                    ) && (confined || match_state.input.cursor_visibility.is_visible())
+                    ) && (confined || match_state.input.cursor_visibility().is_visible())
                 } else {
                     match_state.match_presentation.shell_cursor().is_none()
                 }
@@ -2347,7 +2349,7 @@ impl App {
             || state.match_state.network_wait.dialog_open()
             || crate::app::match_runtime::network_failure::pending(
                 &state.frontend.screen,
-                state.match_state.frame_stopped,
+                state.match_state.control.frame_stopped(),
                 &state.match_state.sim_runtime,
             )
         {

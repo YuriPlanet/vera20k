@@ -71,7 +71,7 @@ impl TacticalCaptureSession {
             "map observation requires BGRA8 COPY_SRC surface"
         );
         ensure!(
-            match_state.configured_input_delay_ticks == u64::from(profile.input_delay_ticks),
+            match_state.control.configured_input_delay_ticks() == u64::from(profile.input_delay_ticks),
             "configured input delay differs from observation profile"
         );
         config
@@ -262,7 +262,7 @@ impl TacticalCaptureSession {
                         first_key: state
                             .match_state
                             .input
-                            .hotkey_bindings
+                            .hotkey_bindings()
                             .first_key(metadata.command),
                     })
                     .collect()
@@ -271,8 +271,7 @@ impl TacticalCaptureSession {
             };
             let source = state
                 .match_state
-                .loaded_map_source
-                .as_ref()
+                .map_meta.source()
                 .context("loaded source absent")?;
             ensure!(
                 source.is_authored()
@@ -536,7 +535,7 @@ impl TacticalCaptureSession {
                     &state.frontend.screen,
                     &state.match_state.input
                 ) && state.match_state.input.hotkey_modifiers().is_empty()
-                    && !state.match_state.input.selection_state.is_band_box_active(),
+                    && !state.match_state.input.selection_state().is_band_box_active(),
                 "gesture requires idle ordinary input without modifiers or an active band box"
             );
             ensure!(
@@ -795,7 +794,7 @@ impl TacticalCaptureSession {
                         *handle,
                     )?);
                 }
-                let mouse = &state.match_state.input.tactical_mouse;
+                let mouse = state.match_state.input.tactical_mouse();
                 let chrome =
                     crate::app::input::chrome_input::chrome(&state.match_state.match_presentation)
                         .map(|(_, nodes)| nodes);
@@ -869,7 +868,7 @@ impl TacticalCaptureSession {
                     });
                 }
                 let band_box_before_release =
-                    state.match_state.input.selection_state.is_band_box_active();
+                    state.match_state.input.selection_state().is_band_box_active();
                 button(state, ElementState::Released);
                 literal_modifier_edges(
                     &mut state.platform,
@@ -946,7 +945,7 @@ impl TacticalCaptureSession {
                 &state.frontend.screen,
                 &state.match_state.input,
             ) && state.match_state.input.hotkey_modifiers().is_empty()
-                && !state.match_state.input.selection_state.is_band_box_active()
+                && !state.match_state.input.selection_state().is_band_box_active()
                 && [
                     state.match_state.input.cursor_x(),
                     state.match_state.input.cursor_y(),

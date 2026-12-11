@@ -924,7 +924,7 @@ impl App {
                     || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                     || crate::app::match_runtime::network_failure::pending(
                         &state.frontend.screen,
-                        state.match_state.frame_stopped,
+                        state.match_state.control.frame_stopped(),
                         &state.match_state.sim_runtime,
                     )
                 {

@@ -70,7 +70,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
             .match_state
             .match_presentation
             .effects_mut().narrative_sync_mut()
-            .queue_opening_clips(&state.match_state.map_basic, state.process_assets.native_rules());
+            .queue_opening_clips(state.match_state.map_meta.basic(), state.process_assets.native_rules());
     }
     let sync = state.match_state.match_presentation.effects_mut().narrative_sync_mut();
     if sync.barrier().is_none() && (timed || chrono || sync.has_clips()) {
@@ -96,8 +96,8 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
             &state.match_state.session,
             &state.match_state.startup,
             &mut state.match_state.match_diagnostics,
-            state.match_state.loaded_map_source.as_ref(),
-            state.match_state.loaded_map_hash,
+            state.match_state.map_meta.source(),
+            state.match_state.map_meta.hash(),
             state
                 .match_state
                 .live_network

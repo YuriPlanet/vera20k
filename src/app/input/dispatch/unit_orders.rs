@@ -43,11 +43,11 @@ pub fn queue_stop_for_selected(
         };
         (selected_ids, qualifies)
     };
-    if qualifies && input.planning.active() {
+    if qualifies && input.planning().active() {
         let mut msg_ctx = bus.message_ctx();
         let rules = msg_ctx.rules;
         crate::app::input::planning_mode::refuse_clicked_event_with(
-            &mut input.planning,
+            input.planning_mut(),
             &mut msg_ctx,
             rules,
             match_audio,
@@ -71,7 +71,7 @@ pub fn queue_stop_for_selected(
         &runtime.resources.rules,
         selected_ids,
     ) {
-        match_audio.sound_events.push(sound);
+        match_audio.sound_events_mut().push(sound);
     }
 }
 
@@ -144,11 +144,11 @@ pub fn queue_guard_for_selected(
     strings: &Strings,
     sounds: &mut UiSounds,
 ) {
-    if input.planning.active() {
+    if input.planning().active() {
         let mut msg_ctx = bus.message_ctx();
         let rules = msg_ctx.rules;
         crate::app::input::planning_mode::refuse_with(
-            &mut input.planning,
+            input.planning_mut(),
             &mut msg_ctx,
             rules,
             match_audio,
@@ -184,7 +184,7 @@ pub fn queue_guard_for_selected(
         &selected,
         input.selection_voice_enabled(),
     ) {
-        match_audio.sound_events.push(event);
+        match_audio.sound_events_mut().push(event);
     }
 }
 
@@ -206,7 +206,7 @@ pub fn queue_scatter_for_selected(
     //730FE0 only reaches6FFE00 for a controllable Techno. Use the
     // existing Scatter producer admission; an empty/refused selection
     // produces neither a HUD row nor an ordinary event.
-    if input.planning.active() {
+    if input.planning().active() {
         let eligible = bus.sim_runtime.runtime().is_some_and(|runtime| {
             selected.iter().any(|&id| {
                 runtime
@@ -219,7 +219,7 @@ pub fn queue_scatter_for_selected(
             let mut msg_ctx = bus.message_ctx();
             let rules = msg_ctx.rules;
             crate::app::input::planning_mode::refuse_clicked_event_with(
-                &mut input.planning,
+                input.planning_mut(),
                 &mut msg_ctx,
                 rules,
                 match_audio,
@@ -239,7 +239,7 @@ pub fn queue_scatter_for_selected(
     };
     for sound in queue_scatter_orders(&mut runtime.simulation, &runtime.resources.rules, &selected)
     {
-        match_audio.sound_events.push(sound);
+        match_audio.sound_events_mut().push(sound);
     }
 }
 
@@ -366,11 +366,11 @@ pub fn queue_deploy_undeploy_for_selected(
     // Selection730AF0 sends DEPLOY9 through Techno6FFE00. During
     // Planning Mode that reaches639FD0 and the NoDeploy refusal at638238,
     // rather than executing an immediate deployment or adding a mission.
-    if !commands.is_empty() && input.planning.active() {
+    if !commands.is_empty() && input.planning().active() {
         let mut msg_ctx = bus.message_ctx();
         let rules = msg_ctx.rules;
         crate::app::input::planning_mode::refuse_clicked_event_with(
-            &mut input.planning,
+            input.planning_mut(),
             &mut msg_ctx,
             rules,
             match_audio,

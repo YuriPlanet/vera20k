@@ -271,7 +271,7 @@ impl TacticalCaptureSession {
             "tactical swapchain lacks COPY_SRC readback usage"
         );
         ensure!(
-            state.match_state.configured_input_delay_ticks
+            state.match_state.control.configured_input_delay_ticks()
                 == u64::from(profile.launch.input_delay_ticks),
             "configured input delay differs from sealed launch"
         );
@@ -886,8 +886,7 @@ impl TacticalCaptureSession {
         );
 
         let loaded = match_state
-            .loaded_map_source
-            .as_ref()
+            .map_meta.source()
             .context("loaded map source evidence is absent")?;
         let (logical_name, source_archive, entry_id, payload_len, payload_sha256) = match loaded {
             crate::map::source::LoadedMapSource::Mix {

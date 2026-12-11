@@ -669,7 +669,7 @@ fn queue_badge_text(
     item: &crate::ui::sidebar::SidebarItem,
     has_queue_badge: bool,
 ) -> Option<String> {
-    if !item.is_superweapon && input.build_repeat.is_repeating(&item.type_id) {
+    if !item.is_superweapon && input.build_repeat().is_repeating(&item.type_id) {
         return Some(format!("{}{}", item.queued_count, ENDLESS_BUILD_MARK));
     }
     has_queue_badge.then(|| item.queued_count.to_string())

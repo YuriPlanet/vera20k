@@ -92,8 +92,8 @@ pub(crate) fn still_frame<R>(
         && match_state.scenario_exit.is_none()
         && match_state.scenario_outcome.is_none()
         && !crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
-        && !input.tactical_mouse.left_held()
-        && !input.tactical_mouse.right_held()
+        && !input.tactical_mouse().left_held()
+        && !input.tactical_mouse().right_held()
         && !simulation.is_some_and(|sim| {
             presentation
                 .effects().screen_shake()
@@ -218,8 +218,8 @@ fn shell_still_frame(
         || !platform.hardware_cursor.on_cursor_plane()
         || persistence.pending_load.is_some()
         || frontend.quit_cascade.is_some()
-        || match_state.input.tactical_mouse.left_held()
-        || match_state.input.tactical_mouse.right_held()
+        || match_state.input.tactical_mouse().left_held()
+        || match_state.input.tactical_mouse().right_held()
     {
         return None;
     }

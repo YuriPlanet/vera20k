@@ -2393,7 +2393,7 @@ impl App {
                 {
                     runtime.simulation.set_replay_observer(false);
                 }
-                state.match_state.sandbox_full_visibility = false;
+                state.match_state.control.set_sandbox_full_visibility(false);
                 state
                     .match_state
                     .session

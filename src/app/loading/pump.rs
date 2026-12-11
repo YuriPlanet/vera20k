@@ -1950,7 +1950,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
     let mut continuing = None;
     let result = (|| -> anyhow::Result<Option<MapLoadResult>> {
         let native_theater_cache_mismatch = theater_cache_mismatch(
-            state.match_state.loaded_map_source.is_some(),
+            state.match_state.map_meta.source().is_some(),
             state.match_state.match_presentation.map_view().theater_name(),
             initial.theater_name(),
         );

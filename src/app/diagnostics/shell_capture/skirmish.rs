@@ -779,7 +779,7 @@ impl SkirmishCapture {
             &state.platform, &mut state.renderer, &state.frontend, &mut state.match_state,
             rules_source, &state.shell_rules, &state.settings, MouseButton::Right, true,
         );
-        ensure!(state.match_state.input.tactical_mouse.is_captured(), "right pan did not start");
+        ensure!(state.match_state.input.tactical_mouse().is_captured(), "right pan did not start");
         for (down, rect) in arrows {
             let rect = sidebar_frame.rect_to_frame(rect);
             state.match_state.input.set_cursor_position(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
@@ -813,7 +813,7 @@ impl SkirmishCapture {
                     );
                 }
                 if release == MouseButton::Right {
-                    let mouse = &mut state.match_state.input.tactical_mouse;
+                    let mouse = state.match_state.input.tactical_mouse_mut();
                     ensure!(!mouse.is_captured() && !mouse.right_held(), "replay camera kept a released pan");
                     mouse.record_viewer_button(MouseButton::Left, false);
                 }
@@ -2405,7 +2405,7 @@ impl SkirmishCapture {
                     ensure!(
                         runtime.simulation.session().replay_observer()
                             && !runtime.simulation.session().watcher()
-                            && state.match_state.sandbox_full_visibility
+                            && state.match_state.control.sandbox_full_visibility()
                             && state.match_state.match_presentation.radar().has_radar(),
                         "replay did not show the full-map observer view and minimap"
                     );
@@ -2435,7 +2435,7 @@ impl SkirmishCapture {
                     );
                     Self::set_pointer(&mut state.match_state.input, self.rest_point());
                     ensure!(
-                        !state.match_state.sandbox_full_visibility,
+                        !state.match_state.control.sandbox_full_visibility(),
                         "observer visibility leaked after replay playback"
                     );
                     ensure!(
