@@ -3336,7 +3336,10 @@ impl LanCapture {
                 self.phase = LanPhase::Settle(2);
             }
             LanPhase::CoopOutcome => {
-                if !crate::app::input::coop_score::active(&state.frontend) {
+                if !crate::app::input::coop_score::active(
+                    &state.frontend.chrome,
+                    &state.frontend.scores,
+                ) {
                     return Ok(());
                 }
                 ensure!(
@@ -3422,10 +3425,13 @@ impl LanCapture {
                         );
                         crate::app::input::coop_score::cursor_moved(
                             &state.renderer,
-                            &state.frontend,
+                            &state.frontend.scores,
+                            &state.frontend.multiplayer_shell_runtime,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &state.match_state,
+                            &state.match_state.session,
+                            &state.match_state.sim_runtime,
+                            &state.match_state.input,
                             rules,
                             &state.strings,
                             &mut sounds,
@@ -3440,8 +3446,16 @@ impl LanCapture {
                             &mut state.audio.sfx_player,
                             sounds,
                         );
-                        crate::app::input::coop_score::mouse(state, MouseButton::Left, true);
-                        crate::app::input::coop_score::mouse(state, MouseButton::Left, false);
+                        crate::app::online_driver::coop_score_mouse(
+                            state,
+                            MouseButton::Left,
+                            true,
+                        );
+                        crate::app::online_driver::coop_score_mouse(
+                            state,
+                            MouseButton::Left,
+                            false,
+                        );
                         let requests = state.match_state.session.take_network_send_requests();
                         ensure!(
                             matches!(
@@ -3464,7 +3478,7 @@ impl LanCapture {
                             "point":point,"requests":requests.iter().map(|r|format!("{r:?}")).collect::<Vec<_>>()}));
                     }
                     1 => {
-                        crate::app::cooperative_round::service_event(
+                        crate::app::online_driver::coop_service_event(
                             state,
                             CooperativeRoundEvent::PeerReady { source: 1 },
                         )?;
@@ -3490,7 +3504,7 @@ impl LanCapture {
                     }
                     _ => {
                         let seed = state.match_state.session.network_start_seed();
-                        crate::app::cooperative_round::service_event(
+                        crate::app::online_driver::coop_service_event(
                             state,
                             CooperativeRoundEvent::Ack { source: 1 },
                         )?;

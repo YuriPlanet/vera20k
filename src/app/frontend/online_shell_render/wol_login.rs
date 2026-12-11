@@ -9,7 +9,7 @@ use vera20k_gui::NodeKind;
 use super::gui_paint::{self, EditFace, GuiStyle, HostRows};
 use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
+use crate::app::shell_wol::login_info::LoginInfo;
 use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
@@ -32,7 +32,7 @@ pub(crate) fn paint_wol_login_children(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    login_info: &LoginInfo,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -58,7 +58,7 @@ pub(crate) fn paint_wol_login_children(
             return Some(label(form.fields.get(index)?.label));
         }
         if let Some(index) = at(COUNTS_TEXT) {
-            let (key, count) = frontend.login_info.counts().nth(index)?;
+            let (key, count) = login_info.counts().nth(index)?;
             return Some(crate::i18n::fill(&label(key), &[("count", &count)]));
         }
         match id {

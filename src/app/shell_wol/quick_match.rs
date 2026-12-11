@@ -2335,7 +2335,7 @@ pub(super) fn mouse(
     sounds: &mut UiSounds,
     pressed: bool,
 ) -> Option<ClientStep> {
-    if shell_transition::blocks_shell_input(frontend, exit)
+    if shell_transition::blocks_shell_input(&frontend.slide_context(), exit)
         || sync(frontend, dialogs, renderer).is_none()
     {
         return None;

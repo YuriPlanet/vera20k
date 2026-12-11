@@ -14,7 +14,10 @@ use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellSlideKind;
 use crate::app::frontend::shell_layout::{self, ShellLayout};
-use crate::app::frontend::shell_transition::{self, ShellExitThen};
+use crate::app::frontend::shell_transition;
+
+/// What a family dialog's teardown leads to once its slide-out has run.
+pub(crate) type ShellExitThen = Box<dyn FnOnce(&mut AppState)>;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::ScreenPage;
 use crate::app::input::state::MatchInputState;
@@ -261,7 +264,7 @@ impl App {
             Some(CampaignScoreAction::CampaignEndContinue) => Self::leave_shell_dialog(
                 state,
                 ShellSlideKind::CampaignEnd,
-                crate::app::cooperative_round::campaign_end_continue,
+                crate::app::online_driver::coop_campaign_end_continue,
             ),
             None => {}
         }
@@ -1336,7 +1339,7 @@ impl App {
             Purpose::CampaignReplay(retry) => Self::answer_campaign_replay(state, retry, answer),
             Purpose::CampaignVictory(victory) => Self::advance_campaign_victory(state, *victory),
             Purpose::AuthoredCampaignResult(choice) => {
-                crate::app::match_runtime::stage_result::answer(state, choice, answer)
+                crate::app::online_driver::stage_result_answer(state, choice, answer)
             }
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateOffer(_) => crate::app::updater::answer_offer(
@@ -1851,14 +1854,17 @@ impl App {
         then: ShellExitThen,
     ) {
         use crate::app::frontend::shell_transition::{ShellExitStart, begin_shell_exit};
+        let (shell_exit, ctx) = state.frontend.split_shell_exit();
         match begin_shell_exit(
-            &state.renderer,
+            &state.renderer.gpu,
             &state.shell_art,
-            &mut state.frontend,
+            &ctx,
+            shell_exit,
             &state.movie_player,
             &state.movies,
             &state.shell_layout,
-            &state.match_state,
+            &state.match_state.session,
+            state.match_state.session_mode(),
             kind,
             network_start,
             then,
@@ -1884,15 +1890,20 @@ impl App {
     }
 
     pub(super) fn drive_shell_exit(state: &mut AppState) {
+        let hidden_online_start =
+            Self::online_start_runs_while_hidden(&state.platform, &state.match_state);
+        let (shell_exit, ctx) = state.frontend.split_shell_exit();
         if let Some(then) = crate::app::frontend::shell_transition::advance_shell_exit(
-            &state.platform,
             &state.shell_art,
-            &mut state.frontend,
+            &ctx,
+            shell_exit,
             &state.movie_player,
             &state.movies,
             &state.shell_layout,
-            &state.match_state,
+            &state.match_state.session,
+            state.match_state.session_mode(),
             &mut state.audio.sfx_player,
+            hidden_online_start,
             Instant::now(),
         ) {
             then(state);
@@ -2650,11 +2661,12 @@ impl App {
             || frontend.main_menu.shell_message_box().is_some()
             || shell_transition::current_shell_slide_target(
                 shell_art,
-                frontend,
+                &frontend.slide_context(),
                 movie_player,
                 movies,
                 shell_layout,
-                match_state,
+                &match_state.session,
+                match_state.session_mode(),
             )
             .is_none()
             || !Self::page_leaves_escape(
@@ -2875,11 +2887,12 @@ impl App {
         match answer {
             0 => match shell_transition::current_shell_slide_target(
                 &state.shell_art,
-                &state.frontend,
+                &state.frontend.slide_context(),
                 &state.movie_player,
                 &state.movies,
                 &state.shell_layout,
-                &state.match_state,
+                &state.match_state.session,
+                state.match_state.session_mode(),
             ) {
                 Some(kind) => {
                     Self::leave_shell_dialog(state, kind, |state| {

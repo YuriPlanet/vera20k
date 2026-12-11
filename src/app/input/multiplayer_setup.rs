@@ -316,7 +316,7 @@ fn notice_active(frontend: &FrontendState) -> bool {
 
 pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
     if !event.state.is_pressed()
-        || shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+        || shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit)
     {
         return;
     }
@@ -419,7 +419,7 @@ pub(crate) fn ime_chat_rect(
     let routed = *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
         && frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::NetworkSetup
         && frontend.skirmish_shell_state.choose_map_modal().is_none()
-        && !shell_transition::blocks_shell_input(frontend, exit)
+        && !shell_transition::blocks_shell_input(&frontend.slide_context(), exit)
         && room_takes_keys(
             renderer,
             frontend,
@@ -905,7 +905,7 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
 
 pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     if button != MouseButton::Left
-        || shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+        || shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit)
     {
         return;
     }

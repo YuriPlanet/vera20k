@@ -791,7 +791,7 @@ impl App {
         }
         crate::app::lan_service_driver::poll(state, scenario_now_ms);
         crate::app::match_runtime::narrative_driver::service(state, scenario_now_ms);
-        crate::app::match_runtime::stage_result::poll(state, scenario_now_ms);
+        crate::app::online_driver::stage_result_poll(state, scenario_now_ms);
         Self::poll_external_launch_progress(
             &mut state.external_launch,
             state.frontend.chrome.screen(),
@@ -2322,16 +2322,27 @@ impl App {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
+        let updater_holds_main_menu = state.frontend.updater_holds_main_menu();
         let entry_completed = crate::app::frontend::shell_transition::drive_shell_entry(
-            &state.renderer,
+            &state.renderer.gpu,
             &state.shell_art,
-            &mut state.frontend,
-            &state.dialogs,
+            &mut state.frontend.chrome,
+            &state.frontend.main_menu,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.scores,
+            &state.frontend.campaign_shell,
+            &state.frontend.replays,
+            updater_holds_main_menu,
+            state.frontend.quit_cascade.as_ref(),
+            state.frontend.wol.as_ref(),
+            state.frontend.network_setup_protocol.as_ref(),
+            state.frontend.shell_exit.is_some(),
             &state.shell_layout,
             &state.maps,
             &state.movie_player,
             &state.movies,
-            &state.match_state,
+            &state.match_state.session,
+            state.match_state.session_mode(),
             rules,
             &state.saved_games,
             &state.process_assets,
@@ -2339,6 +2350,22 @@ impl App {
             &mut state.audio.sfx_player,
             Instant::now(),
         );
+        if matches!(
+            entry_completed,
+            Some(crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(_))
+        ) {
+            crate::app::shell_network_setup::show_statics(
+                &state.renderer,
+                &mut state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+            );
+        }
         if entry_completed == Some(crate::app::frontend::shell_transition::ShellSlideKind::MainMenu)
             && let Some(session) = shell_capture.as_deref_mut()
             && session.is_entry_sequence()
@@ -2869,11 +2896,17 @@ impl App {
                         .then_some(PresentedShell::Campaign)
                     }
                     ScreenPage::LanLobby => {
+                        let exit_wave = shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            ShellSlideKind::LanLobby,
+                        )
+                        .cloned();
                         crate::app::frontend::online_shell_render::render_lan_lobby(
                             &mut state.platform,
                             &mut state.renderer,
                             &state.shell_art,
                             &mut state.frontend,
+                            exit_wave.as_ref(),
                             &mut state.dialogs,
                             &state.shell_layout,
                             &mut state.match_state,
@@ -2896,12 +2929,24 @@ impl App {
                         {
                             Self::render_skirmish_page(state, encoder, texture)?;
                         } else {
+                            let dialog = crate::app::shell_network_setup::dialog_of(
+                                state.frontend.wol.as_ref(),
+                                &state.shell_layout,
+                                &state.match_state.session,
+                                state.match_state.session_mode(),
+                            );
+                            let exit_wave = shell_transition::shell_exit_wave(
+                                &state.frontend.shell_exit,
+                                ShellSlideKind::NetworkSetup(dialog),
+                            )
+                            .cloned();
                             crate::app::frontend::online_shell_render::render_multiplayer_setup(
                                 &mut state.platform,
                                 &state.config,
                                 &mut state.renderer,
                                 &mut state.shell_art,
                                 &mut state.frontend,
+                                exit_wave.as_ref(),
                                 &mut state.dialogs,
                                 &state.shell_layout,
                                 &mut state.maps,
@@ -2919,8 +2964,10 @@ impl App {
                         Some(PresentedShell::NetworkSetup)
                     }
                     ScreenPage::Wol => {
-                        let slide_running =
-                            shell_transition::shell_slide_running(&state.frontend);
+                        let slide_running = shell_transition::shell_slide_running(
+                            &state.frontend.chrome,
+                            &state.frontend.shell_exit,
+                        );
                         wol_welcome_render::render_wol_page(
                             &mut state.platform,
                             &state.renderer,
@@ -3052,10 +3099,14 @@ impl App {
                             ShellSlideKind::MainMenu,
                         )
                         .cloned();
-                        let update_check_holds =
-                            shell_transition::update_check_holds_main_menu(&state.frontend);
+                        let update_check_holds = shell_transition::update_check_holds_main_menu(
+                            &state.frontend.chrome,
+                            state.frontend.updater_holds_main_menu(),
+                        );
                         let external_wait = shell_transition::external_menu_wait(
-                            &state.frontend,
+                            &state.frontend.chrome,
+                            state.frontend.wol.as_ref(),
+                            state.frontend.network_setup_protocol.as_ref(),
                             &state.external_launch,
                         );
                         match main_menu_shell_render::render_main_menu_shell(
@@ -3508,13 +3559,19 @@ impl App {
                             &state.config,
                             &mut state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
+                            &state.frontend.chrome,
+                            &state.frontend.scores,
+                            &mut state.frontend.multiplayer_shell_runtime,
+                            &state.frontend.mods,
                             &mut state.dialogs,
                             &state.shell_layout,
                             &mut state.maps,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &state.match_state.session,
+                            &state.match_state.sim_runtime,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            &state.match_state.menus,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
@@ -4450,7 +4507,7 @@ fn render_game_with_surrender(
                 &platform.ime,
                 renderer,
                 shell_art,
-                frontend,
+                frontend.chrome.screen(),
                 dialogs,
                 match_state,
                 rules,

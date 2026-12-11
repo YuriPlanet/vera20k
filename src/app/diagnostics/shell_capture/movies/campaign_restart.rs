@@ -984,7 +984,7 @@ impl RestartCapture {
                         // physical-key branch, including ignored key edges.
                         ensure!(
                             !crate::app::frontend::shell_transition::blocks_shell_input(
-                                &state.frontend,
+                                &state.frontend.slide_context(),
                                 &state.exit,
                             ) && state.frontend.main_menu.keyboard_dialog().is_none()
                                 && !state.movie_player.is_playing()

@@ -233,6 +233,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/mod.rs", Layer::Entry),
     ("app/network_goodbye.rs", Layer::Entry),
     ("app/new_mod.rs", Layer::Pages),
+    ("app/online_driver.rs", Layer::Entry),
     ("app/online_steps.rs", Layer::Pages),
     ("app/persistence/commands.rs", Layer::Entry),
     ("app/persistence/launcher_apply.rs", Layer::Entry),
@@ -305,13 +306,6 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
 /// deletes its entries ([`client_layer_items_are_defined`]).
 #[rustfmt::skip]
 const LAYER_ITEMS: &[(&str, &str, Layer)] = &[
-    ("app/cooperative_round.rs", "begin_next_mission", Layer::Entry),
-    ("app/cooperative_round.rs", "return_to_shell", Layer::Entry),
-    ("app/frontend/shell_transition.rs", "ShellExitStart", Layer::Pages),
-    ("app/frontend/shell_transition.rs", "ShellExitThen", Layer::Entry),
-    ("app/match_runtime/stage_result.rs", "abort", Layer::Entry),
-    ("app/match_runtime/stage_result.rs", "commit", Layer::Entry),
-    ("app/match_runtime/stage_result.rs", "open", Layer::Entry),
     ("app/shell_lan.rs", "reopen_lan_room", Layer::Entry),
     ("app/shell_network_setup.rs", "open_service_lobby", Layer::Entry),
     ("app/shell_network_setup.rs", "return_after_match", Layer::Entry),
@@ -323,7 +317,7 @@ const LAYER_ITEMS: &[(&str, &str, Layer)] = &[
 /// Names code of any layer may name, by the file that defines them: the
 /// type the deferred continuations over `AppState` are boxed as, which
 /// `app_state_closures_are_pinned_per_file` counts with those closures.
-const EXEMPT_NAMES: &[(&str, &str)] = &[("app/frontend/shell_transition.rs", "ShellExitThen")];
+const EXEMPT_NAMES: &[(&str, &str)] = &[("app/shell_driver.rs", "ShellExitThen")];
 
 /// Every client file has a layer: a prefix in [`CLIENT_LAYERS`] covers it,
 /// as [`client_files`] fails on a file in no listed root. Every prefix is
@@ -429,30 +423,18 @@ fn client_code_names_only_its_layer_and_below() {
 /// deletes those it empties, by the lines the failure prints.
 #[rustfmt::skip]
 const LAYER_PINS: &[(&str, Layer, usize)] = &[
-    ("app/cooperative_round.rs", Layer::Entry, 10),
-    ("app/frontend/online_shell_render/coop_score.rs", Layer::Entry, 2),
     ("app/frontend/online_shell_render/lan_lobby.rs", Layer::Entry, 2),
-    ("app/frontend/online_shell_render/lan_lobby.rs", Layer::Navigation, 1),
     ("app/frontend/online_shell_render/multiplayer_setup.rs", Layer::Entry, 2),
-    ("app/frontend/online_shell_render/multiplayer_setup.rs", Layer::Navigation, 1),
-    ("app/frontend/online_shell_render/wol_lobby.rs", Layer::Entry, 1),
-    ("app/frontend/online_shell_render/wol_login.rs", Layer::Entry, 1),
-    ("app/frontend/online_shell_render/wol_page.rs", Layer::Entry, 2),
-    ("app/frontend/shell_transition.rs", Layer::Entry, 4),
     ("app/frontend/wol_welcome_render.rs", Layer::Entry, 3),
     ("app/frontend/wol_welcome_render.rs", Layer::Navigation, 1),
-    ("app/input/coop_score.rs", Layer::Entry, 4),
-    ("app/input/coop_score.rs", Layer::Navigation, 2),
     ("app/input/multiplayer_setup.rs", Layer::Entry, 4),
     ("app/input/multiplayer_setup.rs", Layer::Navigation, 2),
-    ("app/match_runtime/stage_result.rs", Layer::Entry, 6),
     ("app/shell_lan.rs", Layer::Entry, 5),
     ("app/shell_lan.rs", Layer::Navigation, 2),
     ("app/shell_network_setup.rs", Layer::Entry, 6),
-    ("app/shell_network_setup.rs", Layer::Navigation, 2),
+    ("app/shell_network_setup.rs", Layer::Navigation, 1),
     ("app/shell_network_setup/actions.rs", Layer::Entry, 7),
     ("app/shell_network_setup/actions/start.rs", Layer::Entry, 2),
-    ("app/shell_network_setup/bans.rs", Layer::Entry, 1),
     ("app/shell_network_setup/campaign_room.rs", Layer::Entry, 2),
     ("app/shell_network_setup/cooperative.rs", Layer::Entry, 2),
     ("app/shell_network_setup/maps.rs", Layer::Entry, 1),

@@ -133,6 +133,7 @@ pub(crate) use vera20k_app_leaf::app::movie_subtitles;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod network_goodbye;
 pub(crate) use vera20k_app_frontend::app::new_mod;
+pub(crate) mod online_driver;
 pub(crate) mod online_steps;
 pub(crate) use vera20k_app_leaf::app::outcome_banner_art;
 pub(crate) mod persistence;

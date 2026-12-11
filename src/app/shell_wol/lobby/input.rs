@@ -100,7 +100,7 @@ pub(super) fn takes_input(
 ) -> bool {
     crate::app::input::precedence::route_page(frontend, saved_games, movies)
         == crate::app::input::precedence::ScreenPage::Wol
-        && !shell_transition::blocks_shell_input(frontend, exit)
+        && !shell_transition::blocks_shell_input(&frontend.slide_context(), exit)
         && !App::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
         && !super::page::open(frontend.wol.as_ref())
         && App::wol_page_is_lobby(frontend.wol.as_ref())
@@ -162,7 +162,7 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
 
 pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
     use vera20k_gui::{InputEvent, Key};
-    if shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+    if shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit)
         || !lobby(state.frontend.wol.as_ref()).is_some_and(WolLobby::interactive)
         || super::player_card::key_press(state.frontend.wol.as_ref(), code)
     {
@@ -257,7 +257,7 @@ pub(in crate::app::shell_wol) fn cursor_moved(state: &mut AppState) {
 }
 
 pub(in crate::app::shell_wol) fn mouse(state: &mut AppState, pressed: bool) {
-    if shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+    if shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit)
         || !lobby(state.frontend.wol.as_ref()).is_some_and(WolLobby::interactive)
     {
         return;

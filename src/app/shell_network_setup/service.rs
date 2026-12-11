@@ -207,7 +207,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
-                super::bans::admit_slot(&state.match_state, rules, &mut human.slot);
+                super::bans::admit_slot(&state.match_state.session, rules, &mut human.slot);
             }
             let name = human.name.clone();
             state.match_state.session.add_network_participant(human)?;
@@ -1089,7 +1089,7 @@ fn accept_peer_choices(
     observer: bool,
 ) -> anyhow::Result<PeerChoicesChange> {
     super::bans::admit_slot(
-        match_state,
+        &match_state.session,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &mut choices,
     );

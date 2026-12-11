@@ -638,7 +638,12 @@ fn toggle(
         _ => anyhow::bail!("unknown setup checkbox"),
     }
     match_state.session.set_network_options(options)?;
-    super::bans::clear_banned_rows(match_state, rules_source, shell_rules)?;
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    super::bans::clear_banned_rows(&mut match_state.session, rules)?;
     host_option_edited(frontend, shell_layout, match_state)?;
     queue(
         &mut frontend.network_setup_protocol,

@@ -20,7 +20,6 @@ use super::{
 };
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -39,6 +38,7 @@ use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShe
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
+use crate::ui::shell::slide::ShellFrameWave;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
@@ -49,6 +49,7 @@ pub(crate) fn render_multiplayer_setup(
     renderer: &mut RendererState,
     shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    exit_wave: Option<&ShellFrameWave>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &mut Maps,
@@ -126,11 +127,7 @@ pub(crate) fn render_multiplayer_setup(
         }
     }
     let now = Instant::now();
-    let exit = crate::app::frontend::shell_transition::shell_exit_wave(
-        &frontend.shell_exit,
-        ShellSlideKind::NetworkSetup(view.dialog),
-    )
-    .cloned();
+    let exit = exit_wave.cloned();
     let leaving = exit.is_some();
     let wave = exit.or_else(|| frontend.chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
@@ -876,9 +873,9 @@ pub(crate) fn render_multiplayer_setup(
             &platform.ime,
             renderer,
             shell_art,
-            frontend,
+            frontend.chrome.screen(),
             dialogs,
-            match_state,
+            match_state.presentation_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,

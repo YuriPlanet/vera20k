@@ -703,7 +703,8 @@ pub(crate) fn view(
             continue;
         }
         // VERA's room bans leave their countries off the list.
-        let banned = super::bans::banned_countries(match_state, rules, launch.options.bans);
+        let banned =
+            super::bans::banned_countries(&match_state.session, rules, launch.options.bans);
         let mut countries: Vec<_> = rules
             .map(skirmish_shell::country_choices)
             .unwrap_or_default()

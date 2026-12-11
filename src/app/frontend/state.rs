@@ -33,7 +33,9 @@ pub(crate) struct FrontendState {
         crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
     /// The showing family dialog's teardown slide-out while it runs; its
     /// continuation commits the route change when the slide ends.
-    pub(crate) shell_exit: Option<crate::app::frontend::shell_transition::ShellExit>,
+    pub(crate) shell_exit: Option<
+        crate::app::frontend::shell_transition::ShellExit<crate::app::shell_driver::ShellExitThen>,
+    >,
     /// Active graceful quit cascade (music fade → trailing-voice wait → hard stop
     /// → exit). Some only between Exit-confirm OK and window close; freezes shell
     /// input while it runs.
@@ -81,6 +83,61 @@ impl FrontendState {
     /// is currently open.
     pub(crate) fn main_menu_dialog_open(&self) -> bool {
         self.main_menu.dialog_open()
+    }
+
+    pub(crate) fn updater_holds_main_menu(&self) -> bool {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self.updater.holds_main_menu()
+        }
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn slide_context(&self) -> crate::app::frontend::shell_transition::ShellSlideContext<'_> {
+        crate::app::frontend::shell_transition::ShellSlideContext {
+            chrome: &self.chrome,
+            main_menu: &self.main_menu,
+            skirmish_shell_state: &self.skirmish_shell_state,
+            scores: &self.scores,
+            campaign_shell: &self.campaign_shell,
+            replays: &self.replays,
+            updater_holds_main_menu: self.updater_holds_main_menu(),
+            quit_cascade: self.quit_cascade.as_ref(),
+            wol: self.wol.as_ref(),
+            network_setup_protocol: self.network_setup_protocol.as_ref(),
+            shell_exit_active: self.shell_exit.is_some(),
+        }
+    }
+
+    pub(crate) fn split_shell_exit(
+        &mut self,
+    ) -> (
+        &mut Option<
+            crate::app::frontend::shell_transition::ShellExit<
+                crate::app::shell_driver::ShellExitThen,
+            >,
+        >,
+        crate::app::frontend::shell_transition::ShellSlideContext<'_>,
+    ) {
+        let updater_holds_main_menu = self.updater_holds_main_menu();
+        let shell_exit_active = self.shell_exit.is_some();
+        let ctx = crate::app::frontend::shell_transition::ShellSlideContext {
+            chrome: &self.chrome,
+            main_menu: &self.main_menu,
+            skirmish_shell_state: &self.skirmish_shell_state,
+            scores: &self.scores,
+            campaign_shell: &self.campaign_shell,
+            replays: &self.replays,
+            updater_holds_main_menu,
+            quit_cascade: self.quit_cascade.as_ref(),
+            wol: self.wol.as_ref(),
+            network_setup_protocol: self.network_setup_protocol.as_ref(),
+            shell_exit_active,
+        };
+        (&mut self.shell_exit, ctx)
     }
 
     /// Narrow read-only shell/frontend facts for `Layer::Presentation`.

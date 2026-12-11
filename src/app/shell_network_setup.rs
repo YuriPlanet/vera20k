@@ -683,12 +683,27 @@ pub(crate) fn dialog(
     shell_layout: &ShellLayout,
     match_state: &MatchState,
 ) -> SetupDialog {
-    let flavor = if match_state.session_mode() == SessionMode::Wol {
+    dialog_of(
+        frontend.wol.as_ref(),
+        shell_layout,
+        &match_state.session,
+        match_state.session_mode(),
+    )
+}
+
+/// Narrow-borrow setup dialog query for `Layer::Navigation` and `Layer::Pages`.
+pub(crate) fn dialog_of(
+    wol: Option<&crate::app::shell_wol::WolVisit>,
+    shell_layout: &ShellLayout,
+    session: &MatchSession,
+    session_mode: SessionMode,
+) -> SetupDialog {
+    let flavor = if session_mode == SessionMode::Wol {
         SetupFlavor::Wol
     } else {
         SetupFlavor::Lan
     };
-    setup_dialog(frontend, shell_layout, match_state.session.host(), flavor)
+    setup_dialog_of(wol, shell_layout, session.host(), flavor)
 }
 
 /// The setup dialog this process presents. Only native diagnostics keep the
@@ -699,8 +714,17 @@ pub(crate) fn setup_dialog(
     host: bool,
     flavor: SetupFlavor,
 ) -> SetupDialog {
+    setup_dialog_of(frontend.wol.as_ref(), shell_layout, host, flavor)
+}
+
+pub(crate) fn setup_dialog_of(
+    wol: Option<&crate::app::shell_wol::WolVisit>,
+    shell_layout: &ShellLayout,
+    host: bool,
+    flavor: SetupFlavor,
+) -> SetupDialog {
     let modern = match flavor {
-        SetupFlavor::Wol => frontend.wol.as_ref().is_some_and(|visit| visit.modern_ui()),
+        SetupFlavor::Wol => wol.is_some_and(|visit| visit.modern_ui()),
         SetupFlavor::Lan => !shell_layout.native_controls(),
     };
     SetupDialog {
@@ -1321,7 +1345,10 @@ fn show_dialog(
     );
     frontend.skirmish_shell_state.set_choose_map_modal(None);
     shell_art.clear_map_preview();
-    shell_transition::invalidate_main_menu_dialog_instance(frontend, dialogs);
+    crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(
+        &mut frontend.chrome,
+        dialogs,
+    );
     window.request_redraw();
 }
 

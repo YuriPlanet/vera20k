@@ -10,7 +10,7 @@
 use super::gui_paint::{ButtonArt, CellRow, ComboArt, GuiStyle, HostRows, Picture};
 use super::{SHELL_CONTROL_DEPTH, SHELL_LABEL_TEXT_RGB};
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
+use crate::app::shell_wol::WolVisit;
 use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -483,7 +483,7 @@ pub(crate) fn paint_wol_player_card(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -496,7 +496,7 @@ pub(crate) fn paint_wol_player_card(
     };
     let layout = &view.layout;
     paint.controls = online_box(atlas, layout.dialog, scale);
-    let Some(lobby) = frontend.wol.as_ref().and_then(|visit| visit.lobby()) else {
+    let Some(lobby) = wol.and_then(|visit| visit.lobby()) else {
         return paint;
     };
     // The name's badge, the rows' captions and values and the status line
@@ -576,13 +576,13 @@ pub(crate) fn paint_wol_card_countries(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     scale: ShellScale,
 ) -> WolLobbyPaint {
-    let lobby = frontend.wol.as_ref().and_then(|visit| visit.lobby());
+    let lobby = wol.and_then(|visit| visit.lobby());
     let Some((ui, node)) =
         lobby.and_then(|lobby| Some((&lobby.ui, lobby.ui.node(CARD_COUNTRIES)?)))
     else {

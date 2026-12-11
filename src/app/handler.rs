@@ -548,10 +548,13 @@ impl App {
                     );
                     crate::app::input::coop_score::cursor_moved(
                         &state.renderer,
-                        &state.frontend,
+                        &state.frontend.scores,
+                        &state.frontend.multiplayer_shell_runtime,
                         &mut state.dialogs,
                         &state.shell_layout,
-                        &state.match_state,
+                        &state.match_state.session,
+                        &state.match_state.sim_runtime,
+                        &state.match_state.input,
                         rules,
                         &state.strings,
                         &mut sounds,
@@ -571,7 +574,7 @@ impl App {
                     );
                 }
                 Some((button, edge)) => {
-                    crate::app::input::coop_score::mouse(state, button, edge.is_pressed())
+                    crate::app::online_driver::coop_score_mouse(state, button, edge.is_pressed())
                 }
             },
             ScreenPage::CampaignScore if left => Self::handle_campaign_score_mouse(state, down),
@@ -1565,7 +1568,7 @@ impl App {
             // The co-op result page's sidebar-bottom Quit is what BACK means
             // there: Continue readies the next round, which is a forward
             // action, not a back.
-            ScreenPage::CoopScore => crate::app::cooperative_round::apply_action(
+            ScreenPage::CoopScore => crate::app::online_driver::coop_apply_action(
                 state,
                 crate::ui::coop_score_shell::CoopScoreAction::Quit,
             ),
@@ -1695,7 +1698,7 @@ impl App {
             state.frontend.chrome.screen(),
         );
         match screen {
-            ScreenPage::CoopScore => return crate::app::input::coop_score::key(state, event),
+            ScreenPage::CoopScore => return crate::app::online_driver::coop_score_key(state, event),
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
                 if pressed
                     && let PhysicalKey::Code(code) = event.physical_key
@@ -2422,7 +2425,10 @@ impl App {
             }
             ScreenPage::Campaign => {
                 let slide_running =
-                    crate::app::frontend::shell_transition::shell_slide_running(frontend);
+                    crate::app::frontend::shell_transition::shell_slide_running(
+                        &frontend.chrome,
+                        &frontend.shell_exit,
+                    );
                 super::shell_campaign::poll_campaign(
                     &mut frontend.campaign_shell,
                     slide_running,
@@ -4288,7 +4294,7 @@ impl ApplicationHandler for App {
                 crate::app::input::multiplayer_setup::poll,
                 |state| {
                     use crate::app::input::coop_score;
-                    coop_score::active(&state.frontend)
+                    coop_score::active(&state.frontend.chrome, &state.frontend.scores)
                         .then(|| coop_score::poll(&state.platform.window, &mut state.dialogs))
                         .flatten()
                 },

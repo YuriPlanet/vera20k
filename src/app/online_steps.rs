@@ -2,7 +2,7 @@
 //! online layer untangles its deferred shell-exit continuations.
 
 use crate::app::frontend::shell_chrome::ShellSlideKind;
-use crate::app::frontend::shell_transition::ShellExitThen;
+use crate::app::shell_driver::ShellExitThen;
 
 /// What an input handler or poll asks its entry point to run, at the point it
 /// returned (`App::apply_step`).

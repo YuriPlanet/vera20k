@@ -120,7 +120,7 @@ impl Layers {
                 rules,
                 settings,
             ),
-            coop_score: crate::app::input::coop_score::active(frontend),
+            coop_score: crate::app::input::coop_score::active(&frontend.chrome, &frontend.scores),
             campaign_score: crate::app::shell_main_menu::campaign_score_shell_active(
                 shell_art,
                 &frontend.chrome,
@@ -313,7 +313,8 @@ pub(crate) fn input_layer<R>(
 ) -> InputLayer {
     Layers {
         shell_transition: crate::app::frontend::shell_transition::blocks_shell_input(
-            frontend, exit,
+            &frontend.slide_context(),
+            exit,
         ),
         ..Layers::of(
             platform,

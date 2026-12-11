@@ -1524,7 +1524,7 @@ pub(crate) fn leaves_escape(lan: Option<&LanShellRuntime>) -> bool {
 
 pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
     if event.state.is_pressed()
-        && !shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+        && !shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit)
     {
         let code = match event.physical_key {
             PhysicalKey::Code(code) => Some(code),
@@ -1547,7 +1547,7 @@ pub(crate) fn ime_chat_rect(
 ) -> Option<crate::ui::shell::geom::RectPx> {
     let routed = *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
         && frontend.chrome.shell_route() == ShellRoute::LanLobby
-        && !shell_transition::blocks_shell_input(frontend, exit);
+        && !shell_transition::blocks_shell_input(&frontend.slide_context(), exit);
     let chat = dialogs.focused_control(PAGE.dialog) == Some(CHAT);
     frontend
         .lan
@@ -1770,7 +1770,7 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
 
 pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     if button != MouseButton::Left
-        || shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+        || shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit)
     {
         return;
     }

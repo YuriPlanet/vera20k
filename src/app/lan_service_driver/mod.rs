@@ -1733,7 +1733,9 @@ fn receive_campaign_control(
                 && matches!(record.signal, Signal::StageBegun(_)))
             .then_some(incoming);
             crate::app::match_runtime::stage_result::receive(
-                match_state,
+                match_state.lan_service.as_ref(),
+                match_state.live_network.as_ref(),
+                &mut match_state.session,
                 source,
                 record.signal,
                 receipt,

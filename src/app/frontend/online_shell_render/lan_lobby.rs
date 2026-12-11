@@ -8,7 +8,6 @@ use super::in_game_shell::{
 };
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
@@ -22,6 +21,7 @@ use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text_reveal::PathAReveal;
 use crate::ui::lan_shell::{CHAT_LOG, GAMES, JOIN, PAGE, PLAYERS, STATUS, TITLE};
 use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::time::Instant;
 
 /// Whether box button `id` shows pushed (612B70).
@@ -106,6 +106,7 @@ pub(crate) fn render_lan_lobby(
     renderer: &mut RendererState,
     shell_art: &ShellArt,
     frontend: &mut FrontendState,
+    exit_wave: Option<&ShellFrameWave>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
@@ -139,11 +140,7 @@ pub(crate) fn render_lan_lobby(
     let scale = layout.page.scale;
     let width = renderer.window_chrome_width(frontend.chrome.screen());
     let height = renderer.window_chrome_height(frontend.chrome.screen());
-    let exit = crate::app::frontend::shell_transition::shell_exit_wave(
-        &frontend.shell_exit,
-        ShellSlideKind::LanLobby,
-    )
-    .cloned();
+    let exit = exit_wave.cloned();
     let leaving = exit.is_some();
     let wave = exit.or_else(|| frontend.chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();

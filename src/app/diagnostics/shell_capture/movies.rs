@@ -2385,11 +2385,12 @@ impl MoviesCapture {
                 frontend.shell_exit.is_none()
                     && crate::app::frontend::shell_transition::current_shell_slide_target(
                         shell_art,
-                        frontend,
+                        &frontend.slide_context(),
                         movie_player,
                         movies,
                         shell_layout,
-                        match_state,
+                        &match_state.session,
+                        match_state.session_mode(),
                     ) == Some(ShellSlideKind::MainMenu)
             }
             MoviesTarget::WolWelcome {
