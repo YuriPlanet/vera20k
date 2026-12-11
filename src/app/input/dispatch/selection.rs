@@ -109,22 +109,22 @@ pub(crate) fn selected_in_order(
         selected_stable_ids_in_order(
             sim,
             rules,
-            &input.selection_order,
-            input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         )
     };
     if let Some(sim) = sim
-        && !input.selection_order_pending
+        && !input.selection_order_pending()
         && input
             .selection_committed
             .as_ref()
-            .is_some_and(|committed| committed.holds(sim, rules, &input.selection_order))
+            .is_some_and(|committed| committed.holds(sim, rules, input.selection_order()))
     {
         debug_assert!(
-            !crate::sim::live_read_check_enabled() || input.selection_order == read(),
+            !crate::sim::live_read_check_enabled() || input.selection_order() == read(),
             "the committed selection ledger differs from the selected objects"
         );
-        return input.selection_order.clone();
+        return input.selection_order().to_vec();
     }
     read()
 }
@@ -295,8 +295,7 @@ pub(crate) fn reconcile_selection_order_after_sim(
 ) {
     let _ = show_flash_on_selecting;
     let Some(runtime) = sim_runtime.runtime() else {
-        input.selection_order.clear();
-        input.selection_order_pending = false;
+        input.clear_selection_order();
         input.category_navigation = Default::default();
         // RESIDUAL: native keeps the scope byte B0FE64 from one scenario
         // into the next; a new VERA match starts with an on-screen scope.
@@ -337,13 +336,12 @@ pub(super) fn reconcile_selection_order_for_sim(
     let (order, pending) = selection_order_for_world(
         sim,
         rules,
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
         logic_selects,
     );
     input.selection_committed = (!pending).then(|| CommittedSelection::of(sim, rules, &order));
-    input.selection_order = order;
-    input.selection_order_pending = pending;
+    input.replace_selection_order(order, pending);
 }
 
 /// Shared reconciliation decision for the live input ledger and a saved
@@ -422,8 +420,8 @@ pub(crate) fn apply_selection_mutation(
         let current = selected_stable_ids_in_order(
             Some(sim),
             rules,
-            &ctx.input.selection_order,
-            ctx.input.selection_order_pending,
+            ctx.input.selection_order(),
+            ctx.input.selection_order_pending(),
         );
         resolve_selection_mutation(
             sim,
@@ -485,8 +483,7 @@ pub(crate) fn apply_selection_mutation(
             *id,
         );
     }
-    ctx.input.selection_order = ordered.clone();
-    ctx.input.selection_order_pending = true;
+    ctx.input.replace_selection_order(ordered.clone(), true);
     ctx.input.guard_zone.disarm();
     let Some(owner) = ctx.bus.local_owner() else {
         return true;

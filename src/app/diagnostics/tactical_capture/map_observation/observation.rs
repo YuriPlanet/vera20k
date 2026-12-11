@@ -136,8 +136,8 @@ pub(super) fn capture_tooltip(match_state: &MatchState) -> Result<Value> {
     let input = &match_state.input;
     let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let point = crate::map::terrain::screen_to_plane_leptons(world.0, world.1);
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
@@ -148,8 +148,8 @@ pub(super) fn capture_tooltip(match_state: &MatchState) -> Result<Value> {
     });
     Ok(json!({
         "cursor_px": input.cursor_px(),
-        "camera_top_left": [input.camera_x, input.camera_y],
-        "camera_zoom": input.zoom_level,
+        "camera_top_left": [input.camera_x(), input.camera_y()],
+        "camera_zoom": input.zoom_level(),
         "cursor_coordinates": input.cursor_coordinates_enabled(),
         "captured": input.tactical_mouse.is_captured(),
         "input_locked": view.session().input_locked(),

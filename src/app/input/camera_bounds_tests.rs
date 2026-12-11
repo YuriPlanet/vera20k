@@ -14,20 +14,20 @@ fn saved_zoom_respects_the_wheel_preference_without_moving_the_center_or_focus()
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
         input.pending_camera_scroll.request((99., -80.));
         restore_camera_input(&mut input, &saved, viewport, enabled);
-        assert_eq!(input.zoom_level, expected_zoom);
-        assert_eq!(input.zoom_target, expected_zoom);
+        assert_eq!(input.zoom_level(), expected_zoom);
+        assert_eq!(input.zoom_target(), expected_zoom);
         let center = tactical_camera_center(
-            (input.camera_x, input.camera_y),
+            (input.camera_x(), input.camera_y()),
             viewport.0 as f32,
             viewport.1 as f32,
-            input.zoom_level,
+            input.zoom_level(),
         );
         assert_eq!(center, (2100., 1600.));
         assert_eq!(input.pending_camera_scroll.world_pixels, (0., 0.));
         assert_eq!(
             input
                 .pending_camera_scroll
-                .saved_view(center, input.zoom_level),
+                .saved_view(center, input.zoom_level()),
             crate::sim::snapshot::SavedTacticalView {
                 zoom: expected_zoom,
                 ..saved.clone()

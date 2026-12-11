@@ -87,7 +87,7 @@ pub(crate) fn building_under_cursor(
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<u64> {
     let (world_x, world_y) =
-        crate::app::input::camera::screen_point_to_world(input, input.cursor_x, input.cursor_y);
+        crate::app::input::camera::screen_point_to_world(input, input.cursor_x(), input.cursor_y());
     let id = super::commands::visible_object_under_point(pick, rules, world_x, world_y)?;
     let runtime = pick.sim_runtime.runtime()?;
     admits(&runtime.simulation, rules?, id).then_some(id)

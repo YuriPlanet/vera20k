@@ -168,8 +168,7 @@ impl MapPictureSession {
             // The battle starts with the cursor at the battlefield's centre
             // (`loading::transitions`); it rests on the sidebar instead,
             // outside every frame's battlefield.
-            match_state.input.cursor_x = (FRAME.0 - 80) as f32;
-            match_state.input.cursor_y = (FRAME.1 - 44) as f32;
+            match_state.input.set_cursor_position((FRAME.0 - 80) as f32, (FRAME.1 - 44) as f32);
         }
         let plan = self.plan.as_ref().expect("planned above");
         let camera = plan.tiles[self.next_tile].camera;
@@ -341,7 +340,7 @@ impl MapPictureSession {
         let plan = self.plan.as_mut().context("no plan for the frame")?;
         // The renderer draws the world at the rounded camera (`update_camera`).
         let input = &match_state.input;
-        let camera = (input.camera_x.round() as i32, input.camera_y.round() as i32);
+        let camera = (input.camera_x().round() as i32, input.camera_y().round() as i32);
         plan.canvas.add(
             plan.tiles[self.next_tile].fills,
             camera,

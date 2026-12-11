@@ -2225,8 +2225,8 @@ impl App {
             ScreenPage::LauncherOptions => {
                 if let Some(mut dialog) = state.frontend.options_dialog.take() {
                     let (x, y) = (
-                        state.match_state.input.cursor_x as i32,
-                        state.match_state.input.cursor_y as i32,
+                        state.match_state.input.cursor_x() as i32,
+                        state.match_state.input.cursor_y() as i32,
                     );
                     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
                         &state.platform,
@@ -2639,8 +2639,8 @@ impl App {
 /// Camera displacement in screen pixels. The normal camera clamp runs per frame.
 #[cfg(target_os = "android")]
 fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
-    let zoom = input.zoom_level.max(0.01);
-    let position = (input.camera_x + dx / zoom, input.camera_y + dy / zoom);
+    let zoom = input.zoom_level().max(0.01);
+    let position = (input.camera_x() + dx / zoom, input.camera_y() + dy / zoom);
     crate::app::input::camera::set_camera_position(input, position);
 }
 

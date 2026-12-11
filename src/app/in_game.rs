@@ -227,8 +227,7 @@ impl App {
         }
         state.audio.restore_sound_master();
         state.match_state.match_audio.reset_for_new_match();
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
     }
 
     /// Start_Scenario's inputs for the installed campaign mission again

@@ -1006,8 +1006,8 @@ impl MatchState {
                             &self.match_presentation.sidebar_layout_spec,
                         ),
                         view.top_buttons.iter().map(|button| button.rect),
-                        self.input.cursor_x,
-                        self.input.cursor_y,
+                        self.input.cursor_x(),
+                        self.input.cursor_y(),
                     )
                 });
         let radar_snapshot = self.radar_cursor_snapshot(platform, renderer, frontend, rules, settings);
@@ -1028,7 +1028,7 @@ impl MatchState {
             && self
                 .match_presentation
                 .left_sw_bar
-                .contains_point(self.input.cursor_x, self.input.cursor_y);
+                .contains_point(self.input.cursor_x(), self.input.cursor_y());
         let (timer_x, timer_y) = crate::app::presentation::super_timers::cursor_in_view(
             platform,
             renderer,
@@ -1287,8 +1287,8 @@ impl MatchState {
         let owner = self.local_player_owner()?;
         let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
             &self.input,
-            self.input.cursor_x,
-            self.input.cursor_y,
+            self.input.cursor_x(),
+            self.input.cursor_y(),
         );
         crate::app::input::entity_pick::tactical_hover_object_at_point(
             self.presented_world(config, rules, sim),

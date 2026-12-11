@@ -97,14 +97,14 @@ pub(crate) fn saved_tactical_view(
     let (width, height) =
         tactical_centring_size(platform, renderer, screen, sidebar_layout_spec, settings);
     let center = tactical_camera_center(
-        (input.camera_x, input.camera_y),
+        (input.camera_x(), input.camera_y()),
         width as f32,
         height as f32,
-        input.zoom_level,
+        input.zoom_level(),
     );
     input
         .pending_camera_scroll
-        .saved_view(center, input.zoom_level)
+        .saved_view(center, input.zoom_level())
 }
 
 pub(crate) fn validate_saved_tactical_view(
@@ -165,12 +165,11 @@ pub(crate) fn restore_tactical_view(
         input,
         world,
         settings,
-        (input.camera_x, input.camera_y),
+        (input.camera_x(), input.camera_y()),
         renderer.render_width(screen) as f32,
         renderer.render_height(screen) as f32,
     );
-    input.camera_x = point.0;
-    input.camera_y = point.1;
+    input.set_camera_position(point.0, point.1);
 }
 
 /// Whether the player zooms the camera: by the wheel (`MouseWheelZoom=`), or
@@ -199,8 +198,7 @@ fn restore_camera_input(
     } else {
         1.0
     };
-    input.zoom_level = zoom;
-    input.zoom_target = zoom;
+    input.set_zoom_immediate(zoom);
     let point = tactical_camera_top_left(
         (
             saved.view_center_world_pixels[0],
@@ -210,8 +208,7 @@ fn restore_camera_input(
         viewport.1 as f32,
         zoom,
     );
-    input.camera_x = point.0;
-    input.camera_y = point.1;
+    input.set_camera_position(point.0, point.1);
     input.pending_camera_scroll.restore_saved_view(saved);
 }
 
@@ -427,8 +424,7 @@ pub(crate) fn set_camera_position(
     input: &mut crate::app::input::state::MatchInputState,
     point: (f32, f32),
 ) {
-    input.camera_x = point.0;
-    input.camera_y = point.1;
+    input.set_camera_position(point.0, point.1);
     input.pending_camera_scroll.clear();
 }
 
@@ -793,7 +789,7 @@ pub(crate) fn camera_input_idle(
         && input.edge_scroll.coasting_direction().is_none()
         && !touch_owns_pointer(input)
         && edge_scroll_intent(
-            (input.cursor_x, input.cursor_y),
+            (input.cursor_x(), input.cursor_y()),
             renderer.render_width(screen) as i32,
             renderer.render_height(screen) as i32,
         )
@@ -951,10 +947,10 @@ pub(crate) fn tactical_centre_cell(
         settings,
     );
     let (world_x, world_y) = tactical_camera_center(
-        (input.camera_x, input.camera_y),
+        (input.camera_x(), input.camera_y()),
         tactical_w as f32,
         tactical_h as f32,
-        input.zoom_level,
+        input.zoom_level(),
     );
     crate::app::match_runtime::sim_tick::world_point_to_cell(
         world_x,
@@ -1426,7 +1422,7 @@ fn latch_right_drag(renderer: &RendererState, screen: &GameScreen, input: &mut M
     let resolution_scale = renderer
         .tactical_zoom(screen)
         .map_or(1.0, |zoom| zoom.scale());
-    let cursor = (input.cursor_x, input.cursor_y);
+    let cursor = (input.cursor_x(), input.cursor_y());
     let poll = input.tactical_mouse.poll_right_drag(
         cursor,
         system_drag_metrics_px(),
@@ -1451,14 +1447,14 @@ fn right_drag_pan_request(
     }
     let (dx, dy) = right_drag_pan_step(
         input.tactical_mouse.right_anchor,
-        (input.cursor_x, input.cursor_y),
+        (input.cursor_x(), input.cursor_y()),
         renderer.render_width(screen) as f32,
         renderer.render_height(screen) as f32,
         world.scroll_rate,
     );
     // The pan distance is in window pixels. Stock YR has no world zoom, so the
     // divide is VERA-internal and exact at zoom 1.0.
-    (dx / input.zoom_level, dy / input.zoom_level)
+    (dx / input.zoom_level(), dy / input.zoom_level())
 }
 
 /// Arrow-key scroll distance for one scroll step, in world pixels.
@@ -1529,7 +1525,7 @@ pub(crate) fn queue_keyboard_scroll(
     }
     input
         .pending_camera_scroll
-        .request((movement.0 / input.zoom_level, movement.1 / input.zoom_level));
+        .request((movement.0 / input.zoom_level(), movement.1 / input.zoom_level()));
 }
 
 /// The scroll steps this pass owes (see the scroll clock above). `admitted` is
@@ -1620,7 +1616,7 @@ pub(crate) fn sample_mouse_scroll(
         return Some(movement);
     }
     // The carry is in window pixels; the steps are in world pixels.
-    let zoom = input.zoom_level;
+    let zoom = input.zoom_level();
     let whole = whole_window_pixels(
         &mut input.edge_scroll.mouse_carry,
         (movement.0 * zoom, movement.1 * zoom),
@@ -1721,7 +1717,7 @@ fn mouse_scroll_step(
         && !touch_owns_pointer(input)
     {
         let scroll_rate = world.scroll_rate;
-        let active_direction = edge_scroll_intent((input.cursor_x, input.cursor_y), sw as i32, sh as i32);
+        let active_direction = edge_scroll_intent((input.cursor_x(), input.cursor_y()), sw as i32, sh as i32);
         let requested_direction =
             active_direction.or_else(|| input.edge_scroll.coasting_direction());
         let movement_allowed = requested_direction.is_none_or(|direction| {
@@ -1735,9 +1731,10 @@ fn mouse_scroll_step(
         .map_or(DEFAULT_SCROLL_MULTIPLIER, |rules| {
             rules.general.scroll_multiplier
         });
+        let cursor = input.cursor_position();
         let (dx, dy) = edge_scroll_step_with_context(
             &mut input.edge_scroll,
-            (input.cursor_x, input.cursor_y),
+            cursor,
             sw as i32,
             sh as i32,
             scroll_rate,
@@ -1749,7 +1746,7 @@ fn mouse_scroll_step(
         // The speed table is in window pixels. Stock YR has no world zoom, so
         // the divide is VERA-internal: it keeps the on-screen scroll rate
         // constant across VERA's zoom range and is exact at zoom 1.0.
-        return (dx / input.zoom_level, dy / input.zoom_level);
+        return (dx / input.zoom_level(), dy / input.zoom_level());
     }
     right_drag_pan_request(renderer, screen, input, world)
 }
@@ -1765,7 +1762,7 @@ pub(crate) fn commit_camera_scroll(
     settings: &RetailOptionsProfile,
     mouse: (f32, f32),
 ) {
-    let current = (input.camera_x, input.camera_y);
+    let current = (input.camera_x(), input.camera_y());
     let mut pending = std::mem::take(&mut input.pending_camera_scroll);
     let point = pending.commit(current, mouse, |point| {
         clamp_camera_point_for_state(
@@ -1779,8 +1776,7 @@ pub(crate) fn commit_camera_scroll(
         )
     });
     input.pending_camera_scroll = pending;
-    input.camera_x = point.0;
-    input.camera_y = point.1;
+    input.set_camera_position(point.0, point.1);
 }
 
 /// The admitted Logic visit owns cinematic progress, irrespective of whether
@@ -1804,7 +1800,7 @@ pub(crate) fn advance_camera_ai(
         world.sidebar_layout_spec,
         settings,
     );
-    let current = (input.camera_x, input.camera_y);
+    let current = (input.camera_x(), input.camera_y());
     let admission = CameraAiFrame {
         frame,
         // The restate briefing zeroes g_ScenarioStarted while it is open
@@ -1825,7 +1821,7 @@ pub(crate) fn advance_camera_ai(
         mouse,
         admission,
         (width as f32, height as f32),
-        input.zoom_level,
+        input.zoom_level(),
         |point| {
             clamp_camera_point_for_state(
                 platform,
@@ -1839,8 +1835,7 @@ pub(crate) fn advance_camera_ai(
         },
     );
     input.pending_camera_scroll = pending;
-    input.camera_x = point.0;
-    input.camera_y = point.1;
+    input.set_camera_position(point.0, point.1);
 }
 
 /// Team Script34 and TAction48 use FocusOn6D2420 with their literal velocity; TAction112 uses
@@ -1864,20 +1859,20 @@ pub(crate) fn apply_trigger_camera(
         settings,
     );
     let viewport = (width as f32, height as f32);
-    let current = (input.camera_x, input.camera_y);
+    let current = (input.camera_x(), input.camera_y());
     if let Some(velocity) = velocity {
         if !input.pending_camera_scroll.focus_on(
             current,
             coord,
             velocity,
             viewport,
-            input.zoom_level,
+            input.zoom_level(),
         ) {
             log::warn!("Trigger48 rejected invalid camera velocity {velocity}");
         }
     } else {
         let target = crate::util::lepton::absolute_leptons_to_screen(coord[0], coord[1], coord[2]);
-        let point = tactical_camera_top_left(target, viewport.0, viewport.1, input.zoom_level);
+        let point = tactical_camera_top_left(target, viewport.0, viewport.1, input.zoom_level());
         let render_size = (
             renderer.render_width(screen) as f32,
             renderer.render_height(screen) as f32,
@@ -1921,11 +1916,11 @@ pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
         return;
     }
     let target =
-        (input.zoom_target * (lines / NOTCHES_PER_DOUBLING).exp2()).clamp(MIN_ZOOM, MAX_ZOOM);
-    if (target - input.zoom_target).abs() < 1e-6 {
+        (input.zoom_target() * (lines / NOTCHES_PER_DOUBLING).exp2()).clamp(MIN_ZOOM, MAX_ZOOM);
+    if (target - input.zoom_target()).abs() < 1e-6 {
         return;
     }
-    let anchor = [input.cursor_x, input.cursor_y];
+    let anchor = [input.cursor_x(), input.cursor_y()];
     ease_zoom_around(input, anchor, target);
 }
 
@@ -2034,10 +2029,10 @@ fn pinch_view(
     };
     let (from, to) = (frame(pinch.from), frame(pinch.to));
     let scale = pinch.scale as f32;
-    let zoom = input.zoom_level;
+    let zoom = input.zoom_level();
     let world = (
-        from.0 / zoom + input.camera_x,
-        from.1 / zoom + input.camera_y,
+        from.0 / zoom + input.camera_x(),
+        from.1 / zoom + input.camera_y(),
     );
     let scale = if scale.is_finite() && scale > 0.0 {
         scale
@@ -2049,15 +2044,13 @@ fn pinch_view(
         // and carries its anchor along, so the ease does not pull the map
         // back.
         let moved = ((from.0 - to.0) / zoom, (from.1 - to.1) / zoom);
-        input.zoom_anchor_world[0] += moved.0;
-        input.zoom_anchor_world[1] += moved.1;
+        input.offset_zoom_anchor_world(moved.0, moved.1);
     } else {
         // No ease: the view follows the hand, so the target is where it is.
         let zoom = (zoom * scale).clamp(min_zoom.min(MAX_ZOOM), MAX_ZOOM);
-        input.zoom_level = zoom;
-        input.zoom_target = zoom;
+        input.set_zoom_immediate(zoom);
     }
-    let zoom = input.zoom_level;
+    let zoom = input.zoom_level();
     set_camera_position(input, (world.0 - to.0 / zoom, world.1 - to.1 / zoom));
 }
 
@@ -2109,7 +2102,7 @@ fn middle_press_view_reset(
     (width, height): (u32, u32),
     mouse_wheel_zoom: bool,
 ) -> bool {
-    if !mouse_wheel_zoom || !viewport_contains(battlefield, (input.cursor_x, input.cursor_y)) {
+    if !mouse_wheel_zoom || !viewport_contains(battlefield, (input.cursor_x(), input.cursor_y())) {
         return false;
     }
     ease_zoom_around(input, [width as f32 / 2.0, height as f32 / 2.0], 1.0);
@@ -2136,13 +2129,15 @@ pub(crate) fn ease_zoom_to_centre(
 /// Start an ease to `zoom` (clamped to the wheel's range) that keeps the
 /// world point now at frame pixel `anchor` there (`animate_zoom`).
 fn ease_zoom_around(input: &mut MatchInputState, anchor: [f32; 2], zoom: f32) {
-    let current = input.zoom_level;
-    input.zoom_anchor_world = [
-        anchor[0] / current + input.camera_x,
-        anchor[1] / current + input.camera_y,
-    ];
-    input.zoom_anchor_screen = anchor;
-    input.zoom_target = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+    let current = input.zoom_level();
+    input.set_zoom_anchor(
+        [
+            anchor[0] / current + input.camera_x(),
+            anchor[1] / current + input.camera_y(),
+        ],
+        anchor,
+    );
+    input.set_zoom_target(zoom.clamp(MIN_ZOOM, MAX_ZOOM));
 }
 
 /// Whether the cursor is over the battlefield rather than the sidebar column
@@ -2223,7 +2218,7 @@ fn viewport_contains((left, top, width, height): (u32, u32, u32, u32), (x, y): (
 
 /// Whether [`animate_zoom`] would leave the zoom and camera as they are.
 pub(crate) fn zoom_settled(input: &MatchInputState) -> bool {
-    (input.zoom_level - input.zoom_target).abs() <= 1e-7
+    (input.zoom_level() - input.zoom_target()).abs() <= 1e-7
 }
 
 /// Animate zoom_level toward zoom_target each frame, adjusting the camera so
@@ -2236,10 +2231,10 @@ pub(crate) fn animate_zoom(
     world: CameraWorld<'_>,
     settings: &RetailOptionsProfile,
 ) {
-    let diff = input.zoom_target - input.zoom_level;
+    let diff = input.zoom_target() - input.zoom_level();
     if diff.abs() < ZOOM_SNAP {
-        if (input.zoom_level - input.zoom_target).abs() > 1e-7 {
-            input.zoom_level = input.zoom_target;
+        if (input.zoom_level() - input.zoom_target()).abs() > 1e-7 {
+            input.set_zoom_level(input.zoom_target());
             let sw = renderer.render_width(screen) as f32;
             let sh = renderer.render_height(screen) as f32;
             clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
@@ -2247,14 +2242,14 @@ pub(crate) fn animate_zoom(
         return;
     }
 
-    input.zoom_level += diff * ZOOM_EASE;
+    input.set_zoom_level(input.zoom_level() + diff * ZOOM_EASE);
 
     // Adjust camera so the anchor world point stays at the anchor screen position:
     //   anchor_world_x = anchor_screen_x / zoom + camera_x
     //   camera_x = anchor_world_x - anchor_screen_x / zoom
     let point = (
-        input.zoom_anchor_world[0] - input.zoom_anchor_screen[0] / input.zoom_level,
-        input.zoom_anchor_world[1] - input.zoom_anchor_screen[1] / input.zoom_level,
+        input.zoom_anchor_world()[0] - input.zoom_anchor_screen()[0] / input.zoom_level(),
+        input.zoom_anchor_world()[1] - input.zoom_anchor_screen()[1] / input.zoom_level(),
     );
     set_camera_position(input, point);
 
@@ -2339,7 +2334,7 @@ pub(crate) fn tactical_view_height(
     settings: &RetailOptionsProfile,
 ) -> f32 {
     tactical_viewport_px(platform, renderer, screen, sidebar_layout_spec, settings).3 as f32
-        / input.zoom_level
+        / input.zoom_level()
 }
 
 /// The tactical dimensions of the current match frame: Active YR's frame less
@@ -2416,7 +2411,7 @@ pub(crate) fn battlefield_lane_camera(
     settings: &RetailOptionsProfile,
 ) -> [f32; 2] {
     let (x, y) = tactical_origin_px(platform, renderer, screen, sidebar_layout_spec, settings);
-    [input.camera_x + x as f32, input.camera_y + y as f32]
+    [input.camera_x() + x as f32, input.camera_y() + y as f32]
 }
 
 /// The battlefield's top-left corner in the frame, in world pixels at the
@@ -2431,7 +2426,7 @@ pub(crate) fn tactical_origin_world(
 ) -> (f32, f32) {
     let (x, y, _, _) =
         tactical_viewport_px(platform, renderer, screen, sidebar_layout_spec, settings);
-    let zoom = input.zoom_level;
+    let zoom = input.zoom_level();
     (x as f32 / zoom, y as f32 / zoom)
 }
 
@@ -2552,7 +2547,7 @@ pub(crate) fn center_camera_on_lepton_point(
         world_pt,
         tactical_w as f32,
         tactical_h as f32,
-        input.zoom_level,
+        input.zoom_level(),
     );
     set_camera_position(input, (cx, cy));
     clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
@@ -2608,8 +2603,8 @@ pub(crate) fn center_view_on_selection(
     let ordered = crate::app::input::dispatch::selected_stable_ids_in_order(
         world.sim_runtime.runtime().map(|rt| &rt.simulation),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, world.sim_runtime.rules()),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     let coords: Vec<(i32, i32, i32)> = {
         let Some(sim) = world.sim_runtime.runtime().map(|rt| &rt.simulation) else {
@@ -2649,8 +2644,8 @@ pub(crate) fn toggle_follow_target(
     let first_selected = crate::app::input::dispatch::selected_stable_ids_in_order(
         sim_runtime.runtime().map(|rt| &rt.simulation),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules()),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     )
     .first()
     .copied();
@@ -2756,7 +2751,7 @@ pub(crate) fn center_camera_on_cell(
         world_pt,
         tactical_w as f32,
         tactical_h as f32,
-        input.zoom_level,
+        input.zoom_level(),
     );
     set_camera_position(input, (cx, cy));
     clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
@@ -2785,12 +2780,11 @@ pub(crate) fn clamp_camera_to_playable_area(
         input,
         world,
         settings,
-        (input.camera_x, input.camera_y),
+        (input.camera_x(), input.camera_y()),
         sw,
         sh,
     );
-    input.camera_y = camera_y;
-    input.camera_x = camera_x;
+    input.set_camera_position(camera_x, camera_y);
 }
 
 fn constrain_zoom_to_texture(
@@ -2806,7 +2800,7 @@ fn constrain_zoom_to_texture(
     let texture_floor = extent_zoom_floor([sw, sh], texture_limit);
     #[cfg(feature = "video")]
     let player_floor = input
-        .zoom_floor_override
+        .zoom_floor_override()
         .unwrap_or(MIN_ZOOM)
         .max(texture_floor);
     #[cfg(not(feature = "video"))]
@@ -2823,8 +2817,8 @@ fn constrain_zoom_to_texture(
     };
     #[cfg(not(feature = "telemetry-dashboard"))]
     let minimum_zoom = player_floor;
-    input.zoom_level = input.zoom_level.clamp(minimum_zoom, MAX_ZOOM);
-    input.zoom_target = input.zoom_target.clamp(minimum_zoom, MAX_ZOOM);
+    input.set_zoom_level(input.zoom_level().clamp(minimum_zoom, MAX_ZOOM));
+    input.set_zoom_target(input.zoom_target().clamp(minimum_zoom, MAX_ZOOM));
 }
 
 fn extent_zoom_floor(extent: [f32; 2], texture_limit: u32) -> f32 {
@@ -2870,7 +2864,7 @@ fn clamp_camera_point_for_state(
     let viewport = (viewport_w as f32, viewport_h as f32);
     // What has to stay inside the map is the battlefield, which a layout may
     // start further in than the frame's corner, where the stored camera is.
-    let zoom = input.zoom_level;
+    let zoom = input.zoom_level();
     let origin = (origin_x as f32 / zoom, origin_y as f32 / zoom);
     let point = (point.0 + origin.0, point.1 + origin.1);
     let to_camera = |corner: (f32, f32)| (corner.0 - origin.0, corner.1 - origin.1);
@@ -2999,9 +2993,8 @@ pub(crate) fn frame_whole_tactical_view(
         view_h as f32,
         zoom,
     );
-    input.zoom_level = zoom;
-    input.zoom_target = zoom;
-    input.zoom_floor_override = Some(zoom);
+    input.set_zoom_immediate(zoom);
+    input.set_zoom_floor_override(Some(zoom));
     set_camera_position(input, (cx, cy));
     let (sw, sh) = (
         renderer.render_width(screen) as f32,
@@ -3060,12 +3053,12 @@ fn camera_scroll_direction_allowed(
     }
     let (dx, dy) = OCTANT_DELTA[scroll_dir_octant(direction)];
     let candidate = (
-        input.camera_x + dx / input.zoom_level,
-        input.camera_y + dy / input.zoom_level,
+        input.camera_x() + dx / input.zoom_level(),
+        input.camera_y() + dy / input.zoom_level(),
     );
     let clamped =
         clamp_camera_point_for_state(platform, input, world, settings, candidate, sw, sh);
-    requested_scroll_survives_clamp((input.camera_x, input.camera_y), clamped, direction)
+    requested_scroll_survives_clamp((input.camera_x(), input.camera_y()), clamped, direction)
 }
 
 fn requested_scroll_survives_clamp(
@@ -3179,7 +3172,7 @@ pub(crate) fn edge_scroll_cursor_state(
     }
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
-    let direction = edge_scroll_intent((input.cursor_x, input.cursor_y), sw as i32, sh as i32)?;
+    let direction = edge_scroll_intent((input.cursor_x(), input.cursor_y()), sw as i32, sh as i32)?;
     Some((
         direction,
         !camera_scroll_direction_allowed(platform, input, world, settings, direction, sw, sh),
@@ -3193,8 +3186,8 @@ pub(crate) fn screen_point_to_world(
 ) -> (f32, f32) {
     crate::app::match_runtime::sim_tick::screen_point_to_world_with_camera(
         (screen_x, screen_y),
-        (input.camera_x, input.camera_y),
-        input.zoom_level,
+        (input.camera_x(), input.camera_y()),
+        input.zoom_level(),
     )
 }
 
@@ -3234,10 +3227,10 @@ pub(crate) fn update_building_placement_preview(
     centre: crate::app::match_runtime::sim_tick::FoundationCentre,
 ) {
     let cursor_cell = |input: &MatchInputState| {
-        screen_point_to_world_cell(input, world.sim_runtime, input.cursor_x, input.cursor_y)
+        screen_point_to_world_cell(input, world.sim_runtime, input.cursor_x(), input.cursor_y())
     };
     let Some(type_id) = input.armed_building_type() else {
-        input.building_placement_preview = None;
+        input.clear_building_placement_preview();
         // The world copy beside a lent tick has no Cell heights to pick with.
         if !world.sim_runtime.is_lent()
             && let Some(cell) = centre.cell(
@@ -3281,7 +3274,7 @@ pub(crate) fn update_building_placement_preview(
             world.sim_runtime.rules(),
         ),
     ) else {
-        input.building_placement_preview = None;
+        input.clear_building_placement_preview();
         return;
     };
     let (fw, fh, foundation_str) = rules
@@ -3336,7 +3329,7 @@ pub(crate) fn update_building_placement_preview(
         )
     });
     input.foundation_latch = latch;
-    input.building_placement_preview = preview;
+    input.set_building_placement_preview(preview);
 }
 
 #[cfg(all(test, tests_app_input_a_c))]
@@ -3631,23 +3624,23 @@ mod camera_bounds_tests;
 fn wheel_zoom_is_continuous_anchored_on_the_cursor_and_clamped_at_the_ends() {
     use crate::app::input::state::MatchInputState;
     let mut input = MatchInputState::new(Default::default());
-    (input.camera_x, input.camera_y) = (300.0, 200.0);
-    (input.cursor_x, input.cursor_y) = (640.0, 100.0);
+    input.set_camera_position(300.0, 200.0);
+    input.set_cursor_position(640.0, 100.0);
     // Four notches double the zoom; half a line (a trackpad) moves it by
     // 2^(1/8), not to a step.
     wheel_zoom(&mut input, 4.0);
-    assert!((input.zoom_target - 2.0).abs() < 1e-6);
-    assert_eq!(input.zoom_level, 1.0, "the ease is animate_zoom's");
-    assert_eq!(input.zoom_anchor_screen, [640.0, 100.0]);
-    assert_eq!(input.zoom_anchor_world, [940.0, 300.0]);
-    input.zoom_target = 1.0;
+    assert!((input.zoom_target() - 2.0).abs() < 1e-6);
+    assert_eq!(input.zoom_level(), 1.0, "the ease is animate_zoom's");
+    assert_eq!(input.zoom_anchor_screen(), [640.0, 100.0]);
+    assert_eq!(input.zoom_anchor_world(), [940.0, 300.0]);
+    input.set_zoom_target(1.0);
     wheel_zoom(&mut input, -0.5);
-    assert!((input.zoom_target - 0.125_f32.exp2().recip()).abs() < 1e-6);
+    assert!((input.zoom_target() - 0.125_f32.exp2().recip()).abs() < 1e-6);
     // The ends hold; no notch is lost to a tier.
     wheel_zoom(&mut input, -100.0);
-    assert_eq!(input.zoom_target, MIN_ZOOM);
+    assert_eq!(input.zoom_target(), MIN_ZOOM);
     wheel_zoom(&mut input, 100.0);
-    assert_eq!(input.zoom_target, MAX_ZOOM);
+    assert_eq!(input.zoom_target(), MAX_ZOOM);
 }
 
 /// Half a tile on **both** axes from the tile corner — the Y half is the one
@@ -3671,9 +3664,9 @@ fn a_middle_press_resets_the_view_distance_only_with_wheel_zoom_over_the_battlef
     let huge = 1.0 / 1.5;
     let zoomed_out = |cursor: (f32, f32)| {
         let mut input = MatchInputState::new(Default::default());
-        (input.zoom_level, input.zoom_target) = (huge, huge);
-        (input.camera_x, input.camera_y) = (300.0, 200.0);
-        (input.cursor_x, input.cursor_y) = cursor;
+        input.set_zoom_immediate(huge);
+        input.set_camera_position(300.0, 200.0);
+        input.set_cursor_position(cursor.0, cursor.1);
         input
     };
 
@@ -3687,11 +3680,11 @@ fn a_middle_press_resets_the_view_distance_only_with_wheel_zoom_over_the_battlef
         viewport,
         true
     ));
-    assert_eq!(input.zoom_target, 1.0);
-    assert_eq!(input.zoom_level, huge, "the ease is animate_zoom's");
-    assert_eq!(input.zoom_anchor_screen, [500.0, 350.0]);
+    assert_eq!(input.zoom_target(), 1.0);
+    assert_eq!(input.zoom_level(), huge, "the ease is animate_zoom's");
+    assert_eq!(input.zoom_anchor_screen(), [500.0, 350.0]);
     assert_eq!(
-        input.zoom_anchor_world,
+        input.zoom_anchor_world(),
         [500.0 / huge + 300.0, 350.0 / huge + 200.0]
     );
 
@@ -3704,7 +3697,7 @@ fn a_middle_press_resets_the_view_distance_only_with_wheel_zoom_over_the_battlef
         viewport,
         false
     ));
-    assert_eq!(input.zoom_target, huge);
+    assert_eq!(input.zoom_target(), huge);
     let mut input = zoomed_out((1000.0, 350.0));
     assert!(!middle_press_view_reset(
         &mut input,
@@ -3712,7 +3705,7 @@ fn a_middle_press_resets_the_view_distance_only_with_wheel_zoom_over_the_battlef
         viewport,
         true
     ));
-    assert_eq!(input.zoom_target, huge);
+    assert_eq!(input.zoom_target(), huge);
 }
 
 #[cfg(test)]
@@ -3757,7 +3750,7 @@ fn a_touch_pan_over_a_black_bar_still_moves_the_map() {
         crate::ui::main_menu_dialogs::options::FrameShape::Original,
     );
     let mut input = MatchInputState::new(Default::default());
-    (input.camera_x, input.camera_y) = (300.0, 200.0);
+    input.set_camera_position(300.0, 200.0);
     // The centroid moves 100 px left and 20 px down, all of it over the left
     // bar: the map follows on both axes.
     pinch_view(
@@ -3771,7 +3764,7 @@ fn a_touch_pan_over_a_black_bar_still_moves_the_map() {
         },
         MIN_ZOOM,
     );
-    assert_eq!((input.camera_x, input.camera_y), (400.0, 180.0));
+    assert_eq!((input.camera_x(), input.camera_y()), (400.0, 180.0));
 }
 
 #[cfg(test)]
@@ -3781,10 +3774,11 @@ fn a_plain_touch_pan_leaves_a_running_zoom_ease_alone() {
     use crate::app::input::touch::Pinch;
     use winit::dpi::PhysicalPosition;
     let mut input = MatchInputState::new(Default::default());
-    (input.camera_x, input.camera_y) = (300.0, 200.0);
+    input.set_camera_position(300.0, 200.0);
     // The wheel is easing the view from 2 to 1 around a map point.
-    (input.zoom_level, input.zoom_target) = (2.0, 1.0);
-    input.zoom_anchor_world = [550.0, 350.0];
+    input.set_zoom_level(2.0);
+    input.set_zoom_target(1.0);
+    input.set_zoom_anchor_world_for_test([550.0, 350.0]);
     let step = |scale| Pinch {
         origin: PhysicalPosition::new(500.0, 300.0),
         from: PhysicalPosition::new(500.0, 300.0),
@@ -3792,13 +3786,13 @@ fn a_plain_touch_pan_leaves_a_running_zoom_ease_alone() {
         scale,
     };
     pinch_view(&mut input, None, step(1.0), MIN_ZOOM);
-    assert_eq!((input.zoom_level, input.zoom_target), (2.0, 1.0));
+    assert_eq!((input.zoom_level(), input.zoom_target()), (2.0, 1.0));
     // 20 px at zoom 2 is 10 map pixels, for the camera and the ease's anchor.
-    assert_eq!((input.camera_x, input.camera_y), (310.0, 200.0));
-    assert_eq!(input.zoom_anchor_world, [560.0, 350.0]);
+    assert_eq!((input.camera_x(), input.camera_y()), (310.0, 200.0));
+    assert_eq!(input.zoom_anchor_world(), [560.0, 350.0]);
     // A real pinch takes the zoom over: no ease, the target is where it is.
     pinch_view(&mut input, None, step(1.5), MIN_ZOOM);
-    assert_eq!((input.zoom_level, input.zoom_target), (3.0, 3.0));
+    assert_eq!((input.zoom_level(), input.zoom_target()), (3.0, 3.0));
 }
 
 #[cfg(test)]
@@ -3826,12 +3820,12 @@ fn a_touch_pinch_keeps_both_fingers_on_their_map_points() {
     let world = |input: &MatchInputState, (x, y): (f64, f64)| {
         let (x, y) = geometry.window_to_source(x as f32, y as f32);
         (
-            x / input.zoom_level + input.camera_x,
-            y / input.zoom_level + input.camera_y,
+            x / input.zoom_level() + input.camera_x(),
+            y / input.zoom_level() + input.camera_y(),
         )
     };
     let mut input = MatchInputState::new(Default::default());
-    (input.camera_x, input.camera_y) = (300.0, 200.0);
+    input.set_camera_position(300.0, 200.0);
     let mut mapper = TouchMouseMapper::new();
     let now = crate::util::time::Instant::now();
     let (a, b) = ((300.0, 300.0), (900.0, 600.0));
@@ -3867,6 +3861,6 @@ fn a_touch_pinch_keeps_both_fingers_on_their_map_points() {
     }
     // The last spread is 0.7 of the first (above MIN_ZOOM's 0.5): zoomed
     // out, without an ease.
-    assert!(input.zoom_level < 1.0);
-    assert_eq!(input.zoom_level, input.zoom_target);
+    assert!(input.zoom_level() < 1.0);
+    assert_eq!(input.zoom_level(), input.zoom_target());
 }

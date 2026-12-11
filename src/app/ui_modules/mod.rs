@@ -1063,8 +1063,8 @@ pub(crate) fn pointer_moved(state: &mut AppState) {
         return;
     }
     let (x, y) = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
     );
     let cell = battlefield_cell(state, x, y);
     let match_state = &mut state.match_state;
@@ -1092,8 +1092,8 @@ pub(crate) fn pointer_button(
         return false;
     }
     let (x, y) = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
     );
     let cell = battlefield_cell(state, x, y);
     let match_state = &mut state.match_state;

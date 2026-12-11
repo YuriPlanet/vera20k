@@ -331,7 +331,7 @@ fn tactical_bounded_entity_encounter_order(
     else {
         return Vec::new();
     };
-    let zoom = match_state.input.zoom_level.max(f32::EPSILON);
+    let zoom = match_state.input.zoom_level().max(f32::EPSILON);
     // RESIDUAL: the 32 pixels are `TacticalClass::AddSelectable @ 0x006D9EF0`'s,
     // for mobiles. `0x006D9CE0` first clips a building's anchor to the tactical
     // rectangle Draw passes (0x00886FA0, `0x006D45F2..0x006D461A`), so natively a
@@ -347,8 +347,8 @@ fn tactical_bounded_entity_encounter_order(
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
-    let left = match_state.input.camera_x + left_px as f32 / zoom;
-    let top = match_state.input.camera_y + top_px as f32 / zoom;
+    let left = match_state.input.camera_x() + left_px as f32 / zoom;
+    let top = match_state.input.camera_y() + top_px as f32 / zoom;
     let min_x = left - margin;
     let min_y = top - margin;
     let max_x = left + width_px as f32 / zoom + margin;
@@ -716,9 +716,9 @@ impl TacticalAdmission {
             settings,
         );
         Self::of(
-            [input.camera_x, input.camera_y],
+            [input.camera_x(), input.camera_y()],
             [x, y, width, height],
-            input.zoom_level,
+            input.zoom_level(),
         )
     }
 }
@@ -806,8 +806,8 @@ impl PassByWindow {
         building_view: Option<crate::app::presentation::target_lines::TacticalViewport>,
     ) -> Self {
         let input = &match_state.input;
-        let camera = [input.camera_x, input.camera_y];
-        let zoom = input.zoom_level;
+        let camera = [input.camera_x(), input.camera_y()];
+        let zoom = input.zoom_level();
         let (centring_width, centring_height) = crate::app::input::camera::tactical_centring_size(
             platform,
             renderer,

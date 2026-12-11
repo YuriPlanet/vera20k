@@ -929,7 +929,7 @@ pub(crate) fn instances(
     Vec<SpriteInstance>,
     Vec<SpriteInstance>,
 ) {
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let pieces = pieces(
         platform,
         renderer,

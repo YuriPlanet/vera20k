@@ -888,8 +888,8 @@ fn find_selected_transports(input: &MatchInputState, sim_runtime: &SimHost) -> V
     selected_stable_ids_in_order(
         Some(sim),
         Some(rules),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     )
     .into_iter()
     .filter(|&id| ferry_transport(sim, &control, rules, id, owner).is_some())
@@ -978,8 +978,8 @@ pub(crate) fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> 
         let clicked = crate::app::input::camera::screen_point_to_world_cell(
             input,
             sim_runtime,
-            input.cursor_x,
-            input.cursor_y,
+            input.cursor_x(),
+            input.cursor_y(),
         );
         // A cell none of the selected transports can move to is not taken.
         let accepted = armed_preview(input, sim_runtime).is_some_and(|(_, _, accepted)| accepted);
@@ -1000,8 +1000,8 @@ pub(crate) fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> 
     let clicked = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let routes: Vec<FerryRoute> = {
         let Some(runtime) = sim_runtime.runtime() else {
@@ -1115,8 +1115,8 @@ fn find_armed_preview(
     let clicked = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let pickups: Vec<Cell> = transports
         .iter()

@@ -2908,8 +2908,7 @@ fn finish_simulation_frame(
             // match without a minimap renderer has no such client, so nothing
             // is admitted and the radar-gated EVA lines stay silent.
             let radar_frame = sim.session().tick();
-            super::super_selection::follow_selection_writes(
-                &mut state.match_state.input.targeting_mode,
+            state.match_state.input.follow_super_selection_writes(
                 &frame_sound_events,
                 sim,
                 &resources.rules,
@@ -2959,7 +2958,7 @@ fn finish_simulation_frame(
                 &mut state.match_state.match_presentation.hidden_super_anims,
                 sim,
                 super::super_selection::chrono_warp_selected(
-                    state.match_state.input.targeting_mode.as_ref(),
+                    state.match_state.input.targeting_mode(),
                     &resources.rules,
                 ),
                 local_owner_name.as_deref(),

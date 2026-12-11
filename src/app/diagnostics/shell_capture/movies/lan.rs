@@ -2700,8 +2700,7 @@ impl LanCapture {
                     self.event(frame, "chooser Create Random Map");
                     self.phase = LanPhase::ModernRandomMap(0);
                 } else {
-                    state.match_state.input.cursor_x = 720.;
-                    state.match_state.input.cursor_y = 556.;
+                    state.match_state.input.set_cursor_position(720., 556.);
                     let mut sounds = UiSounds::default();
                     let (pressed, step) = App::handle_choose_map_modal_mouse_down(
                         &state.platform,
@@ -4592,8 +4591,7 @@ fn centre(rect: RectPx) -> (i32, i32) {
 /// production handlers, with the pointer moved there first; each step they
 /// return is applied at the call, as the routing applies it.
 fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
-    state.match_state.input.cursor_x = point.0 as f32;
-    state.match_state.input.cursor_y = point.1 as f32;
+    state.match_state.input.set_cursor_position(point.0 as f32, point.1 as f32);
     App::handle_skirmish_shell_mouse_move(state);
     if chooser {
         let mut sounds = UiSounds::default();

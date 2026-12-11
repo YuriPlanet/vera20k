@@ -229,7 +229,7 @@ pub(crate) fn render_game(
     // (`UnitAtlas::set_hd_voxels`). A match starts at 100% with HD art on too.
     let hd_art_on = crate::app::presentation::sidebar_surface::hd_art_on(&state.settings).0;
     // The camera's zoom: the wheel's times the Options zoom's.
-    let zooms_in = state.match_state.input.zoom_level
+    let zooms_in = state.match_state.input.zoom_level()
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
     let hd_voxels = state
@@ -240,13 +240,12 @@ pub(crate) fn render_game(
         atlas.set_hd_voxels(hd_voxels);
     }
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
-        state.match_state.input.zoom_level = zoom;
-        state.match_state.input.zoom_target = zoom;
+        state.match_state.input.set_zoom_immediate(zoom);
     }
     // Posed voxels are drawn afresh each frame: make their HD picture only
     // while the camera zooms in (`VxlPoseFrameCache::set_hd_switches`).
     // The capture zoom above may have changed the wheel's zoom.
-    let zooms_in = state.match_state.input.zoom_level
+    let zooms_in = state.match_state.input.zoom_level()
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
     let hd = crate::render::unit_pose_cache::HdSwitches {
@@ -281,10 +280,10 @@ pub(crate) fn render_game(
         state.renderer.gpu.queue(),
         [target_width as f32, target_height as f32],
         [
-            state.match_state.input.camera_x,
-            state.match_state.input.camera_y,
+            state.match_state.input.camera_x(),
+            state.match_state.input.camera_y(),
         ],
-        state.match_state.input.zoom_level * frame_scale,
+        state.match_state.input.zoom_level() * frame_scale,
         frame_scale,
         crate::app::presentation::instances::depth_axis(&state.match_state.match_presentation),
     );
@@ -300,7 +299,7 @@ pub(crate) fn render_game(
     let translucent_fog = state.config.translucent_fog_enabled();
     let sandbox = state.match_state.sandbox_full_visibility;
     // Effective viewport in world pixels — zoom shrinks what's visible.
-    let z = state.match_state.input.zoom_level;
+    let z = state.match_state.input.zoom_level();
     let vsw = sw / z;
     let vsh = sh / z;
 
@@ -337,7 +336,7 @@ pub(crate) fn render_game(
         // A pending selection lists input's order before the frame has
         // selected it, so only a committed one must agree with the records.
         debug_assert!(
-            state.match_state.input.selection_order_pending
+            state.match_state.input.selection_order_pending()
                 || found == frame.objects().any(selected_structure),
             "a selected building is missing from the selection"
         );
@@ -488,11 +487,11 @@ pub(crate) fn render_game(
             encoder,
             view.fog(),
             owner_id,
-            state.match_state.input.camera_x,
-            state.match_state.input.camera_y,
+            state.match_state.input.camera_x(),
+            state.match_state.input.camera_y(),
             rw,
             rh,
-            state.match_state.input.zoom_level,
+            state.match_state.input.zoom_level(),
             cells.as_ref(),
             fog_options,
         );
@@ -658,8 +657,8 @@ pub(crate) fn render_game(
         &combat_lights,
         world_camera.screen_size,
         [
-            state.match_state.input.camera_x,
-            state.match_state.input.camera_y,
+            state.match_state.input.camera_x(),
+            state.match_state.input.camera_y(),
         ],
         world_camera.zoom,
     );
@@ -722,8 +721,8 @@ pub(crate) fn render_game(
         crate::app::input::camera::screen_point_to_world_cell(
             &state.match_state.input,
             &state.match_state.sim_runtime,
-            state.match_state.input.cursor_x,
-            state.match_state.input.cursor_y,
+            state.match_state.input.cursor_x(),
+            state.match_state.input.cursor_y(),
         )
     });
     let sim_runtime = state.match_state.sim_runtime.presentation();
@@ -1107,7 +1106,7 @@ fn update_native_z_origin(
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     let origin_y = (y as f32 / zoom).floor();
     let camera = renderer.batch_renderer.camera_uniform().camera_pos;
     let pan = renderer.native_z_seed.frame([
@@ -1148,7 +1147,7 @@ pub(crate) fn tactical_surface_line_viewport(
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> crate::render::surface_line::SurfaceLineViewport {
-    let z = match_state.input.zoom_level;
+    let z = match_state.input.zoom_level();
     let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
@@ -1159,7 +1158,7 @@ pub(crate) fn tactical_surface_line_viewport(
     let clip = [x, y, w, h].map(|v| (v as f32 / z) as i32);
     crate::render::surface_line::SurfaceLineViewport {
         camera: surface_line_camera(
-            [match_state.input.camera_x, match_state.input.camera_y],
+            [match_state.input.camera_x(), match_state.input.camera_y()],
             [x, y, w, h],
             z,
         ),
@@ -1268,7 +1267,7 @@ fn upload_to_gpu(
             &state.frontend.screen,
             state.match_state.messages.list(),
             show_messages,
-            [state.match_state.input.camera_x, state.match_state.input.camera_y],
+            [state.match_state.input.camera_x(), state.match_state.input.camera_y()],
             &mut message_hud,
         );
     state.match_state.match_presentation.message_hud = message_hud;
@@ -1427,8 +1426,8 @@ fn upload_to_gpu(
             &placed,
             crate::render::sidebar_text::native_outline_from(side_text),
             [
-                state.match_state.input.camera_x,
-                state.match_state.input.camera_y,
+                state.match_state.input.camera_x(),
+                state.match_state.input.camera_y(),
             ],
             &state.renderer.bit_font,
         );
@@ -1565,10 +1564,10 @@ fn upload_to_gpu(
             presentation.flying_credits.borrow().build_instances(
                 &state.renderer.bit_font,
                 [
-                    state.match_state.input.camera_x,
-                    state.match_state.input.camera_y,
+                    state.match_state.input.camera_x(),
+                    state.match_state.input.camera_y(),
                 ],
-                state.match_state.input.zoom_level,
+                state.match_state.input.zoom_level(),
                 [left, top, width, height],
             )
         }

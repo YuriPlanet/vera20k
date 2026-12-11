@@ -905,7 +905,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         ),
         centring_width as f32,
         centring_height as f32,
-        state.match_state.input.zoom_level,
+        state.match_state.input.zoom_level(),
     );
     crate::app::input::camera::reset_camera_for_new_scenario(&mut state.match_state.input);
     state.match_state.input.cursor_visibility.reset();
@@ -1007,8 +1007,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     state.match_state.input.cancel_minimap_press();
     state.match_state.input.tactical_mouse.reset_for_new_view();
     state.match_state.input.clear_held_keys();
-    state.match_state.input.cursor_x = tactical_x as f32 + tactical_width as f32 * 0.5;
-    state.match_state.input.cursor_y = tactical_y as f32 + tactical_height as f32 * 0.5;
+    state.match_state.input.set_cursor_position(tactical_x as f32 + tactical_width as f32 * 0.5, tactical_y as f32 + tactical_height as f32 * 0.5);
     state.platform.frame_pacer.reset_for_new_world();
     state
         .match_state

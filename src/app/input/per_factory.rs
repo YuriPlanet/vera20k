@@ -81,12 +81,12 @@ pub(crate) fn selected_ids_with_live(
         return crate::app::input::dispatch::selected_stable_ids_in_order(
             Some(&runtime.simulation),
             Some(&runtime.resources.rules),
-            &input.selection_order,
-            input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         );
     }
     input
-        .selection_order
+        .selection_order()
         .iter()
         .copied()
         .filter(|&id| is_live(id))

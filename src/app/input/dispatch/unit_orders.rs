@@ -29,8 +29,8 @@ pub(crate) fn queue_stop_for_selected(
         let selected_ids = selected_stable_ids_in_order(
             sim,
             rules,
-            &input.selection_order,
-            input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         );
         let qualifies = match (sim, rules) {
             (Some(sim), Some(rules)) => {
@@ -166,8 +166,8 @@ pub(crate) fn queue_guard_for_selected(
     let selected = selected_stable_ids_in_order(
         bus.sim_runtime.runtime().map(|rt| &rt.simulation),
         bus.rules(),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     if !bus.has_selection_capacity(sounds, selected.len()) {
         return;
@@ -200,8 +200,8 @@ pub(crate) fn queue_scatter_for_selected(
     let selected = selected_stable_ids_in_order(
         bus.sim_runtime.runtime().map(|rt| &rt.simulation),
         bus.rules(),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     //730FE0 only reaches6FFE00 for a controllable Techno. Use the
     // existing Scatter producer admission; an empty/refused selection
@@ -343,8 +343,8 @@ pub(crate) fn queue_deploy_undeploy_for_selected(
     let selected_ids = selected_stable_ids_in_order(
         bus.sim_runtime.runtime().map(|rt| &rt.simulation),
         bus.rules(),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     if !bus.has_selection_capacity(sounds, selected_ids.len()) {
         return;

@@ -53,7 +53,7 @@ pub(crate) fn sidebar_column_text(
             screen,
             &match_state.match_presentation.sidebar_layout_spec,
         ),
-        [input.camera_x, input.camera_y],
+        [input.camera_x(), input.camera_y()],
         battlefield_raster(renderer, screen, match_state),
     )
 }
@@ -70,7 +70,7 @@ pub(crate) fn zoom_raster(
     Some(TextRaster {
         scale: zoom.scale(),
         origin: [zoom.origin.0 as f32, zoom.origin.1 as f32],
-        camera: [input.camera_x, input.camera_y],
+        camera: [input.camera_x(), input.camera_y()],
     })
 }
 

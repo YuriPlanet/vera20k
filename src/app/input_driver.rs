@@ -1349,8 +1349,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     // VERA `PerFactoryQueues=yes`: the bottom production bar lies over the
     // command bar and takes its own clicks.
     let cursor = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
     );
     let shift = is_shift_held(&state.match_state.input);
     let tab = state.match_state.match_presentation.active_sidebar_tab;
@@ -1457,8 +1457,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                         .match_presentation
                         .left_sw_bar
                         .contains_point(
-                            state.match_state.input.cursor_x,
-                            state.match_state.input.cursor_y,
+                            state.match_state.input.cursor_x(),
+                            state.match_state.input.cursor_y(),
                         );
                 if swallow_left_sw_release {
                     return;
@@ -1765,8 +1765,8 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         return;
     }
     let clamped_endpoint = clamp_tactical_drag_endpoint(
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
         crate::app::input::camera::tactical_viewport_px(
             &state.platform,
             &state.renderer,
@@ -1794,8 +1794,8 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // The threshold is measured from the live mouse point. Once active, the
     // rendered/stored endpoint is restricted to the tactical surface.
     state.match_state.input.selection_state.update_drag_clamped(
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
         clamped_endpoint,
     );
 }

@@ -413,8 +413,8 @@ fn hover(
     let selected = crate::app::input::dispatch::selected_stable_ids_in_order(
         Some(sim),
         rules,
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     let selected = crate::app::input::context_order::projected_order_selection(
         sim,

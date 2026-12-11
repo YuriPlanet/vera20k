@@ -87,7 +87,7 @@ pub(crate) fn sidebar_scroll_command(
         return;
     }
     // VERA `PerFactoryQueues=yes`: a notch over the bottom bar scrolls it.
-    let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
+    let cursor = (match_state.input.cursor_x(), match_state.input.cursor_y());
     if match_state
         .match_presentation
         .per_factory_bar
@@ -110,7 +110,7 @@ pub(crate) fn sidebar_scroll_command(
         screen,
         &match_state.match_presentation.sidebar_layout_spec,
     )
-    .point_to_layout(match_state.input.cursor_x, match_state.input.cursor_y);
+    .point_to_layout(match_state.input.cursor_x(), match_state.input.cursor_y());
     let over = current_sidebar_view(&match_state.match_presentation).and_then(|view| {
         view.added_grids
             .iter()
@@ -200,7 +200,7 @@ pub(crate) fn sidebar_cameo_wheel(
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
     )
-    .point_to_layout(match_state.input.cursor_x, match_state.input.cursor_y);
+    .point_to_layout(match_state.input.cursor_x(), match_state.input.cursor_y());
     let Some((type_id, category, at_build_limit)) =
         current_sidebar_view(&match_state.match_presentation).and_then(|view| {
             let rules = crate::app::shell_rules::active_rules(
@@ -1504,8 +1504,8 @@ pub(crate) fn handle_left_sw_bar_pointer(
     {
         return false;
     }
-    let x = match_state.input.cursor_x;
-    let y = match_state.input.cursor_y;
+    let x = match_state.input.cursor_x();
+    let y = match_state.input.cursor_y();
     let Some(hit) = match_state.match_presentation.left_sw_bar.hit_test(x, y) else {
         return false;
     };

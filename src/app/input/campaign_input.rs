@@ -57,7 +57,7 @@ fn lock_input(input: &mut MatchInputState, locked: bool, was_locked: bool) {
 mod tests {
     use crate::app::input::cursor::CursorVisibility;
     use crate::app::input::state::MatchInputState;
-    use crate::app::types::{OrderMode, TargetingMode};
+    use crate::app::types::OrderMode;
     use winit::keyboard::KeyCode;
 
     #[test]
@@ -71,10 +71,10 @@ mod tests {
             if building {
                 assert!(input.begin_building_placement("FixtureBuilding", 23, owner,));
             } else {
-                input.targeting_mode = Some(TargetingMode::SuperWeapon("FixtureSuper".to_owned()));
+                input.arm_super_weapon("FixtureSuper");
             }
-            input.building_placement_preview =
-                Some(crate::sim::production::BuildingPlacementPreview {
+            input.set_building_placement_preview(Some(
+                crate::sim::production::BuildingPlacementPreview {
                     rx: 10,
                     ry: 11,
                     width: 1,
@@ -90,16 +90,16 @@ mod tests {
                         slope: 0,
                     }],
                     wall_autofill_cells: vec![],
-                });
+                },
+            ));
             assert!(input.begin_minimap_press(winit::event::MouseButton::Left));
             input.selection_state.begin_drag(10.0, 20.0);
             input.selection_state.update_drag(40.0, 50.0);
             assert!(input.tactical_mouse.begin_left_press());
             input.tactical_mouse.set_right_threshold_crossed_for_test(true);
-            input.selection_order = vec![11, 12];
+            input.replace_selection_order(vec![11, 12], false);
             input.set_follow_target(Some(12));
-            input.camera_x = 30.0;
-            input.camera_y = 60.0;
+            input.set_camera_position(30.0, 60.0);
             input.press_held_key(KeyCode::ArrowLeft);
             input.press_held_key(KeyCode::KeyT);
             input
@@ -109,16 +109,16 @@ mod tests {
 
             super::lock_input(&mut input, true, false);
 
-            assert!(input.targeting_mode.is_some());
-            assert!(input.building_placement_preview.is_some());
+            assert!(input.targeting_mode().is_some());
+            assert!(input.building_placement_preview().is_some());
             assert!(!input.minimap_press_active());
             assert!(!input.selection_state.is_dragging());
             assert!(!input.tactical_mouse.is_captured());
             assert!(input.tactical_mouse.left_held());
             assert!(input.tactical_mouse.right_threshold_crossed());
-            assert_eq!(input.selection_order, [11, 12]);
+            assert_eq!(input.selection_order(), [11, 12]);
             assert_eq!(input.follow_target(), Some(12));
-            assert_eq!((input.camera_x, input.camera_y), (30.0, 60.0));
+            assert_eq!((input.camera_x(), input.camera_y()), (30.0, 60.0));
             assert!(input.is_key_held(KeyCode::ArrowLeft));
             assert!(input.is_key_held(KeyCode::KeyT));
             // TypeSelect's latch 0x00B0FE65 survives the lock.
@@ -142,10 +142,10 @@ mod tests {
             if building {
                 assert!(input.begin_building_placement("FixtureBuilding", 23, owner,));
             } else {
-                input.targeting_mode = Some(TargetingMode::SuperWeapon("FixtureSuper".to_owned()));
+                input.arm_super_weapon("FixtureSuper");
             }
-            input.building_placement_preview =
-                Some(crate::sim::production::BuildingPlacementPreview {
+            input.set_building_placement_preview(Some(
+                crate::sim::production::BuildingPlacementPreview {
                     rx: 10,
                     ry: 11,
                     width: 1,
@@ -161,7 +161,8 @@ mod tests {
                         slope: 0,
                     }],
                     wall_autofill_cells: vec![],
-                });
+                },
+            ));
             // All three latches the swallowed release used to strand.
             assert!(input.begin_minimap_press(winit::event::MouseButton::Left));
             input.selection_state.begin_drag(10.0, 20.0);
@@ -178,10 +179,10 @@ mod tests {
                 "physical button state survives — the OS still holds it",
             );
             assert!(
-                input.targeting_mode.is_some(),
+                input.targeting_mode().is_some(),
                 "the armed cursor mode must survive the pause teardown",
             );
-            assert!(input.building_placement_preview.is_some());
+            assert!(input.building_placement_preview().is_some());
         }
     }
 
@@ -259,7 +260,7 @@ mod tests {
             if building {
                 assert!(input.begin_building_placement("FixtureBuilding", 23, owner));
             } else {
-                input.targeting_mode = Some(TargetingMode::SuperWeapon("FixtureSuper".to_owned()));
+                input.arm_super_weapon("FixtureSuper");
             }
             let mut gadgets = crate::ui::sidebar::gadget_flash::SidebarGadgetState::new();
             gadgets.repair_mode_on = true;
@@ -267,7 +268,7 @@ mod tests {
 
             super::cancel_placement_modes(&mut input, &mut gadgets);
 
-            assert_eq!(input.targeting_mode.is_some(), !building);
+            assert_eq!(input.targeting_mode().is_some(), !building);
             assert!(!gadgets.repair_mode_on && !gadgets.place_beacon_mode_on);
         }
     }

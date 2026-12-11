@@ -91,8 +91,7 @@ impl TacticalCaptureSession {
         });
         self.map_state_mut()?.inputs = Some(inputs);
         diag.use_map_presentation_clock()?;
-        match_state.input.cursor_x = 0.0;
-        match_state.input.cursor_y = 0.0;
+        match_state.input.set_cursor_position(0.0, 0.0);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         platform.frame_pacer.reanchor(now_ms);
         Ok(())
@@ -290,8 +289,7 @@ impl TacticalCaptureSession {
             // center. Apply an explicit diagnostic position once, before the
             // initial observation/commands; absent profiles keep that center.
             if let Some([x, y]) = cursor_position {
-                state.match_state.input.cursor_x = x as f32;
-                state.match_state.input.cursor_y = y as f32;
+                state.match_state.input.set_cursor_position(x as f32, y as f32);
             }
             self.map_state_mut()?.initial =
                 Some(self.map_fingerprint(&state.match_state.sim_runtime)?);
@@ -543,8 +541,8 @@ impl TacticalCaptureSession {
             );
             ensure!(
                 [
-                    state.match_state.input.cursor_x,
-                    state.match_state.input.cursor_y
+                    state.match_state.input.cursor_x(),
+                    state.match_state.input.cursor_y()
                 ] == neutral.map(|v| v as f32),
                 "gesture did not start at the sealed neutral cursor"
             );
@@ -695,8 +693,7 @@ impl TacticalCaptureSession {
                 let move_cursor = |state: &mut AppState, [x, y]: [u32; 2]| {
                     // Profile coordinates are render-target pixels already. The
                     // OS window/upscale conversion is not a second input source.
-                    state.match_state.input.cursor_x = x as f32;
-                    state.match_state.input.cursor_y = y as f32;
+                    state.match_state.input.set_cursor_position(x as f32, y as f32);
                     let rules_source = crate::app::shell_rules::RulesSource::of(
                         state.frontend.shell_route,
                         &state.frontend.screen,
@@ -930,8 +927,8 @@ impl TacticalCaptureSession {
             ) && state.match_state.input.hotkey_modifiers().is_empty()
                 && !state.match_state.input.selection_state.is_band_box_active()
                 && [
-                    state.match_state.input.cursor_x,
-                    state.match_state.input.cursor_y,
+                    state.match_state.input.cursor_x(),
+                    state.match_state.input.cursor_y(),
                 ] == neutral.map(|value| value as f32);
             ensure!(
                 band_box_before_release == matches!(scheduled.gesture, MapGesture::Drag { .. }),

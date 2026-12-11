@@ -99,11 +99,11 @@ pub(super) fn draws(
     );
     ion_blast_draws(
         runtime.view().simulation().ion_blasts(),
-        [input.camera_x, input.camera_y],
+        [input.camera_x(), input.camera_y()],
         [origin.0, origin.1],
         [
-            width as f32 / input.zoom_level,
-            height as f32 / input.zoom_level,
+            width as f32 / input.zoom_level(),
+            height as f32 / input.zoom_level(),
         ],
         match_state.match_presentation.in_game_options.detail_level,
         renderer.native_z_seed.seed(),

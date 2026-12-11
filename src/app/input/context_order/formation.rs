@@ -48,8 +48,8 @@ pub(crate) fn formation_unit_count(
     let current_objects = selected_stable_ids_in_order(
         Some(&rt.simulation),
         rules,
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     formation_units(
         &rt.simulation,
@@ -113,8 +113,8 @@ pub(crate) fn queue_formation_line(
     let current_objects = selected_stable_ids_in_order(
         bus.sim_runtime.runtime().map(|rt| &rt.simulation),
         bus.rules(),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     if input.planning.active() {
         return false;
@@ -226,8 +226,8 @@ pub(crate) fn toggle_formation_lock(
         let current_objects = selected_stable_ids_in_order(
             bus.sim_runtime.runtime().map(|rt| &rt.simulation),
             bus.rules(),
-            &input.selection_order,
-            input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         );
         let Some(rt) = bus.sim_runtime.runtime() else {
             return;

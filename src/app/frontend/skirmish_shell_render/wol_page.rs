@@ -460,7 +460,7 @@ pub(crate) fn surrender_draw(
     let gpu = &renderer.gpu;
     // The UI camera follows the world camera's scroll (see the message
     // rows): add it back so the dialog stays at its screen pixels.
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let screen = |instances: &[crate::render::batch::SpriteInstance]| {
         let shifted: Vec<_> = instances
             .iter()

@@ -368,8 +368,8 @@ pub(crate) fn hotkey_pressed(
         let selected = selected_stable_ids_in_order(
             Some(sim),
             Some(rules),
-            &input.selection_order,
-            input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         );
         let (rotating, turns) = rotation.toggle(sim, rules, owner, &selected, now)?;
         Some((owner, now, rotating, turns))

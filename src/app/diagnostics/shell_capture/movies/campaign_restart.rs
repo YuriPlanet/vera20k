@@ -505,8 +505,7 @@ impl RestartCapture {
         )
         .rect_to_frame(view.top_buttons[0].rect);
         let point = [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0];
-        state.match_state.input.cursor_x = point[0];
-        state.match_state.input.cursor_y = point[1];
+        state.match_state.input.set_cursor_position(point[0], point[1]);
         for pressed in [true, false] {
             crate::app::in_game_dispatch::chrome_mouse_button(
                 &mut state.platform,

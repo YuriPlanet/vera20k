@@ -89,7 +89,7 @@ impl MapPresentationProfile {
             return Ok(());
         };
         ensure!(
-            state.match_state.input.zoom_target == 1.0,
+            state.match_state.input.zoom_target() == 1.0,
             "presentation.wheel_zoom requires the loaded battle at the stock view distance"
         );
         camera::ease_zoom_to_centre(
@@ -115,7 +115,7 @@ impl MapPresentationProfile {
                 &state.settings,
             );
         }
-        let zoom = state.match_state.input.zoom_level;
+        let zoom = state.match_state.input.zoom_level();
         ensure!(
             camera::zoom_settled(&state.match_state.input) && (zoom - target).abs() <= 1e-6,
             "presentation.wheel_zoom settled at zoom {zoom}, not {target} \

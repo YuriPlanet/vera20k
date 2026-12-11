@@ -1365,7 +1365,7 @@ pub(crate) fn build_overlay_instances(
         Some(a) => a,
         None => return,
     };
-    let (cam_x, cam_y) = (match_state.input.camera_x, match_state.input.camera_y);
+    let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
     let (origin_y, world_height) = match_state
         .match_presentation
         .terrain_grid
@@ -1662,7 +1662,7 @@ pub(crate) fn build_weapon_wave_instances(
         .as_deref()
         .and_then(|owner| sim.interner().get(owner));
     let camera =
-        [match_state.input.camera_x, match_state.input.camera_y].map(|value| value.floor() as i32);
+        [match_state.input.camera_x(), match_state.input.camera_y()].map(|value| value.floor() as i32);
     let rules = &match_state
         .sim_runtime
         .presentation()

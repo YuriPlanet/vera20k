@@ -277,8 +277,8 @@ pub(crate) fn handle_control_group_command(
         let selected = selected_stable_ids_in_order(
             sim,
             ctx.bus.rules(),
-            &ctx.input.selection_order,
-            ctx.input.selection_order_pending,
+            ctx.input.selection_order(),
+            ctx.input.selection_order_pending(),
         );
         let last_press = ctx
             .input
@@ -324,8 +324,7 @@ pub(crate) fn handle_control_group_command(
         if ctx.bus.rules().is_some_and(|rules| rules.npatch_fixes())
             && ctx.input.armed_super_weapon_type().is_some()
         {
-            ctx.input.targeting_mode = None;
-            ctx.input.building_placement_preview = None;
+            ctx.input.clear_targeting_mode();
         }
         crate::app::input::beacon::set_place_beacon_mode(
             ctx,

@@ -819,9 +819,9 @@ fn input_native_screen(input: &crate::app::input::state::MatchInputState) -> [i3
     // world point at the frame's corner, so the cursor's frame pixel needs
     // no battlefield origin.
     let point = crate::app::match_runtime::sim_tick::screen_point_to_world_with_camera(
-        (input.cursor_x, input.cursor_y),
-        (input.camera_x.round(), input.camera_y.round()),
-        input.zoom_level,
+        (input.cursor_x(), input.cursor_y()),
+        (input.camera_x().round(), input.camera_y().round()),
+        input.zoom_level(),
     );
     [point.0.floor() as i32, point.1.floor() as i32]
 }
@@ -931,8 +931,8 @@ pub(crate) fn delete_highlighted(input: &MatchInputState, sim_runtime: &mut SimH
 /// right-button handlers (0x006932BD..0x006932C4).
 fn tactical_point(input: &MatchInputState) -> [i32; 2] {
     [
-        (input.cursor_x / input.zoom_level).floor() as i32,
-        (input.cursor_y / input.zoom_level).floor() as i32,
+        (input.cursor_x() / input.zoom_level()).floor() as i32,
+        (input.cursor_y() / input.zoom_level()).floor() as i32,
     ]
 }
 
@@ -1006,13 +1006,11 @@ mod tests {
             let coord = sim.planning_draw_graph(local, None, None).nodes[0].coord;
             let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
             let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-            input.camera_x = x - 100.25;
-            input.camera_y = y - 80.75;
-            input.zoom_level = zoom;
+            input.set_camera_position(x - 100.25, y - 80.75);
+            input.set_zoom_level(zoom);
             // Forward projection mirrors the render viewport, including its
             // rounded camera.
-            input.cursor_x = (x as i32 - input.camera_x.round() as i32) as f32 * zoom;
-            input.cursor_y = (y as i32 - input.camera_y.round() as i32) as f32 * zoom;
+            input.set_cursor_position((x as i32 - input.camera_x().round() as i32) as f32 * zoom, (y as i32 - input.camera_y().round() as i32) as f32 * zoom);
             let point = input_native_screen(&input);
             let node = sim.planning_hover_node(local, &[], point);
             assert!(node.is_some(), "zoom {zoom}");

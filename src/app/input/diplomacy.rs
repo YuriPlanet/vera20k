@@ -735,8 +735,8 @@ pub(crate) fn toggle_alliance_hotkey(
             .runtime()
             .map(|runtime| &runtime.simulation),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
+        match_state.input.selection_order(),
+        match_state.input.selection_order_pending(),
     )
     .first()
     .copied();

@@ -717,7 +717,7 @@ impl TacticalCaptureSession {
             &frontend.screen,
             &match_state.input,
         );
-        let cursor_position = [match_state.input.cursor_x, match_state.input.cursor_y];
+        let cursor_position = [match_state.input.cursor_x(), match_state.input.cursor_y()];
         ensure!(
             ready && static_default_cursor && camera_input_idle,
             "map observation requires every draw ready with a static cursor and idle camera input: ready={ready}, static_cursor={static_default_cursor}, camera_idle={camera_input_idle}, cursor_feedback={:?}, cursor_position={cursor_position:?}",
@@ -774,8 +774,8 @@ impl TacticalCaptureSession {
             "frame_wall_mean_ms": frame_wall_mean_ms,
             "neutral_input": {"static_default_cursor": static_default_cursor, "camera_input_idle": camera_input_idle},
             "camera": {"requested_cell": profile.camera_cell,
-                "top_left": [match_state.input.camera_x, match_state.input.camera_y],
-                "zoom": match_state.input.zoom_level},
+                "top_left": [match_state.input.camera_x(), match_state.input.camera_y()],
+                "zoom": match_state.input.zoom_level()},
         });
         if profile.cursor_position.is_some() {
             render["cursor_position"] = json!(cursor_position);

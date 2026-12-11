@@ -584,8 +584,8 @@ fn tactical_tip_at_cursor(
     let input = &match_state.input;
     let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let source = match_state.presented_world(config, rules, view.simulation());
     let frame = match_state
@@ -1152,7 +1152,7 @@ pub(crate) fn build_tooltip_instances(
         // both do. `tip.x/y` are cursor coordinates, already screen space, so
         // without this the popup is displaced by the whole camera offset and
         // leaves the screen as soon as the player scrolls.
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         // The darken strip is only the "a real FNT loaded" sentinel here (the
         // 5x7 fallback builds none); the pop-up itself no longer draws with it.
         renderer.bit_font.darken_texture().is_some(),

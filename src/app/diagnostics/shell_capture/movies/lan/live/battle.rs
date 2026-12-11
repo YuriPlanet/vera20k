@@ -2214,7 +2214,7 @@ impl BattleOpening {
                         .any(|cameo| cameo.id == CameoId::Object(e1));
                     ensure!(
                         !projected_selection(match_state, Some(rules)).contains(&producer)
-                            && !input.selection_order.contains(&producer)
+                            && !input.selection_order().contains(&producer)
                             && !linked
                             && !match_state
                                 .match_presentation
@@ -2227,7 +2227,7 @@ impl BattleOpening {
                     if !cameo_present {
                         self.sale_local_cleanup = Some(
                             json!({"native_frame":frame,"producer":producer,
-                            "selected":projected_selection(match_state, Some(rules)),"selection_ledger":input.selection_order,
+                            "selected":projected_selection(match_state, Some(rules)),"selection_ledger":input.selection_order(),
                             "cameo_factory":linked,"cameo_present":cameo_present,"sell_mode":false}),
                         );
                     }
@@ -3652,8 +3652,8 @@ pub(super) fn latency_move_with_mouse(
     let from = (entity.position.rx(), entity.position.ry());
     let owner_name = local_owner(&state.match_state.session)?;
     let input = &state.match_state.input;
-    let camera = (input.camera_x, input.camera_y);
-    let zoom = input.zoom_level;
+    let camera = (input.camera_x(), input.camera_y());
+    let zoom = input.zoom_level();
     let viewport = crate::app::input::camera::tactical_viewport_px(
         &state.platform,
         &state.renderer,
@@ -3711,8 +3711,8 @@ pub(super) fn latency_move_with_mouse(
     let input = &state.match_state.input;
     let cursor = fixed_view_cursor(
         world,
-        (input.camera_x, input.camera_y),
-        input.zoom_level,
+        (input.camera_x(), input.camera_y()),
+        input.zoom_level(),
         crate::app::input::camera::tactical_viewport_px(
             &state.platform,
             &state.renderer,
@@ -4251,14 +4251,13 @@ fn fixed_view_cursor(
 
 fn point_at_world(state: &mut AppState, world: (f32, f32)) {
     let input = &state.match_state.input;
-    let cursor = world_cursor(world, (input.camera_x, input.camera_y), input.zoom_level);
+    let cursor = world_cursor(world, (input.camera_x(), input.camera_y()), input.zoom_level());
     point_at_cursor(state, cursor);
 }
 
 fn point_at_cursor(state: &mut AppState, cursor: (f32, f32)) {
     let input = &mut state.match_state.input;
-    input.cursor_x = cursor.0;
-    input.cursor_y = cursor.1;
+    input.set_cursor_position(cursor.0, cursor.1);
     crate::app::input_driver::handle_cursor_moved_in_game(state);
 }
 
@@ -4298,8 +4297,8 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
             projected_selection(&state.match_state, rules).is_empty(),
             "tactical cancel did not clear selection before object{id}: projected={:?}, pending={}, targeting={:?}",
             projected_selection(&state.match_state, rules),
-            state.match_state.input.selection_order_pending,
-            state.match_state.input.targeting_mode
+            state.match_state.input.selection_order_pending(),
+            state.match_state.input.targeting_mode()
         );
         click_entity(state, id)?;
     }
@@ -4315,7 +4314,7 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
         projected_selection(&state.match_state, rules) == [id],
         "tactical input did not retain object{id}: projected={:?}, pending={}, position={:?}",
         projected_selection(&state.match_state, rules),
-        state.match_state.input.selection_order_pending,
+        state.match_state.input.selection_order_pending(),
         simulation(&state.match_state.sim_runtime)?
             .entities()
             .get(id)
@@ -4334,8 +4333,8 @@ pub(super) fn projected_selection(
             .runtime()
             .map(|runtime| &runtime.simulation),
         rules,
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
+        match_state.input.selection_order(),
+        match_state.input.selection_order_pending(),
     )
 }
 
@@ -4468,7 +4467,7 @@ fn click_entity(state: &mut AppState, id: u64) -> Result<()> {
         picked == Some(id),
         "tactical pointer missed object{id}: picked={picked:?}, projected={:?}, pending={}, position={:?}",
         projected_selection(&state.match_state, rules),
-        state.match_state.input.selection_order_pending,
+        state.match_state.input.selection_order_pending(),
         simulation(&state.match_state.sim_runtime)?
             .entities()
             .get(id)

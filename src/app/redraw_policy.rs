@@ -154,7 +154,7 @@ pub(crate) fn still_frame<R>(
             (!moving).then(|| StillFrame::Battlefield {
                 revision,
                 composite: presentation.tactical_composite.ticks(),
-                camera: [input.camera_x, input.camera_y, input.zoom_level].map(f32::to_bits),
+                camera: [input.camera_x(), input.camera_y(), input.zoom_level()].map(f32::to_bits),
                 shake_px,
                 tooltip,
                 sidebar_view: presentation.sidebar_projection.view_revision(),

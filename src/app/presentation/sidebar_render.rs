@@ -799,8 +799,7 @@ fn refresh_projection(
     // App targeting state -> the sidebar-owned armed projection (F06 seam).
     let armed_entry = match_state
         .input
-        .targeting_mode
-        .as_ref()
+        .targeting_mode()
         .map(|mode| match mode {
             crate::app::types::TargetingMode::BuildingPlacement(section) => {
                 sidebar::ArmedSidebarEntry::BuildingPlacement(section.type_id().to_string())
@@ -1105,8 +1104,7 @@ pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut MatchState) {
     let owner = sim.interner().get(&owner_name).unwrap_or_default();
     let armed_building = match_state
         .input
-        .targeting_mode
-        .as_ref()
+        .targeting_mode()
         .and_then(crate::app::types::TargetingMode::as_building_placement)
         .and_then(|name| sim.interner().get(name));
     match_state
@@ -1424,7 +1422,7 @@ pub(crate) fn update_camera_from_minimap_cursor(
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
-    let z = match_state.input.zoom_level;
+    let z = match_state.input.zoom_level();
     let (cx, cy) = minimap.camera_top_left_for_screen_point_in_rect(
         cursor_x,
         cursor_y,
@@ -1463,7 +1461,7 @@ fn sidebar_cursor(
         screen,
         &match_state.match_presentation.sidebar_layout_spec,
     )
-    .point_to_layout(match_state.input.cursor_x, match_state.input.cursor_y)
+    .point_to_layout(match_state.input.cursor_x(), match_state.input.cursor_y())
 }
 
 /// The centre of the window pixel under the cursor, in the same layout space.
@@ -1488,8 +1486,8 @@ fn sidebar_cursor_centre(
         &match_state.match_presentation.sidebar_layout_spec,
     )
     .point_to_layout(
-        match_state.input.cursor_x + half,
-        match_state.input.cursor_y + half,
+        match_state.input.cursor_x() + half,
+        match_state.input.cursor_y() + half,
     )
 }
 

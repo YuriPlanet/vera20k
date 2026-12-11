@@ -125,7 +125,7 @@ pub(super) fn observe(
                 json!({"texture": format!("{:?}",piece.target), "position": sprite.position,
                     "size": sprite.size, "z_adjust": sprite.z_adjust, "z_gradient": sprite.z_gradient,
                     "z_rect": sprite.zshape_origin, "a_at_rect_center": shroud.and_then(|a|
-                        a.read_world(gpu.device(), gpu.queue(), x, y, input.camera_x, input.camera_y))})
+                        a.read_world(gpu.device(), gpu.queue(), x, y, input.camera_x(), input.camera_y()))})
             }).collect::<Vec<_>>(),
             "outputs": outputs,
         }));

@@ -309,7 +309,7 @@ fn assert_navigation_boundary(
     label: &str,
 ) {
     assert_eq!(
-        input.selection_order,
+        input.selection_order(),
         boundary_ids(native),
         "{label}: ledger"
     );
@@ -429,7 +429,7 @@ fn apply_history_selection(
     let effects = resolve_selection_mutation(
         sim,
         Some(rules),
-        std::mem::take(&mut input.selection_order),
+        input.take_selection_order_for_test(),
         input.follow_target(),
         step["before"]["placement"].as_bool().unwrap(),
         false,
@@ -454,7 +454,7 @@ fn apply_history_selection(
     if effects.native_selection_mode_reset {
         input.type_select.note_successful_selection_mutation(false);
     }
-    input.selection_order = effects.ordered;
+    input.replace_selection_order(effects.ordered, input.selection_order_pending());
     input.set_follow_target(effects.follow_target);
     let (requests, draws) = trace_draws(|| {
         effects.successful_adds.iter().filter_map(|&id| {
@@ -485,7 +485,7 @@ fn apply_history_selection(
     assert!(sim.apply_command(
         "local",
         &Command::Select {
-            entity_ids: input.selection_order.clone(),
+            entity_ids: input.selection_order().to_vec(),
             additive: !mutation.clear,
         },
         Some(rules),
@@ -504,7 +504,7 @@ fn compare_category_feedback(
     step: &serde_json::Value,
     label: &str,
 ) {
-    let mixed = input.selection_order.iter().any(|&id| {
+    let mixed = input.selection_order().iter().any(|&id| {
         entity_navigation_category(sim, rules, id, kind).is_some_and(|value| value != category)
     });
     let mut keys = vec![category_key(kind, category)];
@@ -516,7 +516,7 @@ fn compare_category_feedback(
     };
     keys.push(if !has_candidates {
         "MSG:NavEmpty"
-    } else if input.selection_order.is_empty() {
+    } else if input.selection_order().is_empty() {
         "MSG:NoUnitsSel"
     } else {
         "MSG:UnitsWorth"
@@ -532,7 +532,7 @@ fn compare_category_feedback(
         return;
     };
     let worth = input
-        .selection_order
+        .selection_order()
         .iter()
         .filter_map(|&id| sim.entities().get(id))
         .filter_map(|entity| {
@@ -543,7 +543,7 @@ fn compare_category_feedback(
         .fold(0_i32, i32::wrapping_add);
     let text = navigation_feedback(
         has_candidates,
-        input.selection_order.len(),
+        input.selection_order().len(),
         worth,
         &csf.text(displayed_category),
         &csf.text("MSG:NavEmpty"),
@@ -571,7 +571,7 @@ fn replay_category_history(
     let before = &history.steps[0]["before"];
     let mut input = crate::app::input::state::MatchInputState::new(Default::default());
     input.type_select = boundary_mode(before);
-    input.selection_order = history.selected.clone();
+    input.replace_selection_order(history.selected.clone(), false);
     input.set_follow_target(serde_json::from_value(before["follow"].clone()).unwrap());
     // These are supplied native inputs, including the deliberately forged
     // mode-with-category-minus-one and duplicate-pointer boundary controls.
@@ -647,6 +647,7 @@ fn replay_category_history(
                 };
                 let screen = boundary_screen_ids(&step["before"]);
                 let before_rng = sim.rng_state();
+                let selected = input.selection_order().to_vec();
                 let result = category_selection(
                     &sim,
                     &rules,
@@ -654,7 +655,7 @@ fn replay_category_history(
                     &input.type_select,
                     kind,
                     &screen,
-                    input.selection_order.clone(),
+                    selected,
                     step["key_word"].as_u64().unwrap() & 0x100 == 0,
                 );
                 assert_eq!(
@@ -756,7 +757,7 @@ fn replay_category_history(
                     &rules,
                     &screen,
                     &map,
-                    &input.selection_order,
+                    input.selection_order(),
                     step["key_word"].as_u64().unwrap() & 0x100 == 0,
                     input.type_select.across_map(),
                 );
@@ -769,7 +770,7 @@ fn replay_category_history(
                     step,
                     &label,
                 );
-                let outcome = if input.selection_order.is_empty() {
+                let outcome = if input.selection_order().is_empty() {
                     TypeSelectOutcome::Empty
                 } else if result.across_map {
                     TypeSelectOutcome::Map
@@ -894,7 +895,7 @@ fn replay_category_history(
                 // The complete TypeSelect AppState path owns a window. This is
                 // an explicit original interleave boundary, not a Rust TypeSelect
                 // claim; subsequent Y snapshots are derived by the actual owner.
-                input.selection_order = boundary_ids(step);
+                input.replace_selection_order(boundary_ids(step), false);
                 input.set_follow_target(serde_json::from_value(step["follow"].clone()).unwrap());
                 input.type_select = boundary_mode(step);
                 for actor in &history.inputs.actors {
@@ -1128,8 +1129,7 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
             let label = format!("{} pending={pending}", history.id);
             let (mut sim, rules) = fixture(&history.inputs, &history.selected);
             let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-            input.selection_order = history.selected.clone();
-            input.selection_order_pending = pending;
+            input.replace_selection_order(history.selected.clone(), pending);
             input.type_select = boundary_mode(&history.steps[0]["before"]);
             // Supply the executed native lifecycle boundary, not a second
             // Detach/Conceal implementation. The separate phase regression
@@ -1160,12 +1160,12 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
             assert!(sim.pending_command_snapshot().is_empty());
             reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
             assert_eq!(
-                input.selection_order,
+                input.selection_order(),
                 boundary_ids(cleanup),
                 "{label}: cleanup membership"
             );
             assert!(
-                !input.selection_order_pending,
+                !input.selection_order_pending(),
                 "{label}: consumed transport"
             );
             assert_eq!(
@@ -1185,14 +1185,14 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
                 &rules,
                 &screen,
                 &native_map,
-                &input.selection_order,
+                input.selection_order(),
                 true,
                 input.type_select.across_map(),
             );
             let effects = resolve_selection_mutation(
                 &sim,
                 Some(&rules),
-                input.selection_order,
+                input.selection_order().to_vec(),
                 None,
                 false,
                 false,
@@ -1259,8 +1259,7 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
         let (mut sim, rules) = fixture(&history.inputs, &[]);
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
         input.type_select = boundary_mode(&history.steps[0]["before"]);
-        input.selection_order = history.selected.clone();
-        input.selection_order_pending = true;
+        input.replace_selection_order(history.selected.clone(), true);
         let actor = sim.entity_mut_for_test(20).unwrap();
         actor.lifecycle.set_in_limbo_for_test(true);
         let owner = sim.session().current_house().unwrap();
@@ -1274,9 +1273,9 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
         };
         sim.queue_command(CommandEnvelope::new(owner, 2, command));
         reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
-        assert_eq!(input.selection_order_pending, queued_selection);
+        assert_eq!(input.selection_order_pending(), queued_selection);
         assert_eq!(
-            input.selection_order,
+            input.selection_order(),
             if queued_selection { vec![20] } else { vec![] }
         );
         assert_eq!(input.type_select.selection_scope_view().0, "combatant");
@@ -1296,8 +1295,8 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
             let _ = sim.apply_command("local", &command.payload, Some(&rules));
         }
         reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
-        assert!(!input.selection_order_pending);
-        assert!(input.selection_order.is_empty());
+        assert!(!input.selection_order_pending());
+        assert!(input.selection_order().is_empty());
         assert_eq!(input.type_select.selection_scope_view().0, "combatant");
         assert!(input.type_select.across_map());
     }

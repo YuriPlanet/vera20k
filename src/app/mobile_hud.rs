@@ -394,7 +394,7 @@ pub(crate) fn finish_tick(state: &mut AppState) {
     // Only Android's overlay moves its keys with `aimAt`; the browser page
     // keeps the usual rate.
     let publish_every =
-        if cfg!(target_os = "android") && state.match_state.input.targeting_mode.is_some() {
+        if cfg!(target_os = "android") && state.match_state.input.targeting_mode().is_some() {
             AIM_PUBLISH_EVERY_MS
         } else {
             PUBLISH_EVERY_MS
@@ -576,7 +576,7 @@ fn apply(
             return Some(HudDispatch::Sidebar(SidebarAction::ToggleSellMode));
         }
         Command::Confirm => {
-            if state.match_state.input.targeting_mode.is_some() {
+            if state.match_state.input.targeting_mode().is_some() {
                 click(state, winit::event::MouseButton::Left);
             }
         }
@@ -602,7 +602,7 @@ fn apply(
                 .set_safe(x, y, w, h);
         }
         Command::CancelAim => {
-            if state.match_state.input.targeting_mode.is_some() {
+            if state.match_state.input.targeting_mode().is_some() {
                 click(state, winit::event::MouseButton::Right);
             }
         }
@@ -619,10 +619,10 @@ fn apply(
         Command::Pan { dx, dy } if dx.is_finite() && dy.is_finite() => {
             let scale = state.platform.window.scale_factor() as f32;
             let input = &mut state.match_state.input;
-            let zoom = input.zoom_level.max(0.01);
+            let zoom = input.zoom_level().max(0.01);
             let position = (
-                input.camera_x + dx * scale / zoom,
-                input.camera_y + dy * scale / zoom,
+                input.camera_x() + dx * scale / zoom,
+                input.camera_y() + dy * scale / zoom,
             );
             crate::app::input::camera::set_camera_position(input, position);
         }
@@ -927,7 +927,7 @@ fn keep_modes(state: &mut AppState) {
         Some(OrderLock::ForceFire) => input.set_touch_force_fire(true),
         None => {}
     }
-    let aiming = input.targeting_mode.is_some();
+    let aiming = input.targeting_mode().is_some();
     if aiming && !hud(|hud| hud.aiming) {
         let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
             &state.platform,
@@ -937,8 +937,7 @@ fn keep_modes(state: &mut AppState) {
             &state.settings,
         );
         let input = &mut state.match_state.input;
-        input.cursor_x = x as f32 + w as f32 / 2.0;
-        input.cursor_y = y as f32 + h as f32 / 2.0;
+        input.set_cursor_position(x as f32 + w as f32 / 2.0, y as f32 + h as f32 / 2.0);
     }
     hud(|hud| {
         hud.aiming = aiming;
@@ -957,7 +956,7 @@ pub(crate) fn aim_touch(
     mut output: crate::app::input::touch::TouchOutput,
 ) -> crate::app::input::touch::TouchOutput {
     if !gestures(state)
-        || state.match_state.input.targeting_mode.is_none()
+        || state.match_state.input.targeting_mode().is_none()
         || state.match_state.paused()
         || state.match_state.is_input_locked()
     {
@@ -996,8 +995,8 @@ pub(crate) fn aim_touch(
             // changes neither.
             if captured.can_pan && phase == winit::event::TouchPhase::Moved {
                 let old = (
-                    state.match_state.input.cursor_x,
-                    state.match_state.input.cursor_y,
+                    state.match_state.input.cursor_x(),
+                    state.match_state.input.cursor_y(),
                 );
                 state.match_state.input.set_cursor_from_window(
                     location,
@@ -1036,8 +1035,7 @@ pub(crate) fn aim_touch(
                         &state.match_state.match_presentation.sidebar_layout_spec,
                         &state.settings,
                     );
-                    state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
-                    state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
+                    state.match_state.input.set_cursor_position(vx as f32 + vw as f32 / 2.0, vy as f32 + vh as f32 / 2.0);
                     let (input, world) = state.match_state.camera_mut();
                     crate::app::input::camera::update_building_placement_preview(
                         &state.platform,
@@ -1051,8 +1049,7 @@ pub(crate) fn aim_touch(
                         crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
                     );
                 } else {
-                    state.match_state.input.cursor_x = old.0;
-                    state.match_state.input.cursor_y = old.1;
+                    state.match_state.input.set_cursor_position(old.0, old.1);
                 }
             }
             swallow(&mut output);
@@ -1074,8 +1071,8 @@ pub(crate) fn aim_touch(
         return output;
     }
     let old_cursor = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
     );
     state.match_state.input.set_cursor_from_window(
         location,
@@ -1135,8 +1132,7 @@ pub(crate) fn aim_touch(
                     &state.match_state.match_presentation.sidebar_layout_spec,
                     &state.settings,
                 );
-                state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
-                state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
+                state.match_state.input.set_cursor_position(vx as f32 + vw as f32 / 2.0, vy as f32 + vh as f32 / 2.0);
                 let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::update_building_placement_preview(
                     &state.platform,
@@ -1152,22 +1148,19 @@ pub(crate) fn aim_touch(
             } else {
                 // Starting on the black border or an offline radar captures
                 // the contact without moving the camera or pending target.
-                state.match_state.input.cursor_x = old_cursor.0;
-                state.match_state.input.cursor_y = old_cursor.1;
+                state.match_state.input.set_cursor_position(old_cursor.0, old_cursor.1);
             }
         } else {
             // A battlefield drag that merely crosses the radar must not jump
             // the camera or move the preview onto the radar.
-            state.match_state.input.cursor_x = old_cursor.0;
-            state.match_state.input.cursor_y = old_cursor.1;
+            state.match_state.input.set_cursor_position(old_cursor.0, old_cursor.1);
         }
         swallow(&mut output);
         return output;
     }
     // Off the radar, leave cursor movement to `output`'s own `CursorMoved`
     // and hold back clicks for the overlay's Confirm button.
-    state.match_state.input.cursor_x = old_cursor.0;
-    state.match_state.input.cursor_y = old_cursor.1;
+    state.match_state.input.set_cursor_position(old_cursor.0, old_cursor.1);
     drop_aim_clicks(&mut output);
     output
 }
@@ -1239,7 +1232,7 @@ fn draw_pictures(state: &AppState) {
 /// frame service: the same answer as a held touch (`handler`), with the select
 /// box's press given straight to the mouse input.
 fn poll_long_press(state: &mut AppState) {
-    if state.match_state.input.targeting_mode.is_some()
+    if state.match_state.input.targeting_mode().is_some()
         || hud(|hud| hud.aim_radar_touch.is_some())
     {
         return;
@@ -1292,7 +1285,7 @@ pub(crate) fn long_press(state: &mut AppState) -> bool {
     ) {
         return true;
     }
-    if state.match_state.input.targeting_mode.is_some() {
+    if state.match_state.input.targeting_mode().is_some() {
         return true;
     }
     match object_under_cursor(state) {
@@ -1368,8 +1361,8 @@ fn attack_fraction(state: &AppState) -> Option<[f32; 2]> {
     let input = &match_state.input;
     let (w, h) = state.renderer.render_size(&state.frontend.screen);
     Some([
-        (wx - input.camera_x) * input.zoom_level / w.max(1) as f32,
-        (wy - input.camera_y) * input.zoom_level / h.max(1) as f32,
+        (wx - input.camera_x()) * input.zoom_level() / w.max(1) as f32,
+        (wy - input.camera_y()) * input.zoom_level() / h.max(1) as f32,
     ])
 }
 
@@ -1421,7 +1414,7 @@ fn super_weapon_aim_cursor_id(
         return Some(id);
     }
     let Some(crate::app::types::TargetingMode::SuperWeapon(section)) =
-        input.targeting_mode.as_ref()
+        input.targeting_mode()
     else {
         return None;
     };
@@ -1459,13 +1452,13 @@ fn aim_at(
         let sequence = cursor.get(id)?;
         let frame = sequence.frames.first()?;
         crate::app::presentation::placement_geometry::cursor_window_rect(
-            (input.cursor_x, input.cursor_y),
+            (input.cursor_x(), input.cursor_y()),
             sequence.hotspot,
             (frame.width, frame.height),
             frame_scale,
         )
     } else {
-        let preview = input.building_placement_preview.as_ref()?;
+        let preview = input.building_placement_preview()?;
         let type_id = input.armed_building_type()?;
         let rules = rules?;
         let assets = process_assets.manager()?;
@@ -1491,8 +1484,8 @@ fn aim_at(
         crate::app::presentation::placement_geometry::window_rect(
             preview,
             bounds,
-            (input.camera_x, input.camera_y),
-            input.zoom_level,
+            (input.camera_x(), input.camera_y()),
+            input.zoom_level(),
             frame_scale,
             high_terrain,
         )?
@@ -1535,7 +1528,7 @@ fn snapshot(state: &mut AppState) -> Value {
         ),
     );
 
-    let aim = input.targeting_mode.as_ref().map(|mode| match mode {
+    let aim = input.targeting_mode().map(|mode| match mode {
         crate::app::types::TargetingMode::BuildingPlacement(_) => "building",
         crate::app::types::TargetingMode::SuperWeapon(_) => "super",
     });
@@ -1793,8 +1786,7 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
     };
     let armed = match_state
         .input
-        .targeting_mode
-        .as_ref()
+        .targeting_mode()
         .map(|mode| match mode {
             crate::app::types::TargetingMode::BuildingPlacement(section) => {
                 crate::ui::sidebar::ArmedSidebarEntry::BuildingPlacement(

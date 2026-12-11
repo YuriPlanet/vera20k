@@ -65,7 +65,7 @@ pub(crate) fn lane_camera(
         part,
     );
     [
-        match_state.input.camera_x + x as f32,
-        match_state.input.camera_y + y as f32,
+        match_state.input.camera_x() + x as f32,
+        match_state.input.camera_y() + y as f32,
     ]
 }

@@ -2785,7 +2785,7 @@ impl App {
                 state.match_state.match_presentation.unit_motion.begin_draw(
                     motion_frame,
                     motion_clock.map(|span| span.fraction(Instant::now())),
-                    state.match_state.input.zoom_level,
+                    state.match_state.input.zoom_level(),
                 );
                 //53B460 copies the already-composed surface, before this
                 //frame's world replaces it. The effect owns the retained copy.

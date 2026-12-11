@@ -280,7 +280,7 @@ pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
     else {
         return false;
     };
-    let world = crate::app::input::camera::screen_point_to_world(input, input.cursor_x, input.cursor_y);
+    let world = crate::app::input::camera::screen_point_to_world(input, input.cursor_x(), input.cursor_y());
     super_weapon_pointer_target_is_valid(
         &runtime.simulation,
         viewer,
@@ -406,15 +406,15 @@ pub(crate) fn sell_wall_under_cursor_is_eligible(
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
     let (world_x, world_y) =
-        crate::app::input::camera::screen_point_to_world(input, input.cursor_x, input.cursor_y);
+        crate::app::input::camera::screen_point_to_world(input, input.cursor_x(), input.cursor_y());
     if visible_object_under_point(pick, rules, world_x, world_y).is_some() {
         return false;
     }
     let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
         input,
         pick.sim_runtime,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let Some(owner) = pick.sim_runtime.local_player_owner() else {
         return false;
@@ -503,7 +503,7 @@ pub(crate) fn try_repair_sell_mode_click(
         return false;
     }
     let (world_x, world_y) =
-        crate::app::input::camera::screen_point_to_world(input, input.cursor_x, input.cursor_y);
+        crate::app::input::camera::screen_point_to_world(input, input.cursor_x(), input.cursor_y());
     let (object_under_cursor, building) = {
         let rules = bus.rules();
         let pick = PickWorld {
@@ -542,8 +542,8 @@ pub(crate) fn try_repair_sell_mode_click(
         let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
             input,
             bus.sim_runtime,
-            input.cursor_x,
-            input.cursor_y,
+            input.cursor_x(),
+            input.cursor_y(),
         );
         let Some(owner) = bus.local_owner() else {
             return true;
@@ -618,13 +618,11 @@ pub(crate) fn place_ready_building_at_cell(
     // Over the radar the centre is the last tactical one
     // ([`crate::app::match_runtime::sim_tick::FoundationCentre::Tactical`]).
     let visible = input
-        .building_placement_preview
-        .as_ref()
+        .building_placement_preview()
         .is_none_or(|preview| preview.foundation_visible);
     if !in_build_area || !visible {
         if let Some(reason) = input
-            .building_placement_preview
-            .as_ref()
+            .building_placement_preview()
             .and_then(|preview| preview.reason.as_ref())
         {
             log::warn!(
@@ -747,8 +745,8 @@ pub(crate) fn launch_super_weapon_at_cursor(
     let cell = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let Some(action) =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules())
@@ -979,8 +977,7 @@ pub(crate) fn reconcile_paid_super_weapon_cursor(
         return;
     };
     let selected = input
-        .targeting_mode
-        .as_ref()
+        .targeting_mode()
         .and_then(crate::app::types::TargetingMode::as_super_weapon);
     if let Some(command) =
         paid_super_weapon_cursor_cancellation(sim, &runtime.resources.rules, owner_id, selected)

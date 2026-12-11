@@ -1184,7 +1184,7 @@ pub(crate) fn build_control_group_status_instances(
             &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     let tactical_clip = [
         (tactical_x as f32 / zoom).round() as i32,
         (tactical_y as f32 / zoom).round() as i32,
@@ -1201,7 +1201,7 @@ pub(crate) fn build_control_group_status_instances(
         &match_state.match_presentation.house_color_map,
         &rules.house_color_ramps,
         &renderer.bit_font,
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         sw,
         sh,
         tactical_clip,
@@ -1575,7 +1575,7 @@ pub(crate) fn build_building_status_instances(
         &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     build_building_status_render_instances(
         sim,
         &frame,
@@ -1585,7 +1585,7 @@ pub(crate) fn build_building_status_instances(
         &rules.house_color_ramps,
         &renderer.bit_font,
         csf,
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         zoom,
         [left as i32, top as i32, width as i32, height as i32],
         rules,
@@ -3954,8 +3954,8 @@ pub(crate) fn build_software_cursor_instances(
     // Note: cursor_x/y are in screen space; camera offset is NOT applied (cursor is UI).
     let sprite = SpriteInstance {
         position: [
-            match_state.input.cursor_x + match_state.input.camera_x - sequence.hotspot[0],
-            match_state.input.cursor_y + match_state.input.camera_y - sequence.hotspot[1],
+            match_state.input.cursor_x() + match_state.input.camera_x() - sequence.hotspot[0],
+            match_state.input.cursor_y() + match_state.input.camera_y() - sequence.hotspot[1],
         ],
         size: [frame.width, frame.height],
         uv_origin: [0.0, 0.0],

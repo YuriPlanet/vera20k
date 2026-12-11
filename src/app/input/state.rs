@@ -192,6 +192,7 @@ impl BandBoxState {
         self.inner.begin_drag(x, y);
     }
 
+    #[cfg(test)]
     pub(crate) fn update_drag(&mut self, x: f32, y: f32) {
         self.inner.update_drag(x, y);
     }
@@ -244,33 +245,33 @@ pub(crate) struct MatchInputState {
     /// state through `&`.
     cursor_targets_seen: std::cell::RefCell<crate::app::input::cursor::CursorTargets>,
     cursor_feedback_seen: std::cell::RefCell<Option<crate::app::types::CursorFeedbackKind>>,
-    pub(crate) camera_x: f32,
-    pub(crate) camera_y: f32,
+    camera_x: f32,
+    camera_y: f32,
     /// Camera-owned requests awaiting Tactical__AI's next single commit.
     pub(crate) pending_camera_scroll: crate::app::input::camera::PendingCameraScroll,
     /// Current zoom level for the game viewport. 1.0 = native pixel scale,
     /// above 1.0 = zoomed in (world appears larger), below 1.0 = zoomed out
     /// (see more map). Animated each frame toward `zoom_target`.
-    pub(crate) zoom_level: f32,
+    zoom_level: f32,
     /// Target zoom level — mouse wheel sets this; `zoom_level` eases toward it.
-    pub(crate) zoom_target: f32,
+    zoom_target: f32,
     /// Lower zoom floor for a whole-map video. Only `--features video` sets
     /// it; the game's wheel range keeps its native 0.5 floor.
     #[cfg(feature = "video")]
-    pub(crate) zoom_floor_override: Option<f32>,
+    zoom_floor_override: Option<f32>,
     /// World-space anchor point for zoom animation. The camera adjusts each frame
     /// so this world point stays at `zoom_anchor_screen` during the zoom ease.
-    pub(crate) zoom_anchor_world: [f32; 2],
+    zoom_anchor_world: [f32; 2],
     /// Screen-space position of the zoom anchor (cursor position when wheel fired).
-    pub(crate) zoom_anchor_screen: [f32; 2],
+    zoom_anchor_screen: [f32; 2],
     /// Mouse edge auto-scroll ramp state (gamemd's CoastLevel and its 16 ms timer).
     pub(crate) edge_scroll: crate::app::input::camera::EdgeScrollState,
     /// Tactical mouse capture and right-drag pan anchor.
     pub(crate) tactical_mouse: crate::app::input::camera::TacticalMouseState,
     /// The four camera bookmarks (View1..4 / SetView1..4).
     pub(crate) view_bookmarks: crate::app::input::camera::ViewBookmarks,
-    pub(crate) cursor_x: f32,
-    pub(crate) cursor_y: f32,
+    cursor_x: f32,
+    cursor_y: f32,
     /// The match zoom `cursor_x`/`cursor_y` are in; `None` is window pixels.
     /// [`MatchInputState::sync_cursor_space`] keeps it matching the current screen.
     cursor_zoom: Option<crate::ui::main_menu_dialogs::options::ZoomGeometry>,
@@ -332,9 +333,9 @@ pub(crate) struct MatchInputState {
     pub(crate) selection_state: BandBoxState,
     /// Player-side `g_CurrentObjects` order. Selection commands update this
     /// immediately; the post-sim reconciliation removes lifecycle departures.
-    pub(crate) selection_order: Vec<u64>,
+    selection_order: Vec<u64>,
     /// A queued selection command has not yet reached the simulation tick.
-    pub(crate) selection_order_pending: bool,
+    selection_order_pending: bool,
     /// The ledger as the last frame's reconciliation committed it; the
     /// per-draw read trusts it while it holds.
     pub(crate) selection_committed: Option<crate::app::input::dispatch::CommittedSelection>,
@@ -361,7 +362,7 @@ pub(crate) struct MatchInputState {
     /// Mutually-exclusive cursor-on-tactical-map targeting mode (building
     /// placement OR superweapon). Right-click clears; Options preserves it. Arming one
     /// kind clears the other.
-    pub(crate) targeting_mode: Option<crate::app::types::TargetingMode>,
+    targeting_mode: Option<crate::app::types::TargetingMode>,
     /// Closed owner for the provider building id armed from the experimental
     /// Left Support Powers bar (`SuperWeaponPerBuilding=yes`) so firing launches
     /// and recharges that exact silo.
@@ -370,7 +371,7 @@ pub(crate) struct MatchInputState {
     /// disturbing selected units or a ready sidebar product.
     pub(crate) skirmish_spawn: Option<super::chat::SpawnOrder>,
     /// Current placement preview for the armed building, if any.
-    pub(crate) building_placement_preview: Option<crate::sim::production::BuildingPlacementPreview>,
+    building_placement_preview: Option<crate::sim::production::BuildingPlacementPreview>,
     pub(crate) foundation_latch: FoundationLatch,
     saved_building_placement: Option<SavedBuildingPlacement>,
     /// How many placements a click handed to the simulation, and the last
@@ -788,6 +789,7 @@ impl MatchInputState {
         self.cursor_coordinates = !self.cursor_coordinates;
     }
 
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn retail_screenshot_requested(&self) -> bool {
         self.retail_screenshot_requested
     }
@@ -835,6 +837,10 @@ impl MatchInputState {
         self.touch_force_fire
     }
 
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
     pub(crate) fn set_touch_force_fire(&mut self, armed: bool) {
         self.touch_force_fire = armed;
     }
@@ -920,6 +926,156 @@ impl MatchInputState {
 
     pub(crate) fn clear_follow_target(&mut self) {
         self.follow_target = None;
+    }
+
+    pub(crate) fn camera_x(&self) -> f32 {
+        self.camera_x
+    }
+
+    pub(crate) fn camera_y(&self) -> f32 {
+        self.camera_y
+    }
+
+    pub(crate) fn set_camera_position(&mut self, x: f32, y: f32) {
+        self.camera_x = x;
+        self.camera_y = y;
+    }
+
+    pub(crate) fn zoom_level(&self) -> f32 {
+        self.zoom_level
+    }
+
+    pub(crate) fn zoom_target(&self) -> f32 {
+        self.zoom_target
+    }
+
+    pub(crate) fn set_zoom_level(&mut self, level: f32) {
+        self.zoom_level = level;
+    }
+
+    pub(crate) fn set_zoom_target(&mut self, target: f32) {
+        self.zoom_target = target;
+    }
+
+    pub(crate) fn set_zoom_immediate(&mut self, level: f32) {
+        self.zoom_level = level;
+        self.zoom_target = level;
+    }
+
+    pub(crate) fn zoom_anchor_world(&self) -> [f32; 2] {
+        self.zoom_anchor_world
+    }
+
+    pub(crate) fn zoom_anchor_screen(&self) -> [f32; 2] {
+        self.zoom_anchor_screen
+    }
+
+    pub(crate) fn set_zoom_anchor(&mut self, world: [f32; 2], screen: [f32; 2]) {
+        self.zoom_anchor_world = world;
+        self.zoom_anchor_screen = screen;
+    }
+
+    pub(crate) fn offset_zoom_anchor_world(&mut self, dx: f32, dy: f32) {
+        self.zoom_anchor_world[0] += dx;
+        self.zoom_anchor_world[1] += dy;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_zoom_anchor_world_for_test(&mut self, world: [f32; 2]) {
+        self.zoom_anchor_world = world;
+    }
+
+    #[cfg(feature = "video")]
+    pub(crate) fn zoom_floor_override(&self) -> Option<f32> {
+        self.zoom_floor_override
+    }
+
+    #[cfg(feature = "video")]
+    pub(crate) fn set_zoom_floor_override(&mut self, floor: Option<f32>) {
+        self.zoom_floor_override = floor;
+    }
+
+    pub(crate) fn cursor_x(&self) -> f32 {
+        self.cursor_x
+    }
+
+    pub(crate) fn cursor_y(&self) -> f32 {
+        self.cursor_y
+    }
+
+    pub(crate) fn set_cursor_position(&mut self, x: f32, y: f32) {
+        self.cursor_x = x;
+        self.cursor_y = y;
+    }
+
+    pub(crate) fn targeting_mode(&self) -> Option<&crate::app::types::TargetingMode> {
+        self.targeting_mode.as_ref()
+    }
+
+    pub(crate) fn arm_super_weapon(&mut self, section: impl Into<String>) {
+        self.targeting_mode = Some(crate::app::types::TargetingMode::SuperWeapon(section.into()));
+        self.building_placement_preview = None;
+    }
+
+    pub(crate) fn clear_targeting_mode(&mut self) {
+        self.targeting_mode = None;
+        self.building_placement_preview = None;
+    }
+
+    pub(crate) fn follow_super_selection_writes(
+        &mut self,
+        events: &[crate::sim::world::SimSoundEvent],
+        sim: &crate::sim::world::Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+        local_owner: Option<&str>,
+    ) {
+        crate::app::match_runtime::super_selection::follow_selection_writes(
+            &mut self.targeting_mode,
+            events,
+            sim,
+            rules,
+            local_owner,
+        );
+    }
+
+    pub(crate) fn building_placement_preview(
+        &self,
+    ) -> Option<&crate::sim::production::BuildingPlacementPreview> {
+        self.building_placement_preview.as_ref()
+    }
+
+    pub(crate) fn set_building_placement_preview(
+        &mut self,
+        preview: Option<crate::sim::production::BuildingPlacementPreview>,
+    ) {
+        self.building_placement_preview = preview;
+    }
+
+    pub(crate) fn clear_building_placement_preview(&mut self) {
+        self.building_placement_preview = None;
+    }
+
+    pub(crate) fn selection_order(&self) -> &[u64] {
+        &self.selection_order
+    }
+
+    pub(crate) fn selection_order_pending(&self) -> bool {
+        self.selection_order_pending
+    }
+
+    pub(crate) fn replace_selection_order(&mut self, order: Vec<u64>, pending: bool) {
+        self.selection_order = order;
+        self.selection_order_pending = pending;
+    }
+
+    pub(crate) fn clear_selection_order(&mut self) {
+        self.selection_order.clear();
+        self.selection_order_pending = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_selection_order_for_test(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.selection_order)
     }
 
     /// Construct the match input owner with the ordinary startup defaults.

@@ -147,8 +147,8 @@ pub(crate) fn execute_type_select_tap(
                 shell_rules,
                 match_state.sim_runtime.rules(),
             ),
-            &match_state.input.selection_order,
-            match_state.input.selection_order_pending,
+            match_state.input.selection_order(),
+            match_state.input.selection_order_pending(),
         );
         let fog = (!match_state.sandbox_full_visibility)
             .then_some((sim.fog(), sim.house_alliances().as_map()));

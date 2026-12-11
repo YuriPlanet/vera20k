@@ -346,8 +346,8 @@ fn queue_context_order(
     let selected_ids = selected_stable_ids_in_order(
         bus.sim_runtime.runtime().map(|rt| &rt.simulation),
         bus.rules(),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     // `EVA_NewRallyPointEstablished` is spoken by the click handler itself,
     // after the sim borrow below ends.

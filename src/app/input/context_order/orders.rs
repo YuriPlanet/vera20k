@@ -650,8 +650,8 @@ pub(super) fn finish_order(
     let mut selected = selected_stable_ids_in_order(
         sim,
         bus.rules(),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     if let Some(sim) = sim {
         let control = sim.control_projection();

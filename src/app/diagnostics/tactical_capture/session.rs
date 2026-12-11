@@ -332,8 +332,7 @@ impl TacticalCaptureSession {
             archive: archive_identity,
             font_archive: font_archive_identity,
         });
-        state.match_state.input.cursor_x = capture.post_load_cursor.x as f32;
-        state.match_state.input.cursor_y = capture.post_load_cursor.y as f32;
+        state.match_state.input.set_cursor_position(capture.post_load_cursor.x as f32, capture.post_load_cursor.y as f32);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         state.platform.frame_pacer.reanchor(now_ms);
         self.begin_accepted_loading(state)?;
@@ -385,8 +384,7 @@ impl TacticalCaptureSession {
         let request = crate::app::loading::pump::LoadingRequest::accepted_skirmish(startup)
             .with_accepted_random_map(accepted_random_map);
         crate::app::loading::pump::begin_loading(state, request);
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         Ok(())
     }
 
@@ -881,11 +879,11 @@ impl TacticalCaptureSession {
             "Rust L0 lacks the Default software cursor sequence"
         );
         ensure!(
-            match_state.input.cursor_x == profile.capture.post_load_cursor.x as f32
-                && match_state.input.cursor_y == profile.capture.post_load_cursor.y as f32,
+            match_state.input.cursor_x() == profile.capture.post_load_cursor.x as f32
+                && match_state.input.cursor_y() == profile.capture.post_load_cursor.y as f32,
             "post-load cursor differs from the sealed neutral point: ({}, {})",
-            match_state.input.cursor_x,
-            match_state.input.cursor_y
+            match_state.input.cursor_x(),
+            match_state.input.cursor_y()
         );
 
         let loaded = match_state
@@ -1261,8 +1259,8 @@ impl TacticalCaptureSession {
             rules,
             settings,
         ) && cursor_id == CursorId::Default
-            && match_state.input.cursor_x == profile.capture.post_load_cursor.x as f32
-            && match_state.input.cursor_y == profile.capture.post_load_cursor.y as f32;
+            && match_state.input.cursor_x() == profile.capture.post_load_cursor.x as f32
+            && match_state.input.cursor_y() == profile.capture.post_load_cursor.y as f32;
         let power = sim.power_states().get(&owner_id);
         let power_ready = power.is_some_and(|power| {
             power.total_output() >= power.total_drain()
@@ -1277,8 +1275,8 @@ impl TacticalCaptureSession {
             && !overlays.shows(DebugOverlay::TerrainCosts)
             && !overlays.shows(DebugOverlay::CellGrid)
             && !overlays.shows(DebugOverlay::Heightmap)
-            && match_state.input.targeting_mode.is_none()
-            && match_state.input.building_placement_preview.is_none()
+            && match_state.input.targeting_mode().is_none()
+            && match_state.input.building_placement_preview().is_none()
             && match_state.input.only_planning_keys_held()
             && !match_state.input.minimap_press_active()
             && !match_state
@@ -1341,7 +1339,7 @@ impl TacticalCaptureSession {
                 "power_ready": power_ready,
                 "bound_structures_ready": bound_structures_ready,
                 "cursor_id": format!("{cursor_id:?}"),
-                "cursor": {"x": match_state.input.cursor_x, "y": match_state.input.cursor_y},
+                "cursor": {"x": match_state.input.cursor_x(), "y": match_state.input.cursor_y()},
                 "no_modal_or_debug": no_modal_or_debug,
                 "panel_contains_aperture": panel_contains_aperture,
                 "sidebar_values_ready": sidebar_values_ready,
@@ -1505,8 +1503,8 @@ impl TacticalCaptureSession {
             },
             "render": render,
             "cursor": {
-                "x": match_state.input.cursor_x,
-                "y": match_state.input.cursor_y,
+                "x": match_state.input.cursor_x(),
+                "y": match_state.input.cursor_y(),
                 "id": format!(
                     "{:?}",
                     match_state

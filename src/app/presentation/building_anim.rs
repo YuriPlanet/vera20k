@@ -45,9 +45,9 @@ pub(crate) fn sound_listener(
     crate::audio::sfx::SpatialListener {
         tactical_width: tactical_width as i32,
         tactical_height: tactical_height as i32,
-        origin_x: match_state.input.camera_x + origin.0,
-        origin_y: match_state.input.camera_y + origin.1,
-        zoom: match_state.input.zoom_level,
+        origin_x: match_state.input.camera_x() + origin.0,
+        origin_y: match_state.input.camera_y() + origin.1,
+        zoom: match_state.input.zoom_level(),
     }
 }
 

@@ -118,8 +118,8 @@ pub(crate) fn build_terrain_cost_overlay_instances(
             speed_type,
             width,
             height,
-            match_state.input.camera_x,
-            match_state.input.camera_y,
+            match_state.input.camera_x(),
+            match_state.input.camera_y(),
             sw,
             sh,
             sample_costs,
@@ -127,8 +127,8 @@ pub(crate) fn build_terrain_cost_overlay_instances(
     });
 
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(2048);
-    let cam_x: f32 = match_state.input.camera_x;
-    let cam_y: f32 = match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
 
     for ry in 0..height {
         for rx in 0..width {
@@ -172,8 +172,8 @@ pub(crate) fn build_heightmap_overlay_instances(
     let Some(terrain) = match_state.resolved_terrain() else {
         return Vec::new();
     };
-    let cam_x: f32 = match_state.input.camera_x;
-    let cam_y: f32 = match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(2048);
 
     // Find max z for normalization.
@@ -243,8 +243,8 @@ pub(crate) fn build_cell_grid_overlay_instances(
     sh: f32,
 ) -> Vec<SpriteInstance> {
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(4096);
-    let cam_x: f32 = match_state.input.camera_x;
-    let cam_y: f32 = match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
 
     /// Terrain cell grid: bright cyan outlines.
     const TERRAIN_TINT: [f32; 3] = [0.0, 0.9, 0.9];
@@ -326,8 +326,8 @@ pub(crate) fn build_path_overlay_instances(
     else {
         return Vec::new();
     };
-    let cam_x: f32 = match_state.input.camera_x;
-    let cam_y: f32 = match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(128);
 
     /// Path step color: bright cyan.
@@ -650,8 +650,8 @@ pub(crate) fn build_foot_path_overlay_instances(
     let mut text: Vec<SpriteInstance> = Vec::with_capacity(128);
     let mut labels: Vec<FootPathLabel> = Vec::new();
     let view = FootPathView {
-        cam_x: match_state.input.camera_x,
-        cam_y: match_state.input.camera_y,
+        cam_x: match_state.input.camera_x(),
+        cam_y: match_state.input.camera_y(),
         sw,
         sh,
     };

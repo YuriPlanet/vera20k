@@ -139,7 +139,7 @@ pub(crate) fn tactical_mouse(
                 // LeftDown 0x004AC310 has no planning test, so a drag off the
                 // hover node in Planning Mode makes a band box.
                 if press_on_hover_node
-                    || match_state.input.targeting_mode.is_some()
+                    || match_state.input.targeting_mode().is_some()
                     || match_state
                         .match_presentation
                         .sidebar_gadget_state
@@ -178,7 +178,7 @@ pub(crate) fn tactical_mouse(
                 match_state
                     .input
                     .selection_state
-                    .begin_drag(match_state.input.cursor_x, match_state.input.cursor_y);
+                    .begin_drag(match_state.input.cursor_x(), match_state.input.cursor_y());
             } else {
                 // Case 0x202 gates the whole release on the same shared capture
                 // byte and does NOT test which button set it. With the byte
@@ -263,7 +263,7 @@ pub(crate) fn tactical_mouse(
                     match_state
                         .input
                         .tactical_mouse
-                        .begin_right_drag((match_state.input.cursor_x, match_state.input.cursor_y));
+                        .begin_right_drag((match_state.input.cursor_x(), match_state.input.cursor_y()));
                 }
             } else {
                 // 0x0069338A: PlanMgr's release 0x0063AB00 precedes the
@@ -333,8 +333,8 @@ fn begin_formation_line(
     }
     let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
+        match_state.input.cursor_x(),
+        match_state.input.cursor_y(),
     );
     // Shift held as well: the drag is a block's front row.
     let block = match_state.input.hotkey_modifiers().shift_key();
@@ -403,8 +403,8 @@ fn left_up_branches(
             LeftUp::Tactical => crate::app::input::camera::screen_point_to_world_cell(
                 &match_state.input,
                 &match_state.sim_runtime,
-                match_state.input.cursor_x,
-                match_state.input.cursor_y,
+                match_state.input.cursor_x(),
+                match_state.input.cursor_y(),
             ),
             LeftUp::Radar { target, .. } => target.cell,
         };
@@ -554,8 +554,8 @@ fn tactical_left_up(
             shell_rules,
             match_state.sim_runtime.rules(),
         ),
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
+        match_state.input.selection_order(),
+        match_state.input.selection_order_pending(),
     )
     .is_empty();
     match match_state.input.tactical_pointer_mode(
@@ -686,8 +686,8 @@ fn tactical_left_up(
         let cell = crate::app::input::camera::screen_point_to_world_cell(
             &match_state.input,
             &match_state.sim_runtime,
-            match_state.input.cursor_x,
-            match_state.input.cursor_y,
+            match_state.input.cursor_x(),
+            match_state.input.cursor_y(),
         );
         let effects = {
             let (mut ctx, gadgets, session, mode) = match_state.beacon_place_ctx(
@@ -717,8 +717,8 @@ fn tactical_left_up(
     // release point, including after sticky capture routing.
     let release_point = if match_state.input.selection_state.is_band_box_active() {
         clamp_tactical_drag_endpoint(
-            match_state.input.cursor_x,
-            match_state.input.cursor_y,
+            match_state.input.cursor_x(),
+            match_state.input.cursor_y(),
             crate::app::input::camera::tactical_viewport_px(
                 platform,
                 renderer,
@@ -728,7 +728,7 @@ fn tactical_left_up(
             ),
         )
     } else {
-        (match_state.input.cursor_x, match_state.input.cursor_y)
+        (match_state.input.cursor_x(), match_state.input.cursor_y())
     };
     let mut action: SelectAction = match_state
         .input
@@ -950,8 +950,8 @@ fn tactical_left_up(
                 shell_rules,
                 match_state.sim_runtime.rules(),
             ),
-            &match_state.input.selection_order,
-            match_state.input.selection_order_pending,
+            match_state.input.selection_order(),
+            match_state.input.selection_order_pending(),
         );
         let map_order = map_entity_creation_order(sim.entities());
         let held_type_select = type_select_held;
@@ -975,8 +975,8 @@ fn tactical_left_up(
                             match_state.sim_runtime.rules(),
                         ),
                     );
-                let world_x: f32 = sx / match_state.input.zoom_level + match_state.input.camera_x;
-                let world_y: f32 = sy / match_state.input.zoom_level + match_state.input.camera_y;
+                let world_x: f32 = sx / match_state.input.zoom_level() + match_state.input.camera_x();
+                let world_y: f32 = sy / match_state.input.zoom_level() + match_state.input.camera_y();
                 let fog_ref = if match_state.sandbox_full_visibility {
                     None
                 } else {
@@ -1081,12 +1081,12 @@ fn tactical_left_up(
                 } else {
                     Some((sim.fog(), sim.house_alliances().as_map()))
                 };
-                let z = match_state.input.zoom_level;
+                let z = match_state.input.zoom_level();
                 let (min_x, min_y, max_x, max_y) = (
-                    min_x / z + match_state.input.camera_x,
-                    min_y / z + match_state.input.camera_y,
-                    max_x / z + match_state.input.camera_x,
-                    max_y / z + match_state.input.camera_y,
+                    min_x / z + match_state.input.camera_x(),
+                    min_y / z + match_state.input.camera_y(),
+                    max_x / z + match_state.input.camera_x(),
+                    max_y / z + match_state.input.camera_y(),
                 );
                 if held_type_select {
                     queued_selection = Some(compute_type_select_box_mutation_with_playfield(
@@ -1252,8 +1252,8 @@ fn double_click_type_select(
         match_state,
         settings,
     );
-    let world_x = sx / match_state.input.zoom_level + match_state.input.camera_x;
-    let world_y = sy / match_state.input.zoom_level + match_state.input.camera_y;
+    let world_x = sx / match_state.input.zoom_level() + match_state.input.camera_x();
+    let world_y = sy / match_state.input.zoom_level() + match_state.input.camera_y();
     let fog = (!match_state.sandbox_full_visibility)
         .then_some((sim.fog(), sim.house_alliances().as_map()));
     compute_double_click_type_select_with_playfield(
@@ -1350,7 +1350,7 @@ fn handle_tactical_right_click(
     // admission, modifiers, audio, feedback and network scheduling. Never
     // fall through to selection on a refused right-click command.
     if settings.right_click_orders() {
-        let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
+        let cursor = (match_state.input.cursor_x(), match_state.input.cursor_y());
         {
             let (input, painted_anchors, sandbox_full_visibility, mut bus, match_audio, target_lines) =
                 match_state.context_order_ctx(
@@ -1466,7 +1466,7 @@ pub(crate) fn minimap_mouse(
         }
         (MouseButton::Left, true)
             if left_click_can_issue_orders(&match_state.input, settings)
-                || match_state.input.targeting_mode.is_some()
+                || match_state.input.targeting_mode().is_some()
                 || crate::app::input::radar::minimap_beacon_armed(
                     &match_state.input,
                     &match_state.sim_runtime,
@@ -1828,8 +1828,7 @@ fn apply_sidebar_action_inner(
                 .is_some_and(|rules| rules.npatch_fixes())
                     && match_state.input.armed_super_weapon_type().is_some()
                 {
-                    match_state.input.targeting_mode = None;
-                    match_state.input.building_placement_preview = None;
+                    match_state.input.clear_targeting_mode();
                 }
                 let mut sounds = UiSounds::default();
                 let mut ctx = match_state.selection_ctx(

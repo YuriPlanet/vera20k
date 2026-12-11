@@ -62,7 +62,7 @@ pub(crate) fn chrono_warp_selected(targeting: Option<&TargetingMode>, rules: &Ru
 /// clears it when the selected Super's hold changes or it is lost
 /// (`HouseClass @ 0x0050AF10`, `0x0050B181..0x0050B190`). Other houses'
 /// Supers leave it alone. The stock nuclear tail also runs without a silo.
-pub(super) fn follow_selection_writes(
+pub(crate) fn follow_selection_writes(
     targeting: &mut Option<TargetingMode>,
     events: &[SimSoundEvent],
     sim: &Simulation,
@@ -317,7 +317,7 @@ mod tests {
             7,
             crate::sim::intern::InternedId::from_index(0)
         ));
-        let mut placing = input.targeting_mode;
+        let mut placing = input.targeting_mode().cloned();
         follow_selection_writes(
             &mut placing,
             &[launched(local, warp)],

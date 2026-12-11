@@ -181,7 +181,7 @@ pub(crate) fn band_caught_drawn_object(
     let Some(sim) = sim_runtime.runtime().map(|rt| &rt.simulation) else {
         return false;
     };
-    let z = input.zoom_level;
+    let z = input.zoom_level();
     let world = crate::app::input::entity_pick::presented_for(
         config,
         sim_runtime,
@@ -193,10 +193,10 @@ pub(crate) fn band_caught_drawn_object(
     crate::app::input::entity_pick::band_rect_contains_drawn_object(
         world,
         encounter_order,
-        min_x / z + input.camera_x,
-        min_y / z + input.camera_y,
-        max_x / z + input.camera_x,
-        max_y / z + input.camera_y,
+        min_x / z + input.camera_x(),
+        min_y / z + input.camera_y(),
+        max_x / z + input.camera_x(),
+        max_y / z + input.camera_y(),
     )
 }
 

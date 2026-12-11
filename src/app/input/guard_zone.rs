@@ -1330,8 +1330,8 @@ fn find_selected_guard_candidates(
     selected_stable_ids_in_order(
         Some(sim),
         Some(rules),
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     )
     .into_iter()
     .filter_map(|id| {
@@ -1402,8 +1402,8 @@ pub(crate) fn try_support_hotkey_pressed(
         selected_stable_ids_in_order(
             Some(sim),
             Some(rules),
-            &input.selection_order,
-            input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         )
         .into_iter()
         .any(|id| sim.area_guard_key_command(id, rules).is_some())
@@ -1446,8 +1446,8 @@ pub(crate) fn zone_click(
     let clicked = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let Some(owner_name) = sim_runtime.local_player_owner().map(str::to_owned) else {
         return true;
@@ -1716,8 +1716,8 @@ fn find_armed_preview(
     let clicked = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let ring_kind = match mode {
         ArmedMode::Support => GuardRingKind::Support,

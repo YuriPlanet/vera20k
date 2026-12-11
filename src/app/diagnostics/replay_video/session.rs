@@ -111,8 +111,7 @@ impl ReplayVideoSession {
             self.request.replay_sha256.clone(),
         );
         crate::app::loading::pump::begin_loading(state, loading);
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         state
             .renderer
             .video

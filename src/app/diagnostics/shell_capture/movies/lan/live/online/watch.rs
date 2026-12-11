@@ -421,7 +421,7 @@ impl LiveRoundFlow {
         frame: u32,
     ) -> Result<()> {
         let from = run.pan_from.context("right drag start")?;
-        let camera = (match_state.input.camera_x, match_state.input.camera_y);
+        let camera = (match_state.input.camera_x(), match_state.input.camera_y());
         if camera == from {
             let waited = run.since.elapsed();
             ensure!(
@@ -430,7 +430,10 @@ impl LiveRoundFlow {
                 PAN_WAIT.as_secs()
             );
             if waited >= PAN_WAIT / 2 && !run.pan_turned {
-                match_state.input.cursor_x -= 2.0 * PAN_PIXELS;
+                let (x, y) = match_state.input.cursor_position();
+                match_state
+                    .input
+                    .set_cursor_position(x - 2.0 * PAN_PIXELS, y);
                 run.pan_turned = true;
             }
             return Ok(());
@@ -614,7 +617,7 @@ fn begin_pan(
         ),
         "the resting pointer is off the battlefield"
     );
-    let from = (match_state.input.camera_x, match_state.input.camera_y);
+    let from = (match_state.input.camera_x(), match_state.input.camera_y());
     crate::app::input_driver::watching_mouse(
         platform,
         renderer,
@@ -626,7 +629,8 @@ fn begin_pan(
         MouseButton::Right,
         true,
     );
-    match_state.input.cursor_x += PAN_PIXELS;
+    let (x, y) = match_state.input.cursor_position();
+    match_state.input.set_cursor_position(x + PAN_PIXELS, y);
     Ok(from)
 }
 

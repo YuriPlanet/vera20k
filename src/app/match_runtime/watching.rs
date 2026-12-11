@@ -163,7 +163,7 @@ pub(crate) fn mouse_parts(
     }
     match button {
         MouseButton::Right if over_battlefield && input.tactical_mouse.press_may_arm() => {
-            let cursor = (input.cursor_x, input.cursor_y);
+            let cursor = (input.cursor_x(), input.cursor_y());
             input.tactical_mouse.begin_right_drag(cursor);
             WatchMouseAction::None
         }

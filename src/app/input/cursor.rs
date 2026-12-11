@@ -192,7 +192,7 @@ fn find_cursor_feedback_kind(
     if facts.in_game_menu_open {
         return None;
     }
-    let (x, y) = (input.cursor_x, input.cursor_y);
+    let (x, y) = (input.cursor_x(), input.cursor_y());
     if let Some(kind) = scroll_or_arrow_cursor(
         facts.over_radar_top_button
             || command_bar_arrow_hit(
@@ -303,8 +303,8 @@ fn find_cursor_feedback_kind(
             let cell = crate::app::input::camera::screen_point_to_world_cell(
                 input,
                 sim_runtime,
-                input.cursor_x,
-                input.cursor_y,
+                input.cursor_x(),
+                input.cursor_y(),
             );
             let allowed = runtime
                 .simulation
@@ -337,7 +337,7 @@ fn find_cursor_feedback_kind(
             .unwrap_or(CursorId::Default);
         return Some(CursorFeedbackKind::SuperWeaponTarget(cursor_id));
     }
-    if let Some(preview) = input.building_placement_preview.as_ref() {
+    if let Some(preview) = input.building_placement_preview() {
         return Some(if preview.valid {
             CursorFeedbackKind::PlaceValid
         } else {
@@ -354,7 +354,7 @@ fn find_cursor_feedback_kind(
     if matches!(pointer_mode, super::state::TacticalPointerMode::RepairSell) {
         let repair = facts.gadgets.repair_mode_on;
         let (wx, wy) =
-            crate::app::input::camera::screen_point_to_world(input, input.cursor_x, input.cursor_y);
+            crate::app::input::camera::screen_point_to_world(input, input.cursor_x(), input.cursor_y());
         // Ares 3.0 10057E70 (hook 0x6929FC): an own sellable Unit or
         // Aircraft answers SellUnit.
         if !repair
@@ -457,8 +457,8 @@ fn find_cursor_feedback_kind(
         let cell = crate::app::input::camera::screen_point_to_world_cell(
             input,
             sim_runtime,
-            input.cursor_x,
-            input.cursor_y,
+            input.cursor_x(),
+            input.cursor_y(),
         );
         if crate::app::input::beacon::beacon_at_cell(facts.beacons, sim_runtime, cell) {
             return Some(CursorFeedbackKind::Select);
@@ -467,8 +467,8 @@ fn find_cursor_feedback_kind(
     let cell = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     // The cursor update asks the Cell's What_Action with mouse-over set
     // (`0x0069300B`).
@@ -2388,7 +2388,7 @@ pub(crate) fn current_sidebar_view_hit(
         screen,
         sidebar_layout_spec,
     );
-    let (cursor_x, cursor_y) = (input.cursor_x, input.cursor_y);
+    let (cursor_x, cursor_y) = (input.cursor_x(), input.cursor_y());
     // While the touch HUD is active, its floating left column shows only the
     // radar aperture (`column_copy_area`); the rest of the column is live
     // battlefield and must not swallow tactical cursors or superweapon fires.

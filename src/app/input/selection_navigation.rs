@@ -111,8 +111,8 @@ pub(crate) fn execute_object_navigation(
         let current = super::selected_stable_ids_in_order(
             Some(sim),
             rules,
-            &ctx.input.selection_order,
-            ctx.input.selection_order_pending,
+            ctx.input.selection_order(),
+            ctx.input.selection_order_pending(),
         );
         let Some(id) = next_object(sim, rules, current.first().copied(), direction) else {
             return false;
@@ -252,8 +252,8 @@ pub(crate) fn execute_combatant_selection(
         let selected = super::selected_stable_ids_in_order(
             Some(sim),
             Some(rules),
-            &ctx.input.selection_order,
-            ctx.input.selection_order_pending,
+            ctx.input.selection_order(),
+            ctx.input.selection_order_pending(),
         );
         combatant_selection(
             sim,
@@ -274,8 +274,8 @@ pub(crate) fn execute_combatant_selection(
     let selected = super::selected_stable_ids_in_order(
         ctx.bus.sim_runtime.runtime().map(|rt| &rt.simulation),
         ctx.bus.rules(),
-        &ctx.input.selection_order,
-        ctx.input.selection_order_pending,
+        ctx.input.selection_order(),
+        ctx.input.selection_order_pending(),
     );
     let outcome = if selected.is_empty() {
         crate::app::types::TypeSelectOutcome::Empty
@@ -374,8 +374,7 @@ impl CategoryNavigation {
 /// Body/caller evidence and executed expiry: input_oracle/selection_navigation.
 pub(crate) fn reset_for_world_replacement(input: &mut crate::app::input::state::MatchInputState) {
     input.category_navigation.candidates.clear();
-    input.selection_order.clear();
-    input.selection_order_pending = false;
+    input.clear_selection_order();
     // The committed ledger named the outgoing world's objects.
     input.selection_committed = None;
 }
@@ -494,8 +493,8 @@ pub(crate) fn needs_screen_order_for_category(
     super::selected_stable_ids_in_order(
         Some(sim),
         rules,
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     )
     .is_empty()
 }
@@ -523,8 +522,8 @@ pub(crate) fn execute_category_navigation(
         let current = super::selected_stable_ids_in_order(
             Some(&runtime.simulation),
             active_rules,
-            &ctx.input.selection_order,
-            ctx.input.selection_order_pending,
+            ctx.input.selection_order(),
+            ctx.input.selection_order_pending(),
         );
         let rules = &runtime.resources.rules;
         let clear = !ctx.input.hotkey_modifiers().shift_key();
@@ -560,8 +559,8 @@ pub(crate) fn execute_category_navigation(
         let selected = super::selected_stable_ids_in_order(
             Some(sim),
             Some(rules),
-            &ctx.input.selection_order,
-            ctx.input.selection_order_pending,
+            ctx.input.selection_order(),
+            ctx.input.selection_order_pending(),
         );
         let mixed = selected.iter().any(|id| {
             entity_navigation_category(sim, rules, *id, kind)
@@ -686,8 +685,7 @@ mod tests {
             std::time::Instant::now(),
             false,
         );
-        input.selection_order = outgoing;
-        input.selection_order_pending = true;
+        input.replace_selection_order(outgoing, true);
         input.toggle_cursor_coordinates();
 
         // ClearScene6853D8..685408 destroys outgoing objects; each destructor
@@ -714,8 +712,8 @@ mod tests {
         assert_eq!(input.type_select.across_map(), expired["across_map"]);
         assert!(input.type_select.held());
         assert!(input.type_select.owns_key(winit::keyboard::KeyCode::KeyT));
-        assert!(input.selection_order.is_empty());
-        assert!(!input.selection_order_pending);
+        assert!(input.selection_order().is_empty());
+        assert!(!input.selection_order_pending());
         assert!(input.cursor_coordinates_enabled());
 
         // A reused stable ID in the incoming selection cannot resurrect an
@@ -795,7 +793,7 @@ mod tests {
                 .type_select
                 .finish_category_navigation(CategoryNavigationKind::Veterancy, true);
             input.type_select.set_across_map_for_test(true);
-            input.selection_order = vec![20];
+            input.replace_selection_order(vec![20], false);
             // Deselect and its normal app reconciliation have no expiry fact.
             sim.entity_mut_for_test(20)
                 .unwrap()

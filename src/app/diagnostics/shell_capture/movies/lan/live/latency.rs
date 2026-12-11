@@ -403,8 +403,8 @@ impl LatencyCapture {
                     self.prepared = Some(PreparedView {
                         at: ObservationTime::now(),
                         frame,
-                        camera: (input.camera_x, input.camera_y),
-                        zoom: input.zoom_level,
+                        camera: (input.camera_x(), input.camera_y()),
+                        zoom: input.zoom_level(),
                         viewport: crate::app::input::camera::tactical_viewport_px(
                             &state.platform,
                             &state.renderer,
@@ -455,8 +455,8 @@ impl LatencyCapture {
         if let Some(prepared) = self.prepared.as_mut() {
             let input = &state.match_state.input;
             if prepared.maintained
-                && (prepared.camera != (input.camera_x, input.camera_y)
-                    || prepared.zoom != input.zoom_level
+                && (prepared.camera != (input.camera_x(), input.camera_y())
+                    || prepared.zoom != input.zoom_level()
                     || prepared.viewport
                         != crate::app::input::camera::tactical_viewport_px(
                             &state.platform,

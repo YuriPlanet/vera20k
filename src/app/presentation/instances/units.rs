@@ -748,10 +748,10 @@ pub(crate) fn unit_visitor<'a>(
     // Where the frame placed its buildings on high terrain: every sort row
     // and arm point below places them the same way.
     let high_terrain = frame.high_terrain_lift();
-    let z = match_state.input.zoom_level;
+    let z = match_state.input.zoom_level();
     let (cam_x, cam_y, sw, sh) = (
-        match_state.input.camera_x,
-        match_state.input.camera_y,
+        match_state.input.camera_x(),
+        match_state.input.camera_y(),
         renderer.render_width(&frontend.screen) as f32 / z,
         renderer.render_height(&frontend.screen) as f32 / z,
     );

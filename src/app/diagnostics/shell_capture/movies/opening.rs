@@ -1463,7 +1463,7 @@ fn opening_observation(
             &match_state.match_presentation.sidebar_layout_spec,
             settings,
         ),
-        "camera_origin": [match_state.input.camera_x, match_state.input.camera_y],
+        "camera_origin": [match_state.input.camera_x(), match_state.input.camera_y()],
         "fog_viewer": viewer.map(|viewer| sim.interner().resolve(viewer)),
         "active_types": active_types, "flashing": flashing, "no_effects_anims": markers,
         "building_receivers": building_receivers, "aircraft": aircraft,
@@ -1572,14 +1572,14 @@ fn probe_right_drag_pans(state: &mut AppState) -> bool {
     use crate::app::input_driver::handle_cursor_moved_in_game;
     use crate::app::input_driver::handle_mouse_input;
     let cursor = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
     );
-    state.match_state.input.cursor_x = 200.0;
-    state.match_state.input.cursor_y = 200.0;
+    state.match_state.input.set_cursor_position(200.0, 200.0);
     handle_cursor_moved_in_game(state);
     handle_mouse_input(state, MouseButton::Right, ElementState::Pressed);
-    state.match_state.input.cursor_x = 280.0;
+    let y = state.match_state.input.cursor_y();
+    state.match_state.input.set_cursor_position(280.0, y);
     handle_cursor_moved_in_game(state);
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -1599,10 +1599,7 @@ fn probe_right_drag_pans(state: &mut AppState) -> bool {
         )
     };
     handle_mouse_input(state, MouseButton::Right, ElementState::Released);
-    (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
-    ) = cursor;
+    state.match_state.input.set_cursor_position(cursor.0, cursor.1);
     handle_cursor_moved_in_game(state);
     pan != (0.0, 0.0)
 }
@@ -1615,14 +1612,14 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
         "physical left press did not survive until authored unlock"
     );
     let cursor = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
     );
-    state.match_state.input.cursor_x = 200.0;
-    state.match_state.input.cursor_y = 200.0;
+    state.match_state.input.set_cursor_position(200.0, 200.0);
     handle_cursor_moved_in_game(state);
     handle_mouse_input(state, MouseButton::Right, ElementState::Pressed);
-    state.match_state.input.cursor_x = 240.0;
+    let y = state.match_state.input.cursor_y();
+    state.match_state.input.set_cursor_position(240.0, y);
     handle_cursor_moved_in_game(state);
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -1648,7 +1645,8 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
     handle_mouse_input(state, MouseButton::Right, ElementState::Released);
     handle_mouse_input(state, MouseButton::Left, ElementState::Released);
     handle_mouse_input(state, MouseButton::Right, ElementState::Pressed);
-    state.match_state.input.cursor_x = 280.0;
+    let y = state.match_state.input.cursor_y();
+    state.match_state.input.set_cursor_position(280.0, y);
     handle_cursor_moved_in_game(state);
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -1678,10 +1676,7 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
             && !state.match_state.input.tactical_mouse.right_held(),
         "pointer regression probe retained a physical button or capture"
     );
-    (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
-    ) = cursor;
+    state.match_state.input.set_cursor_position(cursor.0, cursor.1);
     handle_cursor_moved_in_game(state);
     Ok(json!({"held_left_blocks_right_pan": true,
         "released_buttons_admit_right_pan": true, "capture_released": true,

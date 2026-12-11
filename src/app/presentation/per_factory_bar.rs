@@ -999,7 +999,7 @@ pub(crate) fn build_instances(
     if layout.visible {
         // Screen-fixed UI drawn with `ui_camera_bind_group()` adds back the
         // rounded world camera position that `batch_shader.wgsl` subtracts.
-        let camera = [parts.input.camera_x.round(), parts.input.camera_y.round()];
+        let camera = [parts.input.camera_x().round(), parts.input.camera_y().round()];
         let font = &renderer.bit_font;
         let six_tabs = parts.six_tabs;
         let tab = parts.presentation.active_sidebar_tab;
@@ -1020,7 +1020,7 @@ pub(crate) fn build_instances(
             hold: &status_texts.hold,
         };
         let labels = labels(tab, six_tabs);
-        let cursor = (parts.input.cursor_x, parts.input.cursor_y);
+        let cursor = (parts.input.cursor_x(), parts.input.cursor_y());
         let hovered = match layout.hit_test(cursor.0, cursor.1) {
             Some(BarHit::Factory(building)) => layout.tile(building),
             _ => None,
@@ -2002,9 +2002,9 @@ fn draw_map_tag(
         false,
     );
     let (x, y) = crate::util::lepton::absolute_leptons_to_screen(render.x, render.y, render.z);
-    let zoom = input.zoom_level;
-    let cx = ((x - input.camera_x) * zoom).round();
-    let cy = ((y - input.camera_y) * zoom).round();
+    let zoom = input.zoom_level();
+    let cx = ((x - input.camera_x()) * zoom).round();
+    let cy = ((y - input.camera_y()) * zoom).round();
     // Above the foundation's top corner: a w×h foundation's diamond rises
     // (w+h)·15/2 pixels above its centre.
     let (fw, fh) = paint

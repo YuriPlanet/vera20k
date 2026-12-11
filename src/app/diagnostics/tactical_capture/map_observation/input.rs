@@ -120,7 +120,7 @@ impl MapBuildingPlacementObservation {
         Self {
             current: view.current.map(target),
             saved_retry: view.saved_retry.map(target),
-            current_preview: input.building_placement_preview.as_ref().map(|preview| {
+            current_preview: input.building_placement_preview().map(|preview| {
                 MapPlacementPreviewObservation {
                     origin: [preview.rx, preview.ry],
                     foundation: [preview.width, preview.height],
@@ -221,12 +221,12 @@ impl MapLocalInputObservation {
         let gadgets = &match_state.match_presentation.sidebar_gadget_state;
         let main_rng = sim.rng_views().main;
         Self {
-            camera_top_left: [input.camera_x, input.camera_y],
-            camera_zoom: input.zoom_level,
+            camera_top_left: [input.camera_x(), input.camera_y()],
+            camera_zoom: input.zoom_level(),
             follow_target: input.follow_target(),
             repair_mode: gadgets.repair_mode_on,
             sell_mode: gadgets.sell_mode_on,
-            targeting: input.targeting_mode.as_ref().map(|mode| {
+            targeting: input.targeting_mode().map(|mode| {
                 let (kind, type_id) = match mode {
                     TargetingMode::BuildingPlacement(target) => {
                         ("building_placement", target.type_id())
@@ -291,10 +291,10 @@ impl MapInputObservation {
             selected_ids: crate::app::input::dispatch::selected_stable_ids_in_order(
                 Some(sim),
                 rules,
-                &match_state.input.selection_order,
-                match_state.input.selection_order_pending,
+                match_state.input.selection_order(),
+                match_state.input.selection_order_pending(),
             ),
-            selection_pending: match_state.input.selection_order_pending,
+            selection_pending: match_state.input.selection_order_pending(),
             target_line_remaining: lines.remaining_frames(sim.session().binary_frame()),
             target_line_active: lines.is_selected_action_active(sim.session().binary_frame()),
             planning_active: match_state.input.planning.active(),

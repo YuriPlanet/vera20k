@@ -15,7 +15,7 @@ pub(crate) mod network_match_driver;
 pub(crate) use vera20k_app_leaf::app::match_runtime::{frame_pacer, redraw_gate};
 pub(crate) mod sim_tick_driver;
 pub(crate) mod state;
-mod super_selection;
+pub(crate) mod super_selection;
 
 pub(crate) mod restore;
 pub(crate) mod stage_result;

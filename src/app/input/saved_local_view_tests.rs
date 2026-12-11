@@ -146,8 +146,7 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
 #[test]
 fn pending_selection_survives_load_until_the_existing_queue_owner_drains_it() {
     let (mut sim, rules, mut input) = fixture();
-    input.selection_order = vec![2, 1];
-    input.selection_order_pending = true;
+    input.replace_selection_order(vec![2, 1], true);
     let owner = sim.session().current_house().unwrap();
     sim.queue_command(CommandEnvelope::new(
         owner,

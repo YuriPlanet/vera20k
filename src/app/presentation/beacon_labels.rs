@@ -123,8 +123,8 @@ pub(crate) fn instances(
     let editing = match_state.messages.editing();
     let now_ms = crate::app::input::tooltips::now_ms(diag, match_state);
     let font = &renderer.bit_font;
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
-    let zoom = match_state.input.zoom_level;
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+    let zoom = match_state.input.zoom_level();
     let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
