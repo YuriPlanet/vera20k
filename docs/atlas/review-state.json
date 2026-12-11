@@ -541,25 +541,25 @@
     },
     "en/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "d03d4fe4c9d8cb0a6e3adf72a402fcfda9abd80d9ae88b8be04993e067c664e8",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "038092eab8891a1d41e4c925085fa5bd045b5580273a9e44d543a60d7234b2b7",
+      "updated": "2026-12-11T16:16:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "e297beb655b727d7704614c6eca23772fa325834a92ac6142dfe8704c596574e",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "b961ba604bb83e4b2ee06e7cfe02deb394882e5bcfdc35a6f9bdb6471abd3313",
+      "updated": "2026-12-11T16:16:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "5c611ac4f50e551a19839631fe06d3e9d37a2edb780b947efc70d2da103ad381",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "47d33910e6ef5d3920c6d1d043c6c609971fbfd296e88051de4d7f5adab044ce",
+      "updated": "2026-12-11T16:16:00Z",
       "ai": true,
       "human": false
     },
