@@ -150,6 +150,66 @@ fn control_line_rules_retain_values_over_layers_handoffs_and_saves() {
     }
 }
 
+/// Phobos' `[AudioVisual] LeptonMindControlOffset=`/`MindControlRingOffset=`
+/// seed the TechnoType constructor; only a type that writes neither its own
+/// Ares `LeptonMindControlOffset=` nor its own `MindControlRingOffset=` takes
+/// them, and the switch off keeps the original 70/140. The Ares key counts
+/// only while the INI is read the Ares way.
+#[test]
+fn phobos_global_control_line_offsets_seed_unwritten_types() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = |phobos: &str| {
+        IniFile::from_str(&format!(
+            "[General]\nPhobos={phobos}\n\
+             [AudioVisual]\nLeptonMindControlOffset=90\nMindControlRingOffset=150\n\
+             [VehicleTypes]\n0=PLAIN\n1=AUTHORED\n2=UNREADABLE\n\
+             [PLAIN]\nStrength=100\n\
+             [AUTHORED]\nStrength=100\nLeptonMindControlOffset=80\nMindControlRingOffset=99\n\
+             [UNREADABLE]\nStrength=100\nMindControlRingOffset=junk\n"
+        ))
+    };
+    let pair = |rules: &RuleSet, name: &str| {
+        let object = rules.object(name).unwrap();
+        (
+            object.lepton_mind_control_offset,
+            object.mind_control_ring_offset,
+        )
+    };
+
+    let on = RuleSet::from_rules_layers(&RulesLayerStack::new(ini("yes"))).unwrap();
+    assert!(on.phobos());
+    assert_eq!(pair(&on, "PLAIN"), (90, 150));
+    assert_eq!(pair(&on, "AUTHORED"), (80, 99));
+    // The type's own read still governs text it cannot use: `ReadInt` makes
+    // the unreadable value zero rather than letting the global stand.
+    assert_eq!(pair(&on, "UNREADABLE"), (90, 0));
+
+    let off = RuleSet::from_rules_layers(&RulesLayerStack::new(ini("no"))).unwrap();
+    assert!(!off.phobos());
+    assert_eq!(pair(&off, "PLAIN"), (70, 140));
+    assert_eq!(pair(&off, "AUTHORED"), (80, 99));
+    assert_eq!(pair(&off, "UNREADABLE"), (70, 0));
+
+    // `LeptonMindControlOffset=` is an Ares type key: a game that reads the
+    // INI the stock way never reaches the type's own 80, so the global stands
+    // in; `MindControlRingOffset=` is a gamemd key and keeps its 99.
+    let no_ares = {
+        let _no_ares = crate::rules::ares_switch::read_ares_way(false);
+        RuleSet::from_rules_layers(&RulesLayerStack::new(ini("yes"))).unwrap()
+    };
+    assert!(no_ares.phobos());
+    assert_eq!(pair(&no_ares, "AUTHORED"), (90, 99));
+
+    // A save carries the projected INI and the switch answer, so a loaded
+    // game seeds the same values.
+    let processed = RulesLayerStack::new(ini("yes")).process().unwrap();
+    let restored: ProcessedRulesLayers =
+        save_codec::deserialize(&save_codec::serialize(&processed).unwrap()).unwrap();
+    let loaded = RuleSet::from_processed_rules(&restored).unwrap();
+    assert_eq!(pair(&loaded, "PLAIN"), (90, 150));
+    assert_eq!(pair(&loaded, "AUTHORED"), (80, 99));
+}
+
 #[test]
 fn retail_control_line_values_use_the_production_battle_readers() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("Hills.mmx")

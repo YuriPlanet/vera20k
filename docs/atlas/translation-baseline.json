@@ -694,8 +694,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "db9f32d58496b279c901a97f371679d22568bf4a4b6cbaf92b1bf71f881cd3a8",
-      "translationHash": "fe4c2a3223d814b9868709dcff8453ea3127b864d3665bdc188a9a31e8e5ad69"
+      "sourceHash": "6780584de92abe0a1fe4e5bfbdc589a6a2d0a2c22db5da3dab6d39c6826a71e8",
+      "translationHash": "eeebd208df96b7db0176fd49b82476d5ad0630390f1822a77bc6a10225698d68"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1599,8 +1599,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "db9f32d58496b279c901a97f371679d22568bf4a4b6cbaf92b1bf71f881cd3a8",
-      "translationHash": "22f6a32f29caf6d1ef5d24eac1428df780898a0e4af0d9487d220c4468eeaa25"
+      "sourceHash": "6780584de92abe0a1fe4e5bfbdc589a6a2d0a2c22db5da3dab6d39c6826a71e8",
+      "translationHash": "7e198d37135df28905415b102956c7e1021e4e5b154cde5a08e18af2c9f05b22"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
@@ -1956,6 +1956,16 @@
       "source": "en/phobos-ai-base-building.md",
       "sourceHash": "132b51560183fc58afe31758608d25061cfcb52673ce114491a75e94cf2f5b47",
       "translationHash": "f924f58d5fda20db8c3e43642b19bc4d23a5d5c4ec96b8c61710a558fbc7355e"
+    },
+    "de/phobos-global-defaults.md": {
+      "source": "en/phobos-global-defaults.md",
+      "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",
+      "translationHash": "cfd30bf6d0199ef27b1dc03e53f862ac1978955c491c7f4bd404ae7a9ace0ad0"
+    },
+    "zh-CN/phobos-global-defaults.md": {
+      "source": "en/phobos-global-defaults.md",
+      "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",
+      "translationHash": "85638ee7a7cec1eca93f11659ae2a0a066bff5f1413ee8ad1497106106b28c69"
     }
   }
 }

@@ -67,6 +67,13 @@ pub struct CombatDamageDefaults {
     /// Phobos `[CombatDamage] AutoDeath.OnOwnerChange.IgnoreRevertOnExit=`,
     /// default `no` (`Ext/Rules/Body.cpp:630`).
     pub auto_death_on_owner_change_ignore_revert_on_exit: bool,
+    /// Phobos `[CombatDamage] Warhead.PreventScatter=`, default `no`
+    /// (`Ext/Rules/Body.h:553`): the global default a WarheadType without its
+    /// own Ares `PreventScatter=` inherits. `RulesExt::LoadFromINIFile` reads
+    /// it (`Ext/Rules/Body.cpp:659`); the value reaches each type through the
+    /// `AresPreventScatter_Override` hook (`src/Misc/Hooks.Ares.cpp:417`),
+    /// which replaces Ares' scatter call with `!PreventScatter`.
+    pub phobos_warhead_prevent_scatter: bool,
     /// `RailgunDamageRadius=`: the most a Techno may sit from a railgun line
     /// and still be hit. `RulesClass::Constructor` writes 0x80
     /// (`0x00665CDE`); `ReadCombatDamage` (`0x0066BC18..0x0066BC31`) reads a
@@ -238,6 +245,9 @@ impl CombatDamageDefaults {
                 crate::rules::phobos_switch::phobos_read(|| {
                     section.read_bool("AutoDeath.OnOwnerChange.IgnoreRevertOnExit", false)
                 }),
+            phobos_warhead_prevent_scatter: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("Warhead.PreventScatter", false)
+            }),
             railgun_damage_radius: section.read_int("RailgunDamageRadius", 0x80),
             ballistic_scatter: section.read_range("BallisticScatter", 0x100),
             crush: section.read_range("Crush", 0x180),
@@ -294,6 +304,7 @@ impl Default for CombatDamageDefaults {
             auto_death_technos_exist_allow_limboed: false,
             auto_death_technos_dont_exist_allow_limboed: false,
             auto_death_on_owner_change_ignore_revert_on_exit: false,
+            phobos_warhead_prevent_scatter: false,
             railgun_damage_radius: 0x80,
             ballistic_scatter: 0x100,
             crush: 0x180,
