@@ -1,5 +1,6 @@
+import { isTauriRuntime } from '../backend/tauriBridge';
 import { persistConfig } from '../state/persistence';
-import { esc, state, tr } from '../state/store';
+import { L, esc, state, tr } from '../state/store';
 import { setStageDelegation, shortVersionLabel } from '../ui/dom';
 
 export interface ModsViewContext {
@@ -16,15 +17,57 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
   const probe = state.engine.liveProbeJson;
   const modCat = state.localMods;
   const files = probe?.rules_parts?.files || [];
+  const inTauri = isTauriRuntime();
 
   const sampleProbe = {
-    version: state.engine.versionStr || '0.4.6',
+    version: state.engine.versionStr || 'preview',
     rules_digest: 'aaae22037c9e41ec',
     mod: state.user.activeMod,
     shared_starts: true,
     generate_map: true,
   };
-  const probePayload = probe || sampleProbe;
+  const probePayload = probe || (inTauri ? null : sampleProbe);
+  const probeTagClass = probe
+    ? 'bg-[#0e3622] text-[#5ef0a2]'
+    : inTauri
+      ? state.engine.probing
+        ? 'bg-[#0e2340] text-[#84b8ee]'
+        : !state.engine.veraBin
+          ? 'bg-[#3b2508] text-[#fbbf24]'
+          : 'bg-[#101c30] text-[#8eb4dc]'
+      : 'bg-[#0e2340] text-[#84b8ee]';
+  const probeTagText = probe
+    ? t.probeLiveTag
+    : inTauri
+      ? state.engine.probing
+        ? L('PROBING…', '探测中…', 'PRÜFE…', 'กำลังตรวจสอบ…', 'ĐANG KIỂM TRA…')
+        : !state.engine.veraBin
+          ? L('NOT CONFIGURED', '未配置引擎', 'NICHT KONFIGURIERT', 'ยังไม่ได้ตั้งค่า', 'CHƯA CẤU HÌNH')
+          : L('NOT PROBED', '尚未探测', 'NICHT GEPRÜFT', 'ยังไม่ได้ตรวจสอบ', 'CHƯA KIỂM TRA')
+      : t.probeDemoTag;
+  const emptyTauriProbeMessage = state.engine.probing
+    ? L(
+        'Running vera20k --probe to inspect the active ruleset…',
+        '正在运行 vera20k --probe 检测当前规则集…',
+        'vera20k --probe wird ausgeführt, um das aktive Regelwerk zu prüfen…',
+        'กำลังรัน vera20k --probe เพื่อตรวจสอบชุดกฎปัจจุบัน…',
+        'Đang chạy vera20k --probe để kiểm tra bộ luật hiện tại…'
+      )
+    : !state.engine.veraBin
+      ? L(
+          'Configure your VERA20k executable in Settings to inspect live rules and mod compatibility.',
+          '请在设置中配置 VERA20k 可执行文件以查看实时规则和模组兼容性。',
+          'Konfiguriere deine VERA20k-Programmdatei in den Einstellungen, um Live-Regeln und Mod-Kompatibilität zu prüfen.',
+          'ตั้งค่าไฟล์โปรแกรม VERA20k ในการตั้งค่าเพื่อตรวจสอบกฎจริงและความเข้ากันได้ของม็อด',
+          'Cấu hình tệp thực thi VERA20k trong Cài đặt để kiểm tra luật trực tiếp và khả năng tương thích mod.'
+        )
+      : L(
+          'No live probe output yet. Click Re-run Probe to inspect the active ruleset.',
+          '尚无实时探测数据。请点击“重新探测”以检测当前规则集。',
+          'Noch keine Live-Probe-Ausgabe vorhanden. Klicke auf „Probe neu ausführen“, um das aktive Regelwerk zu prüfen.',
+          'ยังไม่มีผลลัพธ์จาก probe จริง คลิกตรวจสอบใหม่เพื่อดูชุดกฎปัจจุบัน',
+          'Chưa có kết quả probe trực tiếp. Nhấp Chạy lại Probe để kiểm tra bộ luật hiện tại.'
+        );
 
   stage.innerHTML = `
     <div class="shrink-0 mb-3 flex items-center justify-between gap-3">
@@ -79,11 +122,11 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="text-xs font-bold uppercase tracking-wider text-[#98ceff]">${esc(eu.rulesBreakdownTitle)}</span>
-            <span class="px-1.5 py-0.5 rounded-[2px] text-xs font-mono ${probe ? 'bg-[#0e3622] text-[#5ef0a2]' : 'bg-[#0e2340] text-[#84b8ee]'}">
-              ${esc(probe ? t.probeLiveTag : t.probeDemoTag)}
+            <span id="mods-probe-tag" class="px-1.5 py-0.5 rounded-[2px] text-xs font-mono ${probeTagClass}">
+              ${esc(probeTagText)}
             </span>
           </div>
-          <button id="toggle-raw-probe" class="btn-steel h-7 px-2.5 rounded-[2px] text-xs cursor-pointer">${esc(eu.rawProbeToggle)}</button>
+          ${probePayload ? `<button id="toggle-raw-probe" class="btn-steel h-7 px-2.5 rounded-[2px] text-xs cursor-pointer">${esc(eu.rawProbeToggle)}</button>` : ''}
         </div>
 
         ${
@@ -107,7 +150,9 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
                   )
                   .join('')}
               </div>`
-            : `<pre class="p-3 rounded-[2px] bg-[#030812]/80 border border-[#52a0f2]/30 text-xs font-mono text-[#a4d6ff] overflow-x-auto max-h-80 leading-relaxed select-text">${esc(JSON.stringify(probePayload, null, 2))}</pre>`
+            : probePayload
+              ? `<pre class="p-3 rounded-[2px] bg-[#030812]/80 border border-[#52a0f2]/30 text-xs font-mono text-[#a4d6ff] overflow-x-auto max-h-80 leading-relaxed select-text">${esc(JSON.stringify(probePayload, null, 2))}</pre>`
+              : `<div id="mods-probe-empty" class="recessed-panel rounded-[3px] p-4 text-xs text-[#98bce4] leading-relaxed">${esc(emptyTauriProbeMessage)}</div>`
         }
       </div>
     </div>

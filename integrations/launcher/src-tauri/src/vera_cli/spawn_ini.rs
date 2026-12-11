@@ -1,3 +1,7 @@
+use crate::spawn_ini::{
+    write_ai_houses, write_campaign_spawn_ini, SpawnAgreement, SpawnAiHouse, SpawnIniBuilder,
+    SpawnMatchOptions,
+};
 use serde::Deserialize;
 
 use super::process::now_unix_ms;
@@ -243,132 +247,93 @@ pub fn build_skirmish_spawn_ini_with_seed(
         human_name
     };
 
-    let mut lines: Vec<String> = Vec::new();
-    lines.push("[Settings]".to_string());
-    lines.push("Scenario=spawnmap.ini".to_string());
-    lines.push("SpecialHouseIsAlly=No".to_string());
-    lines.push(format!("Name={human_name}"));
-    lines.push(format!("Side={human_side}"));
-    lines.push(format!("Color={}", human.color_index));
-    lines.push(format!("GameMode={}", req.game_mode));
-    lines.push(format!("GameSpeed={}", req.game_speed));
-    lines.push(format!("Credits={}", req.credits));
-    lines.push(format!("UnitCount={}", req.unit_count));
-    lines.push(format!("TechLevel={}", req.tech_level));
-    lines.push(format!("ShortGame={}", bool_ini(req.short_game)));
-    lines.push(format!("Superweapons={}", bool_ini(req.superweapons)));
-    lines.push(format!("MCVRedeploy={}", bool_ini(req.mcv_repacks)));
-    lines.push(format!("Bases={}", bool_ini(req.bases)));
-    lines.push(format!("Crates={}", bool_ini(req.crates)));
-    lines.push(format!("BridgeDestroy={}", bool_ini(req.bridge_destroy)));
-    lines.push(format!("BuildOffAlly={}", bool_ini(req.build_off_ally)));
-    lines.push(format!("FogOfWar={}", bool_ini(req.fog_of_war)));
-    lines.push(format!("MultiEngineer={}", bool_ini(req.multi_engineer)));
-    lines.push(format!("HarvesterTruce={}", bool_ini(req.harvester_truce)));
-    lines.push(format!("AlliesAllowed={}", bool_ini(req.allies_allowed)));
-    lines.push("PlayerCount=1".to_string());
-    lines.push(format!("AIPlayers={}", ai_seats.len()));
-    if let Some(v) = req.expected_version.as_deref().filter(|s| !s.trim().is_empty()) {
-        lines.push(format!("ExpectedVersion={}", v.trim()));
+    let mut ini = SpawnIniBuilder::new();
+    ini.section("Settings");
+    ini.kv("Scenario", "spawnmap.ini");
+    ini.kv_bool("SpecialHouseIsAlly", false);
+    ini.kv("Name", human_name);
+    ini.kv("Side", human_side);
+    ini.kv("Color", human.color_index);
+    SpawnMatchOptions {
+        game_mode: req.game_mode,
+        game_speed: i64::from(req.game_speed),
+        credits: u64::from(req.credits),
+        unit_count: u64::from(req.unit_count),
+        tech_level: u64::from(req.tech_level),
+        short_game: req.short_game,
+        superweapons: req.superweapons,
+        mcv_redeploy: req.mcv_repacks,
+        bases: req.bases,
+        crates: req.crates,
+        bridge_destroy: req.bridge_destroy,
+        build_off_ally: req.build_off_ally,
+        fog_of_war: req.fog_of_war,
+        multi_engineer: req.multi_engineer,
+        harvester_truce: req.harvester_truce,
+        allies_allowed: req.allies_allowed,
+        upgrade_crate_limit: None,
+        extra_upgrade_crates: false,
     }
-    if let Some(d) = req
-        .expected_rules_digest
-        .as_deref()
-        .filter(|s| s.trim().len() == 64)
-    {
-        lines.push(format!("ExpectedRulesDigest={}", d.trim()));
+    .write_to(&mut ini);
+    ini.kv("PlayerCount", 1);
+    ini.kv("AIPlayers", ai_seats.len());
+    SpawnAgreement {
+        expected_version: req.expected_version.as_deref(),
+        expected_rules_digest: req.expected_rules_digest.as_deref(),
+        expected_map_digest: req.expected_map_digest.as_deref(),
     }
-    if let Some(d) = req
-        .expected_map_digest
-        .as_deref()
-        .filter(|s| s.trim().len() == 64)
-    {
-        lines.push(format!("ExpectedMapDigest={}", d.trim()));
-    }
-    lines.push(String::new());
+    .write_to(&mut ini);
+    ini.end_section();
 
-    lines.push("[HouseCountries]".to_string());
-    for (idx, ai) in ai_seats.iter().enumerate() {
-        let side = resolve_country(ai.side_index, country_pool, random_seed, idx + 1);
-        lines.push(format!("Multi{}={side}", idx + 2));
-    }
-    lines.push(String::new());
-
-    lines.push("[HouseColors]".to_string());
-    for (idx, ai) in ai_seats.iter().enumerate() {
-        lines.push(format!("Multi{}={}", idx + 2, ai.color_index));
-    }
-    lines.push(String::new());
-
-    lines.push("[HouseHandicaps]".to_string());
-    for (idx, ai) in ai_seats.iter().enumerate() {
-        // 0 = Brutal, 1 = Medium, 2 = Easy in YR spawn.ini
-        lines.push(format!("Multi{}={}", idx + 2, ai.ai_difficulty.min(2)));
-    }
-    lines.push(String::new());
+    let ai_houses: Vec<SpawnAiHouse> = ai_seats
+        .iter()
+        .enumerate()
+        .map(|(idx, ai)| SpawnAiHouse {
+            house_key: format!("Multi{}", idx + 2),
+            country: u64::from(resolve_country(ai.side_index, country_pool, random_seed, idx + 1)),
+            color: u64::from(ai.color_index),
+            // 0 = Brutal, 1 = Medium, 2 = Easy in YR spawn.ini
+            handicap: i64::from(ai.ai_difficulty.min(2)),
+        })
+        .collect();
+    write_ai_houses(&mut ini, &ai_houses, false);
 
     // Explicit spawn locations (0-indexed in spawn.ini; 1-based in UI -> subtract 1 when > 0).
     // Deduplicate AI starts: VERA20k offline `-SPAWN` rejects duplicate explicit AI waypoints,
     // whereas omitting duplicates lets Gather synthesize extra starts automatically on any map.
-    let mut spawn_lines: Vec<String> = Vec::new();
+    let mut spawn_rows: Vec<(String, u32)> = Vec::new();
     let mut used_spawns: std::collections::HashSet<u32> = std::collections::HashSet::new();
     if human.start > 0 {
         used_spawns.insert(human.start);
-        spawn_lines.push(format!("Multi1={}", human.start - 1));
+        spawn_rows.push(("Multi1".to_string(), human.start - 1));
     }
     for (idx, ai) in ai_seats.iter().enumerate() {
         if ai.start > 0 && used_spawns.insert(ai.start) {
-            spawn_lines.push(format!("Multi{}={}", idx + 2, ai.start - 1));
+            spawn_rows.push((format!("Multi{}", idx + 2), ai.start - 1));
         }
     }
-    if !spawn_lines.is_empty() {
-        lines.push("[SpawnLocations]".to_string());
-        lines.extend(spawn_lines);
-        lines.push(String::new());
-    }
+    ini.write_kv_section("SpawnLocations", &spawn_rows);
 
     // Pre-game teams are independent of mid-game AlliesAllowed; omit only in Free-for-All (GameMode=2).
     if req.game_mode != 2 {
-        let mut team_lines: Vec<String> = Vec::new();
+        let mut team_rows: Vec<(String, i32)> = Vec::new();
         if human.team >= 0 {
-            team_lines.push(format!("Multi1={}", human.team));
+            team_rows.push(("Multi1".to_string(), human.team));
         }
         for (idx, ai) in ai_seats.iter().enumerate() {
             if ai.team >= 0 {
-                team_lines.push(format!("Multi{}={}", idx + 2, ai.team));
+                team_rows.push((format!("Multi{}", idx + 2), ai.team));
             }
         }
-        if !team_lines.is_empty() {
-            lines.push("[HouseTeams]".to_string());
-            lines.extend(team_lines);
-            lines.push(String::new());
-        }
+        ini.write_kv_section("HouseTeams", &team_rows);
     }
 
-    Ok(lines.join("\n"))
+    Ok(ini.finish())
 }
 
 /// Build a single-player Campaign `spawn.ini` per VERA20k's external launch contract.
 pub fn build_campaign_spawn_ini(req: &CampaignLaunchRequest) -> String {
-    let diff = req.difficulty.min(2);
-    let mut out = format!(
-        "[Settings]\nScenario={}\nIsSinglePlayer=Yes\nDifficultyModeHuman={}\nDifficultyModeComputer={}\n",
-        req.scenario.trim(),
-        diff,
-        2u32.saturating_sub(diff)
-    );
-    if let Some(speed) = req.game_speed {
-        out.push_str(&format!("GameSpeed={}\n", speed.min(6)));
-    }
-    out
-}
-
-fn bool_ini(v: bool) -> &'static str {
-    if v {
-        "Yes"
-    } else {
-        "No"
-    }
+    write_campaign_spawn_ini(&req.scenario, req.difficulty, req.game_speed)
 }
 
 /// Builds a `[RandomMap]` `.SED` file body for `vera20k --generate-map --sed`.

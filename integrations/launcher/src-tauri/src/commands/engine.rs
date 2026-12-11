@@ -2,14 +2,13 @@ use crate::catalog::launch_replay_managed;
 use crate::vera_cli::{
     build_campaign_spawn_ini, build_skirmish_spawn_ini, query_version, run_generate_map,
     run_probe_with_lang, spawn_engine_managed, stop_running_process, CampaignLaunchRequest,
-    EngineRunningState, GenerateMapRequest, LaunchResponse, RawSpawnLaunchRequest, RunningEngine,
-    SkirmishLaunchRequest,
+    EngineRunningState, GenerateMapRequest, GeneratedMapResult, LaunchResponse, ProbeReport,
+    RawSpawnLaunchRequest, RunningEngine, SkirmishLaunchRequest, VeraVersionReport,
 };
-use serde_json::Value;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
-pub async fn vera_version(vera_bin: String) -> Result<Value, String> {
+pub async fn vera_version(vera_bin: String) -> Result<VeraVersionReport, String> {
     tauri::async_runtime::spawn_blocking(move || query_version(&vera_bin))
         .await
         .map_err(|e| format!("vera_version worker failed: {e}"))?
@@ -22,7 +21,7 @@ pub async fn vera_probe(
     mod_folder: Option<String>,
     map_file: Option<String>,
     lang: Option<String>,
-) -> Result<Value, String> {
+) -> Result<ProbeReport, String> {
     tauri::async_runtime::spawn_blocking(move || {
         run_probe_with_lang(
             &vera_bin,
@@ -37,7 +36,7 @@ pub async fn vera_probe(
 }
 
 #[tauri::command]
-pub async fn vera_generate_map(req: GenerateMapRequest) -> Result<Value, String> {
+pub async fn vera_generate_map(req: GenerateMapRequest) -> Result<GeneratedMapResult, String> {
     tauri::async_runtime::spawn_blocking(move || run_generate_map(&req))
         .await
         .map_err(|e| format!("vera_generate_map worker failed: {e}"))?

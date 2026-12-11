@@ -304,6 +304,7 @@ function setTopSection(section: string, preferredSub?: string): void {
   maybeVisitLobbyIfSeated(nextSub);
   if (nextSub === 'profile' || nextSub === 'badges') void onlineCtrl.ensureMyProfileLoaded(false);
   renderAll();
+  if (nextSub === 'maps' && state.mapLibView === 'online') void onlineCtrl.ensureOnlineMapCatalog(false);
 }
 
 function setSubTab(id: string): void {
@@ -313,6 +314,7 @@ function setSubTab(id: string): void {
   maybeVisitLobbyIfSeated(id);
   if (id === 'profile' || id === 'badges') void onlineCtrl.ensureMyProfileLoaded(false);
   renderAll();
+  if (id === 'maps' && state.mapLibView === 'online') void onlineCtrl.ensureOnlineMapCatalog(false);
 }
 
 function openActiveRoom(): void {
@@ -351,6 +353,7 @@ function stopQuickMatchSearchTimer(): void {
   onlineSeqRuntime.qmQueueStartSeq += 1;
   state.qm.searching = false;
   state.qm.elapsed = 0;
+  state.qm.pool = null;
   if (state.qm.timerHandle) {
     clearInterval(state.qm.timerHandle);
     state.qm.timerHandle = null;
@@ -1592,6 +1595,7 @@ async function boot(): Promise<void> {
   void dropAndStartupCtrl.revealWhenReady();
 
   if (isLiveOnline()) {
+    state.qm.pool = null;
     const existingLobbyStatus = await fetchLobbyStatus(state.online.lobbyUrl).catch(() => null);
     if (existingLobbyStatus) onlineCtrl.applyLobbyStatus(existingLobbyStatus);
   }

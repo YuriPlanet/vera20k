@@ -1548,7 +1548,8 @@ export function createMapModals(rawDeps: MapModalsDeps) {
   function openMapPickerModal(): void {
     const m = tr().modals;
     const eu = tr().engineUi;
-    const useLocalMaps = isTauriRuntime() && state.localMaps.length > 0;
+    const inTauri = isTauriRuntime();
+    const useLocalMaps = inTauri && state.localMaps.length > 0;
     const sortOptions = getMapSortOptions(state.lang);
     let searchQ = '';
     let previewPath =
@@ -1596,7 +1597,20 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                 </div>
                 <div id="mp-preview-pane" class="w-full md:w-[clamp(300px,38%,460px)] shrink-0 p-3.5 border-t md:border-t-0 md:border-l border-[#52a0f2]/20 bg-[#040c1a]/55 flex flex-col overflow-y-auto"></div>
               </div>`
-            : `<div class="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+            : inTauri
+              ? `<div id="mp-empty-local" class="p-8 text-center space-y-2 text-xs text-[#9ec4ea]">
+                  <div class="font-semibold text-white">${esc(eu.noLocalMapsFound)}</div>
+                  <p class="text-[#88b2dc]">${esc(
+                    L(
+                      'Browse for a local .map/.yrm file below, download maps from the Online Map Library, or generate a random map.',
+                      '点击下方浏览本地 .map/.yrm 地图文件，从在线地图库下载地图，或生成一张随机地图。',
+                      'Wähle unten eine lokale .map/.yrm-Datei, lade Karten aus der Online-Kartenbibliothek herunter oder erzeuge eine Zufallskarte.',
+                      'เลือกไฟล์แผนที่ .map/.yrm ในเครื่องด้านล่าง ดาวน์โหลดจากคลังแผนที่ออนไลน์ หรือสร้างแผนที่สุ่ม',
+                      'Chọn tệp bản đồ .map/.yrm cục bộ bên dưới, tải từ Thư viện Bản đồ Trực tuyến hoặc tạo bản đồ ngẫu nhiên.'
+                    )
+                  )}</p>
+                </div>`
+              : `<div class="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
                 ${Object.values(MAPS)
                   .map((mp) => {
                     const mt = mapText(mp.id);
@@ -1746,7 +1760,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         renderLocalList();
         renderPreviewPane(false);
       });
-    } else {
+    } else if (!inTauri) {
       root.querySelectorAll<HTMLElement>('[data-pick-map]').forEach((el) => {
         el.onclick = () => useMapInRoom(el.dataset.pickMap!);
       });

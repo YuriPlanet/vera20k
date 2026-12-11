@@ -361,7 +361,13 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   const q = state.librarySearch.trim().toLowerCase();
   const mf = state.mapFilter;
   const hasLocal = state.localMaps.length > 0;
-  const view = state.mapLibView === 'local' && !hasLocal && !isTauriRuntime() ? 'featured' : state.mapLibView;
+  const inTauri = isTauriRuntime();
+  const view =
+    inTauri && state.mapLibView === 'featured'
+      ? 'local'
+      : !inTauri && state.mapLibView === 'local' && !hasLocal
+        ? 'featured'
+        : state.mapLibView;
   const favSet = new Set(state.favoriteMaps);
 
   const sortOptions = getMapSortOptions(state.lang);
@@ -506,7 +512,11 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
               ? `<button id="ml-tab-online" class="h-8 px-3 text-xs font-semibold uppercase cursor-pointer ${view === 'online' ? 'btn-cobalt' : 'btn-steel'}">${esc(ou.onlineLibraryTab)}${state.online.catalog ? ` (${state.online.catalog.total.toLocaleString()})` : ''}</button>`
               : ''
           }
-          <button id="ml-tab-feat" class="h-8 px-3 text-xs font-semibold uppercase cursor-pointer ${view === 'featured' ? 'btn-cobalt' : 'btn-steel'}">${esc(eu.featuredMapsTab)}</button>
+          ${
+            !inTauri
+              ? `<button id="ml-tab-feat" class="h-8 px-3 text-xs font-semibold uppercase cursor-pointer ${view === 'featured' ? 'btn-cobalt' : 'btn-steel'}">${esc(eu.featuredMapsTab)}</button>`
+              : ''
+          }
         </div>
         ${isTauriRuntime() ? `<button id="ml-import-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(L('Import Maps…', '导入地图…', 'Karten importieren…', 'นำเข้าแผนที่…', 'Nhập bản đồ…'))}</button>` : ''}
         ${isTauriRuntime() && state.engine.veraDataDir ? `<button id="ml-open-dir-btn" class="btn-steel h-8 px-2.5 rounded-[2px] text-xs cursor-pointer" title="${esc(L('Open Maps Folder', '打开 Maps 目录', 'Kartenordner öffnen', 'เปิดโฟลเดอร์แผนที่', 'Mở thư mục bản đồ'))}">📂</button>` : ''}
@@ -854,10 +864,10 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
     renderAll();
     void ensureOnlineMapCatalog(false);
   });
-  document.getElementById('ml-tab-feat')!.onclick = () => {
+  document.getElementById('ml-tab-feat')?.addEventListener('click', () => {
     state.mapLibView = 'featured';
     renderAll();
-  };
+  });
   document.getElementById('ml-online-refresh')?.addEventListener('click', () => {
     state.onlinePreviewFailed.clear();
     void ensureOnlineMapCatalog(true);
@@ -1155,14 +1165,16 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   stage.querySelectorAll<HTMLButtonElement>('[data-use-map]').forEach((b) => {
     b.onclick = () => useMapInRoom(b.dataset.useMap!);
   });
-  stage.querySelectorAll<HTMLButtonElement>('[data-dl-map]').forEach((b) => {
-    b.onclick = () => {
-      const id = b.dataset.dlMap!;
-      MAPS[id].installed = true;
-      renderAll();
-      showToast(`${t.download}: ${mapText(id).name}`, 'success');
-    };
-  });
+  if (!inTauri) {
+    stage.querySelectorAll<HTMLButtonElement>('[data-dl-map]').forEach((b) => {
+      b.onclick = () => {
+        const id = b.dataset.dlMap!;
+        MAPS[id].installed = true;
+        renderAll();
+        showToast(`${t.download}: ${mapText(id).name}`, 'success');
+      };
+    });
+  }
 
   // Visible-first preview hydration for Local Maps (cached HD + built-in [PreviewPack] + lazy HD rendering)
   if (isTauriRuntime() && view === 'local') {

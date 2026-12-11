@@ -1,15 +1,11 @@
+use crate::spawn_ini::{
+    write_ai_houses, write_other_players, write_relay_section, SpawnAgreement, SpawnAiHouse,
+    SpawnIniBuilder, SpawnMatchOptions, SpawnOtherPlayer, SpawnRelaySection,
+};
 use crate::vera_cli::ROOM_FILE;
 use serde_json::Value;
 
 use super::{RelayResumeConfig, RelayRoomKeys};
-
-fn bool_yes_no(v: bool) -> &'static str {
-    if v {
-        "Yes"
-    } else {
-        "No"
-    }
-}
 
 /// Builds a `spawn.ini` for watching a live Cloudflare relay match from a `watch_started` payload.
 ///
@@ -397,145 +393,92 @@ fn build_relay_spawn_ini_inner(
         .filter(|s| !s.is_empty() && !s.contains(['\r', '\n']))
         .unwrap_or("spawnmap.ini");
 
-    let mut lines: Vec<String> = Vec::new();
-    lines.push("[Settings]".to_string());
-    lines.push(format!("Scenario={scenario_name}"));
-    lines.push("SpecialHouseIsAlly=No".to_string());
-    lines.push(format!("Name={local_name}"));
-    lines.push(format!("Side={my_side}"));
-    lines.push(format!("Color={my_color}"));
-    lines.push(format!("SourceIndex={local_src}"));
-    lines.push(format!("PlayerCount={}", sorted_users.len()));
-    lines.push(format!("Seed={seed}"));
-    lines.push(format!("GameMode={mode_id}"));
-    lines.push(format!(
-        "GameSpeed={}",
-        opts.get("game_speed").and_then(|v| v.as_i64()).unwrap_or(0)
-    ));
-    lines.push(format!(
-        "Credits={}",
-        opts.get("starting_credits")
+    let mut ini = SpawnIniBuilder::new();
+    ini.section("Settings");
+    ini.kv("Scenario", scenario_name);
+    ini.kv_bool("SpecialHouseIsAlly", false);
+    ini.kv("Name", local_name);
+    ini.kv("Side", my_side);
+    ini.kv("Color", my_color);
+    ini.kv("SourceIndex", local_src);
+    ini.kv("PlayerCount", sorted_users.len());
+    ini.kv("Seed", seed);
+    SpawnMatchOptions {
+        game_mode: i32::try_from(mode_id).unwrap_or(1),
+        game_speed: opts.get("game_speed").and_then(|v| v.as_i64()).unwrap_or(0),
+        credits: opts
+            .get("starting_credits")
             .or_else(|| opts.get("credits"))
             .and_then(|v| v.as_u64())
-            .unwrap_or(10000)
-    ));
-    lines.push(format!(
-        "UnitCount={}",
-        opts.get("unit_count").and_then(|v| v.as_u64()).unwrap_or(10)
-    ));
-    lines.push(format!(
-        "TechLevel={}",
-        opts.get("tech_level").and_then(|v| v.as_u64()).unwrap_or(10)
-    ));
-    lines.push(format!(
-        "ShortGame={}",
-        bool_yes_no(opts.get("short_game").and_then(|v| v.as_bool()).unwrap_or(true))
-    ));
-    lines.push(format!(
-        "Superweapons={}",
-        bool_yes_no(
-            opts.get("super_weapons")
-                .or_else(|| opts.get("superweapons"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-        )
-    ));
-    lines.push(format!(
-        "MCVRedeploy={}",
-        bool_yes_no(
-            opts.get("mcv_redeploy")
-                .or_else(|| opts.get("mcv_repacks"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true)
-        )
-    ));
-    lines.push(format!(
-        "Bases={}",
-        bool_yes_no(opts.get("bases").and_then(|v| v.as_bool()).unwrap_or(true))
-    ));
-    lines.push(format!(
-        "Crates={}",
-        bool_yes_no(opts.get("crates").and_then(|v| v.as_bool()).unwrap_or(false))
-    ));
-    lines.push(format!(
-        "BridgeDestroy={}",
-        bool_yes_no(
-            opts.get("bridges_destroyable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true)
-        )
-    ));
-    lines.push(format!(
-        "BuildOffAlly={}",
-        bool_yes_no(
-            opts.get("build_off_ally")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true)
-        )
-    ));
-    lines.push(format!(
-        "FogOfWar={}",
-        bool_yes_no(opts.get("fog_of_war").and_then(|v| v.as_bool()).unwrap_or(false))
-    ));
-    lines.push(format!(
-        "MultiEngineer={}",
-        bool_yes_no(
-            opts.get("multi_engineer")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-        )
-    ));
-    lines.push(format!(
-        "HarvesterTruce={}",
-        bool_yes_no(
-            opts.get("harvester_truce")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-        )
-    ));
-    lines.push(format!(
-        "AlliesAllowed={}",
-        bool_yes_no(
-            opts.get("ally_change_allowed")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true)
-        )
-    ));
-    if let Some(limit) = opts
-        .get("upgrade_crate_limit")
-        .and_then(|v| v.as_u64())
-        .filter(|&v| (2..=1024).contains(&v))
-    {
-        lines.push(format!("UpgradeCrateLimit={limit}"));
+            .unwrap_or(10000),
+        unit_count: opts.get("unit_count").and_then(|v| v.as_u64()).unwrap_or(10),
+        tech_level: opts.get("tech_level").and_then(|v| v.as_u64()).unwrap_or(10),
+        short_game: opts
+            .get("short_game")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        superweapons: opts
+            .get("super_weapons")
+            .or_else(|| opts.get("superweapons"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        mcv_redeploy: opts
+            .get("mcv_redeploy")
+            .or_else(|| opts.get("mcv_repacks"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        bases: opts.get("bases").and_then(|v| v.as_bool()).unwrap_or(true),
+        crates: opts.get("crates").and_then(|v| v.as_bool()).unwrap_or(false),
+        bridge_destroy: opts
+            .get("bridges_destroyable")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        build_off_ally: opts
+            .get("build_off_ally")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        fog_of_war: opts
+            .get("fog_of_war")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        multi_engineer: opts
+            .get("multi_engineer")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        harvester_truce: opts
+            .get("harvester_truce")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        allies_allowed: opts
+            .get("ally_change_allowed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        upgrade_crate_limit: opts.get("upgrade_crate_limit").and_then(|v| v.as_u64()),
+        extra_upgrade_crates: opts
+            .get("extra_upgrade_crates")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     }
-    if opts
-        .get("extra_upgrade_crates")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
-        lines.push("ExtraUpgradeCrates=Yes".to_string());
-    }
+    .write_to(&mut ini);
     if !opponents.is_empty() {
-        lines.push(format!("AIPlayers={}", opponents.len()));
+        ini.kv("AIPlayers", opponents.len());
     }
-    if !version.is_empty() {
-        lines.push(format!("ExpectedVersion={version}"));
+    SpawnAgreement {
+        expected_version: (!version.is_empty()).then_some(version),
+        expected_rules_digest: Some(rules_digest),
+        expected_map_digest: Some(expected_map_digest),
     }
-    if rules_digest.len() == 64 {
-        lines.push(format!("ExpectedRulesDigest={rules_digest}"));
-    }
-    if expected_map_digest.len() == 64 {
-        lines.push(format!("ExpectedMapDigest={expected_map_digest}"));
-    }
-    lines.push(String::new());
+    .write_to(&mut ini);
+    ini.end_section();
 
     // House numbering in spawn.ini: local is Multi1, then [Other1..K] = Multi2..Multi{K+1}
-    let mut spectators: Vec<String> = Vec::new();
+    let mut spectators: Vec<(String, &'static str)> = Vec::new();
     let mut spawns: Vec<(String, i64)> = Vec::new();
     let mut teams: Vec<(String, i64)> = Vec::new();
+    let mut others: Vec<SpawnOtherPlayer<'_>> = Vec::new();
 
     if my_obs {
-        spectators.push("Multi1=yes".to_string());
+        spectators.push(("Multi1".to_string(), "yes"));
     }
     spawns.push(("Multi1".to_string(), my_start));
     if let Some(t) = my_team {
@@ -552,15 +495,15 @@ fn build_relay_spawn_ini_inner(
         let h = find_human(name, idx);
         let (side, color, is_obs, start, team) = extract_slot(h, *src % 8);
 
-        lines.push(format!("[Other{other_idx}]"));
-        lines.push(format!("Name={name}"));
-        lines.push(format!("Side={side}"));
-        lines.push(format!("Color={color}"));
-        lines.push(format!("SourceIndex={src}"));
-        lines.push(String::new());
+        others.push(SpawnOtherPlayer {
+            name: name.as_str(),
+            side,
+            color,
+            source_index: *src,
+        });
 
         if is_obs {
-            spectators.push(format!("{house_key}=yes"));
+            spectators.push((house_key.clone(), "yes"));
         }
         spawns.push((house_key.clone(), start));
         if let Some(t) = team {
@@ -568,11 +511,8 @@ fn build_relay_spawn_ini_inner(
         }
     }
 
-    if !spectators.is_empty() {
-        lines.push("[IsSpectator]".to_string());
-        lines.extend(spectators);
-        lines.push(String::new());
-    }
+    write_other_players(&mut ini, &others);
+    ini.write_kv_section("IsSpectator", &spectators);
 
     // AI houses follow humans: Multi{PlayerCount+1}..
     // Humans may share an explicit start position (`#1+` co-control), whereas AIs in `spawn.ini`
@@ -582,9 +522,7 @@ fn build_relay_spawn_ini_inner(
         .filter_map(|(_, pos)| (*pos >= 0).then_some(*pos))
         .collect();
     if !opponents.is_empty() {
-        let mut handicaps = Vec::new();
-        let mut countries = Vec::new();
-        let mut colors = Vec::new();
+        let mut ai_houses: Vec<SpawnAiHouse> = Vec::with_capacity(opponents.len());
         for (i, ai) in opponents.iter().enumerate() {
             let house_key = format!("Multi{}", sorted_users.len() + i + 1);
             let diff = parse_ai_difficulty(ai.get("difficulty"));
@@ -600,65 +538,26 @@ fn build_relay_spawn_ini_inner(
                 -2
             };
             let team = parse_team_idx(ai.get("team"));
-            handicaps.push(format!("{house_key}={diff}"));
-            countries.push(format!("{house_key}={side}"));
-            colors.push(format!("{house_key}={color}"));
+            ai_houses.push(SpawnAiHouse {
+                house_key: house_key.clone(),
+                country: side,
+                color,
+                handicap: diff,
+            });
             spawns.push((house_key.clone(), start));
             if let Some(t) = team {
                 teams.push((house_key, t));
             }
         }
-        lines.push("[HouseHandicaps]".to_string());
-        lines.extend(handicaps);
-        lines.push(String::new());
-        lines.push("[HouseCountries]".to_string());
-        lines.extend(countries);
-        lines.push(String::new());
-        lines.push("[HouseColors]".to_string());
-        lines.extend(colors);
-        lines.push(String::new());
+        write_ai_houses(&mut ini, &ai_houses, true);
     }
 
     if spawns.iter().any(|(_, pos)| *pos >= 0) {
-        lines.push("[SpawnLocations]".to_string());
-        for (k, pos) in spawns {
-            lines.push(format!("{k}={pos}"));
-        }
-        lines.push(String::new());
+        ini.write_kv_section("SpawnLocations", &spawns);
     }
+    ini.write_kv_section("HouseTeams", &teams);
 
-    if !teams.is_empty() {
-        lines.push("[HouseTeams]".to_string());
-        for (k, t) in teams {
-            lines.push(format!("{k}={t}"));
-        }
-        lines.push(String::new());
-    }
-
-    lines.push("[Relay]".to_string());
-    lines.push(format!("Address={address}"));
-    lines.push(format!("MatchId={match_id}"));
-    lines.push(format!("PlayerId={relay_player_id}"));
-    lines.push(format!("Ticket={ticket}"));
-    lines.push(format!("PacketKey={packet_key}"));
-    lines.push(format!("PayloadKey={payload_key}"));
-    lines.push(format!("OrderingCertificate={cert}"));
-    lines.push(format!("ServiceUrl={service_url}"));
-    lines.push(format!("Token={token}"));
-    lines.push("AdmissionTimeout=60".to_string());
-    if let Some(fed) = federation.filter(|s| !s.is_empty()) {
-        lines.push(format!("Federation={fed}"));
-    }
-    if room.room {
-        lines.push(format!("Room={ROOM_FILE}"));
-    }
-    if !is_watch && room.back_to_room {
-        lines.push("BackToRoom=Yes".to_string());
-    }
-    if let Some(cursor) = room.cursor.filter(|_| resume.is_none()) {
-        lines.push(format!("Cursor={cursor}"));
-    }
-    if !is_watch {
+    let (resume_pings, resume_cursor) = if !is_watch {
         if let Some(res) = resume {
             if res.pings.len() != sorted_users.len() {
                 return Err(format!(
@@ -667,17 +566,35 @@ fn build_relay_spawn_ini_inner(
                     sorted_users.len()
                 ));
             }
-            let csv = res
-                .pings
-                .iter()
-                .map(|p| p.to_string())
-                .collect::<Vec<_>>()
-                .join(",");
-            lines.push(format!("ResumePings={csv}"));
-            lines.push(format!("ResumeCursor={}", res.cursor));
+            (Some(res.pings.as_slice()), Some(res.cursor))
+        } else {
+            (None, None)
         }
-    }
-    lines.push(String::new());
+    } else {
+        (None, None)
+    };
 
-    Ok(lines.join("\n"))
+    write_relay_section(
+        &mut ini,
+        &SpawnRelaySection {
+            address,
+            match_id,
+            player_id: relay_player_id,
+            ticket,
+            packet_key,
+            payload_key,
+            ordering_certificate: cert,
+            service_url,
+            token,
+            admission_timeout: 60,
+            federation,
+            room_file: room.room.then_some(ROOM_FILE),
+            back_to_room: !is_watch && room.back_to_room,
+            cursor: room.cursor.filter(|_| resume.is_none()),
+            resume_pings,
+            resume_cursor,
+        },
+    );
+
+    Ok(ini.finish())
 }

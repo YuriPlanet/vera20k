@@ -61,7 +61,7 @@ export function openMasteredMapInLauncher(key: string, setTopSection: (section: 
     setTopSection('skirmish', 'skirmish');
   } else {
     state.librarySearch = mastery.displayName;
-    state.mapLibView = (state.online.catalog?.maps.length ?? 0) > 0 ? 'online' : 'featured';
+    state.mapLibView = isTauriRuntime() || (state.online.catalog?.maps.length ?? 0) > 0 ? 'online' : 'featured';
     setTopSection('library', 'maps');
   }
 }
