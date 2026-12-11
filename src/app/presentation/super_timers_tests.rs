@@ -213,6 +213,13 @@ fn timer_blink_color_scheme_selects_the_named_colors_entry() {
         blink_rgb_of("[AudioVisual]\nTimerBlinkColorScheme=Gold\n"),
         crate::rules::color_scheme::hsv_to_rgb([43, 239, 255])
     );
+    // The second entry's kind-1 runtime scheme is 2 (3 is its 53-shade
+    // twin); catching `R` without the `/ 2` mapping needs a nonzero
+    // `[Colors]` index.
+    assert_eq!(
+        blink_rgb_of("[AudioVisual]\nTimerBlinkColorScheme=Grey\n"),
+        crate::rules::color_scheme::hsv_to_rgb([0, 0, 131])
+    );
     let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
         "{colors}[AudioVisual]\nTimerBlinkColorScheme=Gold\n"
     ));
