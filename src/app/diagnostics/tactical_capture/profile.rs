@@ -195,7 +195,7 @@ pub(crate) struct TacticalCaptureSettings {
     pub(crate) output_height: u32,
     pub(crate) surface_formats: Vec<String>,
     /// Always true: a capture presents in step with the display whatever the
-    /// Options page's VSync box says (`App::sync_present_mode`). The
+    /// Options page's VSync box says (`renderer_state::sync_present_mode`). The
     /// sealed profiles keep the key.
     pub(crate) vsync: bool,
     /// Always false: a capture never zooms. The sealed profiles keep the key.

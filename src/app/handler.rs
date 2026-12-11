@@ -274,8 +274,7 @@ impl App {
         gpu: &mut GpuContext,
         profile: &RetailOptionsProfile,
     ) {
-        let vsync = profile.vsync() || platform.capture.running();
-        gpu.set_vsync(vsync);
+        crate::app::renderer_state::sync_present_mode(platform, gpu, profile);
     }
 
     /// The Options page's Full Screen box: switch the window now. On macOS this

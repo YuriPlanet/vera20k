@@ -13,18 +13,15 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::app::diagnostics::shell_capture::{
     self, AppLaunchMode as ShellAppLaunchMode, ShellCaptureRequest,
 };
-use crate::app::diagnostics::tactical_capture::profile::{
-    CHECKPOINT_RADAR_ONLINE_V2, SealedJsonFile, TacticalCaptureContract, TacticalCaptureProfile,
-    validate_new_output_directory,
+use crate::app::diagnostics::tactical_capture::request::TACTICAL_CAPTURE_FLAG;
+pub use crate::app::diagnostics::tactical_capture::request::{
+    TacticalCaptureCheckpoint, TacticalCaptureRequest,
 };
 use crate::app::frontend::startup_options::{
     RetailStartupOptions, StartupExit, consume_retail_switches,
 };
-use crate::skirmish_launch::SkirmishLaunchSession;
-
-use crate::app::diagnostics::tactical_capture::session::MapCaptureProfile;
-
-const TACTICAL_CAPTURE_FLAG: &str = "--tactical-capture";
+#[cfg(feature = "video")]
+pub use crate::app::diagnostics::replay_video::ReplayVideoRequest;
 /// Hidden replay-to-video run; its values are sealed from the retail switch
 /// table just like the capture harnesses'. Built only with `--features video`.
 #[cfg(feature = "video")]
@@ -419,34 +416,6 @@ pub struct ReplayLaunchRequest {
     pub(crate) video: Option<ReplayVideoRequest>,
 }
 
-/// Sealed options of `--replay-video`. The replay bytes and the map are the
-/// same ones the visible replay launch resolves; only the output differs.
-#[cfg(feature = "video")]
-#[derive(Debug, Clone)]
-pub struct ReplayVideoRequest {
-    pub(crate) replay: std::sync::Arc<crate::sim::replay::ReplayLog>,
-    /// The `--replay` file's name, printed in the watermark. The log itself
-    /// has no path.
-    pub(crate) replay_name: String,
-    pub(crate) retail_dir: PathBuf,
-    pub(crate) map_beside: Option<String>,
-    pub(crate) replay_sha256: String,
-    pub(crate) output: PathBuf,
-    pub(crate) ffmpeg: String,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    /// Recorded ticks between retained frames. The output rate is the
-    /// replay's own tick rate divided by this number.
-    pub(crate) every: u32,
-    pub(crate) max_ticks: Option<u64>,
-    /// Frame the whole playable map instead of following the recorded camera.
-    pub(crate) full_map: bool,
-    /// Omit the sidebar, command bar and other screen-fixed HUD from frames.
-    pub(crate) hide_ui: bool,
-    /// Omit the in-game software cursor from frames.
-    pub(crate) hide_cursor: bool,
-}
-
 /// The replay's own folder, then the one above it. A `-SPAWN` launch keeps
 /// its map beside `spawn.ini` in the folder it runs in (`resolve_client_map`),
 /// and the game writes its replays to `replays/` there.
@@ -706,128 +675,6 @@ fn parse_replay_video_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
     }))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TacticalCaptureCheckpoint {
-    RadarOnlineV2,
-    MapObserveV1,
-}
-
-impl TacticalCaptureCheckpoint {
-    fn parse(value: &str) -> Result<Self> {
-        match value {
-            CHECKPOINT_RADAR_ONLINE_V2 => Ok(Self::RadarOnlineV2),
-            "map-observe-v1" => Ok(Self::MapObserveV1),
-            _ => bail!("unsupported tactical-capture checkpoint {value:?}"),
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::RadarOnlineV2 => CHECKPOINT_RADAR_ONLINE_V2,
-            Self::MapObserveV1 => "map-observe-v1",
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-enum CaptureProfile {
-    Radar(Box<SealedJsonFile<TacticalCaptureProfile>>),
-    Map(Box<SealedJsonFile<MapCaptureProfile>>),
-}
-
-#[derive(Debug, Clone)]
-pub struct TacticalCaptureRequest {
-    checkpoint: TacticalCaptureCheckpoint,
-    profile: CaptureProfile,
-    contract: SealedJsonFile<TacticalCaptureContract>,
-    output_dir: PathBuf,
-    /// `--ares`: the Ares setting this start uses, as a `-SPAWN` launch's
-    /// `[Settings] Ares=` gives one; a capture reads no VERA.INI.
-    ares: Option<crate::util::ares_launch::AresSetting>,
-}
-
-impl TacticalCaptureRequest {
-    pub fn checkpoint(&self) -> TacticalCaptureCheckpoint {
-        self.checkpoint
-    }
-
-    pub(crate) fn ares_setting(&self) -> Option<crate::util::ares_launch::AresSetting> {
-        self.ares
-    }
-
-    pub(crate) fn profile(&self) -> Result<&TacticalCaptureProfile> {
-        Ok(&self.sealed_profile()?.value)
-    }
-
-    pub(crate) fn sealed_profile(&self) -> Result<&SealedJsonFile<TacticalCaptureProfile>> {
-        match &self.profile {
-            CaptureProfile::Radar(profile) => Ok(profile),
-            CaptureProfile::Map(_) => bail!("radar profile requested for map observation"),
-        }
-    }
-
-    pub(crate) fn map_profile(&self) -> Option<&SealedJsonFile<MapCaptureProfile>> {
-        match &self.profile {
-            CaptureProfile::Map(profile) => Some(profile),
-            CaptureProfile::Radar(_) => None,
-        }
-    }
-
-    pub(crate) fn seed(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.launch.seed,
-            CaptureProfile::Map(p) => p.value.seed,
-        }
-    }
-
-    pub(crate) fn child_timeout_seconds(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.budgets.child_timeout_seconds,
-            CaptureProfile::Map(p) => p.value.timeout_seconds,
-        }
-    }
-
-    pub(crate) fn post_l0_timeout_seconds(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.budgets.post_l0_timeout_seconds,
-            CaptureProfile::Map(p) => p.value.timeout_seconds,
-        }
-    }
-
-    pub(crate) fn sealed_contract(&self) -> &SealedJsonFile<TacticalCaptureContract> {
-        &self.contract
-    }
-
-    pub fn output_dir(&self) -> &Path {
-        &self.output_dir
-    }
-
-    pub fn width(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.capture.output_width,
-            CaptureProfile::Map(p) => p.value.width,
-        }
-    }
-
-    pub fn height(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.capture.output_height,
-            CaptureProfile::Map(p) => p.value.height,
-        }
-    }
-
-    pub(crate) fn launch_session(&self) -> SkirmishLaunchSession {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.launch_session(),
-            CaptureProfile::Map(p) => p.value.launch.clone(),
-        }
-    }
-
-    pub fn validate_runtime_environment(&self) -> Result<()> {
-        self.contract.value.validate_environment()
-    }
-}
-
 /// Parse the neutral application launch boundary.
 ///
 /// Capture option values bypass the retail switch table. Ordinary arguments
@@ -906,94 +753,7 @@ fn is_capture_invocation(args: &[OsString]) -> bool {
 }
 
 fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
-    let mut args = args.into_iter();
-    let first = args.next().context("missing tactical-capture flag")?;
-    ensure!(
-        first == TACTICAL_CAPTURE_FLAG,
-        "internal tactical dispatch mismatch"
-    );
-    let checkpoint_text = next_utf8(&mut args, "checkpoint after --tactical-capture")?;
-    let checkpoint = TacticalCaptureCheckpoint::parse(&checkpoint_text)?;
-    let mut profile_path = None;
-    let mut contract_path = None;
-    let mut output_dir = None;
-    let mut ares = None;
-
-    while let Some(flag) = args.next() {
-        let flag = flag
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("tactical-capture option name is not valid UTF-8"))?;
-        match flag.as_str() {
-            "--profile" => set_once(
-                &mut profile_path,
-                PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing value after --profile"))?,
-                ),
-                "--profile",
-            )?,
-            "--contract" => set_once(
-                &mut contract_path,
-                PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing value after --contract"))?,
-                ),
-                "--contract",
-            )?,
-            "--output" => set_once(
-                &mut output_dir,
-                PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing value after --output"))?,
-                ),
-                "--output",
-            )?,
-            "--ares" => set_once(
-                &mut ares,
-                crate::util::ares_launch::AresSetting::parse(&next_utf8(
-                    &mut args,
-                    "value after --ares",
-                )?)
-                .context("\"--ares\" needs Auto, On or Off")?,
-                "--ares",
-            )?,
-            _ => bail!("unknown tactical-capture option {flag:?}"),
-        }
-    }
-
-    let profile_path = profile_path.context("missing required --profile")?;
-    let contract_path = contract_path.context("missing required --contract")?;
-    let output_dir = output_dir.context("missing required --output")?;
-    let profile = match checkpoint {
-        TacticalCaptureCheckpoint::RadarOnlineV2 => {
-            let profile = TacticalCaptureProfile::load_strict(&profile_path)?;
-            ensure!(
-                profile.value.checkpoint == checkpoint.as_str(),
-                "profile checkpoint differs"
-            );
-            CaptureProfile::Radar(Box::new(profile))
-        }
-        TacticalCaptureCheckpoint::MapObserveV1 => {
-            CaptureProfile::Map(Box::new(MapCaptureProfile::load(&profile_path)?))
-        }
-    };
-    let contract = TacticalCaptureContract::load_external(&contract_path)?;
-    if let CaptureProfile::Radar(profile) = &profile {
-        ensure!(
-            profile.value.budgets.absolute_timeout_max_seconds
-                == contract.value.absolute_max_child_timeout_seconds,
-            "profile and contract absolute timeout maxima differ"
-        );
-    }
-    validate_new_output_directory(&output_dir)?;
-
-    Ok(AppLaunchMode::TacticalCapture(TacticalCaptureRequest {
-        checkpoint,
-        profile,
-        contract,
-        output_dir,
-        ares,
-    }))
+    TacticalCaptureRequest::parse_args(args).map(AppLaunchMode::TacticalCapture)
 }
 
 fn next_utf8<I>(args: &mut I, what: &str) -> Result<String>

@@ -8,9 +8,11 @@
 //! its caller. The layers, top to bottom ([`Layer`] says what each holds):
 //!
 //! 1. entry: the process roots, `App`, the frame loop, the window handler,
-//!    the containers, the rebuild steps and the appliers of returned steps,
-//!    and the captures and tools that drive the whole client;
-//! 2. navigation: the shell navigator;
+//!    the containers, the rebuild steps and the appliers of returned steps;
+//! 2. capture: offline capture harnesses and replay video (`tactical_capture`,
+//!    `replay_video`, and later `shell_capture`), sitting strictly below entry
+//!    via narrow host seams;
+//! 3. navigation: the shell navigator;
 //! 3. pages: the shell and result pages, the updater, the shell and in-game
 //!    menu draws and the loading screen;
 //! 4. menus: the in-game menus;
@@ -70,6 +72,9 @@ enum Layer {
     /// steps lower code returns, and the captures and tools that drive the
     /// whole client as the frame loop does.
     Entry,
+    /// Offline capture and replay-video harnesses driving the client through
+    /// narrow host seams strictly below `Layer::Entry`.
+    Capture,
     /// The shell navigator: route, slides, exit and the quit cascade.
     Navigation,
     /// The shell pages, result pages, the updater, every shell draw, the
@@ -137,9 +142,9 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/device_loss.rs", Layer::Entry),
     ("app/diagnostics/debug_overlays.rs", Layer::Presentation),
     ("app/diagnostics/mod.rs", Layer::Entry),
-    ("app/diagnostics/replay_video/", Layer::Entry),
+    ("app/diagnostics/replay_video/", Layer::Capture),
     ("app/diagnostics/shell_capture", Layer::Entry),
-    ("app/diagnostics/tactical_capture/", Layer::Entry),
+    ("app/diagnostics/tactical_capture/", Layer::Capture),
     ("app/external_launch.rs", Layer::Leaf),
     ("app/frame.rs", Layer::Entry),
     ("app/frontend/", Layer::Pages),

@@ -733,6 +733,17 @@ pub fn sync_zoom_pass(
     }
 }
 
+/// Present by the Options page's VSync box (`[VERA] VSync=`). A sealed capture
+/// keeps presenting in step with the display, as its profile records.
+pub fn sync_present_mode(
+    platform: &crate::app::state::PlatformState,
+    gpu: &mut GpuContext,
+    profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) {
+    let vsync = profile.vsync() || platform.capture.running();
+    gpu.set_vsync(vsync);
+}
+
 pub use crate::render::upscale_pass::scale_frame_rect;
 
 /// Loading uses tactical dimensions only for pending match-resource setup;

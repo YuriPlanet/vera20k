@@ -7,7 +7,7 @@ use crate::app::frontend::shell_art::ShellArt;
 impl TacticalCaptureSession {
     pub(super) fn record_map_frame(
         &mut self,
-        match_state: &MatchState,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         sfx_player: Option<&crate::audio::sfx::SfxPlayer>,
     ) -> Result<()> {
@@ -518,7 +518,7 @@ impl TacticalCaptureSession {
     pub(in crate::app::diagnostics::tactical_capture::session) fn observe_map_draw(
         &mut self,
         diag: &DiagnosticsState,
-        match_state: &MatchState,
+        match_state: &TacticalMatchView<'_>,
         gpu: &crate::render::gpu::GpuContext,
         output: &GameRenderOutput,
     ) -> Result<()> {
@@ -672,45 +672,45 @@ impl TacticalCaptureSession {
         renderer: &RendererState,
         diag: &DiagnosticsState,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
-        match_state: &mut MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &mut TacticalMatchMut<'_>,
         rules_source: crate::app::shell_rules::RulesSource,
         shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         settings: &RetailOptionsProfile,
         output: &GameRenderOutput,
     ) -> Result<(bool, Value)> {
+        let match_view = match_state.as_view();
         validate_loaded_resources(
-            match_state,
+            &match_view,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                match_state.sim_runtime.rules(),
+                match_view.sim_runtime.rules(),
             ),
             process_assets,
         )?;
-        let unit_atlas = unit_atlas_statistics(match_state.match_presentation.atlases().unit_atlas())?;
+        let unit_atlas = unit_atlas_statistics(match_view.match_presentation.atlases().unit_atlas())?;
         let sidebar_drawn = output
-            .drawn_sidebar_view(&match_state.match_presentation)
+            .drawn_sidebar_view(match_view.match_presentation)
             .is_some();
         let ready = sidebar_drawn
-            && !match_state.paused()
+            && !match_view.paused()
             && !frontend.main_menu_dialog_open()
             && !diag.overlays.shows(DebugOverlay::TerrainCosts)
             && !diag.overlays.shows(DebugOverlay::CellGrid)
             && !diag.overlays.shows(DebugOverlay::Heightmap)
             && self.focus_violations == 0
             && self.input_violations == 0;
-        let software_cursor_active = crate::app::state::use_software_cursor(
+        let software_cursor_active = match_view.software_cursor_active(
             platform,
             renderer,
             shell_art,
             frontend,
-            match_state,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                match_state.sim_runtime.rules(),
+                match_view.sim_runtime.rules(),
             ),
             settings,
         );
@@ -731,10 +731,11 @@ impl TacticalCaptureSession {
             &match_state.input,
         );
         let cursor_position = [match_state.input.cursor_x(), match_state.input.cursor_y()];
+        let match_view = match_state.as_view();
         ensure!(
             ready && static_default_cursor && camera_input_idle,
             "map observation requires every draw ready with a static cursor and idle camera input: ready={ready}, static_cursor={static_default_cursor}, camera_idle={camera_input_idle}, cursor_feedback={:?}, cursor_position={cursor_position:?}",
-            match_state.current_cursor_feedback_kind(
+            match_view.current_cursor_feedback_kind(
                 platform,
                 config,
                 renderer,
@@ -742,19 +743,19 @@ impl TacticalCaptureSession {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    match_state.sim_runtime.rules()
+                    match_view.sim_runtime.rules()
                 ),
                 crate::app::shell_rules::active_overlays(
                     shell_rules,
-                    match_state.sim_runtime.rules()
+                    match_view.sim_runtime.rules()
                 ),
                 settings,
-                &match_state.cursor_targets(
+                &match_view.cursor_targets(
                     config,
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        match_state.sim_runtime.rules()
+                        match_view.sim_runtime.rules()
                     )
                 ),
             )
