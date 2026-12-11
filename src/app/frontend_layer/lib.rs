@@ -92,6 +92,7 @@ pub mod app {
         pub mod shell_cursor;
         pub mod skirmish;
         pub mod skirmish_shell_render;
+        pub mod status_screen;
     }
 
     pub mod loading {

@@ -330,7 +330,7 @@ impl SkirmishShellState {
         &self.opponents
     }
 
-    pub fn opponents_mut(&mut self) -> &mut Vec<SkirmishShellOpponent> {
+    pub fn opponents_mut(&mut self) -> &mut [SkirmishShellOpponent] {
         &mut self.opponents
     }
 
@@ -430,10 +430,6 @@ impl SkirmishShellState {
         self.setups_browser.as_mut()
     }
 
-    pub fn setups_browser_slot_mut(&mut self) -> &mut Option<SavedSeedBrowserState<String>> {
-        &mut self.setups_browser
-    }
-
     pub fn set_setups_browser(&mut self, browser: Option<SavedSeedBrowserState<String>>) {
         self.setups_browser = browser;
     }
@@ -456,10 +452,6 @@ impl SkirmishShellState {
 
     pub fn validation_modal_mut(&mut self) -> Option<&mut crate::ui::shell::modal::ShellBox> {
         self.validation_modal.as_mut()
-    }
-
-    pub fn validation_modal_slot_mut(&mut self) -> &mut Option<crate::ui::shell::modal::ShellBox> {
-        &mut self.validation_modal
     }
 
     pub fn set_validation_modal(&mut self, modal: Option<crate::ui::shell::modal::ShellBox>) {

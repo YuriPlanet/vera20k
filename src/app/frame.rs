@@ -3178,6 +3178,7 @@ impl App {
                             &state.match_state.input,
                             &state.strings,
                             &mut state.startup,
+                            crate::app::BUILD_STAMP,
                             &mut encoder,
                             &view,
                             &crate::i18n::tr("VERA:Loading"),
@@ -3241,6 +3242,7 @@ impl App {
                     &state.match_state.input,
                     &state.strings,
                     &mut state.startup,
+                    crate::app::BUILD_STAMP,
                     &mut encoder,
                     &view,
                     &crate::i18n::tr(if abort {
@@ -3638,11 +3640,14 @@ impl App {
                         &state.match_state.input,
                         &state.strings,
                         &mut state.startup,
+                        crate::app::BUILD_STAMP,
                         &mut encoder,
                         &view,
                         &title,
                         &detail,
-                        crate::app::frontend::status_screen::Buttons::for_result(&state.frontend),
+                        crate::app::frontend::status_screen::Buttons::for_result(
+                            state.frontend.replays.result().is_some(),
+                        ),
                     );
                 }
             }

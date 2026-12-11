@@ -194,7 +194,7 @@ pub(crate) fn toggle_string_keys_view(
         shell_rules,
         strings,
     );
-    log::info!("String keys: {}", if keys { "keys" } else { "values" });
+    log::info!(target: "vera20k::app::shell_main_menu", "String keys: {}", if keys { "keys" } else { "values" });
     window.request_redraw();
 }
 
@@ -422,6 +422,7 @@ impl App {
             input,
             strings,
             startup,
+            crate::app::BUILD_STAMP,
             encoder,
             view,
             &title,
@@ -429,6 +430,216 @@ impl App {
             buttons,
         );
         Ok(())
+    }
+
+    pub(super) fn handle_status_screen_event(
+        state: &mut AppState,
+        event: &winit::event::WindowEvent,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+    ) -> bool {
+        use crate::app::frontend::status_screen::{Buttons, CardEvent};
+        use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage, input_layer};
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
+            ),
+            &state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        );
+        let buttons = match input_layer(
+            &state.platform,
+            &state.renderer,
+            &state.shell_art,
+            &state.frontend,
+            &state.movie_player,
+            &state.movies,
+            &state.match_state,
+            rules,
+            &state.settings,
+            &state.saved_games,
+            &state.exit,
+        ) {
+            InputLayer::Page(ModalPage::ShellError) => {
+                Some(Buttons::for_shell_error(&state.startup, &state.process_assets))
+            }
+            InputLayer::Screen(ScreenPage::ResultCard) => {
+                Some(Buttons::for_result(state.frontend.replays.result().is_some()))
+            }
+            InputLayer::Screen(ScreenPage::InGameCard) => Some(
+                if state.match_state.menus.in_game_menu()
+                    == crate::ui::pause_menu::InGameMenuState::AbortConfirm
+                {
+                    Buttons::ABORT_CONFIRM
+                } else {
+                    Buttons::MISSING_MENU
+                },
+            ),
+            _ => None,
+        };
+        let Some(buttons) = buttons else {
+            return false;
+        };
+        match crate::app::frontend::status_screen::handle_event(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &mut state.match_state.input,
+            &mut state.startup,
+            buttons,
+            event,
+        ) {
+            CardEvent::Passed => false,
+            CardEvent::Taken => true,
+            CardEvent::Pressed(actions) => {
+                for action in actions {
+                    Self::commit_status_card_action(action, state, event_loop);
+                }
+                state.platform.window.request_redraw();
+                true
+            }
+        }
+    }
+
+    fn commit_status_card_action(
+        action: crate::app::frontend::status_screen::Action,
+        state: &mut AppState,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+    ) {
+        use crate::app::frontend::status_screen::Action;
+        use crate::ui::pause_menu::{InGameMenuState, ModalOutcome};
+        use crate::util::folder_picker::Pick;
+        match action {
+            Action::Quit => event_loop.exit(),
+            Action::BackToMenu => Self::leave_mission_result_screen(state),
+            Action::WatchReplay => Self::apply_step(
+                state,
+                crate::app::online_steps::ClientStep::WatchReplay(ShellSlideKind::Score),
+            ),
+            Action::Resume => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                Self::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    InGameMenuState::Closed,
+                )
+            }
+            Action::Abort => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                Self::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    InGameMenuState::AbortConfirm,
+                )
+            }
+            Action::Leave => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                Self::apply_in_game_modal_outcome(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    ModalOutcome::LeaveMatch { destruct: false },
+                )
+            }
+            Action::ImportAssets => {
+                state.startup.asset_import_mut().open();
+                state.platform.window.request_redraw();
+            }
+            Action::Choose(pick) => {
+                if !crate::ui::asset_import::choose(pick) {
+                    let reason = match pick {
+                        Pick::Folder => "VERA:NoFolderPicker",
+                        Pick::Zip => "VERA:NoZipPicker",
+                    };
+                    state
+                        .startup
+                        .asset_import_mut()
+                        .fail(crate::i18n::tr(reason));
+                }
+                state.platform.window.request_redraw();
+            }
+            Action::CancelImport => {
+                state.startup.asset_import_mut().press_right();
+                if crate::util::folder_picker::cancel_import() {
+                    state.startup.asset_import_mut().cancel_copy();
+                }
+                state.platform.window.request_redraw();
+            }
+            Action::CloseImport => {
+                state.startup.asset_import_mut().close();
+                state.platform.window.request_redraw();
+            }
+            Action::OpenGameFolder => {
+                if let Some(folder) = state.startup.files().copy_game_to() {
+                    let folder = folder.to_path_buf();
+                    if let Err(error) = std::fs::create_dir_all(&folder) {
+                        log::warn!(
+                            target: "vera20k::app::frontend::status_screen",
+                            "Cannot create {}: {error}",
+                            folder.display()
+                        );
+                    }
+                    if !crate::app::web_link::open_folder(&folder) {
+                        state.startup.set_unopened_folder(folder);
+                    }
+                }
+                state.platform.window.request_redraw();
+            }
+            Action::TryAgain => {
+                state
+                    .exit
+                    .ask_restart(crate::app::restart::Restart::GameFolder);
+                event_loop.exit();
+            }
+        }
     }
 
     pub(super) fn poll_language_files(
@@ -1897,7 +2108,10 @@ impl App {
             .game_config()
             .map(|config| config.paths.settings_dir());
         if let Err(error) = state.settings.save_edition(ra2, settings_dir) {
-            log::warn!("Could not save the selected game edition: {error}");
+            log::warn!(
+                target: "vera20k::app::shell_main_menu",
+                "Could not save the selected game edition: {error}"
+            );
             super::shell_main_menu::open_shell_notice(
                 &state.platform.window,
                 &state.renderer,
@@ -2064,7 +2278,10 @@ impl App {
             &state.settings,
             selection,
         ) else {
-            log::warn!("The selected campaign is unavailable");
+            log::warn!(
+                target: "vera20k::app::shell_campaign",
+                "The selected campaign is unavailable"
+            );
             super::shell_campaign::commit_campaign_back(
                 &mut state.frontend.chrome,
                 &mut state.frontend.main_menu,
@@ -2117,7 +2334,10 @@ impl App {
             Ok(movies.name(selected).map(str::to_owned))
         })()
         .unwrap_or_else(|error| {
-            log::warn!("Campaign Intro/Brief lookup failed: {error:#}");
+            log::warn!(
+                target: "vera20k::app::shell_campaign",
+                "Campaign Intro/Brief lookup failed: {error:#}"
+            );
             None
         });
         state.match_state.input.set_zoom_immediate(1.0);
@@ -2131,21 +2351,32 @@ impl App {
 
     // --- Fullscreen movie, movie list, credits roll, and replays driver ---
 
-    pub(super) fn handle_movie_list_mouse(
-        state: &mut AppState,
-        sounds: &mut UiSounds,
-        down: Option<bool>,
-    ) {
-        match super::shell_movies_credits::handle_movie_list_mouse(
+    pub(super) fn handle_movie_list_mouse(state: &mut AppState, down: Option<bool>) {
+        let mut sounds = UiSounds::default();
+        let action = super::shell_movies_credits::handle_movie_list_mouse(
             &state.renderer.gpu,
             &mut state.frontend.chrome,
             &mut state.movies,
             &mut state.dialogs,
             &state.match_state.input,
-            sounds,
+            &mut sounds,
             state.settings.wide_main_menu(),
             down,
-        ) {
+        );
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                ),
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        match action {
             Some(MovieListAction::PlaySelected) => {
                 Self::leave_shell_dialog(state, ShellSlideKind::MovieList, |state| {
                     if let Some(file) = super::shell_movies_credits::play_selected_movie(
@@ -2200,7 +2431,10 @@ impl App {
             .manager()
             .and_then(|assets| crate::assets::movie_media::open_movie(assets, &file_name));
         let Some(media) = resolved else {
-            log::info!("Play_Movie: {file_name} is not installed");
+            log::info!(
+                target: "vera20k::app::shell_movies_credits",
+                "Play_Movie: {file_name} is not installed"
+            );
             Self::return_from_fullscreen_movie(state, return_to);
             return;
         };
@@ -2216,7 +2450,10 @@ impl App {
         }) {
             Ok(surface) => surface,
             Err(err) => {
-                log::warn!("Bink Error: {file_name}: {err:#}");
+                log::warn!(
+                    target: "vera20k::app::shell_movies_credits",
+                    "Bink Error: {file_name}: {err:#}"
+                );
                 Self::return_from_fullscreen_movie(state, return_to);
                 return;
             }
@@ -2764,28 +3001,30 @@ impl App {
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(super) fn poll_updater(state: &mut AppState) -> Option<Instant> {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let main_menu_ready = crate::app::state::main_menu_at_rest(
-            &state.platform,
-            &state.renderer,
-            &state.shell_art,
-            &state.frontend,
-            &state.movie_player,
-            &state.movies,
-            &state.match_state,
-            rules,
-            &state.settings,
-            &state.saved_games,
-            &state.startup,
-            &state.exit,
-        ) || crate::app::state::main_menu_not_shown(&state.frontend);
+        let main_menu_ready = state.frontend.updater.has_pending_offer() && {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                ),
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            );
+            crate::app::state::main_menu_at_rest(
+                &state.platform,
+                &state.renderer,
+                &state.shell_art,
+                &state.frontend,
+                &state.movie_player,
+                &state.movies,
+                &state.match_state,
+                rules,
+                &state.settings,
+                &state.saved_games,
+                &state.startup,
+                &state.exit,
+            ) || crate::app::state::main_menu_not_shown(&state.frontend)
+        };
         let polled = crate::app::updater::poll(
             &state.platform,
             &state.renderer,
@@ -2979,7 +3218,12 @@ impl App {
                         map_idx,
                         row,
                     )
-                    .inspect_err(|error| log::warn!("Could not accept LAN map selection: {error:#}"))
+                    .inspect_err(|error| {
+                        log::warn!(
+                            target: "vera20k::app::shell_skirmish",
+                            "Could not accept LAN map selection: {error:#}"
+                        )
+                    })
                     .is_ok()
                 },
             )
@@ -3144,7 +3388,10 @@ impl App {
             session,
             &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
         ) {
-            log::error!("Cannot start skirmish: {error:#}");
+            log::error!(
+                target: "vera20k::app::shell_skirmish",
+                "Cannot start skirmish: {error:#}"
+            );
         }
     }
 
@@ -3180,7 +3427,10 @@ impl App {
                 crate::app::loading::pump::LoadingRequest::accepted_skirmish(startup)
             }
             crate::app::match_bootstrap::StartupSessionClassification::UnverifiedLegacy(reason) => {
-                log::warn!("Skirmish startup uses unverified compatibility path: {reason:?}");
+                log::warn!(
+                    target: "vera20k::app::shell_skirmish",
+                    "Skirmish startup uses unverified compatibility path: {reason:?}"
+                );
                 let seed = crate::app::match_bootstrap::read_match_seed(clock);
                 crate::app::loading::pump::LoadingRequest::unverified_legacy_skirmish(session, seed)
             }
@@ -3196,23 +3446,20 @@ impl App {
     }
 
     pub(super) fn choose_map_prompt_pointer(state: &mut AppState, down: Option<bool>) -> bool {
+        use crate::ui::shell::modal::control::OK;
         let mut sounds = UiSounds::default();
-        let (taken, leave, answered) = super::shell_skirmish::choose_map_prompt_pointer_step(
-            &state.platform,
+        let Some((prompt, dialog, pressed)) = super::shell_skirmish::choose_map_prompt_pointer_hit(
             &state.renderer,
             &state.frontend.chrome,
             &state.frontend.main_menu,
             &mut state.frontend.skirmish_shell_state,
             &mut state.dialogs,
-            &mut state.maps,
             &state.match_state.input,
-            &state.match_state.session,
             &mut sounds,
             down,
-        );
-        if !taken {
+        ) else {
             return false;
-        }
+        };
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
@@ -3226,11 +3473,28 @@ impl App {
             &mut state.audio.sfx_player,
             sounds,
         );
-        if let Some(leave) = leave {
-            Self::apply_choose_map_leave(state, leave);
-        }
-        if answered {
+        if let Some(id) = pressed {
+            let leave = super::shell_skirmish::answer_choose_map_prompt(
+                &state.platform,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.maps,
+                &state.match_state.session,
+                prompt,
+                id == OK,
+            );
+            if let Some(leave) = leave {
+                Self::apply_choose_map_leave(state, leave);
+            }
+            super::shell_skirmish::drop_choose_map_prompt(
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.dialogs,
+                dialog,
+            );
             Self::handle_skirmish_shell_mouse_move(state);
+        }
+        if down.is_some() {
+            state.platform.window.request_redraw();
         }
         true
     }
@@ -3244,20 +3508,37 @@ impl App {
     }
 
     pub(super) fn answer_choose_map_prompt_key(state: &mut AppState, enter: bool) -> bool {
-        let (taken, leave) = super::shell_skirmish::answer_choose_map_prompt_key_step(
-            &state.platform,
+        use crate::ui::shell::modal::control::OK;
+        let Some((prompt, dialog, answer)) = super::shell_skirmish::choose_map_prompt_key_hit(
             &state.renderer,
             &state.frontend.chrome,
             &mut state.frontend.skirmish_shell_state,
             &mut state.dialogs,
-            &mut state.maps,
-            &state.match_state.session,
             enter,
-        );
-        if let Some(leave) = leave {
-            Self::apply_choose_map_leave(state, leave);
+        ) else {
+            return false;
+        };
+        if let Some(id) = answer {
+            let leave = super::shell_skirmish::answer_choose_map_prompt(
+                &state.platform,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.maps,
+                &state.match_state.session,
+                prompt,
+                id == OK,
+            );
+            if let Some(leave) = leave {
+                Self::apply_choose_map_leave(state, leave);
+            }
+            super::shell_skirmish::drop_choose_map_prompt(
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.dialogs,
+                dialog,
+            );
         }
-        taken
+        state.platform.window.request_redraw();
+        true
     }
 
     #[cfg(target_os = "android")]

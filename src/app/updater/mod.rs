@@ -112,6 +112,12 @@ impl Updater {
         next
     }
 
+    /// Whether a newer release has been found and is waiting for the main menu
+    /// to become idle before opening its offer dialog.
+    pub fn has_pending_offer(&self) -> bool {
+        matches!(self.phase, Phase::Found { .. })
+    }
+
     fn lobby_outdated(&mut self, check: impl FnOnce() -> Result<Phase, &'static str>) {
         self.lobby_outdated = true;
         if matches!(self.phase, Phase::Finished)
@@ -1011,5 +1017,16 @@ mod tests {
         updater.lobby_outdated(|| Ok(checking()));
         assert!(matches!(updater.phase, Phase::Checking { .. }));
         assert!(!updater.holds_main_menu());
+    }
+
+    #[test]
+    fn pending_offer_predicate_only_fires_in_found_phase() {
+        let (package, offer, _) = skipped_release();
+        let mut updater = Updater::default();
+        assert!(!updater.has_pending_offer());
+        updater.found(package, offer, None);
+        assert!(updater.has_pending_offer());
+        updater.phase = Phase::Finished;
+        assert!(!updater.has_pending_offer());
     }
 }

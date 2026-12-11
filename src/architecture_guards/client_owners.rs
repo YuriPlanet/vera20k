@@ -220,7 +220,6 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/diagnostics/tactical_capture/map_observation/profile.rs", 1),
     ("app/diagnostics/tactical_capture/session.rs", 4),
     ("app/frame.rs", 6),
-    ("app/frontend/status_screen.rs", 1),
     ("app/graphics_lost.rs", 2),
     ("app/graphics_recovery.rs", 7),
     ("app/handler.rs", 24),
@@ -250,7 +249,7 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/mod.rs", 6),
     ("app/network_goodbye.rs", 3),
     ("app/persistence/commands.rs", 3),
-    ("app/shell_driver.rs", 59),
+    ("app/shell_driver.rs", 61),
     ("app/shell_lan.rs", 8),
     ("app/shell_network_setup.rs", 7),
     ("app/shell_network_setup/actions.rs", 3),
@@ -332,7 +331,7 @@ fn app_state_closures_are_pinned_per_file() {
 /// Each client file's count of closures and callback types over AppState.
 #[rustfmt::skip]
 const APP_STATE_CLOSURES: &[(&str, usize)] = &[
-    ("app/diagnostics/shell_capture/movies.rs", 8),
+    ("app/diagnostics/shell_capture/movies.rs", 7),
     ("app/diagnostics/shell_capture/movies/lan.rs", 8),
     ("app/diagnostics/shell_capture/movies/lan/live/battle.rs", 2),
     ("app/diagnostics/shell_capture/movies/wol.rs", 3),

@@ -452,23 +452,7 @@ impl App {
                     crate::app::input::multiplayer_setup::mouse(state, button, edge.is_pressed())
                 }
             },
-            ScreenPage::MovieList if left => {
-                let mut sounds = UiSounds::default();
-                Self::handle_movie_list_mouse(state, &mut sounds, down);
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
-                    sounds,
-                );
-            }
+            ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
             ScreenPage::Replays if left => Self::handle_replays_mouse(state, down),
             ScreenPage::Campaign if left => match down {
@@ -3710,35 +3694,8 @@ impl ApplicationHandler for App {
                 _ => return,
             }
         }
-        match crate::app::frontend::status_screen::handle_event(
-            &state.platform,
-            &state.renderer,
-            &state.shell_art,
-            &state.frontend,
-            &state.movie_player,
-            &state.movies,
-            &mut state.match_state,
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            &state.process_assets,
-            &state.settings,
-            &state.saved_games,
-            &mut state.startup,
-            &state.exit,
-            &event,
-        ) {
-            crate::app::frontend::status_screen::CardEvent::Passed => {}
-            crate::app::frontend::status_screen::CardEvent::Taken => return,
-            crate::app::frontend::status_screen::CardEvent::Pressed(actions) => {
-                for action in actions {
-                    crate::app::frontend::status_screen::commit_action(action, state, event_loop);
-                }
-                state.platform.window.request_redraw();
-                return;
-            }
+        if Self::handle_status_screen_event(state, &event, event_loop) {
+            return;
         }
 
         match event {

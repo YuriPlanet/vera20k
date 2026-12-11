@@ -1487,37 +1487,33 @@ pub fn raise_choose_map_prompt(
     }
 }
 
-fn drop_choose_map_prompt(
+pub fn drop_choose_map_prompt(
     skirmish_shell: &mut SkirmishShellState,
     dialogs: &mut DialogController,
-    shell_box: &crate::ui::shell::modal::ShellBox,
+    dialog: crate::ui::shell::descriptor::DialogResourceId,
 ) {
     if chooser(skirmish_shell).is_none_or(|modal| modal.message_box.is_none()) {
-        dialogs.close(shell_box.dialog);
+        dialogs.close(dialog);
     }
 }
 
-/// Process a pointer event on Choose Map's prompt box.
-/// Returns `(box_was_open, requested_leave, button_answered)`.
-#[must_use]
-pub fn choose_map_prompt_pointer_step(
-    platform: &PlatformState,
+/// Process a pointer event on Choose Map's prompt box before flushing UI
+/// sounds and applying any button answer in the caller.
+pub fn choose_map_prompt_pointer_hit(
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     main_menu: &MainMenuOwner,
     skirmish_shell: &mut SkirmishShellState,
     dialogs: &mut DialogController,
-    maps: &mut Maps,
     input: &MatchInputState,
-    session: &MatchSession,
     sounds: &mut UiSounds,
     down: Option<bool>,
-) -> (bool, Option<ChooseMapLeave>, bool) {
-    use crate::ui::shell::modal::control::OK;
-    let Some((prompt, shell_box)) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)
-    else {
-        return (false, None, false);
-    };
+) -> Option<(
+    crate::ui::skirmish_shell::ChooseMapPrompt,
+    crate::ui::shell::descriptor::DialogResourceId,
+    Option<u16>,
+)> {
+    let (prompt, shell_box) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
     let (w, h) = (
         renderer.render_width(chrome.screen()) as i32,
         renderer.render_height(chrome.screen()) as i32,
@@ -1526,28 +1522,11 @@ pub fn choose_map_prompt_pointer_step(
     let pressed = super::shell_main_menu::shell_box_pointer(
         main_menu, dialogs, input, sounds, &shell_box, &parts, down,
     );
-    let mut leave = None;
-    let answered = pressed.is_some();
-    if let Some(id) = pressed {
-        leave = answer_choose_map_prompt(
-            platform,
-            chrome,
-            skirmish_shell,
-            maps,
-            session,
-            prompt,
-            id == OK,
-        );
-        drop_choose_map_prompt(skirmish_shell, dialogs, &shell_box);
-    }
-    if down.is_some() {
-        platform.window.request_redraw();
-    }
-    (true, leave, answered)
+    Some((prompt, shell_box.dialog, pressed))
 }
 
 #[must_use]
-fn answer_choose_map_prompt(
+pub fn answer_choose_map_prompt(
     platform: &PlatformState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -1648,24 +1627,22 @@ pub fn skirmish_leaves_escape(skirmish_shell: &SkirmishShellState) -> bool {
             .is_none_or(|modal| !modal.generating)
 }
 
-/// Enter or Escape on Use Map's box; returns `(box_was_open, requested_leave)`.
-#[must_use]
-pub fn answer_choose_map_prompt_key_step(
-    platform: &PlatformState,
+/// Enter or Escape on Use Map's box; returns the open prompt, dialog ID, and
+/// any activated button ID so the caller can apply the leave before dropping
+/// the prompt and requesting a redraw.
+pub fn choose_map_prompt_key_hit(
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
     dialogs: &mut DialogController,
-    maps: &mut Maps,
-    session: &MatchSession,
     enter: bool,
-) -> (bool, Option<ChooseMapLeave>) {
-    use crate::ui::shell::modal::control::OK;
+) -> Option<(
+    crate::ui::skirmish_shell::ChooseMapPrompt,
+    crate::ui::shell::descriptor::DialogResourceId,
+    Option<u16>,
+)> {
     use vera20k_gui::{InputEvent, Key};
-    let Some((prompt, shell_box)) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)
-    else {
-        return (false, None);
-    };
+    let (prompt, shell_box) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
     let key = if enter { Key::Enter } else { Key::Escape };
     dialogs.on_input(InputEvent::Key(key));
     let raw = dialogs.drain_events();
@@ -1674,21 +1651,7 @@ pub fn answer_choose_map_prompt_key_step(
         crate::ui::shell::page::PageEvent::Activated(id) => Some(id),
         _ => None,
     });
-    let mut leave = None;
-    if let Some(id) = answer {
-        leave = answer_choose_map_prompt(
-            platform,
-            chrome,
-            skirmish_shell,
-            maps,
-            session,
-            prompt,
-            id == OK,
-        );
-        drop_choose_map_prompt(skirmish_shell, dialogs, &shell_box);
-    }
-    platform.window.request_redraw();
-    (true, leave)
+    Some((prompt, shell_box.dialog, answer))
 }
 
 fn leave_choose_map_for_use(

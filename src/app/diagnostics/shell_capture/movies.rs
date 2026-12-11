@@ -1737,23 +1737,7 @@ impl MoviesCapture {
                 if Self::slide_settled(&state.frontend, ShellSlideKind::MovieList) {
                     // The list's pointer handler, its step applied at the call
                     // as the routing applies it.
-                    let list_mouse = |state: &mut AppState, down: Option<bool>| {
-                        let mut sounds = UiSounds::default();
-                        App::handle_movie_list_mouse(state, &mut sounds, down);
-                        play_ui_sounds(
-                            crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.chrome.shell_route(),
-                                    state.frontend.chrome.screen(),
-                                ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules(),
-                            ),
-                            state.process_assets.audio_catalog(),
-                            &mut state.audio.sfx_player,
-                            sounds,
-                        );
-                    };
+                    let list_mouse = App::handle_movie_list_mouse;
                     // The points are the 800x600 list's; a larger window's
                     // list grows them with it.
                     let list = crate::app::frontend::shell_layout::movie_list_layout(

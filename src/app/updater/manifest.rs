@@ -50,8 +50,8 @@ impl Version {
 
     /// This program's version.
     pub fn current() -> Self {
-        Self::parse(env!("CARGO_PKG_VERSION"))
-            .expect("Cargo.toml holds a MAJOR.MINOR.PATCH version")
+        Self::parse(crate::util::version::GAME_VERSION)
+            .expect("root Cargo.toml holds a MAJOR.MINOR.PATCH version")
     }
 }
 
@@ -407,5 +407,25 @@ mod tests {
         ] {
             assert_eq!(Version::parse(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn current_version_matches_game_package_version_for_update_comparisons() {
+        let current = Version::current();
+        assert_eq!(current.to_string(), crate::util::version::GAME_VERSION);
+        let equal = Version::parse(crate::util::version::GAME_VERSION).unwrap();
+        let older = Version {
+            major: 0,
+            minor: 0,
+            patch: 1,
+        };
+        let newer = Version {
+            major: current.major,
+            minor: current.minor,
+            patch: current.patch + 1,
+        };
+        assert!(equal <= current);
+        assert!(older <= current);
+        assert!(newer > current);
     }
 }
