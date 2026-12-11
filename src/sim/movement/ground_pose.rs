@@ -852,7 +852,7 @@ pub(crate) fn target_get_target_coords(
 ) -> Option<DriveCoord> {
     match target {
         crate::sim::combat::TargetKind::Cell(..) => {
-            target.cell_target_coord(terrain).map(|coord| DriveCoord {
+            crate::sim::combat::target_cell_target_coord(target, terrain).map(|coord| DriveCoord {
                 x: coord.x,
                 y: coord.y,
                 z: coord.z,

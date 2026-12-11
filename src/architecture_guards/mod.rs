@@ -3606,12 +3606,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "Ares writes the +0x691 seek latch with its scan's answer (0x10046A8B/0x10046ACC)",
         ),
         (
-            "sim/combat/base_defense_response.rs",
+            "sim/combat/state.rs",
             "set_team_recruitable",
             "TeamClass::Add_Member stores AreTeamMembersRecruitable into +0x422 (0x006EA500)",
         ),
         (
-            "sim/combat/base_defense_response.rs",
+            "sim/combat/state.rs",
             "set_archive_target",
             "TechnoClass::Set_ArchiveTarget (0x0070C610)",
         ),

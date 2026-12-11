@@ -59,7 +59,9 @@ pub mod bomb;
 pub mod bounty;
 pub mod build_site;
 pub mod building_art;
-pub mod building_construction;
+pub use vera20k_sim_world::sim::building_construction;
+#[cfg(test)] // shared by test groups
+pub(crate) mod building_construction_tests;
 pub(crate) mod building_entry;
 pub(crate) mod building_power;
 pub(crate) mod building_upgrades;
@@ -68,8 +70,8 @@ pub mod campaign_carry_over; // the record 0x008A38E0 one campaign mission hands
 pub mod capture_manager;
 pub mod cheats;
 pub mod cloak_disguise;
-pub mod command;
-pub mod command_queue;
+pub use vera20k_sim_world::sim::command;
+pub use vera20k_sim_world::sim::command_queue;
 pub mod components;
 pub mod control_authority;
 pub(crate) mod conversion_health;

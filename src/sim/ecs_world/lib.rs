@@ -31,6 +31,7 @@ compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths the simulation expects.
 use vera20k_map::{map, rules};
+use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -46,13 +47,24 @@ pub mod sim {
     pub mod ai_team_oracle_fixture;
     #[cfg(any(test, feature = "test-support"))]
     pub mod bridge_hierarchy_fixture;
+    pub mod building_construction;
+    pub mod command;
+    pub mod command_queue;
     pub mod selection;
 
     pub mod combat {
         pub mod burst;
         pub mod inviso_scatter;
         pub mod rof;
+        pub mod state;
+        pub mod target_kind;
         pub mod threat_mask;
+
+        pub use state::{
+            BUNKER_AIR_WEAPON, BaseDefenseResponseState, BerserkState, CombatLightRequest,
+            KillRecord, LastFireFrame, RetargetAfterStop, ScreenShakeUpdate, WeaponSlot,
+        };
+        pub use target_kind::TargetKind;
     }
 
     pub mod mission {
@@ -81,6 +93,16 @@ pub mod sim {
     pub mod production {
         pub mod live_rules;
         pub mod production_types;
+        pub mod state;
+
+        pub use production_types::ProductionCategory;
+        pub use state::{AiPlacementTimer, AiSellRepair, RepairByte};
+    }
+
+    pub mod projectile {
+        pub mod coord;
+
+        pub use coord::ProjectileCoord;
     }
 
     pub mod snapshot {
@@ -90,6 +112,11 @@ pub mod sim {
 
     pub mod superweapon {
         pub mod airstrike_tint;
+        pub mod state;
+
+        pub use state::{
+            ChronoScreenCommand, ChronoScreenState, DropPodFlight, PaidSuperWeaponSelection,
+        };
     }
 
     pub mod teams {

@@ -583,7 +583,7 @@ pub(super) fn prepare_fired_wave(
                 terrain,
                 shared_cell_dummy,
                 rules,
-                event.target.projectile_target(terrain_objects, terrain),
+                crate::sim::combat::target_projectile_target(event.target, terrain_objects, terrain),
             )?
         }
         crate::sim::combat::TargetKind::Cell(rx, ry) => {

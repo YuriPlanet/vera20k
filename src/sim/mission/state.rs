@@ -188,7 +188,7 @@ impl MissionCom {
     }
 
     /// `+0xC4 += 1`, wrapping, for one AI visit (`0x006FA646..0x006FA64F`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn count_ai_visit(&mut self) {
         self.ai_counter = self.ai_counter.wrapping_add(1);
     }
