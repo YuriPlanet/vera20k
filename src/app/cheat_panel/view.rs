@@ -20,8 +20,8 @@ use super::{
     PanelButton, PanelLayout, PanelRect, SPAWN_VISIBLE_ROWS, SUPER_VISIBLE_ROWS, TextFieldId,
 };
 
-pub(crate) const SOLID_POOL_KEY: &str = "cheat_panel_solid";
-pub(crate) const TEXT_POOL_KEY: &str = "cheat_panel_text";
+pub const SOLID_POOL_KEY: &str = "cheat_panel_solid";
+pub const TEXT_POOL_KEY: &str = "cheat_panel_text";
 
 const MAX_NODES: usize = 1536;
 const SOLIDS: usize = 0;
@@ -179,7 +179,7 @@ impl ViewCacheKey {
     }
 }
 
-pub(crate) struct CheatPanelView {
+pub struct CheatPanelView {
     nodes: RetainedHud,
     scale: f32,
     built_key: Option<ViewCacheKey>,
@@ -195,7 +195,7 @@ impl Default for CheatPanelView {
 }
 
 impl CheatPanelView {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             nodes: RetainedHud::new(Layer::Field, Origin::Host, MAX_NODES, 2, Rest::Hide),
             scale: 1.0,
@@ -206,7 +206,7 @@ impl CheatPanelView {
         }
     }
 
-    pub(crate) fn clear_cache(&mut self) {
+    pub fn clear_cache(&mut self) {
         self.built_key = None;
         self.built_atlas = std::sync::Weak::new();
         self.solid_instances.clear();
@@ -433,7 +433,7 @@ fn rebuild_if_needed(state: &mut CheatPanelState, font: &BitFont) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) fn rebuild_for_test(state: &mut CheatPanelState, font: &BitFont) -> bool {
+pub fn rebuild_for_test(state: &mut CheatPanelState, font: &BitFont) -> bool {
     if !state.admitted() {
         return false;
     }
@@ -443,7 +443,7 @@ pub(crate) fn rebuild_for_test(state: &mut CheatPanelState, font: &BitFont) -> b
 /// Rebuild the Cheat Panel sprite instances when its state, viewport, or glyph
 /// atlas changed, and upload them into `pool` for the window pass. Returns
 /// `true` when there are instances ready to draw this frame.
-pub(crate) fn upload_panel(
+pub fn upload_panel(
     state: &mut CheatPanelState,
     gpu: &GpuContext,
     font: &BitFont,

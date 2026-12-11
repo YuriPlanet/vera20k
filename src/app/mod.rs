@@ -49,8 +49,8 @@ mod browser_lifecycle;
 pub(crate) mod campaign_defeat;
 pub(crate) mod campaign_victory;
 pub(crate) use vera20k_app_frontend::app::campaign_victory_plan;
-pub(crate) mod cheat_panel;
-pub(crate) mod cheat_panel_runtime;
+pub(crate) use vera20k_app_leaf::app::cheat_panel;
+pub(crate) use vera20k_app_input::app::cheat_panel_runtime;
 pub(crate) use vera20k_app_presentation::app::chrono_screen;
 mod cncnet;
 #[cfg(any(

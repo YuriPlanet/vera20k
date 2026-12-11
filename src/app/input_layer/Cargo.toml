@@ -21,7 +21,7 @@ path = "lib.rs"
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
 app-input-a-c = ["app::input::a", "app::input::b", "app::input::c"]
-app-input-d-z = ["app::input", "app::debug_tools", "app::match_runtime"]
+app-input-d-z = ["app::input", "app::cheat_panel_runtime", "app::debug_tools", "app::match_runtime"]
 
 [features]
 wasm = [

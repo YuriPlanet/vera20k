@@ -51,8 +51,8 @@ use vera20k_app_leaf::touch_hud;
 pub mod app {
     // Leaf and match modules re-exported at their exact `crate::app::...` paths.
     pub use vera20k_app_leaf::app::{
-        PlatformState, audio_runtime, config, diagnostics, frontend, persistence, presentation,
-        process_assets, renderer_state, shell_rules, state, strings, types, ui_sound,
+        PlatformState, audio_runtime, cheat_panel, config, diagnostics, frontend, persistence,
+        presentation, process_assets, renderer_state, shell_rules, state, strings, types, ui_sound,
     };
     #[cfg(feature = "telemetry-dashboard")]
     pub use vera20k_app_leaf::app::telemetry_server;
@@ -61,6 +61,7 @@ pub mod app {
         match_audio, match_bootstrap, match_diagnostics, match_protocol,
     };
 
+    pub mod cheat_panel_runtime;
     #[cfg(feature = "debug-tools")]
     pub mod debug_tools;
 
