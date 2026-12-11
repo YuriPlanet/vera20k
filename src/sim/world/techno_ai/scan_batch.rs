@@ -51,13 +51,14 @@
 //! targeting sweep (`0x0070D4A0`; an owner change, a sale). A pick whose
 //! owner changed, or whose owner the scanner's house now allies or no longer
 //! allies, or that GetFireError now refuses is not taken either: ILLEGAL or
-//! CANT, and for a mask-1 scan RANGE. The slot's next drop step would drop a
-//! passive pick that left weapon range, and a type without `GuardRange=`
-//! takes a mask-1 pick only in it (InRange); a `GuardRange=` type's mask-1
-//! walk admits by distance alone (`0x006F8178`), so its pick beyond weapon
-//! range is refused and it scans live. Area Guard and Hunt pick beyond weapon
-//! range by design, so their check skips the range test and reaches the
-//! class tests after it.
+//! CANT, and for a mask-1 scan RANGE (with CanFireAt asked directly whenever
+//! pre-T61 Rearm, Ammo, Cloaked or Busy returns ahead of T61 InRange). The
+//! slot's next drop step would drop a passive pick that left weapon range, and
+//! a type without `GuardRange=` takes a mask-1 pick only in it (InRange); a
+//! `GuardRange=` type's mask-1 walk admits by distance alone (`0x006F8178`), so
+//! its pick beyond weapon range is refused once it moves and it scans live.
+//! Area Guard and Hunt pick beyond weapon range by design, so their check skips
+//! the range test and reaches the class tests after it.
 //!
 //! Sim-scale deviation from native order (update order and same-frame
 //! effects), kept so target scans are answered side by side at 20,000 units:
@@ -999,10 +1000,12 @@ fn scanner_allies(
 /// owner and the standing with the scanner's house it had, and
 /// GetFireError (vt+0x3C0 for SelectWeapon's weapon) refuses it neither
 /// ILLEGAL nor CANT. A mask-1 scan (the slot's and a patrolling leader's)
-/// also checks RANGE when the scanner has no `GuardRange=`, since without
-/// `GuardRange=` a mask-1 scan picks only in weapon range; a `GuardRange=`
-/// type's pick may lawfully lie beyond weapon range, so it stays valid while
-/// the picked object's coordinate is unchanged (the slot's next drop step
+/// also checks RANGE (asking CanFireAt directly when pre-T61 Rearm, Ammo,
+/// Cloaked or Busy returns before T61 InRange) when the scanner has no
+/// `GuardRange=` or the picked object moved, since without `GuardRange=` a
+/// mask-1 scan picks only in weapon range; a `GuardRange=` type's pick may
+/// lawfully lie beyond weapon range, so it stays valid while the picked
+/// object's coordinate is unchanged (the slot's next drop step
 /// `0x007098B9..0x00709912` handles approaching it). A scan takes it once.
 pub(super) fn take_batched_scan(
     occupancy: &OccupancyGrid,

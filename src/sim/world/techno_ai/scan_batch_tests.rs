@@ -548,6 +548,146 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         rejected.is_none(),
         "moved GuardRange pick beyond weapon range must reject stale answer"
     );
+
+    // Even while rearming, an unmoved GuardRange pick beyond weapon range is
+    // still reused (`check_range == false`), whereas a moved one is rejected
+    // via CanFireAt despite Rearm preceding T61.
+    sim.substrate
+        .entities
+        .get_mut(scanner)
+        .unwrap()
+        .rearm_after_fire(100, 30);
+    run_direct(&mut sim);
+    let rearm_unmoved = take_batched_scan(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        ScanCall::Direct,
+        &rules,
+        scanner,
+        ScanMission::Guard,
+        scan_coord,
+    );
+    assert_eq!(
+        rearm_unmoved.and_then(|o| o.object()),
+        Some(enemy),
+        "rearming GuardRange scanner must still reuse unmoved pick beyond weapon range"
+    );
+    run_direct(&mut sim);
+    sim.substrate
+        .entities
+        .get_mut(enemy)
+        .unwrap()
+        .position
+        .set_rx_for_test(19);
+    let rearm_moved = take_batched_scan(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        ScanCall::Direct,
+        &rules,
+        scanner,
+        ScanMission::Guard,
+        scan_coord,
+    );
+    assert!(
+        rearm_moved.is_none(),
+        "rearming GuardRange scanner must reject moved pick beyond weapon range"
+    );
+
+    // Negative control: Hunt picks beyond weapon range by design
+    // (`check_range == false`), so a rearming Foot Hunt scan still reuses its
+    // out-of-range batched pick even if the pick moves further away.
+    answer_batched_direct_scans(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.display,
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &[scanner],
+        ScanMission::Hunt,
+        &rules,
+        None,
+    );
+    sim.substrate
+        .entities
+        .get_mut(enemy)
+        .unwrap()
+        .position
+        .set_rx_for_test(20);
+    let hunt_taken = take_batched_scan(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        ScanCall::Direct,
+        &rules,
+        scanner,
+        ScanMission::Hunt,
+        scan_coord,
+    );
+    assert_eq!(
+        hunt_taken.and_then(|o| o.object()),
+        Some(enemy),
+        "rearming Hunt scan skips weapon-range rejection and reuses distant pick"
+    );
 }
 
 #[test]
@@ -672,9 +812,10 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         "rearming scanner must still accept an in-range batched pick"
     );
 
-    // Move the airborne target beyond Range=12 (13 cells horizontal + height 500
-    // => ~3365 leptons 3D > 3072). GetFireError still reports Rearm before T61,
-    // so take_batched_scan must consult CanFireAt and reject the stale pick.
+    // Move the airborne target beyond Range=12 (13 cells horizontal + height
+    // ~520 leptons => ~3368 leptons 3D > 3072). GetFireError still reports
+    // Rearm before T61, so take_batched_scan must consult CanFireAt and reject
+    // the stale pick.
     run_direct(&mut sim);
     assert!(sim.scan_batch.as_ref().unwrap().has_answers());
     sim.substrate

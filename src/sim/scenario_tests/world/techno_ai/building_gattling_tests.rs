@@ -1187,12 +1187,12 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
         FireError::Range,
         "YAGGUN ground weapon (AGGattling, Range=6) must reject ground target at 7 cells"
     );
+    // B7 Facing runs strictly after T61 InRange passed, so Ok | Facing proves
+    // AAGattCann passed the 3072-lepton 3D range test (unlike Rearm/Busy/etc.).
+    let aa_err = sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(rocketeer), true);
     assert!(
-        !matches!(
-            sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(rocketeer), true),
-            FireError::Range | FireError::Illegal | FireError::Cant
-        ),
-        "YAGGUN AA weapon (AAGattCann, Range=12) must admit airborne target at 10 cells (~2608 leptons 3D)"
+        matches!(aa_err, FireError::Ok | FireError::Facing),
+        "YAGGUN AA weapon (AAGattCann, Range=12) must pass T61 InRange at 10 cells (~2608 leptons 3D), got {aa_err:?}"
     );
 
     // Move rocketeer to 12 cells horizontal + 500 leptons altitude (~3112 leptons 3D > 3072).
@@ -1206,5 +1206,27 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
         sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(rocketeer), true),
         FireError::Range,
         "YAGGUN AA weapon (AAGattCann, Range=12) must reject airborne target beyond 3072 leptons 3D"
+    );
+
+    // Same 3072-lepton 3D boundary for an Aircraft (ORCA) at altitude ~520 leptons.
+    let aircraft = sim
+        .spawn_object_at_height("ORCA", "Russians", 22, 12, 0, 5, rules)
+        .unwrap();
+    let air_in_err =
+        sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(aircraft), true);
+    assert!(
+        matches!(air_in_err, FireError::Ok | FireError::Facing),
+        "YAGGUN AAGattCann must pass T61 InRange against airborne ORCA at 10 cells, got {air_in_err:?}"
+    );
+    sim.substrate
+        .entities
+        .get_mut(aircraft)
+        .unwrap()
+        .position
+        .set_rx_for_test(24);
+    assert_eq!(
+        sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(aircraft), true),
+        FireError::Range,
+        "YAGGUN AAGattCann must reject airborne ORCA beyond 3072 leptons 3D"
     );
 }
