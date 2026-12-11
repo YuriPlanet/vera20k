@@ -23,7 +23,7 @@
 mod state;
 pub use state::ProductionState;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
 use crate::rules::object_type::{BuildCategory, ObjectType};
@@ -934,15 +934,12 @@ pub enum FactoryHolder {
 #[serde(from = "SavedFactoryRegistry")]
 pub struct FactoryRegistry {
     factories: BTreeMap<FactoryHolder, Factory>,
-    /// gamemd's Factories vector order: each factory's construction order
-    /// (`insertion_seq`) with its holder, in the order `LogicClass` runs
-    /// `FactoryClass::AI`. An index derived from `factories`: only
-    /// [`Self::insert`] and [`Self::remove`] change either, a load rebuilds
-    /// it ([`SavedFactoryRegistry`]), and saves and the state hash leave it
-    /// out. Two factories of one construction order (the strictly increasing
-    /// enqueue stamp never makes them) follow holder order.
+    /// The frame sweep indexes factories in construction order, breaking ties
+    /// by holder. A sorted vector keeps the cursor cheap between registry edits.
+    /// Only insertion and removal update this index. Loading rebuilds it from
+    /// the map, so both saves and state hashes omit it.
     #[serde(skip)]
-    construction_order: BTreeSet<(u64, FactoryHolder)>,
+    construction_order: Vec<(u64, FactoryHolder)>,
 }
 
 /// A saved [`FactoryRegistry`]: its factories, from which a load rebuilds the
@@ -955,11 +952,16 @@ struct SavedFactoryRegistry {
 
 impl From<SavedFactoryRegistry> for FactoryRegistry {
     fn from(saved: SavedFactoryRegistry) -> Self {
-        let mut registry = Self::default();
-        for (holder, factory) in saved.factories {
-            registry.insert(holder, factory);
+        let mut construction_order: Vec<_> = saved
+            .factories
+            .iter()
+            .map(|(&holder, factory)| (factory.insertion_seq, holder))
+            .collect();
+        construction_order.sort_unstable();
+        Self {
+            factories: saved.factories,
+            construction_order,
         }
-        registry
     }
 }
 
@@ -977,19 +979,36 @@ impl FactoryRegistry {
     /// Register `factory` under `holder`, in its construction order. A
     /// factory it replaces leaves the order with it.
     fn insert(&mut self, holder: FactoryHolder, factory: Factory) {
-        let order = factory.insertion_seq;
+        let key = (factory.insertion_seq, holder);
         if let Some(replaced) = self.factories.insert(holder, factory) {
-            self.construction_order
-                .remove(&(replaced.insertion_seq, holder));
+            self.remove_order_entry((replaced.insertion_seq, holder));
         }
-        self.construction_order.insert((order, holder));
+        // New factories append. Transferring a slot keeps its original stamp.
+        let index = self
+            .construction_order
+            .partition_point(|entry| *entry < key);
+        self.construction_order.insert(index, key);
     }
 
     fn remove(&mut self, holder: FactoryHolder) -> Option<Factory> {
         let factory = self.factories.remove(&holder)?;
-        self.construction_order
-            .remove(&(factory.insertion_seq, holder));
+        self.remove_order_entry((factory.insertion_seq, holder));
         Some(factory)
+    }
+
+    fn remove_order_entry(&mut self, key: (u64, FactoryHolder)) {
+        let index = self
+            .construction_order
+            .binary_search(&key)
+            .expect("each registered factory has one construction-order entry");
+        self.construction_order.remove(index);
+    }
+
+    /// The frame sweep changes progress and timers but never registry membership.
+    /// Its cursor can therefore read the stored order without copying it.
+    pub(super) fn factory_in_order(&self, index: usize) -> Option<(FactoryHolder, &Factory)> {
+        let &(_, holder) = self.construction_order.get(index)?;
+        Some((holder, self.factories.get(&holder)?))
     }
 
     /// Supply a specific construction order to attachment and placement fixtures.
@@ -2062,6 +2081,32 @@ mod tests {
             object: Some(PendingObject::default()),
             balance: cost,
             ..Factory::default()
+        }
+    }
+
+    #[test]
+    fn sweep_order_survives_ties_replacement_removal_and_reload() {
+        let mut registry = FactoryRegistry::default();
+        let building = FactoryHolder::Building;
+        let factory = |insertion_seq| Factory {
+            insertion_seq,
+            ..Factory::default()
+        };
+        registry.insert(building(3), factory(7));
+        registry.insert(building(1), factory(7));
+        registry.insert(building(2), factory(9));
+        registry.insert(building(4), factory(2));
+        registry.insert(building(2), factory(3));
+        registry.remove(building(4)).unwrap();
+
+        let bytes = crate::util::save_codec::serialize(&registry).unwrap();
+        let restored: FactoryRegistry = crate::util::save_codec::deserialize(&bytes).unwrap();
+        for state in [&registry, &restored] {
+            let holders: Vec<_> = (0..state.len())
+                .map(|i| state.factory_in_order(i).unwrap().0)
+                .collect();
+            assert_eq!(holders, [building(2), building(1), building(3)]);
+            assert!(state.factory_in_order(state.len()).is_none());
         }
     }
 
