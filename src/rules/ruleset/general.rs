@@ -482,6 +482,15 @@ pub struct GeneralRules {
     /// whose rounding of a non-dyadic value can move a truncated product by
     /// one.
     pub tunnel_speed: SimFixed,
+    /// Phobos `[General] SubterraneanHeight=` (default -256 leptons): the Z
+    /// a Tunnel unit sinks to and travels at. Per-type
+    /// [`ObjectType::subterranean_height`](crate::rules::object_type::ObjectType)
+    /// overrides it.
+    pub subterranean_height: i32,
+    /// Phobos `[General] SubterraneanSpeed=` (default 19 whole leptons per
+    /// frame, authored as 7.5): the horizontal Tunnel speed before the owner's
+    /// GetCurrentSpeed modifiers. A per-type negative keeps this value.
+    pub subterranean_speed: i32,
     /// Rules+598: ReadDouble at 66EC37, constructor .25 at 665DBD.
     /// Bullet guidance uses sin((signed native ID + frame) % 15 * 2pi/15).
     pub missile_rot_var: f64,
@@ -2313,6 +2322,8 @@ impl Default for GeneralRules {
             ai_node_walls_only: false,
             ai_clean_wall_node: false,
             tunnel_speed: SimFixed::ONE,
+            subterranean_height: -0x100,
+            subterranean_speed: 19,
             missile_rot_var: 0.25,
             safety_altitude: 500,
             line_trail_color_override: [0; 3],
@@ -3579,6 +3590,8 @@ impl GeneralRules {
             tunnel_speed: SimFixed::saturating_from_num(
                 general.read_double("TunnelSpeed", 1.0) as f32
             ),
+            subterranean_height: phobos_read(|| general.read_int("SubterraneanHeight", -0x100)),
+            subterranean_speed: phobos_read(|| general.read_speed_double("SubterraneanSpeed", 19)),
             flight_level: general.read_int("FlightLevel", 500),
             attacking_aircraft_sight_range: general.read_int(
                 "AttackingAircraftSightRange",

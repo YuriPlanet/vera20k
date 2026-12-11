@@ -139,6 +139,32 @@ pub fn owner_current_speed(
     )
 }
 
+/// `FootClass::GetCurrentSpeed` for a native whole-lepton type speed, with the
+/// `Foot+578` fraction forced to 1.0. Phobos' Tunnel speed hook
+/// (`TunnelLocomotionClass_ProcessDigging_SlowdownDistance @ 0x72958E`) writes
+/// `SubterraneanSpeed` into Type+678, sets `SpeedPercentage=1.0`, calls the
+/// getter and restores Type+678. This entry reproduces that one query without
+/// mutating the shared type.
+pub(crate) fn owner_current_speed_from_type_leptons(
+    entity: &GameEntity,
+    object: Option<&ObjectType>,
+    type_speed_leptons: i32,
+    veteran_speed: f64,
+    houses: &crate::sim::houses::Houses,
+) -> i32 {
+    owner_current_speed_from_native_fraction(
+        crate::sim::combat::veterancy::entity_mover_speed_leptons_per_second_from_type_leptons(
+            entity,
+            object,
+            type_speed_leptons,
+            veteran_speed,
+            owner_speed_bonus(houses, entity, object),
+        ),
+        NativeF64Bits::ONE,
+        entity.effect_speed_multiplier(),
+    )
+}
+
 #[cfg(any(test, feature = "test-support"))]
 /// An entity's live GetCurrentSpeed, for tests that observe a step's
 /// speed budget.
