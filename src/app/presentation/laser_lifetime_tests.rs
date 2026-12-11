@@ -512,3 +512,29 @@ fn births_after_the_logic_update_keep_constructor_age_until_the_next_visit() {
         vec![0, 1]
     );
 }
+
+#[test]
+fn single_color_laser_draws_through_special_house_color_path_at_high_detail() {
+    let mut lasers = Lasers::default();
+    lasers.create(
+        LaserBirth {
+            frame: 100,
+            from: ProjectileCoord::new(1280, 1280, 0),
+            to: ProjectileCoord::new(1536, 1280, 0),
+            z_adjust: 0,
+            duration: 15,
+            width: 3,
+            supported: false,
+            color: LaserColor::SingleColor([240, 80, 40]),
+            fade_start: crate::util::native_x87::NativeF32Bits::ONE,
+            fade_end: crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO,
+            follow: None,
+        },
+        |_| panic!("single-color laser must not query house color"),
+    );
+    let draw = lasers.draws().next().unwrap();
+    assert_eq!(draw.color, LaserDrawColor::House([240, 80, 40]));
+    let mut lines = Vec::new();
+    draw.lines([0, 0], true, |line| lines.push(line));
+    assert!(!lines.is_empty());
+}

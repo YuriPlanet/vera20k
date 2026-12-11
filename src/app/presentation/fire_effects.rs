@@ -16,19 +16,23 @@ fn weapon_wave_visible(
     let Some(observer) = observer else {
         return true;
     };
-    let cell = |point: crate::sim::projectile::ProjectileCoord| {
-        Some((
-            u16::try_from(point.x.div_euclid(256)).ok()?,
-            u16::try_from(point.y.div_euclid(256)).ok()?,
-        ))
-    };
-    let (Some((sx, sy)), Some((tx, ty))) = (cell(wave.source()), cell(wave.target())) else {
-        return false;
+    let scenario_fog = sim.effective_fog_of_war(Some(observer));
+    if !scenario_fog {
+        return true;
+    }
+    let endpoint_fogged = |point: crate::sim::projectile::ProjectileCoord| {
+        let (Ok(x), Ok(y)) = (
+            u16::try_from(point.x.div_euclid(256)),
+            u16::try_from(point.y.div_euclid(256)),
+        ) else {
+            return false;
+        };
+        !sim.fog().is_cell_revealed(observer, x, y)
     };
     wave.visible_through_fog(
-        sim.effective_fog_of_war(Some(observer)),
-        !sim.fog().is_cell_revealed(observer, sx, sy),
-        !sim.fog().is_cell_revealed(observer, tx, ty),
+        scenario_fog,
+        endpoint_fogged(wave.source()),
+        endpoint_fogged(wave.target()),
     )
 }
 
@@ -321,5 +325,17 @@ mod tests {
         );
         assert_eq!(shot.fire_coord.z, bare.fire_coord.z);
         assert_eq!(shot.fire_offset_y - bare.fire_offset_y, displacement.1);
+    }
+
+    #[test]
+    fn wave_visibility_does_not_drop_negative_edge_coordinates() {
+        let mut sim = Simulation::new();
+        let observer = sim.intern("Americans");
+        let wave = crate::sim::wave::Wave::new(
+            0,
+            crate::sim::projectile::ProjectileCoord::new(-16, 128, 0),
+            crate::sim::projectile::ProjectileCoord::new(256, 256, 0),
+        );
+        assert!(weapon_wave_visible(&sim, Some(observer), &wave));
     }
 }

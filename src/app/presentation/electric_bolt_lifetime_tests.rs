@@ -498,3 +498,35 @@ fn an_owned_bolt_follows_the_committed_muzzle_beside_a_lent_tick() {
         ProjectileCoord::new(initial.x, initial.y, initial.z + 64)
     );
 }
+
+#[test]
+fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
+    let from = ProjectileCoord::new(1280, 1280, 0);
+    let to = ProjectileCoord::new(1360, 1280, 0);
+    let (fx, fy) = crate::util::lepton::absolute_leptons_to_screen(from.x, from.y, from.z);
+    let viewport = SurfaceLineViewport {
+        camera: [fx as i32 - 20, fy as i32 - 10],
+        clip: [120, 40, 200, 150],
+        z_origin_y: 80,
+        zoom: 1.0,
+    };
+    let palette = ElectricBoltPalette {
+        ordinary: 0xFFFF,
+        alternate: 0x07E0,
+        center: 0x001F,
+    };
+    let mut bolts = ElectricBolts::default();
+    bolts.create(ElectricBoltBirth {
+        frame: 0,
+        from,
+        to,
+        z_adjust: 0,
+        phase: 0,
+        alternate_color: false,
+        colors: [None; 3],
+        owner: None,
+    });
+    let main = crate::sim::rng::MainRng::new(5);
+    let lines = bolts.composite(viewport, Some(palette), &mut main.draws(), |_| true);
+    assert!(!lines.is_empty());
+}
