@@ -364,10 +364,11 @@ pub(crate) fn explosion_effect(
     Some(placed_effect(shp_name, placement))
 }
 
-/// `AnimExt::SetAnimOwnerHouseKind(pAnim, pHouse, nullptr, false, true)` for
-/// this tail: a `MakeInfantry=` type uses `MakeInfantryOwner`, a
-/// `CreateUnit=` type overrides it with `CreateUnit.Owner`, and anything else
-/// keeps the invoker House. `Random` draws one House in native array order.
+/// `AnimExt::SetAnimOwnerHouseKind(pAnim, pInvoker, pVictim)` for this tail:
+/// a `MakeInfantry=` type uses `MakeInfantryOwner`, a `CreateUnit=` type
+/// overrides it with `CreateUnit.Owner`, and anything else keeps the invoker
+/// House. `Random` draws one House in native array order. `Victim` is the
+/// Bullet target's House, not the invoker.
 fn anim_owner_house(
     interner: &crate::sim::intern::StringInterner,
     rng: &mut crate::sim::rng::SimRng,
@@ -375,6 +376,7 @@ fn anim_owner_house(
     rules: &RuleSet,
     type_id: InternedId,
     invoker: Option<InternedId>,
+    victim: Option<InternedId>,
 ) -> Option<InternedId> {
     use crate::rules::ares_warhead::HouseSelector;
     let (make_owner, create_unit) = {
@@ -411,7 +413,7 @@ fn anim_owner_house(
         invoker,
         invoker,
         invoker,
-        None,
+        victim,
         rules,
         random_house,
     )
@@ -443,6 +445,7 @@ pub(crate) fn bullet_effects(
     source_id: u64,
     crit_active: bool,
     invoker_house: Option<InternedId>,
+    victim_house: Option<InternedId>,
 ) -> BulletEffects {
     if !rules.phobos() {
         let mut effects = BulletEffects::new();
@@ -567,8 +570,15 @@ pub(crate) fn bullet_effects(
             placement
         };
         let mut effect = placed_effect_with_z_adjust(type_id, coordinate, z_adjust);
-        effect.owner_house =
-            anim_owner_house(&*interner, rng, houses, rules, type_id, invoker_house);
+        effect.owner_house = anim_owner_house(
+            &*interner,
+            rng,
+            houses,
+            rules,
+            type_id,
+            invoker_house,
+            victim_house,
+        );
         effects.push(effect);
     }
     effects
@@ -1035,7 +1045,9 @@ mod tests {
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod phobos_enhancement_tests {
     use super::*;
+    use crate::rules::art_data::ArtRegistry;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::house_state::HouseState;
 
     fn animation_rules(keys: &str, splash_global: &str, general: &str) -> RuleSet {
         let ini = IniFile::from_str(&format!(
@@ -1118,6 +1130,7 @@ mod phobos_enhancement_tests {
             placement,
             source_id,
             false,
+            None,
             None,
         )
     }
@@ -1224,6 +1237,7 @@ mod phobos_enhancement_tests {
             ProjectileCoord::new(2_560, 5_120, 0),
             0,
             false,
+            None,
             None,
         );
         assert_eq!(
@@ -1484,12 +1498,78 @@ mod phobos_enhancement_tests {
             0,
             false,
             None,
+            None,
         );
         assert_eq!(effects.len(), 1);
         assert_ne!(
             world.scenario_rng.native_state_hex(),
             before,
             "an Inviso water splash with unset SplashList.Scatter* still scatters"
+        );
+    }
+
+    #[test]
+    fn make_infantry_owner_victim_uses_the_bullet_target_house() {
+        let art = IniFile::from_str("[A]\nMakeInfantry=0\nMakeInfantryOwner=Victim\n");
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[General]\nPhobos=yes\n\
+                 [Warheads]\n0=WH\n\
+                 [Animations]\n0=A\n\
+                 [WH]\nAnimList=A\nConventional=yes\n",
+            ),
+            &art,
+        )
+        .expect("a MakeInfantry anim with MakeInfantryOwner=Victim");
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+        assert!(rules.phobos(), "the test needs Phobos on");
+        assert!(rules.art().anim_runtime_config("A").is_some_and(|config| {
+            config.make_infantry == 0
+                && config.phobos_make_infantry_owner
+                    == crate::rules::ares_warhead::HouseSelector::Victim
+        }));
+
+        let mut world = Simulation::with_seed(7);
+        let invoker = world.interner.intern("Invoker");
+        let victim = world.interner.intern("Victim");
+        world
+            .houses
+            .register(HouseState::new(invoker, 0, None, false, 0, 10));
+        world
+            .houses
+            .register(HouseState::new(victim, 1, None, false, 0, 10));
+
+        let selection = SelectedAnim {
+            name: world.interner.intern("A"),
+            splashed: false,
+        };
+        let warhead_ref = world.interner.intern("WH");
+        let effects = bullet_effects(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &rules,
+            rules.warhead("WH").unwrap(),
+            warhead_ref,
+            selection,
+            false,
+            ProjectileCoord::new(2_560, 5_120, 0),
+            0,
+            false,
+            Some(invoker),
+            Some(victim),
+        );
+        assert_eq!(effects.len(), 1);
+        assert_eq!(
+            effects[0].owner_house,
+            Some(victim),
+            "Victim is the Bullet target's House, not its invoker"
         );
     }
 }
