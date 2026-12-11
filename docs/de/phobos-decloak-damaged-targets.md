@@ -2,13 +2,17 @@
 layout: default
 title: "Optionale Enttarnung des Phobos-Sprengkopfes"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionale Enttarnung des Phobos-Sprengkopfes
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Jeder VERA20K-Build enthält diese Phobos-Funktion. Der Phobos-Schalter des Spiels aktiviert sie, wenn die Regeln, der Modus oder die Karte `DecloakDamagedTargets` in einem `[General]`- oder `[Warheads]`-Abschnitt enthalten oder `[General] Phobos=yes` gesetzt ist. Bei ausgeschaltetem Schalter bleibt gamemds bedingungsloses `StartUncloaking(0)` erhalten.
+Jeder VERA20K-Build enthält diese Phobos-Funktion. Der Phobos-Schalter des Spiels aktiviert sie, wenn die Regeln, der Modus oder die Karte `DecloakDamagedTargets` in `[General]` oder bei einem in `[Warheads]` gelisteten Sprengkopf enthalten oder `[General] Phobos=yes` gesetzt ist. Bei ausgeschaltetem Schalter bleibt gamemds bedingungsloses `StartUncloaking(0)` erhalten.
 
 Bei eingeschaltetem Schalter entscheidet der Sprengkopf, ob ein getarntes Objekt, das er beschädigt, sich zu enttarnen beginnt.
 

@@ -1,9 +1,19 @@
+---
+layout: default
+title: "Optional Phobos warhead decloaking"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos warhead decloaking
 
 Every VERA20K build contains this Phobos feature. The game's Phobos switch
-turns it on when the rules, mode or map hold `DecloakDamagedTargets` on a
-`[General]` or `[Warheads]` section, or `[General] Phobos=yes`. With the switch
-off, damage keeps gamemd's unconditional `StartUncloaking(0)`.
+turns it on when the rules, mode or map hold `DecloakDamagedTargets` in
+`[General]` or on a warhead listed in `[Warheads]`, or `[General] Phobos=yes`.
+With the switch off, damage keeps gamemd's unconditional `StartUncloaking(0)`.
 
 When the switch is on, the warhead chooses whether a cloaked object it damages
 starts to uncloak.
