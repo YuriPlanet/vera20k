@@ -1623,13 +1623,17 @@ impl PresentationFrame {
         let mut records = None;
         let mut scene = None;
         let sort = || display_order = Some(NativeDisplayOrder::from_world(sim, Some(at.rules())));
+        let phobos = at.rules().phobos();
         let gather = || {
             anim_coords = sim.anim_absolute_coords().collect();
             for entity in sim.entities().values() {
                 if let Some(animation) = entity.parachute_animation() {
                     parachute_animations.insert(entity.stable_id(), animation);
                 }
-                if let Some(animation) = entity.deploy_anim() {
+                if phobos
+                    && entity.category() == EntityCategory::Unit
+                    && let Some(animation) = entity.deploy_anim()
+                {
                     deploy_animations.insert(entity.stable_id(), animation);
                 }
             }

@@ -2288,6 +2288,18 @@ mod tests {
             .unwrap()
             .cloak_mut_for_test()
             .unwrap()
+            .set_state_for_test(1);
+        assert_eq!(
+            ids(draw_effects_on_presentation_copy(&mut sim, &npatch_rules, &atlas, plain)),
+            vec![plain],
+            "NPatch also hides control rings during a cloak transition"
+        );
+
+        sim.entities_mut_for_test()
+            .get_mut_for_test(1)
+            .unwrap()
+            .cloak_mut_for_test()
+            .unwrap()
             .set_state_for_test(0);
         assert_eq!(
             ids(draw_effects_on_presentation_copy(&mut sim, &npatch_rules, &atlas, plain)),
@@ -2312,6 +2324,7 @@ mod tests {
 
         let art = IniFile::from_str(
             "[DEPLOY]\nEnd=2\nDetailLevel=0\n\
+             [DEPLOYNORM]\nEnd=2\nDetailLevel=0\nUseNormalLight=yes\n\
              [OTHER]\nEnd=2\nDetailLevel=0\n",
         );
         let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
@@ -2319,7 +2332,7 @@ mod tests {
                 "[General]\nPhobos=yes\n\
                  [AudioVisual]\nIronCurtainColor=1\nBerserkColor=4\n\
                  [ColorAdd]\n0=0,0,0\n1=31,0,0\n4=0,15,0\n\
-                 [Animations]\n0=DEPLOY\n1=OTHER\n",
+                 [Animations]\n0=DEPLOY\n1=DEPLOYNORM\n2=OTHER\n",
             ),
             &art,
             &[],
@@ -2327,6 +2340,7 @@ mod tests {
         .unwrap();
         let mut art_registry = ArtRegistry::from_ini(&art);
         art_registry.bind_anim_frame_count_for_test("DEPLOY", 4);
+        art_registry.bind_anim_frame_count_for_test("DEPLOYNORM", 4);
         art_registry.bind_anim_frame_count_for_test("OTHER", 4);
         rules.install_art_fixture(art_registry);
         assert!(rules.phobos());
@@ -2335,9 +2349,11 @@ mod tests {
         sim.session_mut_for_test().set_binary_frame_for_test(1050);
         let mut unit =
             GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
-        unit.invulnerability = Some(InvulnerabilityState::new(
+        unit.invulnerability = Some(InvulnerabilityState::with_tint(
             CdTimer::from_raw(1050, 1000),
             InvulnKind::IronCurtain,
+            2,
+            CdTimer::from_raw(1050, 10),
         ));
         unit.berserk.set_active_for_test(true);
         sim.entities_mut_for_test().insert(unit);
@@ -2348,6 +2364,7 @@ mod tests {
             z: 0,
         };
         let deploy_type = sim.interner_mut_for_test().intern("DEPLOY");
+        let deploy_norm_type = sim.interner_mut_for_test().intern("DEPLOYNORM");
         let other_type = sim.interner_mut_for_test().intern("OTHER");
         let spawn = |sim: &mut Simulation, type_id| {
             let mut descriptor = AnimClassSpawnDescriptor {
@@ -2364,7 +2381,7 @@ mod tests {
             .unwrap()
             .retain_deploy_anim_for_test(deploy);
 
-        let atlas = test_anim_atlas(&["DEPLOY", "OTHER"]);
+        let atlas = test_anim_atlas(&["DEPLOY", "DEPLOYNORM", "OTHER"]);
         let drawn = draw_effects_on_presentation_copy(&mut sim, &rules, &atlas, deploy);
         let deploy_piece = drawn
             .iter()
@@ -2374,13 +2391,45 @@ mod tests {
             .iter()
             .find(|entry| entry.parent.id == other)
             .expect("other owned anim draws");
+        let expected_word =
+            rules.color_add.phobos_word(1, false) | rules.color_add.phobos_word(4, false);
         assert_eq!(
             deploy_piece.pieces[0].instance.palette_light.colour_word(),
-            rules.color_add.phobos_word(1, false) | rules.color_add.phobos_word(4, false)
+            expected_word
+        );
+        assert_eq!(
+            deploy_piece.pieces[0].instance.palette_light.brightness(),
+            2000,
+            "UseNormalLight=no deploy anim applies the deploying unit's Iron Curtain lighting"
+        );
+        assert_eq!(
+            other_piece.pieces[0].instance.palette_light.brightness(),
+            1000
         );
         assert_eq!(
             other_piece.pieces[0].instance.palette_light.colour_word(),
             0
+        );
+
+        let deploy_norm = spawn(&mut sim, deploy_norm_type);
+        sim.entities_mut_for_test()
+            .get_mut_for_test(1)
+            .unwrap()
+            .retain_deploy_anim_for_test(deploy_norm);
+        let drawn_norm = draw_effects_on_presentation_copy(&mut sim, &rules, &atlas, deploy_norm);
+        let norm_piece = drawn_norm
+            .iter()
+            .find(|entry| entry.parent.id == deploy_norm)
+            .expect("UseNormalLight=yes deploy anim draws");
+        assert_eq!(
+            norm_piece.pieces[0].instance.palette_light.colour_word(),
+            expected_word,
+            "UseNormalLight=yes deploy anim still takes the vehicle tint colour word"
+        );
+        assert_eq!(
+            norm_piece.pieces[0].instance.palette_light.brightness(),
+            other_piece.pieces[0].instance.palette_light.brightness(),
+            "UseNormalLight=yes keeps ordinary animation brightness"
         );
     }
 }

@@ -213,14 +213,20 @@ fn an_shp_body_reads_primary_facing_through_the_games_current() {
 /// disguise and invisibility hiding as well as directional facing frames.
 #[test]
 fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy() {
+    use crate::app::match_runtime::sim_host::SimHost;
+    use crate::app::presentation::frame_cache::PresentationFrameCache;
     use crate::rules::alpha_image_assets::AlphaImage;
-    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::rules::ruleset::RuleSet;
     use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime};
+    use crate::sim::runtime::{SimResources, SimRuntime};
+    use std::sync::Arc;
 
     let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-        "[VehicleTypes]\n0=LAMPUNIT\n\
+        "[General]\nCloakingStages=9\nCloakDelay=0\n\
+         [VehicleTypes]\n0=LAMPUNIT\n1=CLOAKLAMP\n\
          [BuildingTypes]\n0=INVISLAMP\n\
          [LAMPUNIT]\nAlphaImage=GLOW\nStrength=100\nSpeed=6\nImmuneToAbduction=yes\n\
+         [CLOAKLAMP]\nAlphaImage=GLOW\nStrength=100\nSpeed=6\nCloakable=yes\nCloakingSpeed=1\n\
          [INVISLAMP]\nAlphaImage=GLOW\nStrength=100\nFoundation=1x1\nInvisibleInGame=yes\n",
     ))
     .unwrap();
@@ -244,9 +250,9 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
     let visible = sim
         .spawn_object("LAMPUNIT", "Americans", 10, 10, 0, &rules)
         .expect("visible vehicle");
-    let cloaked = sim
-        .spawn_object("LAMPUNIT", "Americans", 12, 10, 0, &rules)
-        .expect("cloaked vehicle");
+    let cloaking = sim
+        .spawn_object("CLOAKLAMP", "Americans", 12, 10, 0, &rules)
+        .expect("cloaking vehicle");
     let disguised = sim
         .spawn_object("LAMPUNIT", "Americans", 14, 10, 0, &rules)
         .expect("disguised vehicle");
@@ -254,20 +260,32 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
         .spawn_object("INVISLAMP", "Russians", 16, 10, 0, &rules)
         .expect("invisible enemy building");
 
+    // Start the cloakable vehicle uncloaked, then tick into a real mid-cloak
+    // transition (state 1, depth > 0) where its alpha shape remains alive and
+    // relies on Ares's draw-time visibility check to stay hidden.
+    let initial_frame = sim.session().binary_frame();
+    sim.entities_mut_for_test()
+        .get_mut_for_test(cloaking)
+        .unwrap()
+        .set_cloak_for_test(Some(Box::new(CloakRuntime::new(initial_frame as i32))));
+    for _ in 0..3 {
+        sim.advance_tick(&[], Some(&rules), None, None, 22);
+    }
+    let cloak = sim
+        .entities()
+        .get(cloaking)
+        .unwrap()
+        .cloak()
+        .expect("cloak state");
+    assert_eq!(cloak.state(), 1, "vehicle is actively cloaking");
+    assert!(cloak.depth() > 0, "cloak progress has left normal visibility");
+
     let binary_frame = sim.session().binary_frame();
     sim.entities_mut_for_test()
         .get_mut_for_test(visible)
         .unwrap()
         .body_facing
         .snap(0x8000, binary_frame);
-    {
-        let mut cloak = CloakRuntime::new(binary_frame as i32);
-        cloak.set_state_for_test(2);
-        sim.entities_mut_for_test()
-            .get_mut_for_test(cloaked)
-            .unwrap()
-            .set_cloak_for_test(Some(Box::new(cloak)));
-    }
     {
         let mut disguise = DisguiseRuntime::new(binary_frame);
         disguise.acquire(binary_frame, None, None);
@@ -287,12 +305,21 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
         "enemy InvisibleInGame building is not owned by the current house"
     );
 
-    let frame = PresentationFrame::of_test(&sim, &rules);
-    let _presentation = sim.presentation_copy(sim.session().current_house(), None);
+    let mut host = SimHost::new();
+    let mut cache = PresentationFrameCache::default();
+    host.install(Some(SimRuntime {
+        simulation: sim,
+        resources: Arc::new(SimResources::new(rules.clone())),
+    }));
+    cache.ensure_frame(&mut host);
+    host.ensure_presentation_copy();
+    assert!(host.presentation().is_some());
+
+    let frame = cache.frame(&host).expect("cached presentation frame");
     let expected_image = rules.alpha_image("GLOW").expect("supplied alpha image");
     assert_eq!(frame.scene.alpha_shapes.len(), 1);
     let draw = &frame.scene.alpha_shapes[0];
-    assert!(std::sync::Arc::ptr_eq(&draw.image, expected_image));
+    assert!(Arc::ptr_eq(&draw.image, expected_image));
     assert_eq!(
         draw.frame,
         expected_image.facing_frame(0x8000),
