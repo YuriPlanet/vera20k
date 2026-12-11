@@ -542,4 +542,42 @@ mod tests {
         image.load_voxel();
         assert_eq!(image.voxel_load(), Some("SAPC"));
     }
+
+    /// Phobos `ReplaceImageInfantry` and `ReplaceImageUnit` without Voxel
+    /// always build a `name.SHP` request; the ART name is not just a label.
+    #[test]
+    fn phobos_art_image_swap_names_infantry_and_unit_shp_loads() {
+        let art = IniFile::from_str(
+            "[GIORIG]\nImage=GIART\n\
+             [MTNKORIG]\nImage=MTNKART\n",
+        );
+
+        let mut infantry = ObjectImageState::new("GIORIG");
+        infantry.read_art(art.section("GIORIG"));
+        infantry.apply_phobos_art_image_swap(&art);
+        infantry.load_plain_shp();
+        assert!(!infantry.voxel());
+        assert_eq!(infantry.shp_loads()[0].image, "GIART");
+
+        let mut vehicle = ObjectImageState::new("MTNKORIG");
+        vehicle.read_art(art.section("MTNKORIG"));
+        vehicle.apply_phobos_art_image_swap(&art);
+        vehicle.load_plain_shp();
+        assert!(!vehicle.voxel());
+        assert_eq!(vehicle.shp_loads()[0].image, "MTNKART");
+    }
+
+    /// Phobos `ReplaceImageAircraft` temporarily names the voxel and calls
+    /// `LoadVoxel`; the restored rules image is the retained `image` field.
+    #[test]
+    fn phobos_art_image_swap_names_voxel_aircraft_load() {
+        let art = IniFile::from_str("[ORCAORIG]\nImage=ORCAART\nVoxel=yes\n");
+        let mut aircraft = ObjectImageState::new("ORCAORIG");
+        aircraft.read_art(art.section("ORCAORIG"));
+        aircraft.apply_phobos_art_image_swap(&art);
+        aircraft.load_plain_shp();
+        aircraft.load_voxel();
+        assert_eq!(aircraft.image(), "ORCAORIG");
+        assert_eq!(aircraft.voxel_load(), Some("ORCAART"));
+    }
 }
