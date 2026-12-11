@@ -8,10 +8,11 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um die beiden hartcodierten Liegendgeschwindigkeitsmultiplikatoren in `InfantryClass::GetMovementSpeed` durch konfigurierbare zu ersetzen.
+Die Phobos-Schlüssel `[General] ProneSpeed.Crawls=` und `ProneSpeed.NoCrawls=` ersetzen die beiden hartcodierten Liegendgeschwindigkeitsmultiplikatoren in `InfantryClass::GetMovementSpeed` durch konfigurierbare; `[InfantryTypes] ProneSpeed=` überschreibt beide für einen Typ. Jeder Build liest die Schlüssel; ist der Phobos-Schalter aus (`[General] Phobos=no`, der Retail-Standard), antwortet `RuleSet::prone_speed_for` mit `None` und die ursprünglichen Ganzzahlzweige laufen unverändert.
 
 ```ini
 [General]                     ; rulesmd.ini
+Phobos=yes                    ; schaltet die Schlüssel frei
 ProneSpeed.Crawls=            ; double, default 0.67
 ProneSpeed.NoCrawls=          ; double, default 1.5
 
@@ -19,7 +20,7 @@ ProneSpeed.NoCrawls=          ; double, default 1.5
 ProneSpeed=                   ; double, default: the [General] value Crawls= selects
 ```
 
-Die globalen Schlüssel wählen den Multiplikator anhand des `Crawls=` Art-Flags des Typs aus; der InfantryType-Schlüssel überschreibt beide, sofern vorhanden.
+Die globalen Schlüssel wählen den Multiplikator anhand des `Crawls=` Art-Flags des Typs aus; der InfantryType-Schlüssel überschreibt beide, sofern vorhanden. Jeder dieser Schlüssel ist eine Phobos-Eingabe und schaltet die Erweiterung für sich ein, während `[General] Phobos=no` sie unabhängig von den Schlüsseln ausgeschaltet hält.
 
 ## Native Seite
 
@@ -41,13 +42,15 @@ und gibt `static_cast<int>(static_cast<double>(currentSpeed) * multiplier)` übe
 
 ## Wo VERA20K es besitzt
 
-- `rules/ruleset.rs` – `GeneralRules::prone_speed_crawls` / `prone_speed_no_crawls` und `RuleSet::prone_speed_for`, das zuerst den Typwert und dann den durch das Flag ausgewählten globalen Wert auflöst.
+- `rules/ruleset/general.rs` — `GeneralRules::prone_speed_crawls` / `prone_speed_no_crawls`, Standard 0,67 / 1,5, gelesen mit dem Phobos-Double-Reader.
+- `rules/ruleset/country_side.rs` — `RuleSet::prone_speed_for`, das bei ausgeschaltetem Phobos `None` liefert und sonst zuerst den Typwert und dann den durch das Flag ausgewählten globalen Wert auflöst.
 - `rules/object_type.rs` — `ObjectType::prone_speed`, nur für `[InfantryTypes]` Abschnitte lesbar, ebenso wie `InfantryTypeExt`.
 - `sim/infantry.rs` — `apply_prone_speed` nimmt den aufgelösten Multiplikator; `None` behält die Retail-Ganzzahl Byte für Byte bei.
-- `sim/movement/walk_step.rs` – wendet es dort an, wo der Fußschritt bezahlt wird, und `sim/movement/movement_tick.rs` löst es einmal pro liegendem Infanteristen aus demselben `is_prone_for_damage` Tor auf, das das Kriech-Byte verwendet.
+- `sim/movement/walk_step.rs` — wendet es dort an, wo der Fußschritt bezahlt wird; `sim/movement/movement_tick.rs` / `sim/movement/parallel_pass.rs` lösen es einmal pro liegendem Infanteristen aus demselben `is_prone_for_damage` Tor auf, das das Kriech-Byte verwendet.
 
 ## Reste
 
 - Der Multiplikator wird angewendet, wenn VERA20K einen Fußschritt auszahlt, nicht innerhalb eines einzelnen nativen `GetMovementSpeed` Ports; jeder Verbraucher, der nach der Schrittgeschwindigkeit eines liegenden Infanteristen fragt, sieht den konfigurierten Wert, aber ein Aufrufer, der die Geschwindigkeit des Typs liest, ohne zu gehen, sieht dies nicht.
 - Nicht positive Geschwindigkeiten kehren unverändert zurück, wobei der bestehende Retail-Armschutz beibehalten wird; der Haken selbst würde sie vervielfachen.
 - Geschwindigkeiten sind ganze Leptonen, wie es die native aktuelle Geschwindigkeit von `int` ist.
+- Ein Spiel ohne Schalter liest die beiden globalen Werte trotzdem in `GeneralRules`; in Retail-Daten fehlt jeder solche Schlüssel, sodass nichts Phobos einschaltet.

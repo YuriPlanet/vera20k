@@ -565,14 +565,30 @@ impl RuleSet {
 
     /// Phobos `ProneSpeed`, resolved the way the hook at original `0x00521D94`
     /// resolves it: the InfantryType's own value, then the global that the
-    /// type's `Crawls=` selects.
-    #[cfg(feature = "phobos")]
-    pub fn prone_speed_for(&self, ty: &ObjectType) -> f64 {
-        ty.prone_speed().unwrap_or(if ty.crawls {
-            self.general.prone_speed_crawls
-        } else {
-            self.general.prone_speed_no_crawls
+    /// type's `Crawls=` selects. `None` while the Phobos switch is off, so a
+    /// game without any key keeps the retail integer arms.
+    pub fn prone_speed_for(&self, ty: &ObjectType) -> Option<f64> {
+        self.phobos().then(|| {
+            ty.prone_speed().unwrap_or(if ty.crawls {
+                self.general.prone_speed_crawls
+            } else {
+                self.general.prone_speed_no_crawls
+            })
         })
+    }
+
+    /// Phobos `SecondaryFireSequenceLandOnly`, resolved the way
+    /// `InfantryClass_DoAction_Water` (`0x51D7E0`) resolves it: the infantry
+    /// image's ART value, then `[General]`, defaulting to true. `true` sends a
+    /// swimming man's `SecondaryFire`/`SecondaryProne` request to `WetAttack`;
+    /// `false` keeps the retail YR behaviour of playing the land sequence
+    /// above water. The whole feature stays off while Phobos is off.
+    pub fn secondary_fire_sequence_land_only_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Infantry
+            && ty
+                .secondary_fire_sequence_land_only()
+                .unwrap_or(self.general.secondary_fire_sequence_land_only)
     }
 
     /// Phobos `MindControl.IgnoreSize`: the type's own nullable, then
