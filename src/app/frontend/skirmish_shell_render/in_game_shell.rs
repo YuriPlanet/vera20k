@@ -85,6 +85,43 @@ pub fn native_in_game_shell_active(
         .is_some()
 }
 
+/// Whether the software cursor (mouse.shp) should be active this frame.
+pub fn software_cursor_active(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    screen: &GameScreen,
+    has_shell_error: bool,
+    sim_runtime: &SimHost,
+    match_presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    paused: bool,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
+) -> bool {
+    let in_game_shell = || {
+        native_in_game_shell_active(
+            platform,
+            renderer,
+            shell_art,
+            screen,
+            sim_runtime,
+            match_presentation,
+            menus,
+            rules,
+            settings,
+        )
+    };
+    platform.owns_pointer()
+        && !(*screen == GameScreen::MainMenu && has_shell_error)
+        && (match_presentation.atlases().software_cursor().is_some()
+            || (match_presentation.atlases().has_ra2_shell_cursor()
+                && (*screen != GameScreen::InGame || in_game_shell())))
+        && (!paused
+            || in_game_shell()
+            || menus.in_game_menu().draws_over_battlefield())
+}
+
 /// Native blit at canvas size, with an optional source-preserving clip. Only
 /// the background and LSPACER are stretched ([`push_art_scaled`]).
 pub fn push_art(

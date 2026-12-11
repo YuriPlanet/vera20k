@@ -172,7 +172,7 @@ pub(crate) fn output_fps(tick_hz: u32, every: u32) -> Result<u32> {
     // rate. A truncated fps would stretch the pictures against a full-length
     // audio track, so require an exact division instead of silently rounding.
     ensure!(
-        tick_hz % every == 0,
+        tick_hz.is_multiple_of(every),
         "--every {every} does not divide the replay's {tick_hz} Hz tick rate"
     );
     Ok(tick_hz / every)
@@ -189,7 +189,7 @@ fn encode_args(
 ) -> Result<Vec<OsString>> {
     ensure!(width > 0 && height > 0, "video dimensions must be positive");
     ensure!(
-        width % 2 == 0 && height % 2 == 0,
+        width.is_multiple_of(2) && height.is_multiple_of(2),
         "yuv420p video needs even dimensions, got {width}x{height}"
     );
     ensure!(
@@ -235,7 +235,7 @@ fn encode_args(
     Ok(args)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_replay_video, tests_app_tactical_capture)))]
 mod tests {
     use super::*;
 

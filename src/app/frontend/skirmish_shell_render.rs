@@ -37,7 +37,7 @@ use draw_order::{
 pub mod in_game_shell;
 pub use in_game_shell::{
     current_in_game_shell_layout, in_game_shell_cursor, in_game_shell_size,
-    native_in_game_shell_active, prepare_in_game_pictures,
+    native_in_game_shell_active, prepare_in_game_pictures, software_cursor_active,
 };
 mod pause_menu;
 pub use pause_menu::render_pause_menu_shell;

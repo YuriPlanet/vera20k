@@ -13,13 +13,16 @@ use std::path::Path;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::{DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::evidence::{
     ArtifactEvidence, BitmapFontEvidence, BitmapFontSourceEvidence, FinalFingerprint,
     GraphicsEvidence, SidebarRenderEvidence, SidebarSourceEvidence, build_evidence,
+};
+use crate::app::diagnostics::tactical_capture::host::{
+    TacticalCaptureCommand, TacticalCaptureHost, TacticalCaptureReply, TacticalFrontendView,
+    TacticalMatchMut, TacticalMatchView, presentation_frontend_view,
 };
 use crate::app::diagnostics::tactical_capture::manifest::{
     FrameArtifact, TacticalCaptureManifest, publish_complete, publish_failure,
@@ -28,17 +31,15 @@ use crate::app::diagnostics::tactical_capture::placement::first_valid_placement;
 use crate::app::diagnostics::tactical_capture::profile::{
     CONTRACT_SCHEMA, EMBEDDED_CONTRACT, TacticalCaptureProfile, sha256_file,
 };
+use crate::app::diagnostics::tactical_capture::request::TacticalCaptureRequest;
 use crate::app::diagnostics::tactical_capture::script::{
     BuildOptionObservation, DeploymentContract, ProductionQueueObservation,
     ProductionTargetContract, StageBudget, StructureRole, TacticalAction,
     TacticalEntityObservation, TacticalExpectedLedger, TacticalObservation, TacticalScript,
     TacticalScriptConfig, TacticalScriptStage, TacticalStageBudgets,
 };
-use crate::app::frontend::launch::TacticalCaptureRequest;
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_bootstrap::{MatchSeedClock, MatchSeedSource, StartupSessionClassification};
 use crate::app::match_runtime::sim_host::SimHost;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::GameRenderOutput;
 use crate::app::process_assets::ProcessAssets;
@@ -111,7 +112,7 @@ impl MatchSeedClock for ControlledSeedClock {
 }
 
 /// Hidden tactical capture state retained across winit pumps.
-pub(crate) struct TacticalCaptureSession {
+pub struct TacticalCaptureSession {
     request: TacticalCaptureRequest,
     started_at: Instant,
     post_l0_started_at: Option<Instant>,
@@ -134,7 +135,7 @@ pub(crate) struct TacticalCaptureSession {
 }
 
 impl TacticalCaptureSession {
-    pub(crate) fn new(request: TacticalCaptureRequest) -> Self {
+    pub fn new(request: TacticalCaptureRequest) -> Self {
         let controller = if request.map_profile().is_some() {
             CaptureController::Map(Box::default())
         } else {
@@ -163,33 +164,39 @@ impl TacticalCaptureSession {
         }
     }
 
-    pub(crate) fn request(&self) -> &TacticalCaptureRequest {
+    pub fn request(&self) -> &TacticalCaptureRequest {
         &self.request
     }
 
     /// Seal process inputs, verify hidden/no-input launch facts, and enter the
     /// ordinary accepted fixed-Battle loading path with a controlled seed.
-    pub(crate) fn prepare_state(&mut self, state: &mut AppState) -> Result<()> {
+    pub fn prepare_state(&mut self, host: &mut impl TacticalCaptureHost) -> Result<()> {
         self.failure_stage = "preflight".to_owned();
         self.request.validate_runtime_environment()?;
-        ensure!(
-            state.platform.window.is_visible() == Some(false),
-            "tactical capture window is not observably hidden"
-        );
-        ensure!(
-            !state.platform.window.has_focus(),
-            "tactical capture window unexpectedly owns focus"
-        );
+        {
+            let owners = host.owners();
+            ensure!(
+                owners.platform.window.is_visible() == Some(false),
+                "tactical capture window is not observably hidden"
+            );
+            ensure!(
+                !owners.platform.window.has_focus(),
+                "tactical capture window unexpectedly owns focus"
+            );
+        }
 
         if self.request.map_profile().is_some() {
-            self.prepare_map_observation(
-                &mut state.platform,
-                &state.config,
-                &mut state.renderer,
-                &mut state.diag,
-                &mut state.match_state,
-                &state.settings,
-            )?;
+            {
+                let mut owners = host.owners_mut();
+                self.prepare_map_observation(
+                    owners.platform,
+                    owners.config,
+                    owners.renderer,
+                    owners.diag,
+                    &mut owners.match_state,
+                    owners.settings,
+                )?;
+            }
             let launch = self.request.launch_session();
             if let Some(seed_name) = launch
                 .selected_map_file
@@ -203,14 +210,15 @@ impl TacticalCaptureSession {
                     seed_name == crate::map::skirmish_scenarios::RANDMAP_SED,
                     "generated capture requires the normal accepted RandMap.Sed record"
                 );
+                let owners = host.owners_mut();
                 let path = crate::map::source::random_map_dir(
-                    &state.config.game_config().unwrap().paths.ra2_dir,
+                    &owners.config.game_config().unwrap().paths.ra2_dir,
                 )
                 .join(seed_name);
                 let bytes = std::fs::read(&path).context("read capture setup seed")?;
                 let ini = crate::rules::ini_parser::IniFile::from_bytes(&bytes)
                     .context("parse capture setup seed")?;
-                let ares = state.process_assets.reads_ares_way();
+                let ares = owners.process_assets.reads_ares_way();
                 let mut options = crate::map::rmg::RmgOptions::default();
                 options.apply_sed(&ini, ares);
                 options.normalize();
@@ -221,18 +229,20 @@ impl TacticalCaptureSession {
                 );
                 modal.ares = ares;
                 modal.begin_generate();
-                state.frontend.skirmish_shell_state.set_random_map_setup_modal(Some(modal));
+                owners
+                    .skirmish_shell_state
+                    .set_random_map_setup_modal(Some(modal));
                 ensure!(
                     crate::app::shell_random_map::start_random_map_generation(
-                        &state.frontend.chrome,
-                        &state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &state.maps,
-                        &state.match_state.session,
-                        &mut state.match_state.sim_runtime,
-                        &mut state.process_assets,
-                        &state.random,
+                        owners.chrome,
+                        owners.skirmish_shell_state,
+                        owners.skirmish_aux,
+                        owners.multiplayer_shell_runtime,
+                        owners.maps,
+                        owners.match_state.session,
+                        owners.match_state.sim_runtime,
+                        owners.process_assets,
+                        owners.random,
                         &options,
                         false
                     ),
@@ -242,109 +252,116 @@ impl TacticalCaptureSession {
                 self.failure_stage = "random-map-setup".to_owned();
                 return Ok(());
             }
-            self.begin_accepted_loading(state)?;
+            self.begin_accepted_loading(host)?;
             self.failure_stage = "loading".to_owned();
             return Ok(());
         }
         let profile = self.request.profile()?;
-        profile.check_roster_mode(state.maps.modes())?;
-        let capture = &profile.capture;
-        ensure!(
-            state.renderer.gpu.config().width == capture.output_width
-                && state.renderer.gpu.config().height == capture.output_height,
-            "tactical surface is {}x{}, expected {}x{}",
-            state.renderer.gpu.config().width,
-            state.renderer.gpu.config().height,
-            capture.output_width,
-            capture.output_height
-        );
-        ensure!(
-            capture
-                .surface_formats
-                .contains(&format!("{:?}", state.renderer.gpu.config().format)),
-            "tactical surface format {:?} is outside the sealed profile",
-            state.renderer.gpu.config().format
-        );
-        ensure!(
-            state
-                .renderer
-                .gpu
-                .config()
-                .usage
-                .contains(wgpu::TextureUsages::COPY_SRC),
-            "tactical swapchain lacks COPY_SRC readback usage"
-        );
-        ensure!(
-            state.match_state.control.configured_input_delay_ticks()
-                == u64::from(profile.launch.input_delay_ticks),
-            "configured input delay differs from sealed launch"
-        );
+        {
+            let owners = host.owners_mut();
+            profile.check_roster_mode(owners.maps.modes())?;
+            let capture = &profile.capture;
+            ensure!(
+                owners.renderer.gpu.config().width == capture.output_width
+                    && owners.renderer.gpu.config().height == capture.output_height,
+                "tactical surface is {}x{}, expected {}x{}",
+                owners.renderer.gpu.config().width,
+                owners.renderer.gpu.config().height,
+                capture.output_width,
+                capture.output_height
+            );
+            ensure!(
+                capture
+                    .surface_formats
+                    .contains(&format!("{:?}", owners.renderer.gpu.config().format)),
+                "tactical surface format {:?} is outside the sealed profile",
+                owners.renderer.gpu.config().format
+            );
+            ensure!(
+                owners
+                    .renderer
+                    .gpu
+                    .config()
+                    .usage
+                    .contains(wgpu::TextureUsages::COPY_SRC),
+                "tactical swapchain lacks COPY_SRC readback usage"
+            );
+            ensure!(
+                owners.match_state.configured_input_delay_ticks
+                    == u64::from(profile.launch.input_delay_ticks),
+                "configured input delay differs from sealed launch"
+            );
 
-        let config = state
-            .config
-            .game_config()
-            .context("tactical capture requires a loaded config.toml")?;
-        ensure!(
-            config.graphics.extra_animations == capture.extra_animations,
-            "live graphics toggles differ from the sealed tactical profile"
-        );
-        // Sealed profiles record `upscale = false`; captures never zoom.
-        ensure!(
-            state.renderer.upscale_pass.is_none(),
-            "tactical capture forbids the zoom pass"
-        );
-        ensure!(
-            SIM_TICK_MS == capture.sim_tick_ms,
-            "compiled simulation step {SIM_TICK_MS}ms differs from sealed {}ms",
-            capture.sim_tick_ms
-        );
-        let cwd = std::env::current_dir().context("read tactical child working directory")?;
-        ensure!(
-            cwd.is_absolute(),
-            "tactical child working directory is not absolute"
-        );
-        let config_path = cwd.join("config.toml");
-        let executable_path =
-            std::env::current_exe().context("resolve tactical child executable")?;
-        let archive_path = config.paths.ra2_dir.join(&profile.fixture.archive_name);
-        let font = &profile.pixel_inputs.bitmap_font;
-        let font_archive_path = config.paths.ra2_dir.join(&font.archive_name);
+            let config = owners
+                .config
+                .game_config()
+                .context("tactical capture requires a loaded config.toml")?;
+            ensure!(
+                config.graphics.extra_animations == capture.extra_animations,
+                "live graphics toggles differ from the sealed tactical profile"
+            );
+            // Sealed profiles record `upscale = false`; captures never zoom.
+            ensure!(
+                owners.renderer.upscale_pass.is_none(),
+                "tactical capture forbids the zoom pass"
+            );
+            ensure!(
+                SIM_TICK_MS == capture.sim_tick_ms,
+                "compiled simulation step {SIM_TICK_MS}ms differs from sealed {}ms",
+                capture.sim_tick_ms
+            );
+            let cwd = std::env::current_dir().context("read tactical child working directory")?;
+            ensure!(
+                cwd.is_absolute(),
+                "tactical child working directory is not absolute"
+            );
+            let config_path = cwd.join("config.toml");
+            let executable_path =
+                std::env::current_exe().context("resolve tactical child executable")?;
+            let archive_path = config.paths.ra2_dir.join(&profile.fixture.archive_name);
+            let font = &profile.pixel_inputs.bitmap_font;
+            let font_archive_path = config.paths.ra2_dir.join(&font.archive_name);
 
-        let config_identity = artifact(&config_path, "config.toml")?;
-        let executable_identity = artifact(&executable_path, "tactical executable")?;
-        let archive_identity = artifact(&archive_path, "retail tactical archive")?;
-        let font_archive_identity = artifact(&font_archive_path, "tactical bitmap font archive")?;
-        require_identity(
-            &archive_identity,
-            profile.fixture.archive_byte_length,
-            "retail archive",
-        )?;
-        require_identity(
-            &font_archive_identity,
-            font.archive_byte_length,
-            "bitmap font archive",
-        )?;
-        reject_loose_shadow(&cwd.join(&profile.fixture.logical_map_name))?;
-        reject_loose_shadow(&config.paths.ra2_dir.join(&profile.fixture.logical_map_name))?;
+            let config_identity = artifact(&config_path, "config.toml")?;
+            let executable_identity = artifact(&executable_path, "tactical executable")?;
+            let archive_identity = artifact(&archive_path, "retail tactical archive")?;
+            let font_archive_identity =
+                artifact(&font_archive_path, "tactical bitmap font archive")?;
+            require_identity(
+                &archive_identity,
+                profile.fixture.archive_byte_length,
+                "retail archive",
+            )?;
+            require_identity(
+                &font_archive_identity,
+                font.archive_byte_length,
+                "bitmap font archive",
+            )?;
+            reject_loose_shadow(&cwd.join(&profile.fixture.logical_map_name))?;
+            reject_loose_shadow(&config.paths.ra2_dir.join(&profile.fixture.logical_map_name))?;
 
-        reject_loose_shadow(&cwd.join(&font.logical_name))?;
-        reject_loose_shadow(&config.paths.ra2_dir.join(&font.logical_name))?;
+            reject_loose_shadow(&cwd.join(&font.logical_name))?;
+            reject_loose_shadow(&config.paths.ra2_dir.join(&font.logical_name))?;
 
-        self.inputs = Some(RuntimeInputs {
-            config: config_identity,
-            executable: executable_identity,
-            archive: archive_identity,
-            font_archive: font_archive_identity,
-        });
-        state.match_state.input.set_cursor_position(capture.post_load_cursor.x as f32, capture.post_load_cursor.y as f32);
-        let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-        state.platform.frame_pacer.reanchor(now_ms);
-        self.begin_accepted_loading(state)?;
+            self.inputs = Some(RuntimeInputs {
+                config: config_identity,
+                executable: executable_identity,
+                archive: archive_identity,
+                font_archive: font_archive_identity,
+            });
+            owners.match_state.input.set_cursor_position(
+                capture.post_load_cursor.x as f32,
+                capture.post_load_cursor.y as f32,
+            );
+            let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+            owners.platform.frame_pacer.reanchor(now_ms);
+        }
+        self.begin_accepted_loading(host)?;
         self.failure_stage = "loading".to_owned();
         Ok(())
     }
 
-    fn begin_accepted_loading(&mut self, state: &mut AppState) -> Result<()> {
+    fn begin_accepted_loading(&mut self, host: &mut impl TacticalCaptureHost) -> Result<()> {
         let launch = self.request.launch_session();
         let accepted = match crate::app::match_bootstrap::classify_startup_session(&launch) {
             StartupSessionClassification::AcceptedExplicitFixedBattle(accepted) => *accepted,
@@ -352,142 +369,173 @@ impl TacticalCaptureSession {
                 bail!("sealed tactical launch was not accepted: {reason:?}")
             }
         };
-        crate::app::frontend::skirmish_session::prepare_external_skirmish_countries(
-            &mut state.process_assets,
-            &launch,
-        );
-        let correlation = state
-            .match_state
-            .session
-            .next_match_correlation()
-            .context("allocate tactical match correlation")?;
-        let mut clock = ControlledSeedClock(self.request.seed());
-        let startup =
-            crate::app::match_bootstrap::prepare_match_startup(correlation, accepted, &mut clock);
-        ensure!(
-            startup.seed.value == self.request.seed()
-                && startup.seed.source == MatchSeedSource::Controlled
-                && startup.seed.seed_authority_certifying,
-            "controlled tactical seed did not survive startup preparation"
-        );
-        self.startup_evidence = Some(json!({
-            "correlation": correlation.get(),
-            "seed": startup.seed.value,
-            "seed_source": "Controlled",
-            "seed_authority_certifying": startup.seed.seed_authority_certifying,
-            "classification": "AcceptedExplicitFixedBattle",
-        }));
+        let (startup, accepted_random_map) = {
+            let owners = host.owners_mut();
+            crate::app::frontend::skirmish_session::prepare_external_skirmish_countries(
+                owners.process_assets,
+                &launch,
+            );
+            let correlation = owners
+                .match_state
+                .session
+                .next_match_correlation()
+                .context("allocate tactical match correlation")?;
+            let mut clock = ControlledSeedClock(self.request.seed());
+            let startup = crate::app::match_bootstrap::prepare_match_startup(
+                correlation,
+                accepted,
+                &mut clock,
+            );
+            ensure!(
+                startup.seed.value == self.request.seed()
+                    && startup.seed.source == MatchSeedSource::Controlled
+                    && startup.seed.seed_authority_certifying,
+                "controlled tactical seed did not survive startup preparation"
+            );
+            self.startup_evidence = Some(json!({
+                "correlation": correlation.get(),
+                "seed": startup.seed.value,
+                "seed_source": "Controlled",
+                "seed_authority_certifying": startup.seed.seed_authority_certifying,
+                "classification": "AcceptedExplicitFixedBattle",
+            }));
 
-        state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
-        state.frontend.chrome.set_first_paint_slide(None);
-        state.shell_art.clear_map_preview();
-        let accepted_random_map = state
-            .frontend
-            .skirmish_aux.random_map_retention_mut()
-            .take_acceptance_for_loading(launch.selected_map_file.as_deref());
-        let request = crate::app::loading::pump::LoadingRequest::accepted_skirmish(startup)
-            .with_accepted_random_map(accepted_random_map);
-        crate::app::loading::pump::begin_loading(state, request);
-        state.match_state.input.set_zoom_immediate(1.0);
+            owners
+                .chrome
+                .set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
+            owners.chrome.set_first_paint_slide(None);
+            owners.shell_art.clear_map_preview();
+            let accepted_random_map = owners
+                .skirmish_aux
+                .random_map_retention_mut()
+                .take_acceptance_for_loading(launch.selected_map_file.as_deref());
+            (startup, accepted_random_map)
+        };
+        let reply = host.dispatch(TacticalCaptureCommand::BeginAcceptedSkirmishLoading {
+            startup: Box::new(startup),
+            accepted_random_map: accepted_random_map.map(Box::new),
+        })?;
+        ensure!(
+            matches!(reply, TacticalCaptureReply::Done),
+            "unexpected reply for tactical loading start"
+        );
+        host.owners_mut().match_state.input.set_zoom_immediate(1.0);
         Ok(())
     }
 
     /// Record and reject any attempt by the hidden capture window to gain focus.
-    pub(crate) fn record_focus_violation(&mut self) {
+    pub fn record_focus_violation(&mut self) {
         self.focus_violations = self.focus_violations.saturating_add(1);
         self.fail("hidden tactical capture window gained focus");
     }
 
     /// Record and reject all keyboard, pointer, gesture, IME, and touch input.
-    pub(crate) fn record_input_violation(&mut self, kind: &str) {
+    pub fn record_input_violation(&mut self, kind: &str) {
         self.input_violations = self.input_violations.saturating_add(1);
         self.fail(format!("hidden tactical capture received {kind} input"));
     }
 
     /// Drive one condition-led script observation and, unless the script has
     /// frozen on capture, exactly one production simulation step.
-    pub(crate) fn drive_before_render(&mut self, state: &mut AppState) -> Result<()> {
+    pub fn drive_before_render(&mut self, host: &mut impl TacticalCaptureHost) -> Result<()> {
         ensure!(
             self.outcome.is_none(),
             "tactical session drove after terminal outcome"
         );
         self.check_process_timeout()?;
-        if state.platform.window.has_focus() {
+        if host.owners().platform.window.has_focus() {
             self.record_focus_violation();
             bail!("hidden tactical capture window gained focus");
         }
 
         if self.preparing_random_map {
-            let _ = crate::app::App::poll_random_map_generation(state);
-            if state.frontend.skirmish_aux.random_map_generation().is_some() {
-                return Ok(());
-            }
+            let reply = host.dispatch(TacticalCaptureCommand::PollRandomMapGeneration)?;
             ensure!(
-                matches!(
-                    state
-                        .frontend
-                        .skirmish_shell_state
-                        .random_map_setup_modal()
-                        .as_ref()
-                        .map(|modal| modal.accept()),
-                    Some(crate::ui::skirmish_shell::AcceptOutcome::Commit(_))
-                ),
-                "random-map setup did not produce an accepted candidate"
+                matches!(reply, TacticalCaptureReply::Done),
+                "unexpected reply for random-map poll"
             );
-            crate::app::App::accept_random_map_setup(state);
+            {
+                let owners = host.owners();
+                if owners.skirmish_aux.random_map_generation().is_some() {
+                    return Ok(());
+                }
+                ensure!(
+                    matches!(
+                        owners
+                            .skirmish_shell_state
+                            .random_map_setup_modal()
+                            .as_ref()
+                            .map(|modal| modal.accept()),
+                        Some(crate::ui::skirmish_shell::AcceptOutcome::Commit(_))
+                    ),
+                    "random-map setup did not produce an accepted candidate"
+                );
+            }
+            let reply = host.dispatch(TacticalCaptureCommand::AcceptRandomMapSetup)?;
+            ensure!(
+                matches!(reply, TacticalCaptureReply::Done),
+                "unexpected reply for random-map accept"
+            );
             self.preparing_random_map = false;
-            self.begin_accepted_loading(state)?;
+            self.begin_accepted_loading(host)?;
             self.failure_stage = "loading".to_owned();
             return Ok(());
         }
 
-        match state.frontend.chrome.screen() {
-            GameScreen::Loading => return Ok(()),
-            GameScreen::InGame => {}
-            GameScreen::MissionResult { title, detail } => bail!("{title}: {detail}"),
-            _ if !self.controller.initialized() => {
-                bail!("tactical startup left Loading before accepted InGame installation")
+        {
+            let owners = host.owners();
+            match owners.frontend.chrome.screen() {
+                GameScreen::Loading => return Ok(()),
+                GameScreen::InGame => {}
+                GameScreen::MissionResult { title, detail } => bail!("{title}: {detail}"),
+                _ if !self.controller.initialized() => {
+                    bail!("tactical startup left Loading before accepted InGame installation")
+                }
+                _ => bail!("tactical match left InGame before capture completion"),
             }
-            _ => bail!("tactical match left InGame before capture completion"),
         }
 
         if self.request.map_profile().is_some() {
-            return self.drive_map_observation(state);
+            return self.drive_map_observation(host);
         }
         if !self.controller.initialized() {
+            let owners = host.owners();
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
+                    owners.frontend.chrome.shell_route(),
+                    owners.frontend.chrome.screen(),
                 ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
+                owners.shell_rules,
+                owners.match_state.sim_runtime.rules(),
             );
             self.initialize_script_at_rust_l0(
-                &state.frontend,
-                &state.match_state,
+                &owners.frontend,
+                &owners.match_state,
                 rules,
-                &state.process_assets,
+                owners.process_assets,
             )?;
         }
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let observation = self.build_observation(
-            &state.frontend,
-            &state.match_state,
-            rules,
-            crate::app::shell_rules::active_overlays(
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            false,
-        )?;
+        let observation = {
+            let owners = host.owners();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    owners.frontend.chrome.shell_route(),
+                    owners.frontend.chrome.screen(),
+                ),
+                owners.shell_rules,
+                owners.match_state.sim_runtime.rules(),
+            );
+            self.build_observation(
+                &owners.frontend,
+                &owners.match_state,
+                rules,
+                crate::app::shell_rules::active_overlays(
+                    owners.shell_rules,
+                    owners.match_state.sim_runtime.rules(),
+                ),
+                false,
+            )?
+        };
         let action = self
             .controller
             .script_mut()
@@ -501,14 +549,17 @@ impl TacticalCaptureSession {
                 entity_id,
                 ..
             }) => {
-                self.schedule_action(
-                    &mut state.match_state,
-                    action_id,
-                    observation.tick,
-                    &owner,
-                    Command::DeployMcv { entity_id },
-                )?;
-                self.advance_exact_step(state)?;
+                {
+                    let mut owners = host.owners_mut();
+                    self.schedule_action(
+                        &mut owners.match_state,
+                        action_id,
+                        observation.tick,
+                        &owner,
+                        Command::DeployMcv { entity_id },
+                    )?;
+                }
+                self.advance_exact_step(host)?;
             }
             Some(TacticalAction::QueueExactType {
                 action_id,
@@ -516,23 +567,26 @@ impl TacticalCaptureSession {
                 type_id,
                 ..
             }) => {
-                let type_ref = {
-                    let sim = state
-                        .match_state
-                        .sim_runtime
-                        .write_sim(SimWrite::Debug)
-                        .map(|rt| &mut rt.simulation)
-                        .context("queue action requires live simulation")?;
-                    sim.intern(&type_id)
-                };
-                self.schedule_action(
-                    &mut state.match_state,
-                    action_id,
-                    observation.tick,
-                    &owner,
-                    Command::QueueProduction { type_id: type_ref },
-                )?;
-                self.advance_exact_step(state)?;
+                {
+                    let mut owners = host.owners_mut();
+                    let type_ref = {
+                        let sim = owners
+                            .match_state
+                            .sim_runtime
+                            .write_sim(SimWrite::Debug)
+                            .map(|rt| &mut rt.simulation)
+                            .context("queue action requires live simulation")?;
+                        sim.intern(&type_id)
+                    };
+                    self.schedule_action(
+                        &mut owners.match_state,
+                        action_id,
+                        observation.tick,
+                        &owner,
+                        Command::QueueProduction { type_id: type_ref },
+                    )?;
+                }
+                self.advance_exact_step(host)?;
             }
             Some(TacticalAction::PlaceExactType {
                 action_id,
@@ -540,27 +594,30 @@ impl TacticalCaptureSession {
                 choice,
                 ..
             }) => {
-                let type_ref = {
-                    let sim = state
-                        .match_state
-                        .sim_runtime
-                        .write_sim(SimWrite::Debug)
-                        .map(|rt| &mut rt.simulation)
-                        .context("placement action requires live simulation")?;
-                    sim.intern(&choice.type_id)
-                };
-                self.schedule_action(
-                    &mut state.match_state,
-                    action_id,
-                    observation.tick,
-                    &owner,
-                    Command::PlaceReadyBuilding {
-                        type_id: type_ref,
-                        rx: choice.cell.0,
-                        ry: choice.cell.1,
-                    },
-                )?;
-                self.advance_exact_step(state)?;
+                {
+                    let mut owners = host.owners_mut();
+                    let type_ref = {
+                        let sim = owners
+                            .match_state
+                            .sim_runtime
+                            .write_sim(SimWrite::Debug)
+                            .map(|rt| &mut rt.simulation)
+                            .context("placement action requires live simulation")?;
+                        sim.intern(&choice.type_id)
+                    };
+                    self.schedule_action(
+                        &mut owners.match_state,
+                        action_id,
+                        observation.tick,
+                        &owner,
+                        Command::PlaceReadyBuilding {
+                            type_id: type_ref,
+                            rx: choice.cell.0,
+                            ry: choice.cell.1,
+                        },
+                    )?;
+                }
+                self.advance_exact_step(host)?;
             }
             Some(TacticalAction::Capture) => {
                 ensure!(
@@ -584,7 +641,7 @@ impl TacticalCaptureSession {
             None => {
                 let stage = self.controller.script().expect("script exists").stage();
                 if stage != TacticalScriptStage::CaptureRequested {
-                    self.advance_exact_step(state)?;
+                    self.advance_exact_step(host)?;
                 }
             }
         }
@@ -593,7 +650,7 @@ impl TacticalCaptureSession {
 
     fn schedule_action(
         &mut self,
-        match_state: &mut MatchState,
+        match_state: &mut TacticalMatchMut<'_>,
         action_id: u64,
         scheduled_tick: u64,
         owner: &str,
@@ -615,18 +672,22 @@ impl TacticalCaptureSession {
         }
     }
 
-    fn advance_exact_step(&mut self, state: &mut AppState) -> Result<()> {
-        let receipt =
-            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)
-                .context("advance hidden tactical production step")?;
+    fn advance_exact_step(&mut self, host: &mut impl TacticalCaptureHost) -> Result<()> {
+        let receipt = match host
+            .dispatch(TacticalCaptureCommand::AdvanceExactStep)
+            .context("advance hidden tactical production step")?
+        {
+            TacticalCaptureReply::ExactStep(receipt) => receipt,
+            _ => bail!("unexpected reply for tactical exact step"),
+        };
         self.exact_step_receipts.push(receipt);
         Ok(())
     }
 
     fn initialize_script_at_rust_l0(
         &mut self,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
     ) -> Result<()> {
@@ -773,8 +834,8 @@ impl TacticalCaptureSession {
 
     fn validate_rust_l0(
         &mut self,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
     ) -> Result<()> {
@@ -868,7 +929,7 @@ impl TacticalCaptureSession {
         );
 
         let loaded = match_state
-            .map_meta.source()
+            .map_source
             .context("loaded map source evidence is absent")?;
         let (logical_name, source_archive, entry_id, payload_len, payload_sha256) = match loaded {
             crate::map::source::LoadedMapSource::Mix {
@@ -908,8 +969,8 @@ impl TacticalCaptureSession {
 
     fn build_observation(
         &self,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         capture_complete: bool,
@@ -1046,15 +1107,15 @@ impl TacticalCaptureSession {
 
     /// Observe the completed production game render and arm one readback
     /// only when the full player-visible tuple is true.
-    pub(crate) fn observe_after_render(
+    pub fn observe_after_render(
         &mut self,
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
-        match_state: &mut MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &mut TacticalMatchMut<'_>,
         rules_source: crate::app::shell_rules::RulesSource,
         shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
@@ -1063,7 +1124,8 @@ impl TacticalCaptureSession {
     ) -> Result<bool> {
         self.render_frames = self.render_frames.saturating_add(1);
         if self.request.map_profile().is_some() {
-            self.observe_map_draw(diag, match_state, &renderer.gpu, output)?;
+            let match_view = match_state.as_view();
+            self.observe_map_draw(diag, &match_view, &renderer.gpu, output)?;
         }
         if !self.controller.initialized() {
             return Ok(false);
@@ -1088,6 +1150,7 @@ impl TacticalCaptureSession {
                 output,
             )?
         } else {
+            let match_view = match_state.as_view();
             self.render_readiness(
                 platform,
                 config,
@@ -1095,13 +1158,13 @@ impl TacticalCaptureSession {
                 &diag.overlays,
                 shell_art,
                 frontend,
-                match_state,
+                &match_view,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    match_state.sim_runtime.rules(),
+                    match_view.sim_runtime.rules(),
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
+                crate::app::shell_rules::active_overlays(shell_rules, match_view.sim_runtime.rules()),
                 settings,
                 output,
             )?
@@ -1115,18 +1178,19 @@ impl TacticalCaptureSession {
                 !self.readback_started,
                 "tactical readback was already armed"
             );
+            let match_view = match_state.as_view();
             self.fingerprint_before_readback = Some(self.build_fingerprint(
                 platform,
                 config,
                 renderer,
                 frontend,
-                match_state,
+                &match_view,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    match_state.sim_runtime.rules(),
+                    match_view.sim_runtime.rules(),
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
+                crate::app::shell_rules::active_overlays(shell_rules, match_view.sim_runtime.rules()),
                 settings,
             )?);
             self.readback_started = true;
@@ -1143,8 +1207,8 @@ impl TacticalCaptureSession {
         renderer: &RendererState,
         overlays: &DebugOverlays,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         settings: &RetailOptionsProfile,
@@ -1190,8 +1254,8 @@ impl TacticalCaptureSession {
             platform,
             renderer,
             frontend.chrome.screen(),
-            &match_state.sim_runtime,
-            &match_state.match_presentation,
+            match_state.sim_runtime,
+            match_state.match_presentation,
             rules,
             settings,
         );
@@ -1199,7 +1263,7 @@ impl TacticalCaptureSession {
             .match_presentation
             .radar().radar_content_insets()
             .context("radar content insets are absent")?;
-        let drawn_sidebar = output.drawn_sidebar_view(&match_state.match_presentation);
+        let drawn_sidebar = output.drawn_sidebar_view(match_state.match_presentation);
         let render_evidence = SidebarRenderEvidence::from_render_output(
             output,
             drawn_sidebar,
@@ -1212,7 +1276,7 @@ impl TacticalCaptureSession {
         )?;
         let sidebar = drawn_sidebar.context("production render emitted no SidebarView")?;
         let spec = match_state.match_presentation.sidebar_layout_spec();
-        let top_of = |part: SidebarPart| sidebar.layout.origin(&spec, part)[1];
+        let top_of = |part: SidebarPart| sidebar.layout.origin(spec, part)[1];
         let panel_contains_aperture = aperture.x >= sidebar.panel_rect.x
             && aperture.y >= 0.0
             && aperture.x + aperture.w <= sidebar.panel_rect.x + sidebar.panel_rect.w
@@ -1230,12 +1294,11 @@ impl TacticalCaptureSession {
             )
             .and_then(crate::app::input::cursor::cursor_id_for_feedback)
             .unwrap_or(CursorId::Default);
-        let cursor_ready = crate::app::state::use_software_cursor(
+        let cursor_ready = match_state.software_cursor_active(
             platform,
             renderer,
             shell_art,
             frontend,
-            match_state,
             rules,
             settings,
         ) && cursor_id == CursorId::Default
@@ -1249,7 +1312,7 @@ impl TacticalCaptureSession {
         });
         let radar_authority =
             rules.is_some_and(|rules| crate::sim::radar::has_radar_for_owner(sim, rules, owner));
-        let bound_structures_ready = self.bound_structures_ready(&match_state.sim_runtime)?;
+        let bound_structures_ready = self.bound_structures_ready(match_state.sim_runtime)?;
         let no_modal_or_debug = !match_state.paused()
             && !frontend.main_menu_dialog_open()
             && !overlays.shows(DebugOverlay::TerrainCosts)
@@ -1416,14 +1479,14 @@ impl TacticalCaptureSession {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         settings: &RetailOptionsProfile,
     ) -> Result<Value> {
         if self.request.map_profile().is_some() {
-            return self.map_fingerprint(&match_state.sim_runtime);
+            return self.map_fingerprint(match_state.sim_runtime);
         }
         let profile = self.request.profile()?;
         let owner = &profile.launch.player_name;
@@ -1507,7 +1570,7 @@ impl TacticalCaptureSession {
         }))
     }
 
-    pub(crate) fn readback_timeout(&self) -> Result<Duration> {
+    pub fn readback_timeout(&self) -> Result<Duration> {
         ensure!(
             self.readback_started,
             "tactical readback timeout requested before arming"
@@ -1525,13 +1588,13 @@ impl TacticalCaptureSession {
 
     /// Revalidate the exact pre-encode fingerprint after present/readback, mark
     /// the script complete at the frozen capture tick, and publish atomically.
-    pub(crate) fn complete_after_readback(
+    pub fn complete_after_readback(
         &mut self,
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &TacticalFrontendView<'_>,
+        match_state: &TacticalMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         process_assets: &ProcessAssets,
@@ -1570,7 +1633,7 @@ impl TacticalCaptureSession {
         if self.request.map_profile().is_some() {
             self.publish_map_observation(
                 platform,
-                &match_state.sim_runtime,
+                match_state.sim_runtime,
                 surface_format,
                 pixels,
             )?;
@@ -1735,15 +1798,15 @@ impl TacticalCaptureSession {
         Ok(())
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
+    pub fn is_finished(&self) -> bool {
         self.outcome.is_some()
     }
 
-    pub(crate) fn next_wake_deadline(&self) -> Instant {
+    pub fn next_wake_deadline(&self) -> Instant {
         Instant::now() + CAPTURE_PUMP_INTERVAL
     }
 
-    pub(crate) fn fail(&mut self, error: impl std::fmt::Display) {
+    pub fn fail(&mut self, error: impl std::fmt::Display) {
         if self.outcome.is_none() {
             self.outcome = Some(Err(error.to_string()));
         }
@@ -1751,7 +1814,7 @@ impl TacticalCaptureSession {
 
     /// Return the terminal child outcome. A failed run still publishes a typed
     /// immutable FAILED manifest when no prior complete directory exists.
-    pub(crate) fn take_outcome(&mut self) -> Result<()> {
+    pub fn take_outcome(&mut self) -> Result<()> {
         match self.outcome.take() {
             Some(Ok(())) => Ok(()),
             Some(Err(error)) => {
@@ -1783,7 +1846,7 @@ impl TacticalCaptureSession {
 }
 
 fn validate_loaded_resources(
-    match_state: &MatchState,
+    match_state: &TacticalMatchView<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
 ) -> Result<()> {
@@ -1952,7 +2015,7 @@ fn validate_houses_and_slots(
     Ok(())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod tests {
     use super::derive_rate;
 

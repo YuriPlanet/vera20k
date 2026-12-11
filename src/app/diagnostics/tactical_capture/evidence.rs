@@ -427,7 +427,7 @@ pub(crate) fn build_evidence(stable: Value, run: Value) -> Result<Value> {
     Ok(Value::Object(evidence))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod tests {
     use super::*;
 

@@ -509,11 +509,11 @@ impl App {
 
         let mut app = Self::default();
         app.replay_request = Some(ReplayLaunchRequest {
-            replay: std::sync::Arc::clone(&request.replay),
-            retail_dir: request.retail_dir.clone(),
+            replay: std::sync::Arc::clone(request.replay()),
+            retail_dir: request.retail_dir().to_path_buf(),
             capture_output: None,
-            replay_sha256: request.replay_sha256.clone(),
-            map_beside: request.map_beside.clone(),
+            replay_sha256: request.replay_sha256().to_owned(),
+            map_beside: request.map_beside().map(str::to_owned),
             video: Some(request.clone()),
         });
         app.hidden_run = hidden_run::DesktopRun::new(hidden_run::HiddenRun::ReplayVideo(Box::new(
