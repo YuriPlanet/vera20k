@@ -982,6 +982,10 @@ impl SuperWeaponInstance {
                 let promoted = self.building_charges.remove(index);
                 self.charge_owner = Some(promoted.building);
                 self.store_charge_frames(promoted.left, frame);
+                if promoted.left > 0 {
+                    self.is_ready = false;
+                    self.paid_selection = None;
+                }
             }
         }
         let owner = self.charge_owner;
@@ -994,6 +998,10 @@ impl SuperWeaponInstance {
             self.charge_owner = Some(first);
             if lost_owner {
                 self.store_charge_frames(recharge, frame);
+                if recharge > 0 {
+                    self.is_ready = false;
+                    self.paid_selection = None;
+                }
             }
         }
         for &building in buildings {

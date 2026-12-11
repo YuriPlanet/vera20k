@@ -793,6 +793,50 @@ fn a_lost_armed_silo_with_no_charged_shot_left_is_refused() {
     );
 }
 
+/// The ready charge owner (`#1`) is lost while `#2` is still charging:
+/// promoting `#2` clears readiness so the fallback refuses the launch and
+/// `#2` keeps recharging rather than firing uncharged.
+#[test]
+fn losing_ready_charge_owner_clears_readiness_when_survivor_is_charging() {
+    let rules = rules();
+    let (mut sim, s1, s2) = two_charged_silos(&rules);
+    let owner = sim.interner.get(OWNER).unwrap();
+    let nuke_id = sim.interner.get("NukeSpecial").unwrap();
+    let recharge = rules
+        .super_weapon("NukeSpecial")
+        .unwrap()
+        .recharge_time_frames;
+    let inst = super_of_mut(&mut sim, "NukeSpecial");
+    assert_eq!(inst.charge_owner(), Some(s1));
+    inst.building_charges[0].left = recharge;
+    remove(&mut sim, &rules, s1);
+    let promoted = super_of(&sim, "NukeSpecial");
+    assert_eq!(promoted.charge_owner(), Some(s2));
+    assert!(!promoted.is_ready, "charging survivor is not ready");
+    let before = promoted.charge_remaining(sim.session.binary_frame() as i32);
+    assert!(before > 0);
+    assert!(!sim.place_super_weapon(
+        &rules,
+        owner,
+        nuke_id,
+        Some(s1),
+        (24, 24),
+        None,
+        &mut Default::default(),
+    ));
+    assert_ne!(
+        sim.entities().get(s2).unwrap().mission.current().known(),
+        Some(crate::sim::mission::MissionType::Missile),
+        "uncharged survivor must not launch"
+    );
+    tick(&mut sim, &rules, 3);
+    let after = super_of(&sim, "NukeSpecial").charge_remaining(sim.session.binary_frame() as i32);
+    assert!(
+        after < before,
+        "promoted survivor continues recharging ({before} -> {after})"
+    );
+}
+
 /// Two peers of a network match. One encodes the per-building launch (0x35)
 /// for frame 10, as the command delay stamps it; the other admits its bytes
 /// as received. Each holds the order until frame 10, by when the chosen silo
