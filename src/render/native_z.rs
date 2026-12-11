@@ -246,6 +246,12 @@ pub const Z_GRADIENT_VOXEL_BRIDGE_SPLIT_FLAG: u32 = 0x400;
 /// [`Z_GRADIENT_RAW_FRAME_FLAG`] instead.
 pub const Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG: u32 = 0x1000;
 
+/// Bit in `SpriteInstance::z_gradient` that directs the SHP shader to read its
+/// unclipped `(top, height)` blit rectangle from `zshape_origin` (used when an
+/// HD picture replaces a cached unclipped voxel body). Mutually exclusive with
+/// [`Z_GRADIENT_LINEAR_SHAPE_FLAG`], whose channel bits share bits 12..13.
+pub const Z_GRADIENT_COMPOSITE_RECT_FLAG: u32 = 0x2000;
+
 /// Whether a packed gradient is a Unit final composite's
 /// ([`pack_voxel_z_gradient`]), whose blit `fx_params.w` clips to the view.
 pub const fn unit_composite(packed_gradient: u32) -> bool {

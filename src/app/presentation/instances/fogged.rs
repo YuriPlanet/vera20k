@@ -380,7 +380,20 @@ fn frozen_building_pieces(
         } else {
             PaletteLight::color_scheme(input.lighting.color_scheme_rgb(), brightness)
         };
-        let mut instance = sprite(entry, [x, y], depth, palette);
+        // Fogged building animations draw at the building anchor without
+        // applying XDrawOffset/YDrawOffset; cancel the offsets that
+        // SpriteAtlas baked into the animation entry.
+        let (x_draw_offset, y_draw_offset) = if config.is_some_and(|config| !config.art_body_read) {
+            (0, 0)
+        } else {
+            input.rules.art().draw_offsets(name)
+        };
+        let mut instance = sprite(
+            entry,
+            [x - x_draw_offset as f32, y - y_draw_offset as f32],
+            depth,
+            palette,
+        );
         instance.z_adjust = super::lifted_z_adjust(lift, record.z_adjust.wrapping_sub(2));
         instance.z_gradient = pack_z_gradient(
             if config.is_some_and(|config| config.flat) {
@@ -429,7 +442,7 @@ mod tests {
         let building = interner.intern("TEST");
         let anim = interner.intern("FLAME");
         let art = IniFile::from_str(
-            "[TEST]\nFoundation=1x1\nBibShape=PAD\nNormalZAdjust=9\n[FLAME]\nStart=4\nYDrawOffset=42\nShadow=yes\nTranslucency=50\nAltPalette=yes\n",
+            "[TEST]\nFoundation=1x1\nBibShape=PAD\nNormalZAdjust=9\n[FLAME]\nStart=4\nXDrawOffset=-7\nYDrawOffset=42\nShadow=yes\nTranslucency=50\nAltPalette=yes\n",
         );
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str("[BuildingTypes]\n0=TEST\n[TEST]\nStrength=100\nNoShadow=yes\n[Animations]\n0=FLAME\n"),
@@ -487,8 +500,14 @@ mod tests {
                     uv_origin: [0.0; 2],
                     uv_size: [1.0; 2],
                     pixel_size: [8.0; 2],
-                    offset_x: 3.0,
-                    offset_y: -4.0,
+                    // SpriteAtlas bakes art XDrawOffset/YDrawOffset into
+                    // animation entries; frozen building animations cancel them.
+                    offset_x: if type_id == "FLAME" { 3.0 - 7.0 } else { 3.0 },
+                    offset_y: if type_id == "FLAME" {
+                        -4.0 + 42.0
+                    } else {
+                        -4.0
+                    },
                     canvas_rect: [0.0, 0.0, 8.0, 8.0],
                     extended: true,
                     page,
@@ -581,6 +600,112 @@ mod tests {
             assert_eq!(high.instance.z_adjust, low.instance.z_adjust - lift);
             assert_eq!(high.instance.depth, low.instance.depth);
         }
+    }
+
+    #[test]
+    fn frozen_building_anim_without_art_body_read_keeps_unbaked_offsets() {
+        let mut interner = StringInterner::new();
+        let owner = interner.intern("A");
+        let building = interner.intern("TEST");
+        let orphan = interner.intern("ORPHAN");
+        let art = IniFile::from_str(
+            "[TEST]\nFoundation=1x1\n[ORPHAN]\nXDrawOffset=-7\nYDrawOffset=42\n",
+        );
+        // ORPHAN is allocated after the [Animations] sweep (via DestroyAnim),
+        // so its art body is unread (`art_body_read == false`) and SpriteAtlas
+        // does not bake its art draw offsets; fogged.rs must not subtract them.
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[BuildingTypes]\n0=TEST\n[TEST]\nStrength=100\nDestroyAnim=ORPHAN\n",
+            ),
+            &art,
+        )
+        .unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        let config = rules.art().anim_runtime_config("ORPHAN").unwrap();
+        assert!(!config.art_body_read);
+        assert_eq!(rules.art().draw_offsets("ORPHAN"), (-7, 42));
+        let frozen = FrozenBuilding {
+            owner,
+            location: DriveCoord::cell(7, 8, 0),
+            level: 0,
+            visible: true,
+            records: vec![
+                FoggedDrawRecord {
+                    kind: FoggedDrawKind::Building,
+                    type_ref: building,
+                    frame: 0,
+                    no_zshape: false,
+                    z_adjust: 0,
+                },
+                FoggedDrawRecord {
+                    kind: FoggedDrawKind::Animation,
+                    type_ref: orphan,
+                    frame: 0,
+                    no_zshape: false,
+                    z_adjust: 0,
+                },
+            ],
+        };
+        let entry = ShpSpriteEntry {
+            uv_origin: [0.0; 2],
+            uv_size: [1.0; 2],
+            pixel_size: [8.0; 2],
+            offset_x: 3.0,
+            offset_y: -4.0,
+            canvas_rect: [0.0, 0.0, 8.0, 8.0],
+            extended: true,
+            page: 0,
+            source_palette: 1,
+        };
+        let atlas = SpriteAtlas::from_test_entries(
+            [
+                (
+                    ShpSpriteKey {
+                        palette_context: ShpPaletteContext::SelectedScheme,
+                        type_id: "TEST".into(),
+                        facing: 0,
+                        frame: 0,
+                        house_color: HouseColorIndex(1),
+                    },
+                    entry,
+                ),
+                (
+                    ShpSpriteKey {
+                        palette_context: ShpPaletteContext::AnimScheme,
+                        type_id: "ORPHAN".into(),
+                        facing: 0,
+                        frame: 0,
+                        house_color: HouseColorIndex(1),
+                    },
+                    entry,
+                ),
+            ]
+            .into(),
+        );
+        let lighting = CellLightGrid::new();
+        let colors = [("A".into(), HouseColorIndex(1))].into_iter().collect();
+        let zshape_skips = std::cell::RefCell::default();
+        let input = FrozenDrawInputs {
+            interner: &interner,
+            rules: &rules,
+            atlas: &atlas,
+            lighting: &lighting,
+            house_colors: &colors,
+            axis: DepthAxis {
+                origin_y: 0.0,
+                world_height: 1000.0,
+            },
+            building_zshape: None,
+            view_left: 0,
+            zshape_skips: &zshape_skips,
+            detail_level: 2,
+            high_terrain: HighTerrainLift::Native,
+        };
+        let pieces = frozen_building_pieces(&input, &frozen);
+        assert_eq!(pieces.len(), 2);
+        let (x, y) = crate::util::lepton::absolute_leptons_to_screen(7 * 256, 8 * 256, 0);
+        assert_eq!(pieces[1].instance.position, [x + 3.0, y - 4.0]);
     }
 }
 
