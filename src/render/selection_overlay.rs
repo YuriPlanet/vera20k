@@ -216,9 +216,9 @@ impl CenteredShapeStrip {
         let (x, y) = terrain::iso_to_screen(cell.coord.0, cell.coord.1, cell.level as u8);
         let mut instance = self.instance(frame, (x + 30.0, y - 1.0), 0.0)?;
         instance.palette_light = crate::render::palette_light::PaletteLight::plain(53, 1000);
-        // Wall auto-fill connectors draw with 75% translucency (25% source) so
-        // they read clearly fainter than the active cursor cell.
-        instance.alpha = if autofill { alpha * 0.25 } else { alpha };
+        // Wall auto-fill connectors always draw at 75% translucency (25% source)
+        // independently of Phobos cursor-grid translucency.
+        instance.alpha = placement_cell_alpha(autofill, alpha);
         Some(instance)
     }
 
@@ -438,6 +438,12 @@ impl CenteredShapeStrip {
             .filter_map(|draw| self.building_placement_instance(*draw, alpha))
             .collect()
     }
+}
+
+/// Alpha for one placement cell: wall auto-fill connectors stay at fixed 75%
+/// translucency (25% source) even when a Phobos translucent grid dims cursor cells.
+pub(crate) const fn placement_cell_alpha(autofill: bool, grid_alpha: f32) -> f32 {
+    if autofill { 0.25 } else { grid_alpha }
 }
 
 /// One PLACE.SHP draw of building/wall placement: the cell, its frame, and
@@ -1274,6 +1280,10 @@ mod tests {
         assert!(!draws[0].autofill);
         assert!(draws[1].autofill);
         assert!(draws[2].autofill);
+        assert_eq!(placement_cell_alpha(draws[0].autofill, 1.0), 1.0);
+        assert_eq!(placement_cell_alpha(draws[1].autofill, 1.0), 0.25);
+        assert_eq!(placement_cell_alpha(draws[0].autofill, 0.5), 0.5);
+        assert_eq!(placement_cell_alpha(draws[1].autofill, 0.5), 0.25);
     }
 
     #[test]

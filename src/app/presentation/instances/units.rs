@@ -2619,7 +2619,7 @@ fn prepare_ground_unit_shadow(
     let any_pose = collected
         .iter()
         .any(|(_, source, _)| matches!(source, UnitTextureSource::Pose(_)));
-    if !any_pose && native_shadow_caller_eligible(entity, no_shadow, slope, band) {
+    if !any_pose && shadow_slope == 0 && native_shadow_caller_eligible(entity, no_shadow, slope, band) {
         let key = shadow_lookup_key(
             UnitSpriteKey {
                 type_id: type_id.into(),
@@ -2834,9 +2834,14 @@ fn emit_unit_shadow_sprite(
             extra: 1,
         })
     } else {
+        let cache_sprite = if matches!(shadow, GroundUnitShadow::PoseMasked(_)) {
+            shadow_lookup_key(drawn.clone(), true)
+        } else {
+            drawn.clone()
+        };
         Some(crate::render::voxel_image_cache::VoxelImageKey::new(
             crate::render::voxel_image_cache::VoxelCache::Shadow,
-            drawn.clone(),
+            cache_sprite,
         ))
     };
     let uncached_bit_blit = draw_voxel_shadow(presentation, atlas, drawer, image, drawn);
@@ -4884,5 +4889,43 @@ mod tests {
         let ship_texels = pose_cache.borrow().texels(ship_entry);
         assert_eq!(ship_texels.iter().filter(|&&b| b == 0).count(), 16);
         assert_eq!(ship_texels.iter().filter(|&&b| b != 0).count(), 20);
+
+        // When locomotor slope is still flat Stable(0) while the live cell
+        // shadow_slope is already sloped (e.g., smoothed ramp entry or cliff
+        // collapse), do not fall into Retained (which only masks slope 0).
+        assert!(matches!(
+            prepare_ground_unit_shadow(
+                &pose_cache,
+                0,
+                &atlas,
+                &flat_drive,
+                "MTNK",
+                0,
+                2,
+                false,
+                UnitRenderSlopeState::Stable(0),
+                EntityDrawBand::Ground,
+                [(body_entry, UnitTextureSource::Stable(body_entry.page), [0.0, 0.0])],
+            ),
+            Some(GroundUnitShadow::PoseMasked(_))
+        ));
+
+        let tunnel = make_unit(LocomotorKind::Tunnel);
+        assert!(matches!(
+            prepare_ground_unit_shadow(
+                &pose_cache,
+                0,
+                &atlas,
+                &tunnel,
+                "MTNK",
+                0,
+                0,
+                false,
+                UnitRenderSlopeState::Stable(0),
+                EntityDrawBand::Ground,
+                [(body_entry, UnitTextureSource::Stable(body_entry.page), [0.0, 0.0])],
+            ),
+            Some(GroundUnitShadow::PoseMasked(_))
+        ));
     }
 }

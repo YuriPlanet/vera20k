@@ -537,4 +537,7 @@ fn single_color_laser_draws_through_special_house_color_path_at_high_detail() {
     let mut lines = Vec::new();
     draw.lines([0, 0], true, |line| lines.push(line));
     assert!(!lines.is_empty());
+    let obs = serde_json::to_value(lasers.observations().next().unwrap()).unwrap();
+    assert_eq!(obs["house_color"], true);
+    assert_eq!(obs["rgb"], serde_json::json!([240, 80, 40]));
 }

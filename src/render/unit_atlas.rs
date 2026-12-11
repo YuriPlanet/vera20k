@@ -1407,17 +1407,19 @@ impl ShadowModel {
                 || rules.warheads_iter().any(|warhead| {
                     warhead.is_locomotor && warhead.locomotor == LocomotorKind::Jumpjet
                 }));
-        (aircraft
-            || own_jumpjet
-            || lifted
-            || (object.locomotor == LocomotorKind::Drive && !object.considered_aircraft))
-            .then_some(Self {
-                index: object.voxel_shadow_index(),
-                considered_aircraft: object.considered_aircraft,
-                aircraft,
-                jumpjet: own_jumpjet || lifted,
-                ground: vehicle && !own_jumpjet,
-            })
+        let ground_vehicle = vehicle
+            && !own_jumpjet
+            && matches!(
+                object.locomotor,
+                LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Tunnel
+            );
+        (aircraft || own_jumpjet || lifted || ground_vehicle).then_some(Self {
+            index: object.voxel_shadow_index(),
+            considered_aircraft: object.considered_aircraft,
+            aircraft,
+            jumpjet: own_jumpjet || lifted,
+            ground: vehicle && !own_jumpjet,
+        })
     }
 }
 
@@ -1598,6 +1600,7 @@ impl UnitModel {
             && let Some(shadow) = self.shadow
             && (shadow.aircraft
                 || shadow.jumpjet
+                || shadow.ground
                 || (params.slope_type == 0 && key.frame == GROUNDED_SHADOW_FRAME_FLAG))
             && let Some(body) = &self.body
         {

@@ -154,4 +154,17 @@ fn docked_viewport_origin_clips_radiation_beams_against_client_size() {
     beams.create(birth, |_, _| [0; 3]);
     beams.composite(30, viewport, &main.draws(), |_| true);
     assert!(!beams.draws().is_empty());
+
+    // A beam positioned past the right edge of the client viewport (`x >= 200`,
+    // even though `< 120 + 200`) must be clipped out instead of leaking into the sidebar.
+    let overflow_viewport = SurfaceLineViewport {
+        camera: [fx as i32 - 220, fy as i32 - 10],
+        clip: [120, 40, 200, 150],
+        z_origin_y: 80,
+        zoom: 1.0,
+    };
+    let mut overflow = RadiationBeams::default();
+    overflow.create(birth, |_, _| [0; 3]);
+    overflow.composite(30, overflow_viewport, &main.draws(), |_| true);
+    assert!(overflow.draws().is_empty());
 }

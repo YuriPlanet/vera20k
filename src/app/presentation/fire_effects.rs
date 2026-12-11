@@ -331,11 +331,24 @@ mod tests {
     fn wave_visibility_does_not_drop_negative_edge_coordinates() {
         let mut sim = Simulation::new();
         let observer = sim.intern("Americans");
-        let wave = crate::sim::wave::Wave::new(
+        let edge_wave = crate::sim::wave::Wave::new(
             0,
             crate::sim::projectile::ProjectileCoord::new(-16, 128, 0),
             crate::sim::projectile::ProjectileCoord::new(256, 256, 0),
         );
-        assert!(weapon_wave_visible(&sim, Some(observer), &wave));
+        assert!(weapon_wave_visible(&sim, Some(observer), &edge_wave));
+
+        // Under FogOfWar=yes, both-unrevealed in-bounds waves stay hidden while
+        // negative edge coordinates do not fail u16 conversion and drop valid waves.
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let fogged_wave = crate::sim::wave::Wave::new(
+            0,
+            crate::sim::projectile::ProjectileCoord::new(512, 512, 0),
+            crate::sim::projectile::ProjectileCoord::new(768, 768, 0),
+        );
+        assert!(!weapon_wave_visible(&sim, Some(observer), &fogged_wave));
+        assert!(weapon_wave_visible(&sim, Some(observer), &edge_wave));
     }
 }

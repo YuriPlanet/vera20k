@@ -7,12 +7,11 @@
 //!
 //! Smudges are static — no animation, no remap, no facing. Multi-cell
 //! SmudgeType SHPs have a single composite frame. Native asks every occupied
-//! footprint cell to draw frame 0. On the selected coherent flat footprint with
-//! uniform Cell material, each call recenters on the same origin and repeated
-//! opaque draws are pixel-idempotent. This builder emits the origin once for
-//! positive footprints whose cell-data byte does not wrap. Per-cell material
-//! differences and partially cleared footprints remain open on that optimized
-//! path. Wrapped and nonpositive footprints retain every source-cell draw.
+//! footprint cell to draw frame 0. When the NW origin cell is still occupied
+//! and every surviving footprint cell shares the same ground elevation and
+//! cell lighting, repeated opaque draws are pixel-idempotent and collapse onto
+//! one draw after the walk-last surviving cell. Partially origin-cleared,
+//! non-uniform, wrapped, and nonpositive footprints emit per surviving cell.
 //!
 //! ## Dependency rules
 //! - Part of render/ — depends on map/, rules/, sim/.
@@ -314,7 +313,7 @@ fn visible_instances_in(
                 resolved_terrain,
                 cell_lights,
             )
-        } else {
+        } else if i32::from(cell.frame_offset) < definition.width * definition.height {
             let origin = definition
                 .encoded_cell_offset(cell.frame_offset)
                 .and_then(|(dx, dy)| {
@@ -335,6 +334,8 @@ fn visible_instances_in(
             }) {
                 continue;
             }
+            false
+        } else {
             false
         };
         let Some(terrain_cell) = resolved_terrain.cell(rx, ry) else {
@@ -598,5 +599,53 @@ mod tests {
         );
         assert_eq!(partial.instances.len(), 3);
         assert_eq!(*partial.walk.last().unwrap(), walk_key(11, 11));
+
+        // Tight viewport around the recentered anchor verifies CellWindow::Bands
+        // matches CellWindow::Whole even when surviving non-origin cells sit
+        // outside the unexpanded origin window.
+        let (ax, ay) = iso_to_screen(10, 10, 0);
+        let tight = build_visible_instances(
+            &grid,
+            &registry,
+            &terrain,
+            &CellLightGrid::new(),
+            &|_, _| Some(placement),
+            art,
+            ax - 10.0,
+            ay - 10.0,
+            40.0,
+            40.0,
+        );
+        assert_eq!(tight.instances.len(), 3);
+
+        // An out-of-footprint frame_offset byte (>= width * height) adjacent to
+        // a uniform footprint must never be swallowed by that footprint's collapse.
+        grid.test_force_set(
+            10,
+            10,
+            SmudgeCell {
+                type_id: Some(0),
+                frame_offset: 0,
+            },
+        );
+        grid.test_force_set(
+            10,
+            12,
+            SmudgeCell {
+                type_id: Some(0),
+                frame_offset: 4,
+            },
+        );
+        let with_extra = visible_instances_in(
+            CellWindow::Whole,
+            &grid,
+            &registry,
+            &terrain,
+            &CellLightGrid::new(),
+            &|_, _| Some(placement),
+            [-400.0, 0.0, 800.0, 600.0],
+        );
+        assert_eq!(with_extra.instances.len(), 2);
+        assert_eq!(with_extra.walk, [walk_key(10, 12), walk_key(11, 11)]);
     }
 }

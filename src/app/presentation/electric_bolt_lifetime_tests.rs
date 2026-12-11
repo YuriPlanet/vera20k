@@ -529,4 +529,26 @@ fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
     let main = crate::sim::rng::MainRng::new(5);
     let lines = bolts.composite(viewport, Some(palette), &mut main.draws(), |_| true);
     assert!(!lines.is_empty());
+
+    // A bolt past the client viewport's right edge (`x >= 200`, though `< 120 + 200`)
+    // must be rejected rather than accepted by the frame-offset clip rect.
+    let overflow_viewport = SurfaceLineViewport {
+        camera: [fx as i32 - 220, fy as i32 - 10],
+        clip: [120, 40, 200, 150],
+        z_origin_y: 80,
+        zoom: 1.0,
+    };
+    let mut overflow = ElectricBolts::default();
+    overflow.create(ElectricBoltBirth {
+        frame: 0,
+        from,
+        to,
+        z_adjust: 0,
+        phase: 0,
+        alternate_color: false,
+        colors: [None; 3],
+        owner: None,
+    });
+    let lines = overflow.composite(overflow_viewport, Some(palette), &mut main.draws(), |_| true);
+    assert!(lines.is_empty());
 }
