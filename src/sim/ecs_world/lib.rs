@@ -45,26 +45,67 @@ pub mod sim {
 
     #[cfg(any(test, feature = "test-support"))]
     pub mod ai_team_oracle_fixture;
+    pub mod authority_tokens;
+    pub mod bounce;
     #[cfg(any(test, feature = "test-support"))]
     pub mod bridge_hierarchy_fixture;
     pub mod building_construction;
+    pub mod cell_neighbors_state;
     pub mod command;
     pub mod command_queue;
+    pub mod flashing_state;
     pub mod selection;
 
     pub mod combat {
         pub mod burst;
+        pub mod damage_event;
+        pub mod gattling_state;
+        pub mod health_state;
         pub mod inviso_scatter;
+        pub mod parasite_state;
         pub mod rof;
         pub mod state;
+        pub mod tar_com;
         pub mod target_kind;
         pub mod threat_mask;
+        pub mod veterancy_state;
 
+        pub use damage_event::{
+            DamageWriteback, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
+            TerrainDamageEvent,
+        };
+        pub use gattling_state::{GattlingState, Increase, Report, TurretAnimCounter};
+        pub use health_state::{Health, health_category};
+        pub use parasite_state::{
+            CHRONO_WARP_SUPPRESSION_FRAMES, FORCED_RELEASE_SUPPRESSION_FRAMES, FootParasite,
+            GrappleState, LAUNCH_LOCK_FRAMES, ParasiteState, owner_uses_grapple,
+        };
         pub use state::{
             BUNKER_AIR_WEAPON, BaseDefenseResponseState, BerserkState, CombatLightRequest,
             KillRecord, LastFireFrame, RetargetAfterStop, ScreenShakeUpdate, WeaponSlot,
         };
+        pub use tar_com::TarCom;
         pub use target_kind::TargetKind;
+        pub use veterancy_state::{
+            LEVEL_ELITE, LEVEL_ROOKIE, LEVEL_UNSAMPLED, LEVEL_VETERAN, Promotion, RANK_ELITE_U16,
+            RANK_ROOKIE_U16, RANK_VETERAN_U16, Veterancy, VeterancyRank,
+        };
+    }
+
+    pub mod crates {
+        pub mod state;
+
+        pub use state::{
+            CRATE_SLOT_CAPACITY, CrateAuthority, CrateSlot, CrateSlotUpdates, crate_timer_words,
+        };
+    }
+
+    pub mod radio {
+        pub mod contacts;
+        pub mod tether;
+
+        pub use contacts::Contacts;
+        pub use tether::Tether;
     }
 
     pub mod mission {

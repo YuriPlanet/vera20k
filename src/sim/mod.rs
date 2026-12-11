@@ -117,7 +117,7 @@ pub(crate) mod vehicle_theft;
 // --- Pure read-only deterministic engine-data services (gamemd-exact lookup tables) ---
 
 // --- Subsystem folders (multi-file subsystems with internal mod.rs) ---
-pub mod bounce;
+pub use vera20k_sim_world::sim::bounce;
 pub mod combat; // targeting, weapons, AOE, fire gates, damage resolution
 pub mod miner; // harvester state machine, dock sequences, ore delivery
 pub mod production; // build queue, placement, economy, tech tree, selling

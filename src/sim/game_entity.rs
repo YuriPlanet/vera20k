@@ -102,42 +102,7 @@ pub(crate) struct ObjectGroupCopy {
     local_control_group: Option<i32>,
 }
 
-/// Leave to store an object's id in a field `Simulation::entity_expiry_holds`
-/// reads (sim-scale; results unchanged). Only [`GameEntity::note_names`]
-/// makes one, and it notes its entity, so the pointer-expiry index re-reads
-/// the entities that may have come to name an object and no others
-/// ([`EntityStore::take_unread_names`]). Every writer outside a field's own
-/// module that can store such an id takes one, from the entity it writes;
-/// the module's own stores note their entity. A clear needs none: the index
-/// asks each entity it finds before it answers. A move between two of one
-/// entity's fields names nothing new and needs none either.
-///
-/// [`EntityStore::take_unread_names`]: crate::sim::entity_store::EntityStore::take_unread_names
-#[derive(Clone, Copy)]
-pub(crate) struct NameNote(());
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Test builds: how many notes fixtures took ([`NameNote::fixture`]).
-    static FIXTURE_NAMES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-impl NameNote {
-    /// Test builds: a note for a fixture's write, which holds only the
-    /// field and cannot note its entity. The pointer-expiry index re-reads
-    /// every entity at its next refresh ([`Self::fixture_notes`]).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn fixture() -> Self {
-        FIXTURE_NAMES.with(|count| count.set(count.get() + 1));
-        Self(())
-    }
-
-    /// Test builds: how many fixture notes this thread has taken.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn fixture_notes() -> u64 {
-        FIXTURE_NAMES.with(std::cell::Cell::get)
-    }
-}
+pub(crate) use vera20k_sim_world::sim::authority_tokens::NameNote;
 
 /// [`GameEntity::names_unread`]: set while the pointer-expiry index has not
 /// read the entity since its names may have changed. A new, copied or
@@ -3003,7 +2968,7 @@ impl GameEntity {
     /// that field's writer requires.
     pub(crate) fn note_names(&mut self) -> NameNote {
         self.names_unread.0 = true;
-        NameNote(())
+        NameNote::from_entity_note()
     }
 
     /// Whether the entity was noted ([`Self::note_names`]) since the store

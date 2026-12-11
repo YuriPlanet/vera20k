@@ -72,48 +72,7 @@ pub(crate) fn target_cell_target_coord(
     })
 }
 
-/// `TechnoClass+0x2B4`, TarCom: the object or cell this Techno attacks, or
-/// nothing (the constructor's NULL, `0x006F2E39`).
-///
-/// The class target setter (`TechnoClass::Assign_Target @ 0x006FCDB0` and its
-/// class overrides) writes it; `sim::mission::concrete_effects` represents
-/// that setter. The combat system fires the attacker's weapon at the held
-/// target; the reload between shots is the object's own
-/// `GameEntity::rearm_timer`, not the target's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TarCom {
-    target: Option<TargetKind>,
-}
-
-impl TarCom {
-    /// The held target: an object by stable id, or a cell.
-    pub const fn target(self) -> Option<TargetKind> {
-        self.target
-    }
-
-    /// Store `target`. The writers:
-    /// - the class setter's store (`0x006FCF3E`), after its same-target
-    ///   early-out and admission (`represented_assign_target_admitted`);
-    /// - `FootClass::Arrival_Target_Handler @ 0x004DF3A0`, which stores NULL
-    ///   and its MegaTarget without the setter, so the passive flag, burst
-    ///   index and SpawnManager keep their state.
-    ///
-    /// An object that dies or is UnInit is dropped by its attackers:
-    /// PointerExpired's TarCom arm (`0x007077C0`) calls the class setter with
-    /// NULL (`0x00707A33`) in the killing hit's announcement
-    /// (`Simulation::detach_all`) and in UnInit's. An
-    /// infantryman deployed without `DeployFire=` refuses that write
-    /// (`0x0051B273..0x0051B299`) and keeps the target.
-    pub(crate) fn set(&mut self, target: Option<TargetKind>, _: crate::sim::game_entity::NameNote) {
-        self.target = target;
-    }
-
-    /// Install a fixture's target without the setter's effects.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, target: Option<TargetKind>) {
-        self.set(target, crate::sim::game_entity::NameNote::fixture());
-    }
-}
+pub use vera20k_sim_world::sim::combat::tar_com::TarCom;
 
 /// An entity's GetCoords XY ([`object_center_xy`]) as a cell and in-cell
 /// leptons: a structure's foundation centre, any other object's Location.

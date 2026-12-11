@@ -3616,7 +3616,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "TechnoClass::Set_ArchiveTarget (0x0070C610)",
         ),
         (
-            "sim/combat/object_health.rs",
+            "sim/combat/health_state.rs",
             "set",
             "the native +0x6C stores outside ReceiveDamage listed on Health::set, \
              such as a crash's kill (0x004DEC72) and a parasite's death (0x0062A46A)",

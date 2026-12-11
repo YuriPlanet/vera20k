@@ -21,44 +21,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Flashing {
-    frames: i32,
-}
-
-impl Flashing {
-    /// The countdown's remaining frames.
-    pub fn frames(&self) -> i32 {
-        self.frames
-    }
-
-    /// Bit 1 of the countdown: the phase in which the object draws flashed.
-    pub fn flashed(&self) -> bool {
-        self.frames & 2 != 0
-    }
-
-    /// Seed the countdown, as each native writer stores its operand.
-    pub fn start(&mut self, frames: i32) {
-        self.frames = frames;
-    }
-
-    /// Whether [`Self::tick`] counts: any nonzero countdown.
-    pub(crate) fn counting(&self) -> bool {
-        self.frames != 0
-    }
-
-    /// Countdown `0x004CC770`: DEC runs for every nonzero signed dword,
-    /// negative values included; zero is idle. Executed signed controls are
-    /// in tools/spatial_oracle/team_creation (elite_flash rows). Returns
-    /// whether it counted.
-    pub(crate) fn tick(&mut self) -> bool {
-        if !self.counting() {
-            return false;
-        }
-        self.frames = self.frames.wrapping_sub(1);
-        true
-    }
-}
+pub use vera20k_sim_world::sim::flashing_state::Flashing;
 
 impl crate::sim::world::Simulation {
     /// vt+0x148 `Flash(frames)` on a represented object. Every Foot class
@@ -237,11 +200,3 @@ pub fn flash_object_locally(
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "flashing_tests.rs"]
 mod tests;
-
-#[cfg(any(test, feature = "test-support"))]
-impl Flashing {
-    /// [`Self::tick`] for a fixture that steps the counter by hand.
-    pub fn tick_for_test(&mut self) -> bool {
-        self.tick()
-    }
-}
