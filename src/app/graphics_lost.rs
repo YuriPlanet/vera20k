@@ -62,7 +62,7 @@ fn save_match(state: &mut AppState) -> Option<String> {
     {
         return None;
     }
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     if state.match_state.scenario_outcome.is_some() || state.match_state.scenario_exit.is_some() {
         return None;
     }

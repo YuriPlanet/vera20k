@@ -193,6 +193,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## เอกสาร
 
 - [แผนที่เอกสาร](https://yuriplanet.github.io/vera20k/atlas/): เรียกดูเอกสารทั้งหมดในเบราว์เซอร์ตามหัวข้อ: การเล่นเกม ส่วนขยาย การบิลด์ กฎ อินเทอร์เฟซ และการเล่นหลายผู้เล่น
+- [สถิติคลังโค้ด](https://yuriplanet.github.io/vera20k/stats/): จำนวนบรรทัด Rust ใน 150 วัน จำนวนการทดสอบ การใช้ unsafe และเป้าหมายการปรับโครงสร้างโค้ดรายระบบย่อย
 - [รุ่นทดลอง WebAssembly](../en/wasm.md): บิลด์สำหรับผู้เล่นคนเดียวแบบเลือกใช้ได้ ซึ่งทำงานในเบราว์เซอร์
 - [คู่มือการทำม็อด](../en/modding.md): สิ่งที่ม็อดทำได้และทำไม่ได้ และ VERA20K แตกต่างจากเกมต้นฉบับอย่างไร
 - [โปรไฟล์ INI](../en/ini-roots.md): การเลือกไฟล์กฎ ไฟล์ art และไฟล์ AI
@@ -203,3 +204,5 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [การเปรียบเทียบกับต้นฉบับ](../../tools/native_oracle.md): การเปรียบเทียบพฤติกรรมกับเกมต้นฉบับ
 
 แปลจาก [README.md](../../README.md) โปรดปรับปรุงให้ตรงกับฉบับภาษาอังกฤษเสมอ
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="สถิติคลังโค้ด VERA20K: จำนวนบรรทัด Rust ใน 150 วัน การทดสอบอัตโนมัติ เครต สัดส่วน Rust ที่ปลอดภัย และตัวชี้วัดหนี้ทางเทคนิค" width="100%"></a>

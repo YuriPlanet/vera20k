@@ -774,7 +774,7 @@ impl App {
     /// The teardown every finished scenario shares, the co-op continuation
     /// included, which never reaches Main_Game's shell return.
     pub(crate) fn retire_finished_scenario(state: &mut AppState) {
-        crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+        crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
         // Main_Game48CEBF also retires ScenarioStarted after score Continue;
         // source: original gamemd.exe Main_Game48CCC0 (EBX=0 at48CCD4).
         if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
@@ -782,16 +782,23 @@ impl App {
         }
         // The accepted match owns the socket until either exit path returns
         // it to the visit's shared transport owner, including score Continue.
-        crate::app::lan_service::return_transport(&mut state.frontend, &mut state.match_state);
-        let _ = crate::app::match_runtime::sim_tick::flush_replay_log(state);
+        if let Some(report) = crate::app::lan_service::return_transport(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.live_network,
+            &mut state.match_state.network_quality,
+            &mut state.match_state.session,
+            &mut state.match_state.lan_service,
+        ) {
+            crate::app::shell_wol::keep_network_report(state.frontend.wol.as_mut(), &report);
+        }
+        let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);
         Self::capture_returned_multiplayer_scenario(
             &mut state.frontend,
             &state.match_state.sim_runtime,
         );
         state.match_state.startup.clear();
         state.match_state.scenario_elapsed_clock.reset();
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         // VERA: the match's menus' picture (`prepare_in_game_pictures`).
         state.shell_art.release_in_game_pictures();
     }
@@ -1547,8 +1554,8 @@ impl App {
             return;
         };
         let (x, y) = (
-            state.match_state.input.cursor_x as i32,
-            state.match_state.input.cursor_y as i32,
+            state.match_state.input.cursor_x() as i32,
+            state.match_state.input.cursor_y() as i32,
         );
         let layout = shell_layout::launcher_options_layout(
             &state.platform,

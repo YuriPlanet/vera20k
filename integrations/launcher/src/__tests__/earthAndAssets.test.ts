@@ -101,6 +101,15 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     const onlineCoverDims = readWebpDimensions(onlineCoverPath);
     expect(onlineCoverDims.width, 'vera-online-cover.webp width').toBeGreaterThanOrEqual(800);
     expect(onlineCoverDims.height, 'vera-online-cover.webp height').toBeGreaterThanOrEqual(1200);
+    expect(onlineCoverDims.width * 3, 'vera-online-cover.webp 2:3 aspect ratio').toBe(onlineCoverDims.height * 2);
+
+    const onlineLogoPath = path.join(repoRoot, 'public/assets/vera-online-logo.png');
+    expect(fs.existsSync(onlineLogoPath), 'vera-online-logo.png must exist').toBe(true);
+    const onlineLogoBuf = fs.readFileSync(onlineLogoPath);
+    expect(onlineLogoBuf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
+    expect(onlineLogoBuf.readUInt32BE(16), 'vera-online-logo.png width').toBeGreaterThanOrEqual(254);
+    expect(onlineLogoBuf.readUInt32BE(20), 'vera-online-logo.png height').toBeGreaterThanOrEqual(76);
+    expect(onlineLogoBuf[25], 'vera-online-logo.png RGBA color type').toBe(6);
 
     const referencedCampaignAssets = new Set<string>();
     for (const [key, src] of [

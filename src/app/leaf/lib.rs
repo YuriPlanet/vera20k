@@ -83,6 +83,7 @@ pub mod app {
         pub mod hotkeys;
         #[cfg(target_os = "macos")]
         pub mod mac_pointer;
+        pub mod sidebar_eva;
     }
 
     #[cfg(any(

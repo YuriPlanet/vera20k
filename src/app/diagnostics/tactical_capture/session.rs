@@ -332,8 +332,7 @@ impl TacticalCaptureSession {
             archive: archive_identity,
             font_archive: font_archive_identity,
         });
-        state.match_state.input.cursor_x = capture.post_load_cursor.x as f32;
-        state.match_state.input.cursor_y = capture.post_load_cursor.y as f32;
+        state.match_state.input.set_cursor_position(capture.post_load_cursor.x as f32, capture.post_load_cursor.y as f32);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         state.platform.frame_pacer.reanchor(now_ms);
         self.begin_accepted_loading(state)?;
@@ -385,8 +384,7 @@ impl TacticalCaptureSession {
         let request = crate::app::loading::pump::LoadingRequest::accepted_skirmish(startup)
             .with_accepted_random_map(accepted_random_map);
         crate::app::loading::pump::begin_loading(state, request);
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         Ok(())
     }
 
@@ -619,8 +617,7 @@ impl TacticalCaptureSession {
         owner: &str,
         command: Command,
     ) -> Result<()> {
-        let execute_tick =
-            crate::app::input::commands::try_schedule_command(match_state, owner, command);
+        let execute_tick = match_state.try_schedule_command(owner, command);
         let script = self
             .controller
             .script_mut()
@@ -638,7 +635,7 @@ impl TacticalCaptureSession {
 
     fn advance_exact_step(&mut self, state: &mut AppState) -> Result<()> {
         let receipt =
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)
                 .context("advance hidden tactical production step")?;
         self.exact_step_receipts.push(receipt);
         Ok(())
@@ -882,11 +879,11 @@ impl TacticalCaptureSession {
             "Rust L0 lacks the Default software cursor sequence"
         );
         ensure!(
-            match_state.input.cursor_x == profile.capture.post_load_cursor.x as f32
-                && match_state.input.cursor_y == profile.capture.post_load_cursor.y as f32,
+            match_state.input.cursor_x() == profile.capture.post_load_cursor.x as f32
+                && match_state.input.cursor_y() == profile.capture.post_load_cursor.y as f32,
             "post-load cursor differs from the sealed neutral point: ({}, {})",
-            match_state.input.cursor_x,
-            match_state.input.cursor_y
+            match_state.input.cursor_x(),
+            match_state.input.cursor_y()
         );
 
         let loaded = match_state
@@ -1240,19 +1237,19 @@ impl TacticalCaptureSession {
             && aperture.y >= 0.0
             && aperture.x + aperture.w <= sidebar.panel_rect.x + sidebar.panel_rect.w
             && aperture.y + aperture.h <= renderer.render_height(&frontend.screen) as f32;
-        let cursor_id = crate::app::input::cursor::current_cursor_feedback_kind(
-            platform,
-            config,
-            renderer,
-            frontend,
-            match_state,
-            rules,
-            overlay_registry,
-            settings,
-            &crate::app::input::cursor::CursorTargets::read(config, match_state, rules),
-        )
-        .and_then(crate::app::input::cursor::cursor_id_for_feedback)
-        .unwrap_or(CursorId::Default);
+        let cursor_id = match_state
+            .current_cursor_feedback_kind(
+                platform,
+                config,
+                renderer,
+                frontend,
+                rules,
+                overlay_registry,
+                settings,
+                &match_state.cursor_targets(config, rules),
+            )
+            .and_then(crate::app::input::cursor::cursor_id_for_feedback)
+            .unwrap_or(CursorId::Default);
         let cursor_ready = crate::app::state::use_software_cursor(
             platform,
             renderer,
@@ -1262,8 +1259,8 @@ impl TacticalCaptureSession {
             rules,
             settings,
         ) && cursor_id == CursorId::Default
-            && match_state.input.cursor_x == profile.capture.post_load_cursor.x as f32
-            && match_state.input.cursor_y == profile.capture.post_load_cursor.y as f32;
+            && match_state.input.cursor_x() == profile.capture.post_load_cursor.x as f32
+            && match_state.input.cursor_y() == profile.capture.post_load_cursor.y as f32;
         let power = sim.power_states().get(&owner_id);
         let power_ready = power.is_some_and(|power| {
             power.total_output() >= power.total_drain()
@@ -1278,13 +1275,9 @@ impl TacticalCaptureSession {
             && !overlays.shows(DebugOverlay::TerrainCosts)
             && !overlays.shows(DebugOverlay::CellGrid)
             && !overlays.shows(DebugOverlay::Heightmap)
-            && match_state.input.targeting_mode.is_none()
-            && match_state.input.building_placement_preview.is_none()
-            && match_state
-                .input
-                .keys_held
-                .iter()
-                .all(|key| match_state.input.planning.owns_key(*key))
+            && match_state.input.targeting_mode().is_none()
+            && match_state.input.building_placement_preview().is_none()
+            && match_state.input.only_planning_keys_held()
             && !match_state.input.minimap_press_active()
             && !match_state
                 .match_presentation
@@ -1346,7 +1339,7 @@ impl TacticalCaptureSession {
                 "power_ready": power_ready,
                 "bound_structures_ready": bound_structures_ready,
                 "cursor_id": format!("{cursor_id:?}"),
-                "cursor": {"x": match_state.input.cursor_x, "y": match_state.input.cursor_y},
+                "cursor": {"x": match_state.input.cursor_x(), "y": match_state.input.cursor_y()},
                 "no_modal_or_debug": no_modal_or_debug,
                 "panel_contains_aperture": panel_contains_aperture,
                 "sidebar_values_ready": sidebar_values_ready,
@@ -1510,27 +1503,23 @@ impl TacticalCaptureSession {
             },
             "render": render,
             "cursor": {
-                "x": match_state.input.cursor_x,
-                "y": match_state.input.cursor_y,
+                "x": match_state.input.cursor_x(),
+                "y": match_state.input.cursor_y(),
                 "id": format!(
                     "{:?}",
-                    crate::app::input::cursor::current_cursor_feedback_kind(
-                        platform,
-                        config,
-                        renderer,
-                        frontend,
-                        match_state,
-                        rules,
-                        overlay_registry,
-                        settings,
-                        &crate::app::input::cursor::CursorTargets::read(
+                    match_state
+                        .current_cursor_feedback_kind(
+                            platform,
                             config,
-                            match_state,
+                            renderer,
+                            frontend,
                             rules,
-                        ),
-                    )
-                    .and_then(crate::app::input::cursor::cursor_id_for_feedback)
-                    .unwrap_or(CursorId::Default)
+                            overlay_registry,
+                            settings,
+                            &match_state.cursor_targets(config, rules),
+                        )
+                        .and_then(crate::app::input::cursor::cursor_id_for_feedback)
+                        .unwrap_or(CursorId::Default)
                 ),
             }
         }))

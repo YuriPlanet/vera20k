@@ -853,3 +853,51 @@ fn disguise_viewer_sees_through_per_disguise_blinking_visibility() {
     assert!(!visible(&none, "Americans"));
     assert!(!visible(&none, "Russians"));
 }
+
+/// A `NoSpawnAlt=yes` type that reuses another type's art through `Image=`
+/// must ask for that art's `%sWO` — the pair the loaders format from
+/// ImageFile — and the atlas must seed the same name. Otherwise the empty rack
+/// asks for a section-named model that no loader resolves and the unit draws
+/// nothing until a spawn docks again.
+#[test]
+fn no_spawn_alt_wo_model_is_named_after_the_image() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "\
+[VehicleTypes]
+0=CLONE
+1=DONOR
+2=PLAIN
+[CLONE]
+Image=DONOR
+NoSpawnAlt=yes
+Turret=no
+[DONOR]
+NoSpawnAlt=yes
+Turret=no
+[PLAIN]
+NoSpawnAlt=no
+Turret=no
+",
+    ))
+    .expect("rules for an Image= NoSpawnAlt clone");
+    let clone = rules.object("CLONE").expect("clone type");
+    assert_eq!(
+        super::no_spawn_alt_type_id(Some(clone), Some(&rules), Some(0)).as_deref(),
+        Some("DONORWO"),
+        "the empty rack asks for the donor's WO art"
+    );
+    assert_eq!(
+        super::no_spawn_alt_type_id(Some(clone), Some(&rules), Some(1)),
+        None,
+        "a docked spawn keeps the base body"
+    );
+    let variants = unit_atlas_variants("CLONE", Some(&rules));
+    assert!(variants.contains(&"DONORWO".to_string()), "{variants:?}");
+    assert!(!variants.contains(&"CLONEWO".to_string()), "{variants:?}");
+    let plain = rules.object("PLAIN").expect("plain type");
+    assert_eq!(
+        super::no_spawn_alt_type_id(Some(plain), Some(&rules), Some(0)),
+        None,
+        "a section without the key never swaps"
+    );
+}

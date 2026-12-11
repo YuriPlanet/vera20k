@@ -1,0 +1,111 @@
+[package]
+name = "vera20k-app-input"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k client messages and input layers: in-game chat/taunts/HUD messages, camera, cursor, entity picking, context orders, selection/control-group dispatch, planning mode, radar, touch/Android input, and MatchInputState"
+publish = false
+# The manifest sits in `src/app/input_layer/` and declares each messages/input
+# module at its original `src/app/...` path so rustc names every file and test
+# identically to when they lived in `vera20k`.
+build = "../../app_input_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+app-input-a-c = ["app::input::a", "app::input::b", "app::input::c"]
+app-input-d-z = ["app::input", "app::debug_tools", "app::match_runtime"]
+
+[features]
+wasm = [
+    "vera20k-core/wasm",
+    "vera20k-i18n/wasm",
+    "vera20k-ui/wasm",
+    "vera20k-audio/wasm",
+    "vera20k-render/wasm",
+    "vera20k-app-leaf/wasm",
+    "vera20k-app-match/wasm",
+]
+wasm-threads = [
+    "wasm",
+    "vera20k-core/wasm-threads",
+    "vera20k-render/wasm-threads",
+    "vera20k-app-leaf/wasm-threads",
+    "vera20k-app-match/wasm-threads",
+]
+dev-overlays = [
+    "vera20k-core/dev-overlays",
+    "vera20k-app-leaf/dev-overlays",
+    "vera20k-app-match/dev-overlays",
+]
+video = [
+    "vera20k-audio/video",
+    "vera20k-app-leaf/video",
+]
+telemetry-dashboard = [
+    "vera20k-core/telemetry",
+    "vera20k-app-leaf/telemetry-dashboard",
+    "vera20k-app-match/telemetry-dashboard",
+]
+debug-tools = [
+    "telemetry-dashboard",
+    "dev-overlays",
+    "vera20k-core/debug-tools",
+    "vera20k-app-leaf/debug-tools",
+    "vera20k-app-match/debug-tools",
+]
+perf = [
+    "vera20k-core/telemetry",
+    "vera20k-render/perf",
+    "vera20k-app-leaf/perf",
+    "vera20k-app-match/perf",
+]
+# Test helpers higher client crates' tests use; their dev-dependencies enable it.
+test-support = [
+    "vera20k-core/test-support",
+    "vera20k-i18n/test-support",
+    "vera20k-ui/test-support",
+    "vera20k-audio/test-support",
+    "vera20k-render/test-support",
+    "vera20k-app-leaf/test-support",
+    "vera20k-app-match/test-support",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-app-input-a-c = []
+tests-app-input-d-z = []
+
+[dependencies]
+vera20k-core = { path = "../.." }
+vera20k-gui = { path = "../../../crates/gui" }
+vera20k-i18n = { path = "../../i18n" }
+vera20k-ui = { path = "../../ui" }
+vera20k-audio = { path = "../../audio" }
+vera20k-render = { path = "../../render" }
+vera20k-app-leaf = { path = "../leaf" }
+vera20k-app-match = { path = "../match_layer" }
+
+anyhow = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+winit = { workspace = true }
+
+[dev-dependencies]
+vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
+vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
+vera20k-ui = { path = "../../ui", features = ["test-support"] }
+vera20k-audio = { path = "../../audio", features = ["test-support"] }
+vera20k-render = { path = "../../render", features = ["test-support"] }
+vera20k-app-leaf = { path = "../leaf", features = ["test-support"] }
+vera20k-app-match = { path = "../match_layer", features = ["test-support"] }
+
+[lints]
+workspace = true

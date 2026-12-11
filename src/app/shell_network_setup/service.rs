@@ -21,89 +21,7 @@ use crate::ui::shell::modal::ShellBox;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 
-/// A host's full options as `0x005E3D10`'s default (digit-led) arm decodes
-/// them: from the host, or in Quick Match from the matchbot's `Start`
-/// (`[0xB73714]`), which the host applies too (`0x007A6DE2..0x007A6DF3`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HostOptions {
-    pub(crate) launch: SkirmishLaunchSession,
-    pub(crate) map_metadata: crate::app::match_runtime::session::NetworkMapMetadata,
-    pub(crate) vacancies: [NetworkVacancy; crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT],
-    pub(crate) observer_row: Option<u8>,
-    pub(crate) cooperative_difficulty: i32,
-    pub(crate) seed: Option<u32>,
-}
-
-pub(crate) enum NetworkSetupEvent {
-    ParticipantJoined(SkirmishHumanSlot),
-    ParticipantLeft {
-        index: usize,
-    },
-    /// A guest's `R` to the host: WOL's `0x007A8260`, LAN's Type18
-    /// (`0x005E0D1C`).
-    PlayerChoices {
-        index: usize,
-        choices: SkirmishLocalSlot,
-        observer: bool,
-    },
-    /// The VERA lobby's answer to the host's `/balance`: each participant
-    /// (by index) that moves to another team, and that team.
-    Teams(Vec<(usize, u8)>),
-    PlayerReady {
-        index: usize,
-        accepted: bool,
-    },
-    MapStatus {
-        index: usize,
-        status: u8,
-    },
-    HostSetup(HostOptions),
-    CampaignHostSetup {
-        options: HostOptions,
-        room: campaign_room::CampaignRoom,
-    },
-    StartPrompt,
-    /// Accepted LAN protocol timing, independent of local input-delay settings.
-    Timing {
-        protocol: i32,
-        response_times: [u32; 2],
-    },
-    /// The host's `C0` campaign text (packet `0x17` at `+0x2F`).
-    CooperativeCampaign(String),
-    HostGo {
-        agreed_seed: u32,
-        max_ahead_frames: i32,
-    },
-    GoCompleted,
-    /// Explicit capture input, never emitted by the physical transport.
-    ControlledGoCompleted,
-    /// Type13 from a participant in the host's current GO reply wait.
-    GoAcknowledged {
-        source_index: usize,
-    },
-    HostLeft,
-    Kicked,
-    /// WOL OnGameStart (`CChatEventSink+0x5C`, `0x7A7C80`) with the server's
-    /// user list and the ping table `0xB7790C` the timing block reads.
-    GameStarted {
-        users: Vec<super::WolStartUser>,
-        pings: Vec<i32>,
-    },
-    /// WOL Start Game Now's verify `0x7947B0` began; with connection pairs
-    /// it checks node 0 (`0x00794809`).
-    VerifyStarted {
-        pairs: bool,
-    },
-    /// A peer's verify reply (`0x00793D20`): `node` in the start order.
-    PeerConnected {
-        node: usize,
-    },
-    /// The scenario negotiation `0x795CD0`'s result: 0 goes on to the
-    /// match, 1 aborts silently, 2 aborts behind "Scenarios don't match".
-    Negotiated {
-        result: u8,
-    },
-}
+pub(crate) use crate::app::match_protocol::network_setup::{HostOptions, NetworkSetupEvent};
 
 /// A LAN guest's room closed because its host left or stopped answering.
 pub(crate) const HOST_LEFT_LABEL: &str = "VERA:HostLeftRoomClosed";
@@ -1355,7 +1273,10 @@ fn tell_moved(
         .network_setup_protocol
         .as_ref()
         .and_then(|protocol| protocol.wol_host.clone())
-        .or_else(|| crate::app::lan_service::admitted_host_room(match_state).map(|(name, _)| name))
+        .or_else(|| {
+            crate::app::lan_service::admitted_host_room(match_state.lan_service.as_ref())
+                .map(|(name, _)| name)
+        })
         .or_else(|| {
             launch
                 .humans

@@ -117,7 +117,9 @@ impl PackedSpriteGpu {
         // take the destination snapshot (`packed_snapshot_pipeline`), which
         // the stencil draws leave as it is. WebGL2 has no per-attachment
         // write masks (wgpu's INDEPENDENT_BLEND), so there the snapshot keeps
-        // a pass of its own.
+        // a pass of its own. Candidates are R32Uint holding the candidate
+        // float's bits: OpenGL compatibility mode has no float colour target.
+
         let kept = |format| {
             Some(wgpu::ColorTargetState {
                 format,
@@ -127,9 +129,9 @@ impl PackedSpriteGpu {
         };
         let source_targets = [
             target(wgpu::TextureFormat::R32Uint),
-            target(wgpu::TextureFormat::R32Float),
+            target(wgpu::TextureFormat::R32Uint),
             kept(wgpu::TextureFormat::R32Uint),
-            kept(wgpu::TextureFormat::R32Float),
+            kept(wgpu::TextureFormat::R32Uint),
         ];
         let source_targets = &source_targets[..if webgl { 2 } else { 4 }];
         let raster = |body: &str,
@@ -202,9 +204,9 @@ impl PackedSpriteGpu {
             label: Some("Packed destination transaction"),
             entries: &[
                 texture(0, wgpu::TextureSampleType::Uint),
-                texture(1, wgpu::TextureSampleType::Float { filterable: false }),
+                texture(1, wgpu::TextureSampleType::Uint),
                 texture(2, wgpu::TextureSampleType::Uint),
-                texture(3, wgpu::TextureSampleType::Float { filterable: false }),
+                texture(3, wgpu::TextureSampleType::Uint),
                 params,
             ],
         });
@@ -341,7 +343,7 @@ impl PackedSpriteGpu {
         };
         Stencil {
             words: create(wgpu::TextureFormat::R32Uint),
-            candidates: create(wgpu::TextureFormat::R32Float),
+            candidates: create(wgpu::TextureFormat::R32Uint),
         }
     }
 

@@ -1824,7 +1824,7 @@ impl RuleSet {
             ),
         )
             .hash(&mut hasher);
-        self.crate_rules.hash(&mut hasher);
+        self.crate_rules.hash_stock(&mut hasher);
         self.missile_spawn.hash(&mut hasher);
         let damage = &self.combat_damage;
         (
@@ -1989,6 +1989,24 @@ impl RuleSet {
                 b"phobos-allow-damage-on-self-global-v1".hash(&mut hasher);
                 true.hash(&mut hasher);
             }
+            b"phobos-crate-rules-v2".hash(&mut hasher);
+            (
+                !self.crate_rules.free_mcv_present || self.crate_rules.free_mcv,
+                self.crate_rules.crate_only_on_land,
+                self.crate_rules.unit_crate_vehicle_cap,
+                self.crate_rules.heal_base_no_scatter.unwrap_or(true),
+                self.crate_rules.free_mcv_credits_threshold,
+            )
+                .hash(&mut hasher);
+            let crate_goodie_rerolls =
+                Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                    let bits = object.crate_goodie_reroll_chance.bits();
+                    (f64::from_bits(bits) > 0.0).then_some((&object.id, bits))
+                }));
+            if !crate_goodie_rerolls.is_empty() {
+                b"phobos-crate-goodie-reroll-v1".hash(&mut hasher);
+                crate_goodie_rerolls.hash(&mut hasher);
+            }
         }
         self.combat_damage.splash_list.hash(&mut hasher);
         self.combat_damage.death_weapon.hash(&mut hasher);
@@ -2008,8 +2026,7 @@ impl RuleSet {
             )
         }))
         .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             let warhead_anims =
                 Self::by_upper_id(self.warhead_entries().filter_map(|(name, warhead)| {
                     (warhead.phobos_anim
@@ -2397,9 +2414,27 @@ impl RuleSet {
         self.art_registry.scheduler_anim_types().hash(hasher);
         let mut types = self.anim_type_names.clone();
         types.extend(self.art_registry.scheduler_anim_types().iter().cloned());
+        let mut phobos_anim_owners = Vec::new();
         for name in types {
             name.hash(hasher);
-            self.art_registry.anim_runtime_config(&name).hash(hasher);
+            let config = self.art_registry.anim_runtime_config(&name);
+            config.hash(hasher);
+            if self.phobos()
+                && let Some(config) = config
+                && (config.phobos_make_infantry_owner
+                    != crate::rules::ares_warhead::HouseSelector::Victim
+                    || config.phobos_create_unit.is_some())
+            {
+                phobos_anim_owners.push((
+                    name,
+                    config.phobos_make_infantry_owner,
+                    config.phobos_create_unit,
+                ));
+            }
+        }
+        if !phobos_anim_owners.is_empty() {
+            b"phobos-anim-owner-v1".hash(hasher);
+            phobos_anim_owners.hash(hasher);
         }
         let buildings = self
             .object_list

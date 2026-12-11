@@ -99,19 +99,9 @@ const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
 pub(crate) const TIP_TEXT_INSET: [f32; 2] = [4.0, 2.0];
 
 pub(crate) fn now_ms(diag: &DiagnosticsState, match_state: &MatchState) -> u64 {
-    crate::app::diagnostics::state::diagnostic_presentation_ms(
-        diag,
-        match_state.sim_runtime.committed_tick(),
-    )
-    .unwrap_or_else(
-        || {
-            match_state
-                .match_presentation
-                .tooltip_epoch
-                .elapsed()
-                .as_millis() as u64
-        },
-    )
+    match_state
+        .match_diagnostics
+        .presentation_now_ms(diag, &match_state.sim_runtime)
 }
 
 /// CursorMoved feed (all screens).
@@ -134,7 +124,7 @@ pub(crate) fn on_mouse_move(
     }
     let (x, y) = match_state.input.cursor_px();
     let in_game = frontend.screen == GameScreen::InGame;
-    if in_game && match_state.input.cursor_coordinates {
+    if in_game && match_state.input.cursor_coordinates_enabled() {
         // Native724200 resolves the current region/text at the mouse move,
         // including ordinary sidebar tips while the coordinate toggle is on.
         sync_in_game_regions(
@@ -289,7 +279,7 @@ fn tactical_world_tip_text(
         sim: view.simulation(),
         rules: Some(rules),
         translucent_viewer: None,
-        unit_motion: None,
+        painted_anchors: None,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };
     tactical_world_tip_text_for_viewer(view, source, csf, world, cursor_coordinates, None)
@@ -536,39 +526,52 @@ fn tactical_tip_text(
         return String::new();
     };
     // Actual Mouse vtable7E1964+68 ->693060 runs before CursorCheat too.
-    if input.tactical_mouse.captured
+    if input.tactical_mouse.is_captured()
         || view.session().input_locked()
         || input.pending_camera_scroll.blocks_tactical_tooltip()
     {
         return String::new();
     }
     // CursorCheat returns coordinates before reaching the entity picker.
-    if input.cursor_coordinates {
+    if input.cursor_coordinates_enabled() {
         return tactical_tip_at_cursor(config, match_state, rules, strings, view);
     }
-    tactical_hover_text(
+    match_state.match_presentation.tactical_tip_cache.resolve(
         &match_state.sim_runtime,
-        &input.tactical_tip_seen,
         input.cursor_px(),
         || tactical_tip_at_cursor(config, match_state, rules, strings, view),
     )
 }
 
 /// The last tactical tip answered with the world home (`sim_host::home_answer`),
-/// in a cell because the tooltip draw asks through `&AppState`.
-pub(crate) type TacticalTipAnswer = std::cell::RefCell<((i32, i32), String)>;
+/// kept in a closed presentation owner because the tooltip draw asks through `&`.
+#[derive(Debug, Default)]
+pub(crate) struct TacticalTipCache {
+    seen: std::cell::RefCell<((i32, i32), String)>,
+}
 
-/// Display::GetTooltipText (0x004AE4F0) picks live entities. The answer
-/// published before lending the world applies only to the cursor it used.
-fn tactical_hover_text(
-    host: &crate::app::match_runtime::sim_host::SimHost,
-    kept: &TacticalTipAnswer,
-    cursor: (i32, i32),
-    resolve: impl FnOnce() -> String,
-) -> String {
-    let (at, text) =
-        crate::app::match_runtime::sim_host::home_answer(host, kept, || (cursor, resolve()));
-    if at == cursor { text } else { String::new() }
+impl TacticalTipCache {
+    /// Display::GetTooltipText (0x004AE4F0) picks live entities. The answer
+    /// published before lending the world applies only to the cursor it used.
+    pub(crate) fn resolve(
+        &self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+        cursor: (i32, i32),
+        resolve: impl FnOnce() -> String,
+    ) -> String {
+        let (at, text) = crate::app::match_runtime::sim_host::home_answer(host, &self.seen, || {
+            (cursor, resolve())
+        });
+        if at == cursor { text } else { String::new() }
+    }
+
+    pub(crate) fn store(&self, cursor: (i32, i32), text: String) {
+        *self.seen.borrow_mut() = (cursor, text);
+    }
+
+    pub(crate) fn clear(&self) {
+        self.seen.borrow_mut().1.clear();
+    }
 }
 
 fn tactical_tip_at_cursor(
@@ -579,20 +582,22 @@ fn tactical_tip_at_cursor(
     view: crate::sim::runtime::SimView<'_>,
 ) -> String {
     let input = &match_state.input;
-    let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
-        input.cursor_x,
-        input.cursor_y,
+        input.cursor_x(),
+        input.cursor_y(),
     );
-    let source =
-        crate::app::input::entity_pick::presented(config, match_state, rules, view.simulation());
+    let source = match_state.presented_world(config, rules, view.simulation());
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     tactical_world_tip_text_for_viewer(
         view,
         source,
         strings.table(),
         world,
-        input.cursor_coordinates,
-        match_state.sim_runtime.frame(),
+        input.cursor_coordinates_enabled(),
+        frame.as_deref(),
     )
 }
 
@@ -612,7 +617,7 @@ pub(crate) fn answer_kept_tactical_tip(
         && !match_state.paused()
         && frontend.keyboard_dialog.is_none()
         && input.cursor_visibility.is_visible()
-        && !input.cursor_coordinates
+        && !input.cursor_coordinates_enabled()
         && tips.may_read_text(
             ID_TACTICAL_TIP,
             tactical_tip_rect(
@@ -627,9 +632,12 @@ pub(crate) fn answer_kept_tactical_tip(
         // Prepare during the show delay as well. It can expire while the
         // tick owns the world, before the next opportunity to pick.
         let text = tactical_tip_text(config, match_state, rules, strings);
-        *input.tactical_tip_seen.borrow_mut() = (input.cursor_px(), text);
+        match_state
+            .match_presentation
+            .tactical_tip_cache
+            .store(input.cursor_px(), text);
     } else {
-        input.tactical_tip_seen.borrow_mut().1.clear();
+        match_state.match_presentation.tactical_tip_cache.clear();
     }
 }
 
@@ -644,7 +652,7 @@ fn tactical_tip_rect(
         platform,
         renderer,
         screen,
-        presentation,
+        &presentation.sidebar_layout_spec,
         settings,
     );
     TipRect::new(x as i32, y as i32, width as i32, height as i32)
@@ -854,7 +862,7 @@ fn in_game_regions(
             String::new()
         },
     };
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -1144,7 +1152,7 @@ pub(crate) fn build_tooltip_instances(
         // both do. `tip.x/y` are cursor coordinates, already screen space, so
         // without this the popup is displaced by the whole camera offset and
         // leaves the screen as soon as the player scrolls.
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         // The darken strip is only the "a real FNT loaded" sentinel here (the
         // 5x7 fallback builds none); the pop-up itself no longer draws with it.
         renderer.bit_font.darken_texture().is_some(),

@@ -1,28 +1,15 @@
-//! Presentation effects of original input46/47. ScenarioSession is the sole
-//! gameplay lock owner; this leaf coordinates existing input/display owners.
+//! Input-side effects of original input46/47 (`Layer::Input`).
+//! ScenarioSession is the sole gameplay lock owner; cross-layer pause and
+//! sidebar refresh orchestration lives on `MatchState` (`Layer::Entry`).
 
-use crate::app::PlatformState;
-use crate::app::audio_runtime::AppAudioRuntime;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
-use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::session::SessionMode;
+use crate::app::match_runtime::sim_host::SimHost;
 
 /// Native mirror A8ED9C is copied from Scenario+35A2. App consumers read the
 /// session owner directly, including before its presentation effect drains.
-pub(crate) fn is_locked(match_state: &MatchState) -> bool {
-    match_state.sim_runtime.runtime().is_some_and(|runtime| {
-        runtime.simulation.session().input_locked()
-            || (runtime.simulation.session().scenario_paused()
-                && matches!(
-                    match_state.session_mode(),
-                    crate::app::match_runtime::session::SessionMode::Campaign
-                        | crate::app::match_runtime::session::SessionMode::Skirmish
-                ))
-    })
+pub fn is_locked(sim_runtime: &SimHost, mode: SessionMode) -> bool {
+    sim_runtime.campaign_input_locked(mode)
 }
 
 /// TActionClass::Execute 0x006DD8B0, case 46 (`0x006DED8B..0x006DEDD7`;
@@ -32,61 +19,33 @@ pub(crate) fn is_locked(match_state: &MatchState) -> bool {
 /// clear because the type is already null, and the Power, Planning and
 /// Beacon bytes +0x11B2..+0x11B4. The pending foundation 0x0088097C and the
 /// super pointer +0x11B8 stay armed.
-pub(crate) fn cancel_placement_modes(
-    input: &mut crate::app::input::state::MatchInputState,
+pub fn cancel_placement_modes(
+    input: &mut MatchInputState,
     gadgets: &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
 ) {
     input.clear_building_placement();
     gadgets.disable_cursor_modes();
 }
 
-/// Ordered effect emitted after the authoritative Scenario mutation. The
-/// prior flag is carried by that owner: Unlock684290 restores cursor depth
-/// only for prior byte1, including after repeated locks.
-pub(crate) fn apply_lock_effect(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    audio: &mut AppAudioRuntime,
-    settings: &RetailOptionsProfile,
+/// The input half of a lock transition (`Lock_User_Input 0x00684240` /
+/// `Unlock 0x00684290`). Entry callers cancel chrome before calling this and
+/// refresh the sidebar projection afterwards.
+pub fn apply_input_lock_transition(
+    input: &mut MatchInputState,
     locked: bool,
     was_locked: bool,
 ) {
     if locked {
-        crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
-        match_state.input.reset_cursor_shape();
+        input.reset_cursor_shape();
     }
-    lock_input(&mut match_state.input, locked, was_locked);
-    crate::app::presentation::sidebar_render::refresh_sidebar_projection(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
-        strings,
-        audio,
-        settings,
-    );
+    lock_input(input, locked, was_locked);
 }
 
 /// The input half of a lock. Lock_User_Input 0x00684240 (and the pause's
 /// inline copy at 0x00684060) cancels the drag through
 /// ScrollClass::CancelMouseDrag 0x006938C0; armed placement, cursor and super
 /// modes stay.
-fn lock_input(
-    input: &mut crate::app::input::state::MatchInputState,
-    locked: bool,
-    was_locked: bool,
-) {
+fn lock_input(input: &mut MatchInputState, locked: bool, was_locked: bool) {
     if locked {
         input.cancel_tactical_drag();
     }
@@ -98,7 +57,7 @@ fn lock_input(
 mod tests {
     use crate::app::input::cursor::CursorVisibility;
     use crate::app::input::state::MatchInputState;
-    use crate::app::types::{OrderMode, TargetingMode};
+    use crate::app::types::OrderMode;
     use winit::keyboard::KeyCode;
 
     #[test]
@@ -112,10 +71,10 @@ mod tests {
             if building {
                 assert!(input.begin_building_placement("FixtureBuilding", 23, owner,));
             } else {
-                input.targeting_mode = Some(TargetingMode::SuperWeapon("FixtureSuper".to_owned()));
+                input.arm_super_weapon("FixtureSuper");
             }
-            input.building_placement_preview =
-                Some(crate::sim::production::BuildingPlacementPreview {
+            input.set_building_placement_preview(Some(
+                crate::sim::production::BuildingPlacementPreview {
                     rx: 10,
                     ry: 11,
                     width: 1,
@@ -131,40 +90,40 @@ mod tests {
                         slope: 0,
                     }],
                     wall_autofill_cells: vec![],
-                });
+                },
+            ));
             assert!(input.begin_minimap_press(winit::event::MouseButton::Left));
             input.selection_state.begin_drag(10.0, 20.0);
             input.selection_state.update_drag(40.0, 50.0);
             assert!(input.tactical_mouse.begin_left_press());
-            input.tactical_mouse.right_threshold_crossed = true;
-            input.selection_order = vec![11, 12];
-            input.follow_target = Some(12);
-            input.camera_x = 30.0;
-            input.camera_y = 60.0;
-            input.keys_held.insert(KeyCode::ArrowLeft);
-            input.keys_held.insert(KeyCode::KeyT);
+            input.tactical_mouse.set_right_threshold_crossed_for_test(true);
+            input.replace_selection_order(vec![11, 12], false);
+            input.set_follow_target(Some(12));
+            input.set_camera_position(30.0, 60.0);
+            input.press_held_key(KeyCode::ArrowLeft);
+            input.press_held_key(KeyCode::KeyT);
             input
                 .type_select
                 .press(KeyCode::KeyT, std::time::Instant::now(), false);
-            input.queued_order_mode = OrderMode::AttackMove;
+            input.set_queued_order_mode(OrderMode::AttackMove);
 
             super::lock_input(&mut input, true, false);
 
-            assert!(input.targeting_mode.is_some());
-            assert!(input.building_placement_preview.is_some());
+            assert!(input.targeting_mode().is_some());
+            assert!(input.building_placement_preview().is_some());
             assert!(!input.minimap_press_active());
             assert!(!input.selection_state.is_dragging());
-            assert!(!input.tactical_mouse.captured);
+            assert!(!input.tactical_mouse.is_captured());
             assert!(input.tactical_mouse.left_held());
-            assert!(input.tactical_mouse.right_threshold_crossed);
-            assert_eq!(input.selection_order, [11, 12]);
-            assert_eq!(input.follow_target, Some(12));
-            assert_eq!((input.camera_x, input.camera_y), (30.0, 60.0));
-            assert!(input.keys_held.contains(&KeyCode::ArrowLeft));
-            assert!(input.keys_held.contains(&KeyCode::KeyT));
+            assert!(input.tactical_mouse.right_threshold_crossed());
+            assert_eq!(input.selection_order(), [11, 12]);
+            assert_eq!(input.follow_target(), Some(12));
+            assert_eq!((input.camera_x(), input.camera_y()), (30.0, 60.0));
+            assert!(input.is_key_held(KeyCode::ArrowLeft));
+            assert!(input.is_key_held(KeyCode::KeyT));
             // TypeSelect's latch 0x00B0FE65 survives the lock.
             assert!(input.type_select.held());
-            assert_eq!(input.queued_order_mode, OrderMode::Move);
+            assert_eq!(input.queued_order_mode(), OrderMode::Move);
         }
     }
 
@@ -183,10 +142,10 @@ mod tests {
             if building {
                 assert!(input.begin_building_placement("FixtureBuilding", 23, owner,));
             } else {
-                input.targeting_mode = Some(TargetingMode::SuperWeapon("FixtureSuper".to_owned()));
+                input.arm_super_weapon("FixtureSuper");
             }
-            input.building_placement_preview =
-                Some(crate::sim::production::BuildingPlacementPreview {
+            input.set_building_placement_preview(Some(
+                crate::sim::production::BuildingPlacementPreview {
                     rx: 10,
                     ry: 11,
                     width: 1,
@@ -202,7 +161,8 @@ mod tests {
                         slope: 0,
                     }],
                     wall_autofill_cells: vec![],
-                });
+                },
+            ));
             // All three latches the swallowed release used to strand.
             assert!(input.begin_minimap_press(winit::event::MouseButton::Left));
             input.selection_state.begin_drag(10.0, 20.0);
@@ -213,16 +173,16 @@ mod tests {
 
             assert!(!input.minimap_press_active());
             assert!(!input.selection_state.is_dragging());
-            assert!(!input.tactical_mouse.captured);
+            assert!(!input.tactical_mouse.is_captured());
             assert!(
                 input.tactical_mouse.left_held(),
                 "physical button state survives — the OS still holds it",
             );
             assert!(
-                input.targeting_mode.is_some(),
+                input.targeting_mode().is_some(),
                 "the armed cursor mode must survive the pause teardown",
             );
-            assert!(input.building_placement_preview.is_some());
+            assert!(input.building_placement_preview().is_some());
         }
     }
 
@@ -300,7 +260,7 @@ mod tests {
             if building {
                 assert!(input.begin_building_placement("FixtureBuilding", 23, owner));
             } else {
-                input.targeting_mode = Some(TargetingMode::SuperWeapon("FixtureSuper".to_owned()));
+                input.arm_super_weapon("FixtureSuper");
             }
             let mut gadgets = crate::ui::sidebar::gadget_flash::SidebarGadgetState::new();
             gadgets.repair_mode_on = true;
@@ -308,7 +268,7 @@ mod tests {
 
             super::cancel_placement_modes(&mut input, &mut gadgets);
 
-            assert_eq!(input.targeting_mode.is_some(), !building);
+            assert_eq!(input.targeting_mode().is_some(), !building);
             assert!(!gadgets.repair_mode_on && !gadgets.place_beacon_mode_on);
         }
     }

@@ -66,6 +66,12 @@ pub struct PlatformState {
     /// block it hands AppKit (`app::quit_guard`).
     #[cfg(target_os = "macos")]
     pub quit_guard: crate::app::quit_guard::QuitGuard,
+    /// Root package version (`env!("CARGO_PKG_VERSION")` of `vera20k`), passed
+    /// in from the process entry so extracted crates send the game's version.
+    client_version: &'static str,
+    /// Network compatibility version (`<package_version>:<VERA20K_NETWORK_BUILD>`),
+    /// computed once by the root crate and shared down to network services.
+    network_build_version: String,
 }
 
 /// The Options presentation choices a capture runs its battle at. A sealed
@@ -238,6 +244,8 @@ impl PlatformState {
         pause_on_focus_loss: bool,
         capture_client_size: Option<PhysicalSize<u32>>,
         launch_window_size: ScreenSize,
+        client_version: &'static str,
+        network_build_version: String,
     ) -> Self {
         Self {
             window,
@@ -267,7 +275,19 @@ impl PlatformState {
             // only swallows it during a match (see `app::quit_guard`).
             #[cfg(target_os = "macos")]
             quit_guard: crate::app::quit_guard::QuitGuard::install(),
+            client_version,
+            network_build_version,
         }
+    }
+
+    /// The game package version (e.g. `"0.4.9"`).
+    pub fn client_version(&self) -> &'static str {
+        self.client_version
+    }
+
+    /// The network compatibility build string (`<version>:<VERA20K_NETWORK_BUILD>`).
+    pub fn network_build_version(&self) -> &str {
+        &self.network_build_version
     }
 
     /// Whether the shell shows the LAN chat's send key and the narrower chat

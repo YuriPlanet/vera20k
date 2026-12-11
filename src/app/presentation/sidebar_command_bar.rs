@@ -24,7 +24,7 @@ pub(crate) fn layout_and_slots(
     let art = &current_sidebar_chrome(match_state, rules)?.command_bar;
     let layout = layout_on_frame(
         art,
-        crate::app::state::sidebar_frame(
+        crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,

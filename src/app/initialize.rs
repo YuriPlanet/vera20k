@@ -1270,6 +1270,8 @@ impl App {
                         config.pauses_on_focus_loss(),
                         capture_dimensions.map(|(w, h)| PhysicalSize::new(w, h)),
                         launch_window_size,
+                        env!("CARGO_PKG_VERSION"),
+                        crate::app::network_build_version(),
                     ),
                     config,
                     match_state: crate::app::match_runtime::state::MatchState {
@@ -1281,12 +1283,15 @@ impl App {
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
-                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(
-                            high_terrain_lift,
-                        ),
+                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(),
                         input: crate::app::input::state::MatchInputState::new(hotkey_bindings),
+                        messages: Default::default(),
                         match_presentation:
                             crate::app::presentation::state::MatchPresentationState {
+                                frame_cache:
+                                    crate::app::presentation::frame_cache::PresentationFrameCache::new(
+                                        high_terrain_lift,
+                                    ),
                                 sinking_waterlines: Default::default(),
                                 voxel_images: Default::default(),
                                 zshape_skips: Default::default(),
@@ -1310,12 +1315,7 @@ impl App {
                                 minimap_hud: Default::default(),
                                 added_grid_scroll: Vec::new(),
                                 tooltips: startup_tooltips,
-                                tooltip_epoch: Instant::now(),
-                                // The Constructor `0x005D39D0` (from Session's static
-                                // constructor `0x00697256`) leaves an empty list that
-                                // nothing posts to before Read_Scenario's Init.
-                                message_list: crate::ui::messages::MessageList::scenario(),
-                                chat: Default::default(),
+                                tactical_tip_cache: Default::default(),
                                 beacons: Default::default(),
                                 in_game_menu: crate::ui::pause_menu::InGameMenuState::default(),
                                 modal_latch: true,
@@ -1521,7 +1521,7 @@ impl App {
                         network_setup_protocol: None,
                         wol_art: Vec::new(),
                         wol_buddies: Default::default(),
-                        wol_test_buddies: crate::app::shell_wol::test_service_buddies(),
+                        wol_test_buddies: crate::app::shell_wol_driver::test_service_buddies(),
                         wol_test_guest: Default::default(),
                         wol_lobby_globals: Default::default(),
                         wol_preferences: Default::default(),
@@ -1657,12 +1657,32 @@ impl App {
 /// it too (`map_picture::session`).
 ///
 /// `RA2_QUICKPLAY_AI_COUNT=N` turns the shortcut into an AI-only match: N
-/// computer houses build and fight, while the single local slot is a
+/// computer houses build and fight (at least 2, since a seated observer enters
+/// `MPlayer_Defeated` on frame 1), while the single local slot is a
 /// non-playing observer (no base, no starting forces). The fixture path
 /// (count 0) keeps its no-bases, no-forces semantics unchanged.
 pub(crate) fn quickplay_launch_session(
     selected_map: String,
     modes: &[crate::skirmish_modes::SkirmishGameMode],
+) -> Option<crate::skirmish_launch::SkirmishLaunchSession> {
+    let ai_count = std::env::var("RA2_QUICKPLAY_AI_COUNT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
+    let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
+        Ok("easy") => crate::skirmish_launch::AiDifficulty::Easy,
+        Ok("normal") => crate::skirmish_launch::AiDifficulty::Normal,
+        _ => crate::skirmish_launch::AiDifficulty::Hard,
+    };
+    quickplay_launch_session_with_ai(selected_map, modes, ai_count, difficulty)
+}
+
+fn quickplay_launch_session_with_ai(
+    selected_map: String,
+    modes: &[crate::skirmish_modes::SkirmishGameMode],
+    ai_count: usize,
+    difficulty: crate::skirmish_launch::AiDifficulty,
 ) -> Option<crate::skirmish_launch::SkirmishLaunchSession> {
     use crate::skirmish_launch::{
         AiDifficulty, BATTLE_MODE_ID, LaunchCountry, LaunchStartPosition, LaunchTeam,
@@ -1672,18 +1692,15 @@ pub(crate) fn quickplay_launch_session(
         log::warn!("RA2_QUICKPLAY needs the MPModesMD.ini Battle row; not launching");
         return None;
     };
-    let ai_count = std::env::var("RA2_QUICKPLAY_AI_COUNT")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
+    let ai_count = ai_count.min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
     if ai_count > 0 {
-        // Retail's hardest row is `[Difficult]`; the dashboard calls it
-        // "brutal"/"冷酷". `AiDifficulty::Hard` is its VERA representation.
-        let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
-            Ok("easy") => AiDifficulty::Easy,
-            Ok("normal") => AiDifficulty::Normal,
-            _ => AiDifficulty::Hard,
+        let ai_count = if ai_count == 1 {
+            log::warn!(
+                "RA2_QUICKPLAY_AI_COUNT=1 leaves only one AI contender for an observer match; using 2"
+            );
+            2
+        } else {
+            ai_count
         };
         let countries = [
             LaunchCountry::Russia,
@@ -1710,19 +1727,6 @@ pub(crate) fn quickplay_launch_session(
         log::info!(
             "RA2_QUICKPLAY: {ai_count} {difficulty:?} AI opponents on {selected_map}, local slot is an observer"
         );
-        // An observer owns no vision — its fog grid reveals nothing — and only
-        // a dashboard draws the map without shroud. Say why the picture is
-        // empty here instead of leaving it to be discovered on screen.
-        #[cfg(feature = "telemetry-dashboard")]
-        let dashboard = std::env::var_os(crate::app::telemetry_server::ENV_ADDR).is_some();
-        #[cfg(not(feature = "telemetry-dashboard"))]
-        let dashboard = false;
-        if !dashboard {
-            log::warn!(
-                "RA2_QUICKPLAY: this launch has no dashboard, so the observer has no vision and the \
-                 picture stays black (start a telemetry-dashboard build with VERA_TELEMETRY_ADDR)"
-            );
-        }
         return Some(session);
     }
     Some(SkirmishLaunchSession::from_rows(
@@ -1849,6 +1853,26 @@ mod tests {
                 .ai_slots()
                 .iter()
                 .all(|slot| !slot.valid)
+        );
+    }
+
+    #[test]
+    fn quickplay_observer_clamps_single_ai_to_two_contenders() {
+        let session = quickplay_launch_session_with_ai(
+            "observer.mmx".into(),
+            &crate::skirmish_modes::stock_skirmish_modes(),
+            1,
+            crate::skirmish_launch::AiDifficulty::Hard,
+        )
+        .unwrap();
+        assert_eq!(
+            session.humans[0].role,
+            crate::skirmish_launch::LaunchHumanRole::Observer
+        );
+        assert_eq!(
+            session.opponents.len(),
+            2,
+            "AI-only observer quickplay needs at least two AI contenders"
         );
     }
 

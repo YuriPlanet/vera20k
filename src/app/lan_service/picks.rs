@@ -73,7 +73,7 @@ pub(super) fn decoded_pick(
 /// publication uses. Type3 initializes start/team to Random.
 /// Subsequent authoritative host options own their selected values
 /// (696FF0/697020 at5E060D..5E061A).
-pub(super) fn decoded_participant(
+pub fn decoded_participant(
     country: i32,
     color: i32,
     initial: &SkirmishLocalSlot,
@@ -83,7 +83,7 @@ pub(super) fn decoded_participant(
 
 /// The host's read of a guest's `R` packet: the four words the shell
 /// wrote, decoded as one pick, and whether the seat watches.
-pub(super) fn decoded_player_choices(
+pub fn decoded_player_choices(
     text: &[u8],
     old: &SkirmishLocalSlot,
 ) -> Result<(SkirmishLocalSlot, bool)> {

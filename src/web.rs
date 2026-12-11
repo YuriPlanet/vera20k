@@ -3,7 +3,7 @@ pub(crate) use crate::render::graphics_loss;
 pub(crate) mod loop_wake;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
-pub(crate) mod sim_worker;
+pub(crate) use vera20k_render::sim_worker;
 pub(crate) use vera20k_app_leaf::web::{host, ime};
 
 use std::cell::RefCell;

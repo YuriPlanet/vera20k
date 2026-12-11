@@ -219,6 +219,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Dokumentation
 
 - [Dokumentations-Atlas](https://yuriplanet.github.io/vera20k/atlas/): die gesamte Dokumentation im Browser nach Thema durchsuchen — Gameplay, Erweiterungen, Build, Regeln, Oberfläche und Mehrspieler.
+- [Repository-Statistiken](https://yuriplanet.github.io/vera20k/stats/): Zeilen Rust-Code über 150 Tage, Testanzahl, unsafe-Anteil und Refactoring-Ziele nach Subsystem.
 - [WebAssembly-Vorschau](../en/wasm.md): ein optionaler Einzelspieler-Build, der im Browser läuft.
 - [Modding-Anleitung](../en/modding.md): was Mods können und was nicht und worin sich VERA20K vom Originalspiel unterscheidet.
 - [INI-Profile](../en/ini-roots.md): Regel-, Grafik- und KI-Dateien auswählen.
@@ -229,3 +230,5 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Vergleiche mit dem Original](../../tools/native_oracle.md): Verhalten mit dem Originalspiel vergleichen.
 
 Übersetzung von [README.md](../../README.md); bitte mit der englischen Version synchron halten.
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K-Repository-Statistiken: Zeilen Rust-Code über 150 Tage, automatisierte Tests, Crates, sicheres Rust und technische Schulden" width="100%"></a>

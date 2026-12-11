@@ -241,12 +241,11 @@ pub(crate) fn pending(
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &crate::app::match_runtime::state::MatchState,
 ) -> bool {
-    *screen == crate::app::GameScreen::InGame
-        && (match_state.frame_stopped
-            || match_state.sim_runtime.runtime().is_some_and(|rt| {
-                rt.simulation.pending_network_failure().is_some()
-                    || rt.simulation.pending_network_interruption().is_some()
-            }))
+    super::sim_tick::network_failure_pending(
+        screen,
+        match_state.frame_stopped,
+        &match_state.sim_runtime,
+    )
 }
 
 /// BACK on Android: its single button finishes the box, so the press
@@ -282,7 +281,7 @@ pub(crate) fn show(
         }
         match_state.network_failure = Some(NetworkFailureModal::default());
         match_state.input.cancel_tactical_drag();
-        match_state.input.keys_held.clear();
+        match_state.input.clear_held_keys();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
     }
     shell_controller.ensure_active(DIALOG);
@@ -340,7 +339,7 @@ pub(crate) fn key(
     show(platform, dialogs, match_state);
     if let PhysicalKey::Code(code) = event.physical_key {
         if !event.state.is_pressed() {
-            match_state.input.keys_held.remove(&code);
+            match_state.input.release_held_key(code);
         } else if !event.repeat
             && let Some(key) = crate::ui::shell::controller::gui_key(code, false)
         {
@@ -442,7 +441,7 @@ pub(crate) fn mouse(
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
 

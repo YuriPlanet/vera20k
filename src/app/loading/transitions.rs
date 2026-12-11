@@ -334,7 +334,10 @@ pub(crate) fn install_world_presentation(
     // Ctrl+Alt+H flips it from there and writes it back to the profile.
     let help = settings.convenience_help();
     match_state.match_presentation.convenience_help = help;
-    match_state.sim_runtime.show_status_rows(help);
+    match_state
+        .match_presentation
+        .frame_cache
+        .show_status_rows(&match_state.sim_runtime, help);
     match_state.match_presentation.house_roster = map.house_roster;
     strings.install_world(assets.csf);
     match_state.match_presentation.theater_name = map.theater_name;
@@ -644,10 +647,9 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
 pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadResult) {
     // Retiring Radar may record a service input after the outgoing frame.
     // Publish that frame before the retire/reset sequence.
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
-    crate::app::match_runtime::scenario_pause::reset_clock(
-        &mut state.match_state.match_presentation,
-    );
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    state.match_state.match_presentation.scenario_pause = Default::default();
+    state.match_state.match_presentation.narrative_sync = Default::default();
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -701,7 +703,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
 
     // Close the outgoing diagnostic timeline before replacing its runtime.
-    crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
+    crate::app::match_runtime::sim_tick_driver::close_replay_segment_for_new_timeline(state);
     // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
     // and NPatch (#2931): clear residual screen shake on scenario transitions.
     let reset_screen_shake =
@@ -735,6 +737,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             .random_map_retention
             .discard_pending_mapgen_on_simulation_install();
     } else if let Some(outgoing) = state.match_state.sim_runtime.take_runtime() {
+        state.match_state.match_presentation.retire_frame();
         // The generic fallback drops its resident Simulation. MapGen is
         // process-global in gamemd, so retain its cursor before that drop.
         let continuation = outgoing.simulation.mapgen_continuation_for_fresh_load();
@@ -885,14 +888,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation,
+            &state.match_state.match_presentation.sidebar_layout_spec,
             &state.settings,
         );
     let (centring_width, centring_height) = crate::app::input::camera::tactical_centring_size(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.match_presentation.sidebar_layout_spec,
         &state.settings,
     );
     let (camera_x, camera_y) = crate::app::input::camera::tactical_camera_top_left(
@@ -902,7 +905,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         ),
         centring_width as f32,
         centring_height as f32,
-        state.match_state.input.zoom_level,
+        state.match_state.input.zoom_level(),
     );
     crate::app::input::camera::reset_camera_for_new_scenario(&mut state.match_state.input);
     state.match_state.input.cursor_visibility.reset();
@@ -912,11 +915,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
     // gamemd's scenario reader fills all four camera bookmarks with the opening
     // view cell, so F1 before any Ctrl+F1 is a valid "go home".
+    let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::seed_view_bookmarks_from_opening_view(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &mut state.match_state,
+        input,
+        world,
         &state.settings,
         result.scenario.opening_view_cell,
     );
@@ -941,40 +946,42 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     {
         message_list.set_width(tactical_width as i32);
     }
-    state.match_state.match_presentation.message_list = message_list;
+    state.match_state.messages.replace_list(message_list);
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    crate::app::input::messages::post_layout_problem(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.strings,
-        &mut sounds,
-        &state.settings,
-    );
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
-    crate::app::input::messages::post_art_problems(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.strings,
-        &mut sounds,
-        &state.settings,
-    );
+    {
+        let mode = state.match_state.session_mode();
+        let scroll_text = state.frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        crate::app::input::messages::post_layout_problem(
+            &mut ctx,
+            &mut sounds,
+            match_state.match_presentation.match_layouts.problems(),
+        );
+        crate::app::input::messages::post_art_problems(&mut ctx, &mut sounds);
+    }
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -988,7 +995,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.audio.sfx_player,
         sounds,
     );
-    state.match_state.match_presentation.chat = Default::default();
+    state.match_state.messages.reset_chat();
     // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).
     // Display Init_Clear4A88C0 clears +11B0..+11B2, not beacon mode +11B4.
     state.match_state.match_presentation.beacons = Default::default();
@@ -999,15 +1006,17 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .clear_for_new_scenario();
     state.match_state.input.cancel_minimap_press();
     state.match_state.input.tactical_mouse.reset_for_new_view();
-    state.match_state.input.keys_held.clear();
-    state.match_state.input.cursor_x = tactical_x as f32 + tactical_width as f32 * 0.5;
-    state.match_state.input.cursor_y = tactical_y as f32 + tactical_height as f32 * 0.5;
+    state.match_state.input.clear_held_keys();
+    state.match_state.input.set_cursor_position(tactical_x as f32 + tactical_width as f32 * 0.5, tactical_y as f32 + tactical_height as f32 * 0.5);
     state.platform.frame_pacer.reset_for_new_world();
     state
         .match_state
         .network_quality
         .reset(state.platform.frame_pacer.total_render_deferrals());
-    state.match_state.input.queued_order_mode = render::OrderMode::Move;
+    state
+        .match_state
+        .input
+        .set_queued_order_mode(render::OrderMode::Move);
     state.match_state.match_audio.reset_for_new_match();
     state.match_state.sandbox_full_visibility = result.scenario.sandbox_full_visibility;
     // The match's client modules, now that the world, its rules modules and
@@ -1085,9 +1094,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
             let installed = crate::app::lan_service::install_gameplay(
-                &state.platform,
-                &state.config,
-                &mut state.match_state,
+                state.platform.capture.running(),
+                state.config.game_config(),
+                &mut state.match_state.lan_service,
+                &mut state.match_state.live_network,
+                &state.match_state.session,
+                &mut state.match_state.sim_runtime,
+                &mut state.match_state.network_quality,
                 &mut state.process_assets,
             );
             if installed.is_ok() {
@@ -1164,7 +1177,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::match_runtime::watching::begin_replay_observer_view(
+                crate::app::input_driver::begin_replay_observer_view(
                     &state.platform,
                     &mut state.match_state,
                     rules_source,
@@ -1199,7 +1212,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
             if !initial_replay_effects.is_empty() {
-                crate::app::match_runtime::sim_tick::apply_trigger_effects(
+                crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
                     &initial_replay_effects,
                 );
@@ -1261,14 +1274,14 @@ fn install_watcher(
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     external_launch: bool,
 ) {
-    if !crate::app::match_runtime::watching::active(match_state) {
+    if !match_state.is_watching() {
         return;
     }
     if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
         runtime.simulation.install_watcher();
     }
     if external_launch {
-        crate::app::match_runtime::watching::begin_on_observers_view(
+        crate::app::input_driver::begin_watching_on_observers_view(
             platform,
             match_state,
             rules_source,

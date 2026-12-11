@@ -193,8 +193,8 @@ pub(crate) fn top_software_cursor<'a, R>(
         texture,
         SpriteInstance {
             position: [
-                match_state.input.cursor_x - sequence.hotspot[0] * scale,
-                match_state.input.cursor_y - sequence.hotspot[1] * scale,
+                match_state.input.cursor_x() - sequence.hotspot[0] * scale,
+                match_state.input.cursor_y() - sequence.hotspot[1] * scale,
             ],
             size: [frame.width * scale, frame.height * scale],
             uv_origin: [0.0, 0.0],

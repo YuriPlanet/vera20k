@@ -82,7 +82,7 @@ pub(crate) fn build_instances(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     // Screen-space lanes add back the world camera the UI shader subtracts,
@@ -91,7 +91,8 @@ pub(crate) fn build_instances(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let font = &renderer.bit_font;

@@ -56,12 +56,10 @@ match and its logs; closing the game revokes it.
 
 ## Watching AI play each other
 
-`RA2_QUICKPLAY` with `RA2_QUICKPLAY_AI_COUNT=N` turns the quickplay shortcut
-into an AI-only match: the local slot is an observer with no base, no starting
-forces and no vision. Only the dashboard draws the map without shroud, so an
-observer match is watchable through it and nowhere else — in a dashboard build
-launched without `VERA_TELEMETRY_ADDR` the picture stays black and
-`logs/ra2.log` says why.
+`RA2_QUICKPLAY` with `RA2_QUICKPLAY_AI_COUNT=N` (`N >= 2`) turns the quickplay
+shortcut into an AI-only match: the local slot is a seated observer with no base
+and no starting forces. On frame 1 the observer enters `MPlayer_Defeated` and
+reveals the entire map in the game window as well as in the dashboard.
 
 A match loaded in this launch waits at its first frame until the dashboard asks
 it to start, so a recording opens on the match's own frame zero.

@@ -1,0 +1,117 @@
+[package]
+name = "vera20k-app-services"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k client services layer: LAN service, online lobby/relay live service, lobby phrases, services protocol vocabulary, and external spawn room/request codecs"
+publish = false
+# The manifest sits in `src/app/services_layer/` and declares each services-layer
+# module at its original `src/app/...` path so rustc names every file and test
+# identically to when they lived in `vera20k`.
+build = "../../app_services_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+app-services = ["app"]
+
+[features]
+wasm = [
+    "vera20k-core/wasm",
+    "vera20k-i18n/wasm",
+    "vera20k-ui/wasm",
+    "vera20k-app-leaf/wasm",
+    "vera20k-app-match/wasm",
+    "getrandom/wasm_js",
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:js-sys",
+]
+wasm-net = ["wasm", "vera20k-core/wasm-net"]
+wasm-lan = ["wasm-net", "vera20k-core/wasm-lan"]
+wasm-threads = [
+    "wasm",
+    "vera20k-core/wasm-threads",
+    "vera20k-app-leaf/wasm-threads",
+    "vera20k-app-match/wasm-threads",
+]
+dev-overlays = [
+    "vera20k-core/dev-overlays",
+    "vera20k-app-leaf/dev-overlays",
+    "vera20k-app-match/dev-overlays",
+]
+telemetry-dashboard = [
+    "vera20k-core/telemetry",
+    "vera20k-app-leaf/telemetry-dashboard",
+    "vera20k-app-match/telemetry-dashboard",
+]
+debug-tools = [
+    "telemetry-dashboard",
+    "dev-overlays",
+    "vera20k-core/debug-tools",
+    "vera20k-app-leaf/debug-tools",
+    "vera20k-app-match/debug-tools",
+]
+perf = [
+    "vera20k-core/telemetry",
+    "vera20k-app-leaf/perf",
+    "vera20k-app-match/perf",
+]
+# Test helpers higher client crates' tests use; their dev-dependencies enable it.
+test-support = [
+    "vera20k-core/test-support",
+    "vera20k-i18n/test-support",
+    "vera20k-ui/test-support",
+    "vera20k-app-leaf/test-support",
+    "vera20k-app-match/test-support",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-app-services = []
+
+[dependencies]
+vera20k-core = { path = "../.." }
+vera20k-i18n = { path = "../../i18n" }
+vera20k-ui = { path = "../../ui" }
+vera20k-app-leaf = { path = "../leaf" }
+vera20k-app-match = { path = "../match_layer" }
+
+anyhow = { workspace = true }
+base64 = "0.22"
+getrandom = { version = "=0.3.4" }
+icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+ureq = { version = "3.5", default-features = false, features = ["rustls", "json", "platform-verifier"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"] }
+webpki-roots = "1.0"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+
+[dev-dependencies]
+vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
+vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
+vera20k-ui = { path = "../../ui", features = ["test-support"] }
+vera20k-app-leaf = { path = "../leaf", features = ["test-support"] }
+vera20k-app-match = { path = "../match_layer", features = ["test-support"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

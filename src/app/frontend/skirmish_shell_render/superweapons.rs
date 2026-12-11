@@ -6,7 +6,7 @@ use super::SkirmishShellChromeAtlas;
 use super::gui_paint::{GuiStyle, paint_gui_with};
 use super::wol_lobby::POPUP_DEPTHS;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;

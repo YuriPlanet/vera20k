@@ -219,6 +219,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Belgeler
 
 - [Belge Atlası](https://yuriplanet.github.io/vera20k/atlas/): tüm belgelere tarayıcıda oynanış, eklentiler, derleme, kurallar, arayüz ve çok oyunculu oyun gibi konulara göre göz atın.
+- [Depo İstatistikleri](https://yuriplanet.github.io/vera20k/stats/): 150 günlük Rust kod satırları, test sayısı, unsafe kullanımı ve alt sistemlere göre yeniden düzenleme hedefleri.
 - [WebAssembly önizlemesi](../en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
 - [Mod yapım kılavuzu](../en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
 - [INI profilleri](../en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
@@ -229,3 +230,5 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Orijinalle karşılaştırmalar](../../tools/native_oracle.md): davranışı orijinal oyunla karşılaştırma.
 
 [README.md](../../README.md) dosyasının çevirisidir; lütfen İngilizce sürümle güncel tutun.
+
+<a href="https://yuriplanet.github.io/vera20k/stats/"><img src="https://yuriplanet.github.io/vera20k/stats/repo-stats.svg" alt="VERA20K depo istatistikleri: 150 günlük Rust kod satırları, otomatik testler, crate'ler, güvenli Rust oranı ve teknik borç göstergeleri" width="100%"></a>

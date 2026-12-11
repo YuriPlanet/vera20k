@@ -435,12 +435,11 @@ fn wind_down_retired(
         false,
     );
     if let Some(input) = pause {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,
@@ -627,12 +626,11 @@ fn play_head(
         .radar_movies
         .set_scenario_pause(pause)
     {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,
@@ -718,20 +716,16 @@ fn play_head(
     }
     for (text, duration) in due {
         let mut sounds = UiSounds::default();
-        crate::app::input::messages::post_movie_subtitle(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            &mut sounds,
             settings,
-            &text,
-            duration,
         );
+        crate::app::input::messages::post_movie_subtitle(&mut ctx, &mut sounds, &text, duration);
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -765,12 +759,11 @@ fn play_head(
             );
         }
         if let Some(input) = service {
-            crate::app::match_runtime::scenario_pause::apply_pause_service(
+            match_state.apply_pause_service(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
                 process_assets,
@@ -881,12 +874,11 @@ pub(crate) fn retire(
         radar.retire_movies();
     }
     if held {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,

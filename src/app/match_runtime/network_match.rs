@@ -3,31 +3,28 @@
 //! `Network__DestroyConnection 0x005DA750`, which the loading timeout and
 //! the departure share.
 //!
-//! It also owns the in-match stall: `Wait_For_Players 0x00648710` (the
-//! `0x00648067` call) and its connection dialog 0xEA (proc `0x0064AE50`).
+//! It also owns the in-match stall state machine: `Wait_For_Players 0x00648710`
+//! (the `0x00648067` call) and its connection dialog 0xEA model (`0x0064AE50`).
 //! The live command session decides when a wait begins and which peer is
-//! behind; this module owns the dialog, its timers, the kick votes and the
-//! connection removal. A network match without a live session (a replay)
-//! never waits.
+//! behind; this module owns the wait state, timers, kick votes, list-line
+//! wrapping and connection removal. A network match without a live session
+//! (a replay) never waits.
 
-use crate::app::match_runtime::sim_host::SimWrite;
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::frame_pacer::LocalFramePacer;
 use crate::app::match_runtime::session::{MatchSession, WallBucketTimer};
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::strings::Strings;
-use crate::app::ui_sound::UiSounds;
-use crate::net::live_commands::{LiveWaitInfo, LiveWaitKind, MatchSpeedChange, SpeedRefusal};
+use crate::net::live_commands::{
+    LiveCommandSession, LiveWaitInfo, LiveWaitKind, NetworkRecoveryStatus,
+};
+use crate::render::bit_font::BitFont;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::shell::connection::{ConnectionPage, ConnectionRow};
-use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::geom::RectPx;
 
 /// The network FPS whose 1000/FPS ms interval Main_Tick arms
 /// (`MainTick55D4FB`): the relay's rate in sequenced online play, else the
@@ -39,18 +36,14 @@ use crate::ui::shell::controller::DialogController;
 /// (UpdatePeerFrameLag652187), up to 30 ms. VERA's multi-human online
 /// matches use the relay clock. A locally paced solo match has no peer to
 /// measure, and LAN never adds this delay.
-pub(crate) fn frame_budget(
-    match_state: &crate::app::match_runtime::state::MatchState,
+pub fn frame_budget(
+    live_network: Option<&LiveCommandSession>,
+    sim_runtime: &SimHost,
 ) -> Option<u16> {
-    if let Some(fps) = match_state
-        .live_network
-        .as_ref()
-        .and_then(|live| live.relay_frames_per_second())
-    {
+    if let Some(fps) = live_network.and_then(|live| live.relay_frames_per_second()) {
         return Some(fps);
     }
-    let timing = match_state
-        .sim_runtime
+    let timing = sim_runtime
         .runtime()?
         .simulation
         .session()
@@ -60,27 +53,25 @@ pub(crate) fn frame_budget(
 
 /// One game frame's length in milliseconds, as the pacer admits frames;
 /// `None` with no match or at unlimited speed.
-pub(crate) fn game_frame_ms(
-    platform: &crate::app::PlatformState,
-    match_state: &crate::app::match_runtime::state::MatchState,
+pub fn game_frame_ms(
+    frame_pacer: &LocalFramePacer,
+    live_network: Option<&LiveCommandSession>,
+    sim_runtime: &SimHost,
 ) -> Option<f32> {
     let speed = crate::sim::game_options::clamp_game_speed(
-        match_state
-            .sim_runtime
+        sim_runtime
             .runtime()?
             .simulation
             .session()
             .game_options()
             .game_speed,
     );
-    platform
-        .frame_pacer
-        .budget_ms(speed, frame_budget(match_state))
+    frame_pacer.budget_ms(speed, frame_budget(live_network, sim_runtime))
 }
 
 /// DestroyConnection's error argument (`EDX`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConnectionError {
+pub enum ConnectionError {
     /// 0: the peer left (global Departure or executed EXIT).
     /// `TXT_LEFT_GAME`, nothing queued by DestroyConnection itself.
     Left,
@@ -91,7 +82,7 @@ pub(crate) enum ConnectionError {
 }
 
 impl ConnectionError {
-    fn code(self) -> i32 {
+    pub fn code(self) -> i32 {
         match self {
             Self::Left => 0,
             Self::Lost => 1,
@@ -108,25 +99,25 @@ impl ConnectionError {
 
 /// The line DestroyConnection posts for a destroyed connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConnectionDestroyed {
-    pub(crate) owner: InternedId,
-    pub(crate) key: &'static str,
+pub struct ConnectionDestroyed {
+    pub owner: InternedId,
+    pub key: &'static str,
     /// VERA shared control: the player who left a House others share,
     /// named in place of the House.
-    pub(crate) player: Option<String>,
+    pub player: Option<String>,
 }
 
 /// `Network__DestroyConnection 0x005DA750` for participant `source_index`.
 /// Returns early, with no line, when the House is not human (`0x005DA78F`);
 /// a participant already disconnected has no connection record, so its
 /// caller never reaches here twice. The line itself is posted by
-/// [`post_connection_line`] once the simulation is installed.
-pub(crate) fn destroy_connection(
+/// `network_match_driver::post_connection_line` once the simulation is installed.
+pub fn destroy_connection(
     session: &mut MatchSession,
     sim: &mut Simulation,
     source_index: usize,
     error: ConnectionError,
-    live: Option<&mut crate::net::live_commands::LiveCommandSession>,
+    live: Option<&mut LiveCommandSession>,
 ) -> Option<ConnectionDestroyed> {
     let owner = sim
         .interner()
@@ -190,13 +181,14 @@ pub(crate) fn destroy_connection(
             // that index unless players share Houses.
             let local = sim.control_projection().local_command_house();
             let sender = source_house(session, sim, source_index);
-            if let (Some(local), Some(sender)) = (local, sender) {
-                let local = sim.interner().resolve(local).to_string();
-                crate::app::input::commands::schedule_command_in_sim(
-                    sim,
-                    &local,
-                    crate::sim::command::Command::RemovePlayer { source: sender },
+            if let (Some(local), Some(sender)) = (local, sender)
+                && let Some(record) = sim.encode_remove_player_record(local, sender)
+            {
+                let envelope = crate::sim::command::CommandEnvelope::synchronized(
+                    record,
+                    sim.session().tick(),
                 );
+                let _ = sim.issue_local_command(envelope);
             }
         }
     }
@@ -223,10 +215,10 @@ pub(crate) fn destroy_connection(
 
 /// ProcessGlobalPackets48D81A identifies a type10 Departure by the active
 /// private connection's exact endpoint (540FA0/541000/53EE70), not its name.
-pub(crate) fn receive_departure(
+pub fn receive_departure(
     session: &mut MatchSession,
     sim: &mut Simulation,
-    live: &mut crate::net::live_commands::LiveCommandSession,
+    live: &mut LiveCommandSession,
     endpoint: std::net::SocketAddrV4,
 ) -> Option<ConnectionDestroyed> {
     // In sequenced play only the relay's committed departure can mutate
@@ -239,329 +231,27 @@ pub(crate) fn receive_departure(
     destroy_connection(session, sim, source, ConnectionError::Left, Some(live))
 }
 
-/// DestroyConnection's line (`0x005DA7A9..0x005DA83E`): the template with the
-/// House's UI name, in its HouseType's `Color=` scheme (`[[House+0x34]+0xC0]`).
-pub(crate) fn post_connection_line(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    destroyed: ConnectionDestroyed,
-) {
-    let color = crate::app::input::messages::HouseLineColor::Country;
-    match destroyed.player {
-        Some(player) => crate::app::input::messages::post_player_house_line(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            destroyed.key,
-            destroyed.owner,
-            &player,
-            color,
-        ),
-        None => crate::app::input::messages::post_house_line(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            destroyed.key,
-            destroyed.owner,
-            color,
-        ),
-    }
-}
-
-/// The executed EXIT events of remote senders this frame: each runs
-/// DestroyConnection(house, 0) (`0x0064C9B1`). Remote sources the relay ended
-/// for silence run DestroyConnection(house, 1) after their EVENT_REMOVEPLAYER.
-pub(crate) fn drain_departures(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    // A tick on the simulation thread stops a network frame at Queue_AI,
-    // before the dispatch that executes departures, so it has none; taking
-    // the world here would only wait for it.
-    if match_state.sim_runtime.is_lent() {
-        return;
-    }
-    if match_state.sim_runtime.runtime().is_none() {
-        return;
-    }
-    let departed = match_state.sim_runtime.take_departed_senders();
-    for sender in departed {
-        let Some(runtime) = match_state.sim_runtime.runtime() else {
-            return;
-        };
-        let Some(source) =
-            house_source(&match_state.session, &runtime.simulation, i32::from(sender))
-        else {
-            continue;
-        };
-        kick(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            source,
-            ConnectionError::Left,
-        );
-    }
-    let lost = match_state
-        .live_network
-        .as_mut()
-        .map(|live| live.take_lost_houses())
-        .unwrap_or_default();
-    for house in lost {
-        let Some(runtime) = match_state.sim_runtime.runtime() else {
-            return;
-        };
-        let Some(source) =
-            house_source(&match_state.session, &runtime.simulation, i32::from(house))
-        else {
-            continue;
-        };
-        kick(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            source,
-            ConnectionError::Lost,
-        );
-    }
-}
-
-/// The relay's rate changes in frames dispatched so far, one line each.
-/// The relay slows a match whose player's PC cannot keep up; native lockstep
-/// slows to its slowest player without a line. A game speed this player set
-/// that the relay refused gets a line saying why. A speed someone set is the
-/// GAMESPEED event's own line (`HudMessage::PlayerChangedSpeed`).
-pub(crate) fn post_speed_changes(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    let changes = match_state
-        .live_network
-        .as_mut()
-        .map(|live| live.take_speed_changes())
-        .unwrap_or_default();
-    for change in changes {
-        let text = match change {
-            MatchSpeedChange::SlowedBy(house) => {
-                match_state.network_quality.record_slowdown(house);
-                match house_player_name(match_state, house) {
-                    Some(name) => {
-                        crate::i18n::tr_fill("VERA:PlayerSlowingGame", &[("name", &name)])
-                    }
-                    None => crate::i18n::tr("VERA:SomeoneSlowingGame"),
-                }
-            }
-            MatchSpeedChange::Normal => crate::i18n::tr("VERA:GameSpeedNormal"),
-            MatchSpeedChange::Refused(refused) => crate::i18n::tr(match refused {
-                SpeedRefusal::Cooldown => "VERA:GameSpeedWait",
-                SpeedRefusal::Paused => "VERA:GameSpeedPaused",
-                SpeedRefusal::Unavailable => "VERA:GameSpeedUnavailable",
-            }),
-        };
-        crate::app::input::messages::post_relay_notice(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            &text,
-        );
-    }
-}
-
-/// VERA: other players' shared pauses and resumes in frames dispatched so
-/// far, one line each naming who asked. A line without a name would say no
-/// more than the pause's own notice (`messages::show_status_notices`), so
-/// there is none.
-pub(crate) fn post_pause_changes(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    let changes = match_state
-        .live_network
-        .as_mut()
-        .map(|live| live.take_pause_changes())
-        .unwrap_or_default();
-    for change in changes {
-        let Some(name) = house_player_name(match_state, change.house) else {
-            continue;
-        };
-        let key = if change.paused {
-            "VERA:PlayerPausedGame"
-        } else {
-            "VERA:PlayerResumedGame"
-        };
-        let text = crate::i18n::tr_fill(key, &[("name", &name)]);
-        crate::app::input::messages::post_relay_notice(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            &text,
-        );
-    }
-}
-
-/// VERA: other players the relay stopped hearing for 10 seconds, or hears
-/// again, then players it names as unable to keep up, this game's own among
-/// them, or caught up again (relay README "Behind"), one line each. gamemd
-/// holds the match and names a silent player in its Wait_For_Players dialog
-/// (called from ProcessNetwork `0x0064800E`); the relay plays on without
-/// them, so the others read it.
-pub(crate) fn post_connection_changes(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    let (connections, lags) = match_state
-        .live_network
-        .as_mut()
-        .map(|live| (live.take_connection_changes(), live.take_lag_changes()))
-        .unwrap_or_default();
-    let named = |house: i8, key: &str| {
-        house_player_name(match_state, house)
-            .map(|name| crate::i18n::tr_fill(key, &[("name", &name)]))
-    };
-    let lines: Vec<String> = connections
-        .into_iter()
-        .filter_map(|change| {
-            let key = if change.responding {
-                "VERA:PlayerResponding"
-            } else {
-                "VERA:PlayerNotResponding"
-            };
-            named(change.house, key)
-        })
-        .chain(
-            lags.into_iter()
-                .filter_map(|change| match (change.own, change.behind) {
-                    (true, true) => Some(crate::i18n::tr("VERA:YouCannotKeepUp")),
-                    (true, false) => Some(crate::i18n::tr("VERA:YouCaughtUp")),
-                    (false, true) => named(change.house, "VERA:PlayerCannotKeepUp"),
-                    (false, false) => named(change.house, "VERA:PlayerCaughtUp"),
-                }),
-        )
-        .collect();
-    for text in lines {
-        crate::app::input::messages::post_relay_notice(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            &text,
-        );
-    }
-}
-
 /// VERA: the label of what this game's connection to the game server is
 /// going through, if anything: reconnecting, or catching up with the
 /// relay's frames, which a returning game does as it rejoins.
 /// `messages::show_status_notices` shows it as a message row.
-pub(crate) fn recovery_notice(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
+pub fn recovery_notice(
+    live_network: Option<&LiveCommandSession>,
+    sim_runtime: &SimHost,
+    now_ms: u32,
+    relay_pass_lapsed: bool,
 ) -> Option<&'static str> {
-    use crate::app::shell_wol::relay_pass_lapsed;
-    use crate::net::live_commands::NetworkRecoveryStatus;
-    let live = match_state.live_network.as_ref()?;
-    let frame = match_state
-        .sim_runtime
+    let live = live_network?;
+    let frame = sim_runtime
         .runtime()?
         .simulation
         .session()
         .binary_frame();
-    let now = super::frame_pacer::wall_clock_ms() as u32;
-    Some(match live.recovery_status(now, frame)? {
+    Some(match live.recovery_status(now_ms, frame)? {
         // The relay drops a lapsed pass, which only the lobby can renew: then
         // waiting cannot help. The ticket's expiry is lobby time, so the pass's
         // life is timed from its receipt, as its renewal is.
-        NetworkRecoveryStatus::Reconnecting if relay_pass_lapsed(frontend.wol.as_ref(), now) => {
-            "VERA:ReconnectPassLapsed"
-        }
+        NetworkRecoveryStatus::Reconnecting if relay_pass_lapsed => "VERA:ReconnectPassLapsed",
         NetworkRecoveryStatus::Reconnecting => "VERA:Reconnecting",
         NetworkRecoveryStatus::CatchingUp { .. } if live.restoring_match() => "VERA:Rejoining",
         NetworkRecoveryStatus::CatchingUp { .. } => "VERA:CatchingUp",
@@ -569,65 +259,20 @@ pub(crate) fn recovery_notice(
 }
 
 /// The name of the player whose House is `house`, when it has one.
-fn house_player_name(
-    match_state: &crate::app::match_runtime::state::MatchState,
+pub fn house_player_name(
+    session: &MatchSession,
+    sim_runtime: &SimHost,
     house: i8,
 ) -> Option<String> {
-    let runtime = match_state.sim_runtime.runtime()?;
-    house_source(&match_state.session, &runtime.simulation, i32::from(house))
-        .map(|source| participant_name(&match_state.session, source))
+    let runtime = sim_runtime.runtime()?;
+    house_source(session, &runtime.simulation, i32::from(house))
+        .map(|source| participant_name(session, source))
         .filter(|name| !name.is_empty())
-}
-
-/// VERA: once this game reaches a pause that found it catching up, it tells
-/// everyone in chat, so whoever resumes knows the match can go on. A player
-/// leaving or already defeated keeps quiet.
-pub(crate) fn post_caught_up(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    let reached = match_state.multiplayer_paused();
-    let Some((frame, defeated)) = match_state.sim_runtime.runtime().map(|runtime| {
-        (
-            runtime.simulation.session().binary_frame(),
-            runtime.simulation.local_player_defeated(),
-        )
-    }) else {
-        return;
-    };
-    let caught_up = match_state
-        .live_network
-        .as_mut()
-        .is_some_and(|live| live.take_caught_up_in_pause(reached, frame) && !live.exit_requested());
-    if caught_up && !defeated {
-        let text = crate::i18n::tr("VERA:CaughtUp");
-        crate::app::input::chat::send_to_all(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            &text,
-        );
-    }
 }
 
 /// The dialog delay and timeout ProcessNetwork passes this wait from its
 /// GameMode's 837340 row (`LiveCommandMode::wait_timing`).
-pub(crate) fn live_wait_periods(info: LiveWaitInfo) -> (u32, u32) {
+pub fn live_wait_periods(info: LiveWaitInfo) -> (u32, u32) {
     let row = info.mode.wait_timing();
     let dialog = match info.kind {
         LiveWaitKind::Initial => row.initial_dialog,
@@ -657,8 +302,8 @@ struct ConnectionWait {
     leave: bool,
     /// The open dialog (`bVar2`).
     page: Option<ConnectionPage>,
-    ///Derived paint snapshot only. Peer timing and frame authority stay in
-    ///CommandExchange; this cache refreshes with the dialog's repaint.
+    /// Derived paint snapshot only. Peer timing and frame authority stay in
+    /// CommandExchange; this cache refreshes with the dialog's repaint.
     bars: BTreeMap<usize, (u32, u32)>,
 }
 
@@ -688,14 +333,14 @@ impl ConnectionWait {
 /// The match's connection-wait owner: received kick proposals and the
 /// current wait.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct NetworkMatchWait {
+pub struct NetworkMatchWait {
     /// `[0x00A8BB28]`: one is handled per dialog pass; opening clears them.
     received_votes: VecDeque<(usize, usize)>,
     wait: Option<ConnectionWait>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WaitTimeout {
+pub enum WaitTimeout {
     InitialFailure,
     DropPeer,
 }
@@ -705,13 +350,17 @@ impl NetworkMatchWait {
     /// indices. One dialog pass consumes one queued vote, so a repeated
     /// proposal is queued once: a peer resending its vote cannot push
     /// others' back.
-    pub(crate) fn queue_vote(&mut self, voter: usize, target: usize) {
+    pub fn queue_vote(&mut self, voter: usize, target: usize) {
         if !self.received_votes.contains(&(voter, target)) {
             self.received_votes.push_back((voter, target));
         }
     }
 
-    fn observe_live_wait(&mut self, info: LiveWaitInfo) {
+    pub fn clear_wait(&mut self) {
+        self.wait = None;
+    }
+
+    pub fn observe_live_wait(&mut self, info: LiveWaitInfo) {
         if self
             .wait
             .as_ref()
@@ -721,7 +370,60 @@ impl NetworkMatchWait {
         }
     }
 
-    fn timeout_action(&self, now: u32) -> Option<WaitTimeout> {
+    /// Returns `(elapsed_buckets, opening)` once the dialog delay has expired.
+    pub fn dialog_due(&self, now: u32) -> Option<(u32, bool)> {
+        let wait = self.wait.as_ref()?;
+        (wait.dialog_timer.remaining(now) == 0)
+            .then_some((now.wrapping_sub(wait.entry), wait.page.is_none()))
+    }
+
+    pub fn wants_leave(&self) -> bool {
+        self.wait.as_ref().is_some_and(|wait| wait.leave)
+    }
+
+    /// Updates the countdown text when the remaining second changes; returns
+    /// whether the painted peer bars should refresh this pass.
+    pub fn update_countdown(
+        &mut self,
+        now: u32,
+        elapsed: u32,
+        opening: bool,
+        strings: &Strings,
+    ) -> bool {
+        let Some(wait) = self.wait.as_mut() else {
+            return false;
+        };
+        let seconds = wait.timeout_timer.remaining(now) / 60;
+        let changed = opening || seconds != wait.seconds;
+        let repaint = opening || (changed && seconds % 2 == 0);
+        if changed {
+            wait.seconds = seconds;
+            let text = crate::assets::csf_file::format_csf(
+                &strings.text("TXT_TIME_ALLOWED"),
+                &[crate::assets::csf_file::CsfArg::Int(i64::from(seconds))],
+            );
+            if let Some(page) = wait.page.as_mut() {
+                if repaint {
+                    page.painted_elapsed = u64::from(elapsed);
+                }
+                page.countdown = Some(text);
+            }
+        }
+        repaint
+    }
+
+    pub fn pop_received_vote(&mut self) -> Option<(usize, usize)> {
+        self.received_votes.pop_front()
+    }
+
+    pub fn tally_kicks(&self, session: &MatchSession) -> Vec<(usize, ConnectionError)> {
+        let Some(wait) = self.wait.as_ref() else {
+            return Vec::new();
+        };
+        tally_kicks(nodes(session), &wait.votes)
+    }
+
+    pub fn timeout_action(&self, now: u32) -> Option<WaitTimeout> {
         let wait = self.wait.as_ref()?;
         (wait.timeout_timer.remaining(now) == 0).then_some(match wait.kind {
             LiveWaitKind::Initial => WaitTimeout::InitialFailure,
@@ -729,31 +431,57 @@ impl NetworkMatchWait {
         })
     }
 
-    fn interrupt_initial_wait(&mut self, sim: &mut Simulation) -> bool {
+    pub fn interrupt_initial_wait(&mut self, sim: &mut Simulation) -> bool {
         self.wait = None;
         sim.interrupt_network_wait(crate::sim::world::NetworkInterruption::ConnectionFailed)
     }
 
+    pub fn log_ordinary_wait_expired(
+        &self,
+        now: u32,
+        native_frame: Option<u32>,
+        source: Option<usize>,
+        house: Option<i32>,
+    ) {
+        let Some(wait) = self.wait.as_ref() else {
+            return;
+        };
+        log::warn!(
+            "Network ordinary wait expired: now_bucket={now}, entered_bucket={}, deadline_bucket={:?}, period_buckets={}, remaining_buckets={}, native_frame={native_frame:?}, source={source:?}, house={house:?}, reason={}",
+            wait.entry,
+            wait.timeout_timer.deadline_bucket(),
+            wait.periods.1,
+            wait.timeout_timer.remaining(now),
+            ConnectionError::Lost.code(),
+        );
+    }
+
+    pub fn restart_timers(&mut self, now: u32) {
+        if let Some(wait) = self.wait.as_mut() {
+            wait.restart_timers(now);
+        }
+    }
+
     /// A wait is running: no simulation frame may commit.
-    pub(crate) fn waiting(&self) -> bool {
+    pub fn waiting(&self) -> bool {
         self.wait.is_some()
     }
 
     /// 0xEA is open: the tactical view takes no input and is not drawn.
-    pub(crate) fn dialog_open(&self) -> bool {
+    pub fn dialog_open(&self) -> bool {
         self.page().is_some()
     }
 
-    pub(crate) fn page(&self) -> Option<&ConnectionPage> {
+    pub fn page(&self) -> Option<&ConnectionPage> {
         self.wait.as_ref().and_then(|wait| wait.page.as_ref())
     }
 
-    pub(crate) fn page_mut(&mut self) -> Option<&mut ConnectionPage> {
+    pub fn page_mut(&mut self) -> Option<&mut ConnectionPage> {
         self.wait.as_mut().and_then(|wait| wait.page.as_mut())
     }
 
     /// The lag and age 64A7B0 draws for `source_index` at the last repaint.
-    pub(crate) fn bar_timing(&self, source_index: usize) -> (u32, u32) {
+    pub fn bar_timing(&self, source_index: usize) -> (u32, u32) {
         self.wait
             .as_ref()
             .and_then(|wait| wait.bars.get(&source_index))
@@ -764,7 +492,7 @@ impl NetworkMatchWait {
 
 /// What one runtime pass of the wait decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaitPass {
+pub enum WaitPass {
     /// No wait, or it ended this pass: frames run.
     Running,
     /// Frames wait for a peer.
@@ -774,7 +502,7 @@ pub(crate) enum WaitPass {
     Leave,
 }
 
-pub(crate) fn local_source(session: &MatchSession) -> Option<usize> {
+pub fn local_source(session: &MatchSession) -> Option<usize> {
     if session.local_connection_watches() {
         return None;
     }
@@ -786,7 +514,7 @@ pub(crate) fn local_source(session: &MatchSession) -> Option<usize> {
 /// The connection nodes `[0x00A8DA78]` (count `[0x00A8DA84]`): the local
 /// player first, then the connected peers in participant order. A relay
 /// viewer has no local lockstep node.
-pub(crate) fn nodes(session: &MatchSession) -> Vec<usize> {
+pub fn nodes(session: &MatchSession) -> Vec<usize> {
     let Some(local) = local_source(session) else {
         return Vec::new();
     };
@@ -803,7 +531,7 @@ pub(crate) fn nodes(session: &MatchSession) -> Vec<usize> {
 
 /// VERA shared control: participant `source_index`'s own name when it
 /// shares its House, which names a House's only player.
-pub(crate) fn shared_house_player_name(
+pub fn shared_house_player_name(
     session: &MatchSession,
     source_index: usize,
 ) -> Option<String> {
@@ -812,7 +540,7 @@ pub(crate) fn shared_house_player_name(
         .then(|| participant_name(session, source_index))
 }
 
-pub(crate) fn participant_name(session: &MatchSession, source_index: usize) -> String {
+pub fn participant_name(session: &MatchSession, source_index: usize) -> String {
     session
         .network_setup()
         .and_then(|launch| launch.humans.get(source_index))
@@ -822,7 +550,7 @@ pub(crate) fn participant_name(session: &MatchSession, source_index: usize) -> S
 
 /// The colour participant `source_index`'s chat and taunt packets carry, as
 /// shell item data; -2 without one.
-pub(crate) fn participant_color(session: &MatchSession, source_index: usize) -> i32 {
+pub fn participant_color(session: &MatchSession, source_index: usize) -> i32 {
     session
         .network_setup()
         .and_then(|launch| launch.humans.get(source_index))
@@ -836,7 +564,7 @@ pub(crate) fn participant_color(session: &MatchSession, source_index: usize) -> 
 /// keeps the packet's. A relay match authenticates every source, so there no
 /// player speaks as another; on LAN or a direct spawn a sender at an unbound
 /// endpoint still can.
-pub(crate) fn chat_sender(
+pub fn chat_sender(
     session: &MatchSession,
     endpoint: std::net::SocketAddrV4,
     packet_name: String,
@@ -855,7 +583,7 @@ pub(crate) fn chat_sender(
 /// Participant `source`'s network "house" id: its constructed House's
 /// index. VERA shared control: while players share Houses, each sends as its
 /// own source instead.
-pub(crate) fn source_house(session: &MatchSession, sim: &Simulation, source: usize) -> Option<i32> {
+pub fn source_house(session: &MatchSession, sim: &Simulation, source: usize) -> Option<i32> {
     if session.campaign_room().is_some() {
         let sender = session.network_source_sender(source)?;
         sim.session().network_source_house(sender)?;
@@ -871,7 +599,7 @@ pub(crate) fn source_house(session: &MatchSession, sim: &Simulation, source: usi
 }
 
 /// The participant whose network "house" id is `house`.
-pub(crate) fn house_source(session: &MatchSession, sim: &Simulation, house: i32) -> Option<usize> {
+pub fn house_source(session: &MatchSession, sim: &Simulation, house: i32) -> Option<usize> {
     if !sim.session().shares_houses() {
         let owner = sim.houses().order().get(usize::try_from(house).ok()?)?;
         return session
@@ -888,10 +616,10 @@ pub(crate) fn house_source(session: &MatchSession, sim: &Simulation, house: i32)
 /// packet bodies. The peer vector is bounded by the admitted match roster.
 /// UDP counters cover the retained aggregate since the last live poll, not
 /// lifetime traffic; the existing report consumer/reset semantics are unchanged.
-pub(crate) fn log_live_progress(
+pub fn log_live_progress(
     session: &MatchSession,
     sim: &Simulation,
-    live: &crate::net::live_commands::LiveCommandSession,
+    live: &LiveCommandSession,
     point: &'static str,
 ) {
     if !log::log_enabled!(log::Level::Info) {
@@ -944,9 +672,9 @@ pub(crate) fn log_live_progress(
     );
 }
 
-///Global NET_KICK proposal64AAE0: a fixed455-byte packet, independent of
-///EventClass FRAMEINFO (which happens to share opcode0x1C).
-pub(crate) fn encode_kick_proposal(
+/// Global NET_KICK proposal 64AAE0: a fixed 455-byte packet, independent of
+/// EventClass FRAMEINFO (which happens to share opcode 0x1C).
+pub fn encode_kick_proposal(
     session: &MatchSession,
     sim: &Simulation,
     target_source: usize,
@@ -959,8 +687,8 @@ pub(crate) fn encode_kick_proposal(
     );
     let mut packet = [0; 455];
     packet[..4].copy_from_slice(&0x1c_u32.to_le_bytes());
-    //64ABE7..64ABF6:7350C0 followed by strncpy(...,20). Unread padding
-    //is initialized here; only the two House fields feed64AD10.
+    // 64ABE7..64ABF6: 7350C0 followed by strncpy(...,20). Unread padding
+    // is initialized here; only the two House fields feed 64AD10.
     let length = name.len().min(20);
     packet[4..4 + length].copy_from_slice(&name[..length]);
     packet[0x2f..0x33].copy_from_slice(&target.to_le_bytes());
@@ -968,11 +696,11 @@ pub(crate) fn encode_kick_proposal(
     Some(packet)
 }
 
-///48D58A/64AC90 queue a global proposal;649120 later reads target+2F and
-///voter+33. The shared global demux owns product/source filtering and queues
-///the returned (voter, target) participants with
-///[`NetworkMatchWait::queue_vote`]; this function never drains global traffic.
-pub(crate) fn decode_kick_proposal(
+/// 48D58A/64AC90 queue a global proposal; 649120 later reads target+2F and
+/// voter+33. The shared global demux owns product/source filtering and queues
+/// the returned (voter, target) participants with
+/// [`NetworkMatchWait::queue_vote`]; this function never drains global traffic.
+pub fn decode_kick_proposal(
     session: &MatchSession,
     sim: &Simulation,
     sender: std::net::SocketAddrV4,
@@ -996,94 +724,32 @@ pub(crate) fn decode_kick_proposal(
     Some((voter, house_source(session, sim, target)?))
 }
 
-fn capture_live_bars(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+pub fn capture_live_bars(
+    session: &MatchSession,
+    sim_runtime: &SimHost,
+    live_network: Option<&LiveCommandSession>,
+    network_wait: &mut NetworkMatchWait,
     elapsed: u32,
     now_millis: u32,
 ) {
-    let (Some(live), Some(runtime)) = (
-        match_state.live_network.as_ref(),
-        match_state.sim_runtime.runtime(),
-    ) else {
+    let (Some(live), Some(runtime)) = (live_network, sim_runtime.runtime()) else {
         return;
     };
     let bars = live
         .peers()
         .iter()
         .filter_map(|peer| {
-            let source = house_source(
-                &match_state.session,
-                &runtime.simulation,
-                i32::from(peer.house_id()),
-            )?;
+            let source = house_source(session, &runtime.simulation, i32::from(peer.house_id()))?;
             Some((source, peer.bar_timing(elapsed, now_millis)))
         })
         .collect();
-    if let Some(wait) = &mut match_state.network_wait.wait {
+    if let Some(wait) = &mut network_wait.wait {
         wait.bars = bars;
     }
 }
 
-/// Kick_Player_Now `0x0064B240`: drop the record and run DestroyConnection.
-/// RESIDUAL: its stats-only House+0x208/+0x247 writes and the WOL
-/// statistics block are not ported.
-fn kick(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    source_index: usize,
-    error: ConnectionError,
-) {
-    let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Network) else {
-        return;
-    };
-    if let Some(destroyed) = destroy_connection(
-        &mut match_state.session,
-        &mut runtime.simulation,
-        source_index,
-        error,
-        match_state.live_network.as_mut(),
-    ) {
-        post_connection_line(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            destroyed,
-        );
-    }
-}
-
-/// The list's wrap width and visible rows at the current shell size.
-fn list_metrics(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    screen: &crate::ui::game_screen::GameScreen,
-    match_state: &crate::app::match_runtime::state::MatchState,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-) -> (i32, usize) {
-    let (width, height) = crate::app::frontend::skirmish_shell_render::in_game_shell_size(
-        platform,
-        renderer,
-        screen,
-        &match_state.match_presentation,
-        settings,
-    );
-    let rect = crate::ui::shell::connection::list_rect(width, height);
-    let page = match_state.network_wait.page();
+/// The list's wrap width and visible rows at the given list rectangle.
+fn list_metrics(rect: RectPx, page: Option<&ConnectionPage>) -> (i32, usize) {
     let (count, top) = page.map_or((0, 0), |page| (page.lines.len(), page.top));
     let geometry = vera20k_gui::shell::list::ShellListGeometry::new(
         rect,
@@ -1096,16 +762,13 @@ fn list_metrics(
 
 /// `0x005E2820` into list 0x651 with colour −1.
 fn append_line(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    bit_font: &BitFont,
+    list_rect: RectPx,
+    network_wait: &mut NetworkMatchWait,
     text: &str,
 ) {
-    let (width, visible) = list_metrics(platform, renderer, screen, match_state, settings);
-    let font = &renderer.bit_font;
-    if let Some(page) = match_state.network_wait.page_mut() {
+    let (width, visible) = list_metrics(list_rect, network_wait.page());
+    if let Some(page) = network_wait.page_mut() {
         crate::ui::lan_shell::append_list_message(
             &mut page.lines,
             &mut page.top,
@@ -1115,40 +778,34 @@ fn append_line(
             },
             width,
             visible,
-            |units| font.text_width(&String::from_utf16_lossy(units)) as i32,
+            |units| bit_font.text_width(&String::from_utf16_lossy(units)) as i32,
         );
     }
 }
 
 /// The line tail of 0x0064AAE0 and 0x0064AD10.
 fn append_line_and_show_last(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    bit_font: &BitFont,
+    list_rect: RectPx,
+    network_wait: &mut NetworkMatchWait,
     text: &str,
 ) {
-    append_line(platform, renderer, screen, match_state, settings, text);
-    let (_, visible) = list_metrics(platform, renderer, screen, match_state, settings);
-    if let Some(page) = match_state.network_wait.page_mut() {
+    append_line(bit_font, list_rect, network_wait, text);
+    let (_, visible) = list_metrics(list_rect, network_wait.page());
+    if let Some(page) = network_wait.page_mut() {
         page.trim_and_show_last(visible);
     }
 }
 
 /// The record with the lowest last frame (`0x00648E3C`, `0x0064B410`), from
 /// the live progress rows (`LiveCommandSession::lowest_frame_peer`).
-fn lowest_record(match_state: &crate::app::match_runtime::state::MatchState) -> Option<usize> {
-    let house = match_state
-        .live_network
-        .as_ref()?
-        .lowest_frame_peer()?
-        .house_id();
-    house_source(
-        &match_state.session,
-        &match_state.sim_runtime.runtime()?.simulation,
-        i32::from(house),
-    )
+pub fn lowest_record(
+    session: &MatchSession,
+    sim_runtime: &SimHost,
+    live_network: Option<&LiveCommandSession>,
+) -> Option<usize> {
+    let house = live_network?.lowest_frame_peer()?.house_id();
+    house_source(session, &sim_runtime.runtime()?.simulation, i32::from(house))
 }
 
 /// The first dialog pass (`0x00648C40..0x006490D4`): create 0xEA with the
@@ -1157,16 +814,17 @@ fn lowest_record(match_state: &crate::app::match_runtime::state::MatchState) -> 
 /// VERA relay adaptation: a WOL match never opens 0xEA (a relay-sequenced
 /// session has no Wait_For_Players phase and a solo one has no peer), so the
 /// pass's WOL lines (TXT_RECONNECT_HELP3/3B/3C, HELP2B) are not ported.
-fn open_dialog(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    strings: &crate::app::strings::Strings,
+#[allow(clippy::too_many_arguments)]
+pub fn open_dialog(
+    bit_font: &BitFont,
+    list_rect: RectPx,
+    session: &MatchSession,
+    sim_runtime: &SimHost,
+    live_network: Option<&LiveCommandSession>,
+    network_wait: &mut NetworkMatchWait,
+    strings: &Strings,
     elapsed: u64,
 ) {
-    let session = &match_state.session;
     let rows = nodes(session)
         .into_iter()
         .map(|source_index| ConnectionRow {
@@ -1174,10 +832,9 @@ fn open_dialog(
             name: participant_name(session, source_index),
         })
         .collect();
-    let reconnecting = lowest_record(match_state)
-        .map(|source| participant_name(&match_state.session, source))
+    let reconnecting = lowest_record(session, sim_runtime, live_network)
+        .map(|source| participant_name(session, source))
         .unwrap_or_default();
-    let network_wait = &mut match_state.network_wait;
     network_wait.received_votes.clear();
     if let Some(wait) = network_wait.wait.as_mut() {
         wait.votes.clear();
@@ -1187,18 +844,15 @@ fn open_dialog(
             ..Default::default()
         });
     }
-    if match_state
-        .network_wait
+    if network_wait
         .wait
         .as_ref()
         .is_some_and(|wait| wait.kind == LiveWaitKind::Initial)
     {
         append_line(
-            platform,
-            renderer,
-            screen,
-            match_state,
-            settings,
+            bit_font,
+            list_rect,
+            network_wait,
             &strings.text("TXT_WAITING_FOR_CONNECTIONS"),
         );
         return;
@@ -1217,22 +871,21 @@ fn open_dialog(
         strings.text("TXT_RECONNECT_HELP1"),
     ];
     for line in lines {
-        append_line(platform, renderer, screen, match_state, settings, &line);
+        append_line(bit_font, list_rect, network_wait, &line);
     }
 }
 
 /// `0x0064AD10(voter, target)`: count one vote per voter and list it.
-fn add_vote(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    strings: &crate::app::strings::Strings,
+pub fn add_vote(
+    bit_font: &BitFont,
+    list_rect: RectPx,
+    session: &MatchSession,
+    network_wait: &mut NetworkMatchWait,
+    strings: &Strings,
     voter: usize,
     target: usize,
 ) {
-    let Some(wait) = match_state.network_wait.wait.as_mut() else {
+    let Some(wait) = network_wait.wait.as_mut() else {
         return;
     };
     let voters = wait.votes.entry(target).or_default();
@@ -1240,7 +893,6 @@ fn add_vote(
         return;
     }
     voters.push(voter);
-    let session = &match_state.session;
     let line = crate::assets::csf_file::format_csf(
         &strings.text("TXT_RECONNECT_KICK_RECEIVED"),
         &[
@@ -1248,44 +900,7 @@ fn add_vote(
             crate::assets::csf_file::CsfArg::Str(&participant_name(session, target)),
         ],
     );
-    append_line_and_show_last(platform, renderer, screen, match_state, settings, &line);
-}
-
-/// The kick tally (`0x006491A0..0x00649226`): a node with
-/// `votes >= nodeCount − 1` is kicked with error 1; when it is the local
-/// node, every other node is dropped with error 0 instead.
-fn tally_votes(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    let votes = match match_state.network_wait.wait.as_ref() {
-        Some(wait) => wait.votes.clone(),
-        None => return,
-    };
-    for (source, error) in tally_kicks(nodes(&match_state.session), &votes) {
-        kick(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            source,
-            error,
-        );
-    }
+    append_line_and_show_last(bit_font, list_rect, network_wait, &line);
 }
 
 /// The kicks of one tally pass over the live node list. Each kick removes
@@ -1316,226 +931,6 @@ fn tally_kicks(
     kicks
 }
 
-/// One pass of `Wait_For_Players` for the in-match stall, before the
-/// runtime decides whether a frame may run.
-/// VERA Online uses relay recovery. The native WOL tournament ping timeout
-/// (`0x0064AFDD..0x0064B0AA`) belonged to dialog 0xEA; see `open_dialog`.
-pub(crate) fn service_wait(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    now_ms: u64,
-) -> WaitPass {
-    let now = super::frame_pacer::frame_bucket(now_ms);
-    // Without a live session (a replay of a network match) nothing can stall.
-    if !match_state.sim_runtime.is_installed()
-        || !match_state.session_mode().is_network()
-        || match_state.live_network.is_none()
-        || super::network_failure::pending(&frontend.screen, match_state)
-    {
-        match_state.network_wait.wait = None;
-        return WaitPass::Running;
-    }
-    let frame = match_state
-        .sim_runtime
-        .runtime()
-        .map_or(0, |rt| rt.simulation.session().binary_frame());
-    if match_state
-        .live_network
-        .as_ref()
-        .is_some_and(|live| exit_awaits_unreachable_relay(live, now_ms as u32, frame))
-    {
-        log::warn!("The relay is unreachable; leaving without the queued EXIT");
-        match_state.network_wait.wait = None;
-        return WaitPass::Leave;
-    }
-    // VERA watching: every player left a match nobody won, and every
-    // frame before that ran here. A decided match ends in its score.
-    if match_state.scenario_exit.is_none()
-        && match_state
-            .live_network
-            .as_ref()
-            .is_some_and(|live| live.watch_over())
-    {
-        log::info!("The watched match is over");
-        crate::app::shell_wol::hold_problem_line(
-            frontend.wol.as_mut(),
-            crate::i18n::tr("VERA:WatchedMatchOver"),
-        );
-        match_state.network_wait.wait = None;
-        return WaitPass::Leave;
-    }
-    let info = match_state
-        .live_network
-        .as_ref()
-        .and_then(|live| live.wait_info());
-    let Some(info) = info else {
-        match_state.network_wait.wait = None;
-        return WaitPass::Running;
-    };
-    match_state.network_wait.observe_live_wait(info);
-    let wait = match_state
-        .network_wait
-        .wait
-        .as_ref()
-        .expect("wait started");
-    if wait.dialog_timer.remaining(now) == 0 {
-        let elapsed = now.wrapping_sub(wait.entry);
-        let opening = wait.page.is_none();
-        if opening {
-            open_dialog(
-                platform,
-                renderer,
-                &frontend.screen,
-                match_state,
-                settings,
-                strings,
-                u64::from(elapsed),
-            );
-        }
-        let wait = match_state
-            .network_wait
-            .wait
-            .as_mut()
-            .expect("wait remains");
-        if wait.leave {
-            match_state.network_wait.wait = None;
-            return WaitPass::Leave;
-        }
-        let seconds = wait.timeout_timer.remaining(now) / 60;
-        let changed = opening || seconds != wait.seconds;
-        let repaint = opening || (changed && seconds % 2 == 0);
-        if changed {
-            wait.seconds = seconds;
-            if let Some(page) = wait.page.as_mut() {
-                if repaint {
-                    page.painted_elapsed = u64::from(elapsed);
-                }
-            }
-            let text = crate::assets::csf_file::format_csf(
-                &strings.text("TXT_TIME_ALLOWED"),
-                &[crate::assets::csf_file::CsfArg::Int(i64::from(seconds))],
-            );
-            if let Some(page) = match_state.network_wait.page_mut() {
-                page.countdown = Some(text);
-            }
-        }
-        if repaint {
-            //648C06..648C36 snapshots peer timing and wait age for64A7B0.
-            capture_live_bars(match_state, elapsed, now_ms as u32);
-        }
-        if let Some((voter, target)) = match_state.network_wait.received_votes.pop_front() {
-            add_vote(
-                platform,
-                renderer,
-                &frontend.screen,
-                match_state,
-                settings,
-                strings,
-                voter,
-                target,
-            );
-        }
-        tally_votes(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-        );
-    }
-    if let Some(timeout) = match_state.network_wait.timeout_action(now) {
-        if timeout == WaitTimeout::InitialFailure {
-            //649237/649931..649A16: initial expiry returns7; it never kicks.
-            let interrupted =
-                if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Network) {
-                    match_state
-                        .network_wait
-                        .interrupt_initial_wait(&mut runtime.simulation)
-                } else {
-                    false
-                };
-            if interrupted {
-                super::network_failure::show(platform, dialogs, match_state);
-            }
-            return WaitPass::Running;
-        }
-        //64B410 chooses the first minimum signed peer frame. Recovery restarts
-        //all three countdowns but retains entry, page, votes and peer+14.
-        let source = lowest_record(match_state);
-        let runtime = match_state.sim_runtime.runtime();
-        let house = source
-            .and_then(|source| source_house(&match_state.session, &runtime?.simulation, source));
-        let wait = match_state
-            .network_wait
-            .wait
-            .as_ref()
-            .expect("expired wait");
-        log::warn!(
-            "Network ordinary wait expired: now_bucket={now}, entered_bucket={}, deadline_bucket={:?}, period_buckets={}, remaining_buckets={}, native_frame={:?}, source={source:?}, house={house:?}, reason={}",
-            wait.entry,
-            wait.timeout_timer.deadline_bucket(),
-            wait.periods.1,
-            wait.timeout_timer.remaining(now),
-            runtime.map(|runtime| runtime.simulation.session().binary_frame()),
-            ConnectionError::Lost.code(),
-        );
-        if let (Some(runtime), Some(live)) = (runtime, match_state.live_network.as_ref()) {
-            log_live_progress(
-                &match_state.session,
-                &runtime.simulation,
-                live,
-                "ordinary_wait_expired",
-            );
-        }
-        if let Some(source) = source {
-            kick(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                sounds,
-                settings,
-                source,
-                ConnectionError::Lost,
-            );
-        }
-        if let Some(wait) = match_state.network_wait.wait.as_mut() {
-            wait.restart_timers(now);
-        }
-        if let Some(live) = match_state.live_network.as_mut() {
-            live.restart_wait_probe(now);
-        }
-    }
-    let present = match_state.live_network.as_ref().is_none_or(|live| {
-        live.peers().is_empty()
-            || live.wait_info().is_none()
-            || live.frame_wait().is_some_and(|wait| wait.ready())
-    });
-    if present {
-        match_state.network_wait.wait = None;
-        return WaitPass::Running;
-    }
-    WaitPass::Waiting
-}
-
 /// VERA relay adaptation: Abort's EXIT reaches the other players only once
 /// the relay sequences it, none is submitted before the relay starts the
 /// match, and silence never fails a relay match. While a confirmed EXIT waits
@@ -1544,8 +939,8 @@ pub(crate) fn service_wait(
 /// timeline. Dialog 0xEA stays off relay waits: its timeout and votes remove
 /// peers locally (`0x0064B410`), which only the relay may do in a relay match.
 /// A watcher sends nothing at all, so its Escape leaves this way at once.
-fn exit_awaits_unreachable_relay(
-    live: &crate::net::live_commands::LiveCommandSession,
+pub fn exit_awaits_unreachable_relay(
+    live: &LiveCommandSession,
     now_millis: u32,
     frame: u32,
 ) -> bool {
@@ -1554,12 +949,12 @@ fn exit_awaits_unreachable_relay(
         && (live.watching()
             || live.restoring_match()
             || live.recovery_status(now_millis, frame)
-                == Some(crate::net::live_commands::NetworkRecoveryStatus::Reconnecting))
+                == Some(NetworkRecoveryStatus::Reconnecting))
 }
 
 /// Quit Game 2 (`0x0064AE50` WM_COMMAND 2): the result cell becomes 2 and
 /// the next dialog pass leaves.
-pub(crate) fn request_leave(network_wait: &mut NetworkMatchWait) {
+pub fn request_leave(network_wait: &mut NetworkMatchWait) {
     if let Some(wait) = network_wait.wait.as_mut() {
         wait.leave = true;
     }
@@ -1569,50 +964,32 @@ pub(crate) fn request_leave(network_wait: &mut NetworkMatchWait) {
 /// sends the proposal to every other node and counts the local vote. Its WOL
 /// tournament refusal (`TXT_CANT_KICK`, `0x0064AB6A..0x0064AB98`) is not
 /// ported: a WOL match never opens 0xEA (see `open_dialog`).
-pub(crate) fn propose_kick(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    strings: &crate::app::strings::Strings,
+pub fn propose_kick(
+    bit_font: &BitFont,
+    list_rect: RectPx,
+    session: &mut MatchSession,
+    network_wait: &mut NetworkMatchWait,
+    strings: &Strings,
     row: usize,
 ) {
-    let Some(target) = match_state
-        .network_wait
-        .page()
-        .and_then(|page| page.row_source(row))
-    else {
+    let Some(target) = network_wait.page().and_then(|page| page.row_source(row)) else {
         return;
     };
-    let Some(local) = local_source(&match_state.session) else {
+    let Some(local) = local_source(session) else {
         return;
     };
     if target == local {
         let line = strings.text("TXT_RECONNECT_KICK_SELF");
-        append_line_and_show_last(platform, renderer, screen, match_state, settings, &line);
+        append_line_and_show_last(bit_font, list_rect, network_wait, &line);
         return;
     }
     // The initial names stay fixed while nodes can disappear during a wait.
     // A disconnected row is inert; it can never nominate its former successor.
-    if !match_state
-        .session
-        .network_connected_source_indices()
-        .contains(&target)
-    {
+    if !session.network_connected_source_indices().contains(&target) {
         return;
     }
-    match_state.session.request_kick_proposal(target);
-    add_vote(
-        platform,
-        renderer,
-        screen,
-        match_state,
-        settings,
-        strings,
-        local,
-        target,
-    );
+    session.request_kick_proposal(target);
+    add_vote(bit_font, list_rect, session, network_wait, strings, local, target);
 }
 
 #[cfg(all(test, tests_app_match))]

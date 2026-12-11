@@ -668,6 +668,16 @@ describe('campaignMeta', () => {
 
     // German avatar, audio cue, preset, invite, and preflight localization
     expect(avatarLabel(COMMANDER_AVATARS[1], 'de')).toBe('Chrono-Legionär');
+    expect(COMMANDER_AVATARS.every((a) => a.labelEn && a.labelZh && a.labelDe && a.labelTh && a.labelVi)).toBe(true);
+    const commissar = COMMANDER_AVATARS.find((a) => a.id === 'red-commissar')!;
+    expect(avatarLabel(commissar, 'de')).toBe('Rote Kommissarin');
+    expect(avatarLabel(commissar, 'zh-CN')).toBe('赤色政委');
+    const desolator = COMMANDER_AVATARS.find((a) => a.id === 'desolator')!;
+    expect(avatarLabel(desolator, 'de')).toBe('Verwüster');
+    expect(avatarLabel(desolator, 'zh-CN')).toBe('辐射工兵');
+    const psiAdept = COMMANDER_AVATARS.find((a) => a.id === 'psi-adept')!;
+    expect(avatarLabel(psiAdept, 'de')).toBe('Psi-Adept');
+    expect(avatarLabel(psiAdept, 'zh-CN')).toBe('心灵使徒');
     expect(getAudioCueLabel('matchFound', 'de').label).toContain('Schnelles Spiel');
     expect(Object.values(AUDIO_CUE_SPECS).every((s) => s.labelDe.length > 0 && s.descDe.length > 0)).toBe(true);
     expect(presetLabel(BUILTIN_SKIRMISH_PRESETS[0], 'de')).toBe('Turnier-Standard');

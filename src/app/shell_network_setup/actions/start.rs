@@ -392,7 +392,10 @@ pub(super) fn request_start(
         .expect("validated setup")
         .clone();
     if !wol {
-        crate::app::lan_service::prepare_host_timing(match_state)?;
+        crate::app::lan_service::prepare_host_timing(
+            match_state.lan_service.as_mut(),
+            &mut match_state.session,
+        )?;
     }
     let max_ahead_frames = if wol {
         // Start Game Now derives WOL timing after OnGameStart.
@@ -664,7 +667,10 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         ) {
             return Ok(());
         }
-        crate::app::lan_service::prepare_host_timing(match_state)?;
+        crate::app::lan_service::prepare_host_timing(
+            match_state.lan_service.as_mut(),
+            &mut match_state.session,
+        )?;
         let session = &match_state.session;
         let seed = session
             .network_start_seed()
@@ -737,7 +743,10 @@ pub(crate) fn begin_external_lan_go(
             .is_some_and(|protocol| !protocol.locked),
         "setup is locked"
     );
-    crate::app::lan_service::prepare_host_timing(match_state)?;
+    crate::app::lan_service::prepare_host_timing(
+            match_state.lan_service.as_mut(),
+            &mut match_state.session,
+        )?;
     let max_ahead_frames = match_state
         .session
         .network_max_ahead_frames()

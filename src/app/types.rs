@@ -11,7 +11,25 @@
 
 use crate::util::time::{Duration, Instant};
 
-use winit::keyboard::KeyCode;
+use winit::event::ElementState;
+use winit::keyboard::{Key, KeyCode, KeyLocation};
+
+/// IME state/target vocabulary re-exported at the Leaf vocabulary path so
+/// layers below `Entry` never reach through `app::state` or `input::ime`.
+pub use crate::app::state::platform::ime::{COMPOSITION_RGB, ImeState, ImeTarget};
+
+/// One in-game keyboard edge (press or release) delivered to chat, menus, and
+/// hotkey dispatch.
+pub struct InGameKeyEdge<'a> {
+    pub physical: KeyCode,
+    pub logical: &'a Key,
+    pub unmodified: &'a Key,
+    pub location: KeyLocation,
+    pub state: ElementState,
+    pub repeat: bool,
+    /// The characters the press types (WM_CHAR), for the chat edit.
+    pub text: Option<&'a str>,
+}
 
 /// Background clear color — black, matching the shroud/fog of war in RA2.
 /// Areas outside the isometric terrain diamond are not visible in the original game.
@@ -48,8 +66,8 @@ pub struct TypeSelectInputState {
     pressed_at: Option<Instant>,
     physical_key: Option<KeyCode>,
     selection_mode: SelectionNavigationMode,
-    pub across_map: bool,
-    pub last_outcome: Option<TypeSelectOutcome>,
+    across_map: bool,
+    last_outcome: Option<TypeSelectOutcome>,
 }
 
 /// Shared native B0FE54 mode; ordinary selection clears it (731D00).
@@ -83,6 +101,19 @@ impl CategoryNavigationKind {
 impl TypeSelectInputState {
     pub fn held(&self) -> bool {
         self.pressed_at.is_some()
+    }
+
+    pub fn across_map(&self) -> bool {
+        self.across_map
+    }
+
+    pub fn last_outcome(&self) -> Option<TypeSelectOutcome> {
+        self.last_outcome
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_across_map_for_test(&mut self, across_map: bool) {
+        self.across_map = across_map;
     }
 
     pub fn owns_key(&self, physical_key: KeyCode) -> bool {
@@ -240,6 +271,21 @@ impl TauntClock {
         self.last_ms = Some(now_ms as u32);
     }
 }
+
+/// Where a record draws and is picked, in world screen pixels: the column
+/// from its body down to anything it draws below it. The object loop's
+/// pass-by (`instances::PassByWindow`) and the cursor pick's pre-filter
+/// (`entity_pick`) read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScreenSpan {
+    pub x: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// Last presented world-pixel anchors of interpolated mobile units, by entity
+/// stable id (`presentation::unit_motion::UnitMotion::painted_anchors`).
+pub type PaintedAnchors = crate::util::lookup_hash::LookupMap<u64, [f32; 2]>;
 
 // Cursor identity and software-cursor DTOs are render-owned (F06);
 // re-exported so app consumers keep their paths.

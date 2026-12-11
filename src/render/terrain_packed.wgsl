@@ -18,14 +18,14 @@ struct Params {
     zoom: f32,
 };
 @group(0) @binding(0) var old_words: texture_2d<u32>;
-@group(0) @binding(1) var old_depth: texture_2d<f32>;
+@group(0) @binding(1) var old_depth: texture_2d<u32>;
 @group(0) @binding(2) var source_words: texture_2d<u32>;
-@group(0) @binding(3) var candidates: texture_2d<f32>;
+@group(0) @binding(3) var candidates: texture_2d<u32>;
 @group(0) @binding(4) var<uniform> params: Params;
 
 fn admitted(p: vec2u) -> bool {
     return (textureLoad(source_words, vec2i(p), 0).r & 0x10000u) != 0u
-        && (params.reads_depth == 0u || i32(textureLoad(candidates, vec2i(p), 0).r) < decoded_native_z(textureLoad(old_depth, vec2i(p), 0).r));
+        && (params.reads_depth == 0u || i32(bitcast<f32>(textureLoad(candidates, vec2i(p), 0).r)) < decoded_native_z_bits(textureLoad(old_depth, vec2i(p), 0).r));
 }
 fn blend(source: u32, destination: u32) -> u32 {
     let selector = params.selector & 6u;
@@ -80,8 +80,8 @@ struct Resolve { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 };
 fn fs_resolve(@builtin(position) position: vec4f) -> Resolve {
     let p = vec2u(position.xy);
     if !admitted(p) { discard; }
-    return Resolve(vec4f(retail_linear(snapshot_word(p)),1.0), stored_native_depth(i32(textureLoad(candidates,vec2i(p),0).r)));
+    return Resolve(vec4f(retail_linear(snapshot_word(p)),1.0), stored_native_depth(i32(bitcast<f32>(textureLoad(candidates,vec2i(p),0).r))));
 }
-struct Clear { @location(0) word: u32, @location(1) candidate: f32 };
+struct Clear { @location(0) word: u32, @location(1) candidate: u32 };
 @fragment
-fn fs_clear() -> Clear { return Clear(0u,0.0); }
+fn fs_clear() -> Clear { return Clear(0u,0u); }

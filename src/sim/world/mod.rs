@@ -812,7 +812,9 @@ pub(crate) use sim_state_access::bomb_attach_for_test;
 pub(crate) use sim_state_access::bomb_defuse_for_test;
 pub use sim_state_access::control_scope_for_source;
 pub(crate) use sim_state_access::crate_slot_updates;
+pub use sim_state_access::effective_fog_of_war;
 pub use sim_state_access::effective_shared_cell_dummy;
+pub use sim_state_access::viewer_is_defeated;
 #[cfg(test)]
 pub(crate) use sim_state_access::initialize_random_number_system;
 pub(crate) use sim_state_access::install_bridge_runtime;
@@ -1195,9 +1197,10 @@ pub struct Simulation {
     /// the render-side fire-event approximation.
     #[serde(default)]
     pub(crate) projectiles: crate::sim::projectile::ProjectileStore,
-    /// Phobos per-warhead-type animation creation counters.
-    #[cfg_attr(feature = "phobos", serde(default))]
-    #[cfg_attr(not(feature = "phobos"), serde(skip))]
+    /// Phobos per-warhead-type animation creation counters. Transient across a
+    /// save, like `Seldom::wh_anim_remaining_creation_interval`: a load
+    /// restarts the gate.
+    #[serde(skip)]
     pub(crate) warhead_anim_runtime: gated::WarheadAnimRuntime,
     /// Persistent WaveClass registrations. They have their own logic lifetime;
     /// this is not a one-frame weapon-fire presentation list.

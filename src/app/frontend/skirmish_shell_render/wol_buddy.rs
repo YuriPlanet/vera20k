@@ -8,7 +8,7 @@
 use super::gui_paint::{ButtonArt, CellRow, GuiStyle, Picture, paint_gui_styled};
 use super::wol_lobby::{WolLobbyPaint, row_rgb};
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;

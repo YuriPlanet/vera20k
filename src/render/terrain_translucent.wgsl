@@ -23,7 +23,7 @@ struct Camera {
 @group(0) @binding(0) var<uniform> camera: Camera;
 
 @group(2) @binding(0) var old_words: texture_2d<u32>;
-@group(2) @binding(1) var old_depth: texture_2d<f32>;
+@group(2) @binding(1) var old_depth: texture_2d<u32>;
 
 struct TranslucentRecord {
     // Instance position and size, world pixels.
@@ -229,7 +229,7 @@ fn fs_translucent(input: TranslucentVertexOutput) -> @location(0) vec4f {
     let index = textureLoad(source_indices, source_texel(input.uv), 0).r;
     if index == 0u { discard; }
     let p = vec2i(input.position.xy);
-    let old_z = decoded_native_z(textureLoad(old_depth, p, 0).r);
+    let old_z = decoded_native_z_bits(textureLoad(old_depth, p, 0).r);
     let candidate = translucent_z(
         input.world_pos.y,
         rec.quad.yw,

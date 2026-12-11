@@ -83,52 +83,56 @@ impl Default for PhobosWarheadAnimRules {
 
 impl PhobosWarheadAnimRules {
     pub fn from_section(section: &IniSection) -> Self {
-        let _phobos = crate::rules::ares_switch::not_ares_reads();
-        let mut value = Self::default();
-        // Names resolve when the list is used, not at the read: an unknown
-        // name stays in the list, where Phobos `parse_values` drops it.
-        value.splash_list = crate::rules::native_processing::read_nullable_type_vector(
-            section,
-            "SplashList",
-            value.splash_list.as_ref(),
-            |name| Some(name.to_owned()),
-        );
-        value.splash_list_pick_random =
-            section.read_ares_bool("SplashList.PickRandom", value.splash_list_pick_random);
-        value.splash_list_create_all =
-            section.read_ares_bool("SplashList.CreateAll", value.splash_list_create_all);
-        value.splash_list_creation_interval = section.read_ares_int(
-            "SplashList.CreationInterval",
-            value.splash_list_creation_interval,
-        );
-        value.splash_list_scatter_min =
-            section.read_phobos_leptons("SplashList.ScatterMin", value.splash_list_scatter_min);
-        value.splash_list_scatter_max =
-            section.read_phobos_leptons("SplashList.ScatterMax", value.splash_list_scatter_max);
-        value.anim_list_pick_random =
-            section.read_ares_bool("AnimList.PickRandom", value.anim_list_pick_random);
-        value.anim_list_create_all =
-            section.read_ares_bool("AnimList.CreateAll", value.anim_list_create_all);
-        value.anim_list_creation_interval = section.read_ares_int(
-            "AnimList.CreationInterval",
-            value.anim_list_creation_interval,
-        );
-        value.anim_list_scatter_min =
-            section.read_phobos_leptons("AnimList.ScatterMin", value.anim_list_scatter_min);
-        value.anim_list_scatter_max =
-            section.read_phobos_leptons("AnimList.ScatterMax", value.anim_list_scatter_max);
-        value.create_anims_on_zero_damage = section.read_phobos_nullable_bool(
-            "CreateAnimsOnZeroDamage",
-            value.create_anims_on_zero_damage,
-        );
-        value.conventional_ignore_units = section
-            .read_phobos_nullable_bool("Conventional.IgnoreUnits", value.conventional_ignore_units);
-        value.play_anim_above_surface =
-            section.read_ares_bool("PlayAnimAboveSurface", value.play_anim_above_surface);
-        value.play_anim_underground =
-            section.read_ares_bool("PlayAnimUnderground", value.play_anim_underground);
-        value.anim_z_adjust = section.read_phobos_nullable_int("AnimZAdjust", value.anim_z_adjust);
-        value
+        crate::rules::phobos_switch::phobos_read(|| {
+            let mut value = Self::default();
+            // Names resolve when the list is used, not at the read: an unknown
+            // name stays in the list, where Phobos `parse_values` drops it.
+            value.splash_list = crate::rules::native_processing::read_nullable_type_vector(
+                section,
+                "SplashList",
+                value.splash_list.as_ref(),
+                |name| Some(name.to_owned()),
+            );
+            value.splash_list_pick_random =
+                section.read_ares_bool("SplashList.PickRandom", value.splash_list_pick_random);
+            value.splash_list_create_all =
+                section.read_ares_bool("SplashList.CreateAll", value.splash_list_create_all);
+            value.splash_list_creation_interval = section.read_ares_int(
+                "SplashList.CreationInterval",
+                value.splash_list_creation_interval,
+            );
+            value.splash_list_scatter_min =
+                section.read_phobos_leptons("SplashList.ScatterMin", value.splash_list_scatter_min);
+            value.splash_list_scatter_max =
+                section.read_phobos_leptons("SplashList.ScatterMax", value.splash_list_scatter_max);
+            value.anim_list_pick_random =
+                section.read_ares_bool("AnimList.PickRandom", value.anim_list_pick_random);
+            value.anim_list_create_all =
+                section.read_ares_bool("AnimList.CreateAll", value.anim_list_create_all);
+            value.anim_list_creation_interval = section.read_ares_int(
+                "AnimList.CreationInterval",
+                value.anim_list_creation_interval,
+            );
+            value.anim_list_scatter_min =
+                section.read_phobos_leptons("AnimList.ScatterMin", value.anim_list_scatter_min);
+            value.anim_list_scatter_max =
+                section.read_phobos_leptons("AnimList.ScatterMax", value.anim_list_scatter_max);
+            value.create_anims_on_zero_damage = section.read_phobos_nullable_bool(
+                "CreateAnimsOnZeroDamage",
+                value.create_anims_on_zero_damage,
+            );
+            value.conventional_ignore_units = section.read_phobos_nullable_bool(
+                "Conventional.IgnoreUnits",
+                value.conventional_ignore_units,
+            );
+            value.play_anim_above_surface =
+                section.read_ares_bool("PlayAnimAboveSurface", value.play_anim_above_surface);
+            value.play_anim_underground =
+                section.read_ares_bool("PlayAnimUnderground", value.play_anim_underground);
+            value.anim_z_adjust =
+                section.read_phobos_nullable_int("AnimZAdjust", value.anim_z_adjust);
+            value
+        })
     }
 
     pub fn create_anims_on_zero_damage(&self, globals: &PhobosWarheadAnimGlobals) -> bool {
@@ -196,19 +200,20 @@ impl Default for PhobosWarheadAnimGlobals {
 
 impl PhobosWarheadAnimGlobals {
     pub fn from_ini(ini: &IniFile) -> Self {
-        let _phobos = crate::rules::ares_switch::not_ares_reads();
-        let mut value = Self::default();
-        if let Some(section) = ini.section("General") {
-            value.create_anims_on_zero_damage =
-                section.read_ares_bool("CreateAnimsOnZeroDamage", false);
-            value.conventional_ignore_units =
-                section.read_ares_bool("Conventional.IgnoreUnits", false);
-        }
-        if let Some(section) = ini.section("AudioVisual") {
-            value.warhead_anim_z_adjust =
-                section.read_ares_int("WarheadAnimZAdjust", value.warhead_anim_z_adjust);
-        }
-        value
+        crate::rules::phobos_switch::phobos_read(|| {
+            let mut value = Self::default();
+            if let Some(section) = ini.section("General") {
+                value.create_anims_on_zero_damage =
+                    section.read_ares_bool("CreateAnimsOnZeroDamage", false);
+                value.conventional_ignore_units =
+                    section.read_ares_bool("Conventional.IgnoreUnits", false);
+            }
+            if let Some(section) = ini.section("AudioVisual") {
+                value.warhead_anim_z_adjust =
+                    section.read_ares_int("WarheadAnimZAdjust", value.warhead_anim_z_adjust);
+            }
+            value
+        })
     }
 }
 

@@ -209,7 +209,8 @@ fn shared_seats_project_context_clicks_and_queue_their_own_native_records() {
         assert!(!sim.houses()[&beta].player_control());
         assert_eq!(sim.houses()[&primary].tracking().buildings(), 0);
         assert_eq!(sim.houses()[&beta].tracking().buildings(), 1);
-        let has_building = crate::app::input::dispatch::local_has_manageable_building(&sim);
+        let has_building =
+            crate::app::match_runtime::tactical_queries::local_has_manageable_building(&sim);
         let mut sidebar = crate::ui::sidebar::gadget_flash::SidebarGadgetState::default();
         for mode in [
             crate::ui::sidebar::gadget_flash::SelectionMode::Repair,

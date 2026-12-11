@@ -81,7 +81,9 @@ pub(crate) fn projectile_visitor<'a>(
     order: &'a NativeDisplayOrder,
 ) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
     let rt = match_state.sim_runtime.presentation()?;
-    let frame = match_state.sim_runtime.frame()?;
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)?;
     let atlas = match_state.match_presentation.sprite_atlas.as_ref();
     let assets = process_assets.manager();
     let sim = &rt.simulation;
@@ -93,7 +95,7 @@ pub(crate) fn projectile_visitor<'a>(
     // Bullet468090's FirersPalette arm (`0x004683A1..0x004683D1`): the
     // retained +114 House's scheme, else the local player's.
     let house_colors = match_state.match_presentation.effective_house_color_map();
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_scheme = local_owner
         .as_deref()
         .and_then(|owner| house_colors.get(owner).copied())
@@ -143,12 +145,12 @@ pub(crate) fn projectile_visitor<'a>(
             && !match_state.sandbox_full_visibility
             && super::helpers::translucent_fog_conceals_bullet(
                 sim,
-                frame,
+                &frame,
                 projectile,
                 [position.x, position.y, position.z],
                 local_owner.as_deref(),
                 viewer,
-                sim.session().game_options().fog_of_war,
+                super::helpers::effective_fog_of_war(sim, viewer),
             )
         {
             return;

@@ -279,6 +279,9 @@ impl Simulation {
         viewer: Option<crate::sim::intern::InternedId>,
         rules: &RuleSet,
     ) -> Option<BuildingSpotlight> {
+        // Defeated houses and seated observers drop FogOfWar; their live
+        // buildings draw even if FogState still retains an object-fog bit.
+        let fog_viewer = viewer.filter(|&v| !self.viewer_is_defeated(Some(v)));
         building_spotlight(
             &self.substrate.entities,
             &self.substrate.spotlights,
@@ -288,7 +291,7 @@ impl Simulation {
             &self.power_states,
             self.session.binary_frame(),
             id,
-            viewer,
+            fog_viewer,
             rules,
         )
     }

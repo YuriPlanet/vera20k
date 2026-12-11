@@ -24,24 +24,24 @@ struct Slot {
 
 /// This player's locked formations, by unit.
 #[derive(Debug, Default)]
-pub(crate) struct FormationLocks {
+pub struct FormationLocks {
     next_formation: u32,
     slots: HashMap<u64, Slot>,
 }
 
 impl FormationLocks {
     /// A new match: ids of the old one mean nothing.
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.slots.clear();
     }
 
     /// Forget units that no longer exist.
-    pub(crate) fn retain(&mut self, mut alive: impl FnMut(u64) -> bool) {
+    pub fn retain(&mut self, mut alive: impl FnMut(u64) -> bool) {
         self.slots.retain(|&id, _| alive(id));
     }
 
     /// Every one of `ids` is locked, and into the same formation.
-    pub(crate) fn is_one_formation(&self, ids: &[u64]) -> bool {
+    pub fn is_one_formation(&self, ids: &[u64]) -> bool {
         let mut formations = ids
             .iter()
             .map(|id| self.slots.get(id).map(|slot| slot.formation));
@@ -53,7 +53,7 @@ impl FormationLocks {
 
     /// Lock `units`, each given with the cell it stands on or is heading
     /// for, into one new formation. A unit leaves any formation it was in.
-    pub(crate) fn lock(&mut self, units: &[(u64, Cell)]) {
+    pub fn lock(&mut self, units: &[(u64, Cell)]) {
         let Some(centre) = centre(units.iter().map(|&(_, cell)| cell)) else {
             return;
         };
@@ -70,7 +70,7 @@ impl FormationLocks {
         }
     }
 
-    pub(crate) fn unlock(&mut self, ids: &[u64]) {
+    pub fn unlock(&mut self, ids: &[u64]) {
         for id in ids {
             self.slots.remove(id);
         }
@@ -83,7 +83,7 @@ impl FormationLocks {
     /// is locked. Each formation keeps its shape. Several formations ordered
     /// together also keep where they stand relative to each other, so two
     /// blocks side by side arrive side by side.
-    pub(crate) fn move_cells(
+    pub fn move_cells(
         &self,
         units: &[(u64, Cell)],
         click: Cell,

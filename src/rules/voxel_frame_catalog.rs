@@ -58,14 +58,19 @@ pub fn unit_atlas_variants(type_id: &str, rules: Option<&RuleSet>) -> Vec<String
         variants.push(unloading_type.to_string());
     }
 
-    if object.is_some_and(ObjectType::no_spawn_alt) {
+    if let Some(object) = object.filter(|object| object.no_spawn_alt()) {
         // Native stores the `%sWO` pair in the same AuxVoxel slot used by
         // turrets. Stock NoSpawnAlt types therefore render it as one
         // composite body and cannot also own a turret. Ares gives the pair
         // its own slot (hooks 0x5F8277, 0x5F848C) and draws it as the body
         // (UnitClass_DrawVXL_NoSpawnAlt 10041460, hook 0x73B6E3), so a
         // Turret=yes type keeps its turret there; this composite omits it.
-        variants.push(format!("{type_id}{NO_SPAWN_ALT_SUFFIX}"));
+        //
+        // The pair is named `%sWO` from the voxel image, not the section:
+        // 0x005F8110 formats every model name from ImageFile, so a type that
+        // reuses another type's art through `Image=` draws that art's `WO`
+        // file (`voxel_model_plan::load_generic` loads the same name).
+        variants.push(object_no_spawn_alt_variant_id(object, rules));
     }
 
     if rules.is_some_and(RuleSet::ares) {
@@ -100,19 +105,47 @@ pub fn voxel_image_id(type_id: &str, rules: Option<&RuleSet>) -> String {
     let Some(rules) = rules else {
         return type_id.trim().to_uppercase();
     };
-    let object = rules.object(type_id);
-    let image = match object.and_then(ObjectType::voxel_image_load) {
+    let Some(object) = rules.object(type_id) else {
+        // A name with no section of its own (a `%sWO` pair) keeps its spelling;
+        // only Phobos' art swap can still rename it.
+        let image = if rules.phobos() && rules.general.art_image_swap {
+            rules.art().resolve_effective_image_id(type_id, type_id)
+        } else {
+            type_id.to_owned()
+        };
+        return image.trim().to_uppercase();
+    };
+    object_voxel_image_id(object, Some(rules))
+}
+
+/// [`voxel_image_id`] of a type already in hand: the same name without the
+/// by-name lookup the draw would otherwise repeat every frame.
+pub fn object_voxel_image_id(object: &ObjectType, rules: Option<&RuleSet>) -> String {
+    let image = match object.voxel_image_load() {
         Some(retained) => retained.to_owned(),
-        None => {
-            let rules_image = object.map_or(type_id, |object| object.image.as_str());
-            if rules.phobos() && rules.general.art_image_swap {
-                rules.art().resolve_effective_image_id(type_id, rules_image)
-            } else {
-                rules_image.to_owned()
+        None => match rules {
+            Some(rules) if rules.phobos() && rules.general.art_image_swap => {
+                rules.art().resolve_effective_image_id(&object.id, &object.image)
             }
-        }
+            _ => object.image.clone(),
+        },
     };
     image.trim().to_uppercase()
+}
+
+/// The `%sWO` model id a `NoSpawnAlt=yes` type selects while no spawn is
+/// docked: its voxel image plus `WO`. Both loaders format the pair from
+/// ImageFile (`0x005F8110`; `voxel_model_plan::load_generic`), so a type that
+/// reuses another type's art through `Image=` draws that art's `WO` file
+/// rather than a section-named one that need not exist.
+pub fn no_spawn_alt_variant_id(type_id: &str, rules: Option<&RuleSet>) -> String {
+    format!("{}{}", voxel_image_id(type_id, rules), NO_SPAWN_ALT_SUFFIX)
+}
+
+/// [`no_spawn_alt_variant_id`] of a type already in hand, without the by-name
+/// lookup its image form would take.
+pub fn object_no_spawn_alt_variant_id(object: &ObjectType, rules: Option<&RuleSet>) -> String {
+    format!("{}{}", object_voxel_image_id(object, rules), NO_SPAWN_ALT_SUFFIX)
 }
 
 /// Unit draw's indexed count: `TurretCount > 0 && !IsGattling` (73B8D9).

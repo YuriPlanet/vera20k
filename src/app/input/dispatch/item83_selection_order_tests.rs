@@ -6,7 +6,7 @@ use super::{
     apply_selection_action_line_policy_at_frame, insert_selected_id_by_role,
     selected_stable_ids_in_order, selection_voice_recipients,
 };
-use crate::app::presentation::target_lines::TargetLineState;
+use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;

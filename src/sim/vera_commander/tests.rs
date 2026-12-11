@@ -4367,3 +4367,484 @@ fn view_sets_deploy_transitioning_for_deploying_and_undeploying_infantry() {
         );
     }
 }
+
+#[test]
+fn fair_vision_structure_avoidance_respects_shroud_fog_and_order_dedupe() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use army::obstacles::GroundCellBlock;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=Neutral\n\
+         [Sides]\nAllied=Americans\nSoviet=Russians\nCivilian=Neutral\n\
+         [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+         [Neutral]\nSide=Civilian\nMultiplayPassive=yes\n\
+         [BuildingTypes]\n0=NABNKR\n1=NAPOWR\n\
+         [NABNKR]\nStrength=600\nCost=500\nOwner=Neutral,Russians\nArmor=steel\nSight=4\n\
+         [NAPOWR]\nStrength=750\nCost=800\nOwner=Russians\nArmor=wood\nSight=4\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=6\nOwner=Russians\nSight=4\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 521, 32);
+    let ai = sim.intern("Russians");
+    let neutral = sim.intern("Neutral");
+    let mut civ = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civ,
+        &rules,
+        Some("Neutral"),
+    );
+    sim.register_house(civ);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+
+    // Far neutral bunker outside the tank's sight (Sight=4).
+    sim.spawn_object("NABNKR", "Neutral", 22, 18, 0, &rules)
+        .unwrap();
+    // Near neutral bunker inside the tank's sight.
+    sim.spawn_object("NABNKR", "Neutral", 14, 18, 0, &rules)
+        .unwrap();
+    let tank_id = sim
+        .spawn_object("MTNK", "Russians", 12, 18, 0, &rules)
+        .unwrap();
+
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view =
+        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
+    let mut mem = view::Memory::default();
+    let avoid = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
+
+    // Unseen, unexplored neutral bunker does NOT leak through shroud.
+    assert_eq!(avoid.classify_cell(22, 18, false), GroundCellBlock::Clear);
+    // Visible neutral bunker IS detected.
+    assert_eq!(
+        avoid.classify_cell(14, 18, false),
+        GroundCellBlock::PassiveStructure
+    );
+
+    // Once explored with FogOfWar=false, the far bunker is remembered; with
+    // FogOfWar=true it must not leak outside current sight.
+    mem.explored_width = 16;
+    mem.mark_explored((22, 18), 10);
+    let avoid_explored = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
+    assert_eq!(
+        avoid_explored.classify_cell(22, 18, false),
+        GroundCellBlock::PassiveStructure
+    );
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    let avoid_fow = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
+    assert_eq!(
+        avoid_fow.classify_cell(22, 18, false),
+        GroundCellBlock::Clear
+    );
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = false;
+
+    // Orders::attack_move snaps to the Euclidean-nearest cardinal cell (not a
+    // diagonal corner) and stores the snapped key in ArmyState::orders so a
+    // repeat think with the unit idle at the snapped cell issues NO spam.
+    let mut state = army::ArmyState::default();
+    let tank_own = view.own.iter().find(|u| u.id == tank_id).unwrap();
+    let mut orders1 = army::Orders::new(ai, 10, 10).with_structure_avoidance(
+        army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles),
+    );
+    orders1.attack_move(&mut state, &[tank_own], (14, 18));
+    let snapped = match &orders1.groups[0][0].payload {
+        Command::AttackMove {
+            destination: Some(TargetKind::Cell(rx, ry)),
+            ..
+        } => (*rx, *ry),
+        other => panic!("expected snapped AttackMove, got {other:?}"),
+    };
+    assert_eq!(
+        model::distance_sq(snapped, (14, 18)),
+        1,
+        "cardinal neighbor (d^2=1) must beat diagonal corners (d^2=2): got {snapped:?}"
+    );
+    assert_eq!(
+        snapped,
+        (13, 18),
+        "tie-break toward unit at (12, 18) picks (13, 18)"
+    );
+
+    // Next think with unit idle at `snapped`: dedupe suppresses repeat orders.
+    let mut arrived = tank_own.clone();
+    arrived.cell = snapped;
+    let mut orders2 = army::Orders::new(ai, 25, 25).with_structure_avoidance(
+        army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles),
+    );
+    orders2.attack_move(&mut state, &[&arrived], (14, 18));
+    assert!(
+        orders2.groups.is_empty(),
+        "standing idle at snapped cell must not re-issue duplicate orders: {:?}",
+        orders2.groups
+    );
+}
+
+#[test]
+fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &clear_ground_ini(
+            "[Clear]\nBuildable=yes\nTrack=100%\nWheel=100%\nFoot=100%\n\
+             [Countries]\n0=Americans\n1=Russians\n2=Neutral\n\
+             [Sides]\nAllied=Americans\nSoviet=Russians\nCivilian=Neutral\n\
+             [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+             [Neutral]\nSide=Civilian\nMultiplayPassive=yes\n\
+             [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Cannon]\nAG=yes\n\
+             [TankGun]\nDamage=50\nROF=20\nRange=5\nWarhead=AP\nProjectile=Cannon\nSpeed=100\n\
+             [BuildingTypes]\n0=NABNKR\n1=NAPOWR\n\
+             [NABNKR]\nStrength=600\nCost=500\nOwner=Neutral,Russians\nArmor=steel\nSight=4\n\
+             [NAPOWR]\nStrength=750\nCost=800\nOwner=Russians,Americans\nArmor=wood\nSight=4\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nCost=700\nSpeed=6\nROT=5\nSpeedType=Track\nOwner=Russians\nPrimary=TankGun\nSight=8\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n",
+        ),
+        &crate::rules::ini_parser::IniFile::from_str("[NABNKR]\nFoundation=2x2\n"),
+    )
+    .unwrap();
+
+    let setup = |seed| {
+        let mut sim = rival_arena_with_size(&rules, seed, 32);
+        let ai = sim.intern("Russians");
+        let neutral = sim.intern("Neutral");
+        let mut civ = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+        crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+            &mut civ,
+            &rules,
+            Some("Neutral"),
+        );
+        sim.register_house(civ);
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.spawn_object("NAPOWR", "Russians", 6, 6, 0, &rules)
+            .expect("ai base");
+        sim.spawn_object("NAPOWR", "Americans", 28, 28, 0, &rules)
+            .expect("enemy base");
+        let bunker = sim
+            .spawn_object("NABNKR", "Neutral", 18, 18, 0, &rules)
+            .expect("2x2 neutral bunker");
+        let tank = sim
+            .spawn_object("MTNK", "Russians", 16, 18, 0, &rules)
+            .expect("ai tank");
+        (sim, ai, bunker, tank)
+    };
+
+    // Negative control: an unsnapped AttackMove directly onto the 2x2 bunker's
+    // cell reproduces the native Override(Attack) fire on the neutral bunker.
+    {
+        let (mut sim, _, bunker, tank) = setup(522);
+        assert!(sim.apply_command(
+            "Russians",
+            &Command::AttackMove {
+                entity_id: tank,
+                target: None,
+                destination: Some(TargetKind::Cell(18, 18)),
+            },
+            Some(&rules),
+        ));
+        let initial_hp = sim.entities().get(bunker).unwrap().health.current();
+        let mut fired_on_bunker = false;
+        for _ in 0..240 {
+            let frame = sim
+                .advance_app_frame(
+                    &[],
+                    &rules,
+                    67,
+                    TickLane::Ordinary,
+                    &mut FrameEffects::default(),
+                )
+                .unwrap();
+            if frame
+                .fire_events
+                .iter()
+                .any(|shot| shot.target == TargetKind::Entity(bunker))
+            {
+                fired_on_bunker = true;
+                break;
+            }
+        }
+        let t = sim.entities().get(tank).unwrap();
+        assert!(
+            fired_on_bunker,
+            "unsnapped AttackMove onto neutral bunker must reproduce Override(Attack) (hp={initial_hp}->{}, tank=({},{}), mission={:?}, target={:?}, nav={:?})",
+            sim.entities().get(bunker).unwrap().health.current(),
+            t.position.rx(),
+            t.position.ry(),
+            t.mission.effective().known(),
+            t.attack_target.target(),
+            t.navigation.nav_com(),
+        );
+    }
+
+    // With StructureAvoidance wired into Orders, the snapped AttackMove spares
+    // the 2x2 neutral bunker completely.
+    let (mut sim, ai, bunker, tank) = setup(522);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view =
+        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
+    let mem = view::Memory::default();
+    let mut state = army::ArmyState::default();
+    let tank_own = view.own.iter().find(|u| u.id == tank).unwrap();
+    let mut orders = army::Orders::new(ai, 1, 1).with_structure_avoidance(
+        army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles),
+    );
+    orders.attack_move(&mut state, &[tank_own], (18, 18));
+    assert_eq!(orders.groups.len(), 1);
+    assert!(sim.apply_command("Russians", &orders.groups[0][0].payload, Some(&rules)));
+    let initial_hp = sim.entities().get(bunker).unwrap().health.current();
+    for _ in 0..240 {
+        let frame = sim
+            .advance_app_frame(
+                &[],
+                &rules,
+                67,
+                TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        assert!(
+            !frame
+                .fire_events
+                .iter()
+                .any(|shot| shot.target == TargetKind::Entity(bunker)),
+            "snapped AttackMove must never fire on the neutral bunker"
+        );
+    }
+    assert_eq!(sim.entities().get(bunker).unwrap().health.current(), initial_hp);
+
+    // Passive-structure breakout: if a tank is latched onto the neutral bunker
+    // via Override(Attack) or an evacuated garrison, Orders::attack_move pulls
+    // it off once the 30-frame breakout cooldown elapses.
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::Attack {
+            attacker_id: tank,
+            target_id: bunker,
+        },
+        Some(&rules),
+    ));
+    let view_stuck =
+        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
+    let stuck_own = view_stuck.own.iter().find(|u| u.id == tank).unwrap();
+    let mut orders_break = army::Orders::new(ai, 50, 50).with_structure_avoidance(
+        army::StructureAvoidance::new(&sim, &rules, &view_stuck, &mem, &profiles),
+    );
+    orders_break.attack_move(&mut state, &[stuck_own], (18, 18));
+    assert_eq!(
+        orders_break.groups.len(),
+        1,
+        "tank latched onto passive bunker must be redirected off it"
+    );
+    // Within 30 frames, repeat think does not spam commands.
+    let mut orders_cooldown = army::Orders::new(ai, 60, 60).with_structure_avoidance(
+        army::StructureAvoidance::new(&sim, &rules, &view_stuck, &mem, &profiles),
+    );
+    orders_cooldown.attack_move(&mut state, &[stuck_own], (18, 18));
+    assert!(orders_cooldown.groups.is_empty());
+}
+
+#[test]
+fn structure_avoidance_handles_special_buildings_water_and_halts() {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
+    use crate::sim::house_state::HouseState;
+    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use army::obstacles::GroundCellBlock;
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n2=Neutral\n\
+             [Sides]\nAllied=Americans\nSoviet=Russians\nCivilian=Neutral\n\
+             [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+             [Neutral]\nSide=Civilian\nMultiplayPassive=yes\n\
+             [BuildingTypes]\n0=NABNKR\n1=NEGLAMP\n2=GAGATE_A\n3=NADEPT\n4=NAWEAP\n5=NADEPT_SOLID\n\
+             [NABNKR]\nStrength=600\nCost=500\nOwner=Neutral\nSight=4\n\
+             [NEGLAMP]\nStrength=600\nOwner=Neutral\nInvisibleInGame=yes\n\
+             [GAGATE_A]\nStrength=600\nOwner=Russians\nGate=yes\n\
+             [NADEPT]\nStrength=800\nOwner=Russians\nUnitRepair=yes\nNumberImpassableRows=0\n\
+             [NADEPT_SOLID]\nStrength=800\nOwner=Russians\nSight=4\nUnitRepair=yes\n\
+             [NAWEAP]\nStrength=1000\nOwner=Russians\nFactory=UnitType\nBib=yes\n\
+             [VehicleTypes]\n0=MTNK\n1=SAPC\n2=CRUSH\n\
+             [MTNK]\nStrength=300\nCost=700\nSpeed=6\nOwner=Russians\nSight=12\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
+             [SAPC]\nStrength=200\nCost=900\nSpeed=8\nOwner=Russians\nSight=12\nLocomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Amphibious\n\
+             [CRUSH]\nStrength=300\nCost=1000\nSpeed=6\nOwner=Russians\nSight=12\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=AmphibiousCrusher\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [ORCA]\nStrength=150\nCost=1200\nSpeed=12\nOwner=Russians\nSight=12\nLocomotor={4A582746-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Fly\n",
+        ),
+        &crate::rules::ini_parser::IniFile::from_str(
+            "[NAWEAP]\nFoundation=2x2\n[NADEPT]\nFoundation=2x2\n",
+        ),
+    )
+    .unwrap();
+
+    // 32x32 map: x < 16 is water (except a 2-cell island at (4, 4) and (5, 4)
+    // for the surrounded-passive refusal check), x >= 16 is land; coastal
+    // neutral bunker at (16, 16).
+    let (w, h) = (32u16, 32u16);
+    let mut cells = Vec::with_capacity(usize::from(w) * usize::from(h));
+    for y in 0..h {
+        for x in 0..w {
+            let mut c = ResolvedTerrainCell::clear_for_test(x, y);
+            let water = x < 16 && !((x == 4 || x == 5) && y == 4);
+            c.zone_type = if water {
+                zone_class::WATER
+            } else {
+                zone_class::GROUND
+            };
+            c.land_type = if water {
+                LandType::Water.as_index()
+            } else {
+                LandType::Clear.as_index()
+            };
+            cells.push(c);
+        }
+    }
+    let terrain = ResolvedTerrainGrid::from_cells(w, h, cells);
+    let path_grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 523, w);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    *sim.resolved_terrain_mut_for_test() = Some(terrain);
+    *sim.zone_grid_mut_for_test() = Some(zones.into());
+    let ai = sim.intern("Russians");
+    let neutral = sim.intern("Neutral");
+    let mut civ = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civ,
+        &rules,
+        Some("Neutral"),
+    );
+    sim.register_house(civ);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+
+    // Coastal neutral bunker at (16, 16) and standalone InvisibleInGame lamp at (18, 16).
+    sim.spawn_object("NABNKR", "Neutral", 16, 16, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NEGLAMP", "Neutral", 18, 16, 0, &rules)
+        .unwrap();
+    // Own gate, service depot pad, solid depot (default NumberImpassableRows=-1),
+    // and bibbed factory.
+    sim.spawn_object("GAGATE_A", "Russians", 20, 16, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NADEPT", "Russians", 22, 16, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NADEPT_SOLID", "Russians", 25, 16, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAWEAP", "Russians", 22, 20, 0, &rules)
+        .unwrap();
+    // 2-cell island: own building on (4, 4) + neutral bunker on (5, 4) leaves
+    // zero clear reachable cells in that component.
+    sim.spawn_object("NADEPT_SOLID", "Russians", 4, 4, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NABNKR", "Neutral", 5, 4, 0, &rules)
+        .unwrap();
+    let tank_id = sim
+        .spawn_object("MTNK", "Russians", 19, 16, 0, &rules)
+        .unwrap();
+    let apc_id = sim
+        .spawn_object("SAPC", "Russians", 14, 16, 0, &rules)
+        .unwrap();
+    let crusher_id = sim
+        .spawn_object("CRUSH", "Russians", 14, 17, 0, &rules)
+        .unwrap();
+    let orca_id = sim
+        .spawn_object("ORCA", "Russians", 19, 14, 0, &rules)
+        .unwrap();
+
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view =
+        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
+    let mem = view::Memory::default();
+    let avoid = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
+
+    // Standalone InvisibleInGame lamp at (18, 16) is clear; real neutral
+    // bunker at (16, 16) classifies as PassiveStructure.
+    assert_eq!(avoid.classify_cell(18, 16, false), GroundCellBlock::Clear);
+    assert_eq!(
+        avoid.classify_cell(16, 16, false),
+        GroundCellBlock::PassiveStructure
+    );
+    // Own gate, Service Depot pad (`NumberImpassableRows=0`), and War Factory
+    // bib exit row (x = 23) stay clear for vehicles; a `UnitRepair=yes`
+    // building with default `NumberImpassableRows=-1` and the War Factory body
+    // row (x = 22) block vehicles, and `Bib=yes` exit rows block infantry and
+    // shared rally points.
+    assert_eq!(avoid.classify_cell(20, 16, false), GroundCellBlock::Clear);
+    assert_eq!(avoid.classify_cell(22, 16, false), GroundCellBlock::Clear);
+    assert_eq!(
+        avoid.classify_cell(25, 16, false),
+        GroundCellBlock::FriendlyStructure
+    );
+    assert_eq!(avoid.classify_cell(23, 20, false), GroundCellBlock::Clear);
+    assert_eq!(
+        avoid.classify_cell(23, 20, true),
+        GroundCellBlock::FriendlyStructure
+    );
+    assert_eq!(
+        avoid.classify_cell(22, 20, false),
+        GroundCellBlock::FriendlyStructure
+    );
+
+    // Amphibious and AmphibiousCrusher units heading to coastal neutral bunker
+    // (16, 16) on land must snap to an adjacent LAND cell (x >= 16), never
+    // back into water (x < 16).
+    for unit_id in [apc_id, crusher_id] {
+        let unit_own = view.own.iter().find(|u| u.id == unit_id).unwrap();
+        let snapped = avoid
+            .snap_cell_for_unit(unit_own, (16, 16))
+            .expect("coastal land cell");
+        assert!(
+            snapped.0 >= 16 && snapped != (16, 16),
+            "amphibious land destination must stay on land: {snapped:?}"
+        );
+    }
+
+    // Rally snapping with home_reach = None stays on land and moves off
+    // vehicle-only `Bib=yes` rows (infantry = true).
+    let rally_snapped = avoid.snap_rally_cell((16, 16), None);
+    assert!(
+        rally_snapped.0 >= 16 && rally_snapped != (16, 16),
+        "rally with home_reach=None must stay on land: {rally_snapped:?}"
+    );
+    let bib_rally = avoid.snap_rally_cell((23, 20), None);
+    assert_ne!(
+        bib_rally,
+        (23, 20),
+        "shared land rally must snap off vehicle-only factory bib row"
+    );
+
+    // A tank trapped on an island whose only reachable cells are occupied
+    // buildings receives `None` rather than marching onto the passive bunker.
+    let mut trapped_tank = view.own.iter().find(|u| u.id == tank_id).unwrap().clone();
+    trapped_tank.cell = (4, 4);
+    assert_eq!(avoid.snap_cell_for_unit(&trapped_tank, (5, 4)), None);
+
+    // Self-halt (unit.cell == cell) is preserved even on a blocking cell.
+    let mut halted_tank = view.own.iter().find(|u| u.id == tank_id).unwrap().clone();
+    halted_tank.cell = (22, 20);
+    assert_eq!(avoid.snap_cell_for_unit(&halted_tank, (22, 20)), Some((22, 20)));
+
+    // Aircraft are untouched on passive structures.
+    let orca_own = view.own.iter().find(|u| u.id == orca_id).unwrap();
+    assert_eq!(avoid.snap_cell_for_unit(orca_own, (16, 16)), Some((16, 16)));
+}

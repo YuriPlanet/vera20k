@@ -10,7 +10,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{KeyCode, PhysicalKey};
 #[cfg(any(
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
     target_os = "android"
@@ -61,7 +61,7 @@ pub(crate) mod commander_feedback;
 pub(crate) use vera20k_app_leaf::app::config;
 mod cooperative_round;
 #[cfg(feature = "debug-tools")]
-pub(crate) mod debug_tools;
+pub(crate) use vera20k_app_input::app::debug_tools;
 mod device_loss;
 pub(crate) mod diagnostics;
 /// Which screen the game opens on: the Display list's own translation between
@@ -83,7 +83,9 @@ pub use headless::run_map_picture_helper;
 mod hidden_run;
 mod in_game;
 mod initialize;
+pub(crate) mod in_game_dispatch;
 pub(crate) mod input;
+pub(crate) mod input_driver;
 
 /// Android's hardware pointing-device bridge (the JNI entry point in the
 /// `vera20k-android` cdylib).
@@ -93,7 +95,8 @@ pub use input::android_back;
 pub use input::android_mouse;
 #[cfg(target_os = "android")]
 pub use input::android_stylus;
-pub(crate) mod lan_service;
+pub(crate) use vera20k_app_services::app::lan_service;
+pub(crate) mod lan_service_driver;
 pub(crate) mod loading;
 pub(crate) use vera20k_app_leaf::app::lobby_http;
 #[cfg(target_os = "macos")]
@@ -105,10 +108,11 @@ pub mod map_picture {
     pub use vera20k_app_leaf::app::map_picture::*;
 }
 pub(crate) use vera20k_app_leaf::app::maps;
-pub(crate) mod match_audio;
+pub(crate) use vera20k_app_match::app::match_audio;
 pub(crate) mod match_hold;
-pub mod match_bootstrap;
-pub(crate) mod match_diagnostics;
+pub use vera20k_app_match::app::match_bootstrap;
+pub(crate) use vera20k_app_match::app::match_diagnostics;
+pub(crate) use vera20k_app_match::app::match_protocol;
 pub(crate) mod match_runtime;
 pub(crate) use vera20k_app_leaf::app::mod_additions;
 pub(crate) use vera20k_app_leaf::app::mod_files;
@@ -151,6 +155,7 @@ pub(crate) use vera20k_app_leaf::app::restart;
 pub(crate) use vera20k_app_leaf::app::rules_parts;
 use vera20k_app_leaf::app::saved_games_page;
 pub(crate) use vera20k_app_leaf::app::scenario_catalog;
+pub(crate) use vera20k_app_services::app::services_protocol;
 mod shell_campaign;
 pub(crate) mod shell_lan;
 mod shell_load_saved_game;
@@ -175,13 +180,14 @@ mod shell_saved_seeds;
 mod shell_skirmish;
 mod shell_skirmish_setups;
 mod shell_skirmish_team_menus;
-mod shell_wol;
+pub(crate) mod shell_wol;
+pub(crate) mod shell_wol_driver;
 pub(crate) mod sidebar_projection;
 #[cfg(all(test, tests_app))]
 mod sidebar_projection_tests;
 pub(crate) use vera20k_app_leaf::app::spawn_frame_cost;
 pub(crate) mod spawn_probe;
-pub(crate) mod spawn_room;
+pub(crate) use vera20k_app_services::app::spawn_room;
 use vera20k_app_leaf::app::startup;
 mod state;
 pub(crate) use vera20k_app_leaf::app::strings;
@@ -221,6 +227,18 @@ pub const WINDOW_TITLE: &str = if crate::rules::PHOBOS_ENABLED {
 /// retail build string, and not the tactical view's version description —
 /// that one is Phobos's own text ([`phobos_version`]).
 pub(crate) const BUILD_STAMP: &str = concat!("VERA20K ", env!("CARGO_PKG_VERSION"));
+
+/// The build two games must share to play together: the package version and
+/// build.rs's hash of the sources and enabled Cargo features
+/// (docs/en/Networking.md, "Build check").
+pub(crate) fn network_build_version() -> String {
+    concat!(
+        env!("CARGO_PKG_VERSION"),
+        ":",
+        env!("VERA20K_NETWORK_BUILD")
+    )
+    .to_owned()
+}
 
 pub(crate) use shell_random_map::RandomMapGenerationRetention;
 pub(crate) use state::{
@@ -525,7 +543,7 @@ impl App {
     /// skips. The panic hook has already written the log and `except.txt`.
     pub fn save_replay_after_panic(&mut self) {
         if let Some(state) = self.state.as_mut() {
-            crate::app::match_runtime::sim_tick::preserve_replay_after_panic(
+            crate::app::match_runtime::sim_tick_driver::preserve_replay_after_panic(
                 &mut state.match_state,
             );
         }

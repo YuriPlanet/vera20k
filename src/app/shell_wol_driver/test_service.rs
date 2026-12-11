@@ -24,12 +24,12 @@
 //! and the start then fails as a custom one does. Quick Co-op's `Lob_39_0`
 //! has the same matchbot, whose `Start` names Cooperative on `C2S01MD.MAP`.
 
-use super::lobby::WolJoined;
-use super::service::{WolHighScoreRecord, WolLadderRecord};
-use super::{
+use crate::app::shell_wol::lobby::WolJoined;
+use crate::app::shell_wol::service::{WolHighScoreRecord, WolLadderRecord};
+use crate::app::shell_wol::{
     SERVER_STATUS_READY, WolApiStatus, WolLoginAccepted, WolServer, WolServerList, WolServiceEvent,
+    WolProvider, WolServiceRequest, lobby, quick_match, service_event,
 };
-use super::{WolProvider, WolServiceRequest, service_event};
 use crate::app::AppState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -63,7 +63,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         .frontend
         .wol
         .as_ref()
-        .is_none_or(|visit| visit.provider != WolProvider::TestService)
+        .is_none_or(|visit| visit.provider() != WolProvider::TestService)
     {
         return None;
     }
@@ -92,7 +92,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
 }
 
 fn pending(wol: Option<&WolVisit>) -> bool {
-    wol.is_some_and(|visit| !visit.requests.is_empty())
+    wol.is_some_and(|visit| visit.pending_service_request_count() > 0)
 }
 
 /// The WOL setup's own requests; this service answers a locate, the
@@ -103,7 +103,7 @@ fn setup_requests(
 ) -> Vec<NetworkSetupRequest> {
     if match_state.session_mode() != SessionMode::Wol
         || !(frontend.shell_route == ShellRoute::NetworkSetup
-            || super::lobby::visiting(frontend.wol.as_ref())
+            || lobby::visiting(frontend.wol.as_ref())
             || crate::app::shell_network_setup::quick_match(
                 frontend.network_setup_protocol.as_ref(),
             ))
@@ -141,7 +141,7 @@ fn answer_setup(state: &mut AppState, request: NetworkSetupRequest) {
     }
     // 0x0078F000: the stand-in server keeps the host's new record.
     if request == NetworkSetupRequest::Advertise {
-        super::lobby::republish_channel(
+        lobby::republish_channel(
             &mut state.frontend,
             &state.maps,
             &state.match_state.session,
@@ -221,7 +221,7 @@ fn guest_answer(state: &mut AppState, request: &NetworkSetupRequest) {
         }
         (WolTestGuest::Joined, NetworkSetupRequest::Kick { name, .. }) if name == GUEST => {
             state.frontend.wol_test_guest = WolTestGuest::Kicked;
-            let Some(channel) = super::lobby::current_channel(state.frontend.wol.as_ref()) else {
+            let Some(channel) = lobby::current_channel(state.frontend.wol.as_ref()) else {
                 return;
             };
             service_event(
@@ -420,7 +420,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
             });
             let Some(mut channel) = lobbies()
                 .into_iter()
-                .find(|lobby| lobby.name == super::lobby::PUBLIC_LOBBY_NAME)
+                .find(|lobby| lobby.name == lobby::PUBLIC_LOBBY_NAME)
             else {
                 return;
             };
@@ -455,7 +455,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
         // API+0x30's text; this service has no transport, so ADR, NAT, PRT
         // and RAT are 0.
         WolServiceRequest::RequestMatch { matchbot, request } => {
-            let text = request.text(super::quick_match::MatchTransport::default());
+            let text = request.text(quick_match::MatchTransport::default());
             log::info!("WOL test service: to {matchbot}: {text}");
             match_requested(state);
             return;
@@ -519,12 +519,12 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
             line: WolChatLine::Reply { .. },
             ..
         } => {
-            let name = super::last_pager(state.frontend.wol.as_ref()).unwrap_or_default().to_owned();
+            let name = crate::app::shell_wol::last_pager(state.frontend.wol.as_ref()).unwrap_or_default().to_owned();
             page(state, &name);
             return;
         }
         // OnPart arrives only for a channel this user is in.
-        WolServiceRequest::LeaveChannel if super::lobby::in_channel(state.frontend.wol.as_ref()) => {
+        WolServiceRequest::LeaveChannel if lobby::in_channel(state.frontend.wol.as_ref()) => {
             WolServiceEvent::ChannelLeft
         }
         WolServiceRequest::CreateChannel { .. } => {
@@ -538,7 +538,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
                 }])),
             );
             // The matchbot's opponent joins a Quick Match game at once.
-            if super::quick_match::mode_active(state.frontend.wol.as_ref()) {
+            if quick_match::mode_active(state.frontend.wol.as_ref()) {
                 guest_joins(state, false);
             }
             return;
@@ -556,7 +556,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
                                 .frontend
                                 .wol
                                 .as_ref()
-                                .and_then(|visit| visit.locales.get(&name.to_ascii_lowercase()))
+                                .and_then(|visit| visit.locales().get(&name.to_ascii_lowercase()))
                                 .copied()
                         })
                         .unwrap_or(0);
@@ -583,7 +583,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
         // Nobody plays, so no match can be watched.
         WolServiceRequest::ListMatches => WolServiceEvent::Matches(Vec::new()),
         WolServiceRequest::Watch { .. } => {
-            WolServiceEvent::WatchRefused(super::lobby::WATCH_UNKNOWN_MATCH)
+            WolServiceEvent::WatchRefused(lobby::WATCH_UNKNOWN_MATCH)
         }
         // Nothing to cancel or deliver: nobody is online.
         WolServiceRequest::SetLocale(_)
@@ -869,12 +869,12 @@ pub(crate) fn matchbot_options(
     host: &str,
     guest: &str,
 ) -> anyhow::Result<crate::app::shell_network_setup::HostOptions> {
-    use super::quick_match::{MatchMap, MatchPlayer, MatchStart};
+    use quick_match::{MatchMap, MatchPlayer, MatchStart};
     // In Quick Co-op the host's +0x20 replaces the map with the first
     // Allied one, whose stage admits only Americans (index 0); a peer
     // country outside it turns Random, which the shell never resolves.
     let ((host_country, guest_country), map) =
-        if super::quick_match::quick_coop(frontend.wol.as_ref()) {
+        if quick_match::quick_coop(frontend.wol.as_ref()) {
             ((0, 0), MatchMap::Named(QUICK_COOP_MAP))
         } else {
             ((5, 4), MatchMap::First)
@@ -889,7 +889,7 @@ pub(crate) fn matchbot_options(
         host: player(host, host_country, 1),
         guest: player(guest, guest_country, 3),
     };
-    super::quick_match::host_options(
+    quick_match::host_options(
         frontend,
         maps,
         game_config,
@@ -911,7 +911,7 @@ fn lobby_members() -> Vec<WolMember> {
 /// The hash the stand-in hosts publish: the user's own, so their games
 /// pass admission (0 without the process sources, when it is skipped).
 fn stand_in_hash(process_assets: &ProcessAssets) -> i32 {
-    super::lobby::local_ini_hash(process_assets).unwrap_or(0)
+    lobby::local_ini_hash(process_assets).unwrap_or(0)
 }
 
 /// The first scenario record, which Tanya's game names.

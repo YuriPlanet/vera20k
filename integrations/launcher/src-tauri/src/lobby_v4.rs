@@ -1700,6 +1700,7 @@ impl LobbyManager {
         Err("Lobby did not return a watch_started grant for this match.".to_string())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_room(
         &self,
         app: &AppHandle,
@@ -3700,6 +3701,7 @@ fn official_scenario_override<'a>(
         .filter(|s| is_bare_logical_map_name(s))
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn build_player_relay_spawn_ini_with_resume(
     game_started: &Value,

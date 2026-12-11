@@ -111,8 +111,7 @@ impl ReplayVideoSession {
             self.request.replay_sha256.clone(),
         );
         crate::app::loading::pump::begin_loading(state, loading);
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         state
             .renderer
             .video
@@ -181,11 +180,13 @@ impl ReplayVideoSession {
         self.capture_due = false;
         if self.request.full_map && !self.full_map_framed {
             // The playfield authority exists only once the map is installed.
+            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::frame_whole_tactical_view(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
             )
             .context("frame the whole map for the replay video")?;
@@ -197,7 +198,7 @@ impl ReplayVideoSession {
             // on its recorded tick clock instead; publish it before the pump
             // so event admission and PCM capture share one timeline.
             state.renderer.video.run_audio_at(self.clock_ms);
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime(
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime(
                 state,
                 self.clock_ms,
                 false,

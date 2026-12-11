@@ -41,7 +41,7 @@ Start-Process (Get-Content logs\dashboard-url.txt)
 
 ## 看 AI 互打
 
-`RA2_QUICKPLAY` 配合 `RA2_QUICKPLAY_AI_COUNT=N`，会把快捷开局变成纯 AI 对局：本地席位是一个不参战、没有基地、没有初始兵力也没有视野的观察者。只有面板会去迷雾画整张地图，所以这种对局只能通过面板观看——带 dashboard 功能却没有设 `VERA_TELEMETRY_ADDR` 的启动里，画面会一直是黑的，`logs/ra2.log` 会写明原因。
+`RA2_QUICKPLAY` 配合 `RA2_QUICKPLAY_AI_COUNT=N`（`N >= 2`），会把快捷开局变成纯 AI 对局：本地席位是一个不参战、没有基地、没有初始兵力的观察者。第 1 帧观察者进入 `MPlayer_Defeated` 后会在游戏窗口和面板里同时揭开整张地图。
 
 这次启动加载的对局会停在第一帧，等面板让它开始，这样录像就从对局自己的第 0 帧开拍。`RA2_HOLD_MATCH_START=0` 让它加载即开始（显式 `1`/`0` 说了算；旧名 `RA2_QUICKPLAY_HOLD` 仍然有效）。读档和联机对局从不等待。
 

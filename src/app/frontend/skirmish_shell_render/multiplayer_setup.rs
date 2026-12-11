@@ -595,7 +595,7 @@ pub(crate) fn render_multiplayer_setup<R>(
             focus_of: Some(&chat_focus),
             caret_of: Some(&chat_caret),
             #[cfg(not(target_os = "android"))]
-            ime_target: Some(crate::app::input::ime::ImeTarget::SetupChat),
+            ime_target: Some(crate::app::types::ImeTarget::SetupChat),
             rgb: label_rgb,
             ..GuiStyle::default()
         };
