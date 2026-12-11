@@ -41,9 +41,20 @@ pub struct TranslucentShpCommand {
 /// Whether a single packed SHP draw can use the fast windowed translucent SHP
 /// replay path instead of the general stencil-and-resolve packed compositor.
 pub fn translucent_shp_eligible(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
+    use crate::render::native_z::{
+        Z_GRADIENT_COMPOSITE_RECT_FLAG, Z_GRADIENT_LINEAR_SHAPE_FLAG,
+        Z_GRADIENT_VOXEL_BRIDGE_SPLIT_FLAG, Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG,
+        Z_GRADIENT_ZSHAPE_CLIP_FLAG, Z_GRADIENT_ZSHAPE_FLAG,
+    };
+    const PACKED_ONLY_GRADIENT_FLAGS: u32 = Z_GRADIENT_ZSHAPE_FLAG
+        | Z_GRADIENT_ZSHAPE_CLIP_FLAG
+        | Z_GRADIENT_VOXEL_BRIDGE_SPLIT_FLAG
+        | Z_GRADIENT_LINEAR_SHAPE_FLAG
+        | Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG
+        | Z_GRADIENT_COMPOSITE_RECT_FLAG;
     matches!(render_z, RenderZPolicy::ReadOnly | RenderZPolicy::None)
         && !super::packed::warps(instance, render_z)
-        && instance.z_gradient & 0x1B00 == 0
+        && instance.z_gradient & PACKED_ONLY_GRADIENT_FLAGS == 0
         && instance.draw_state.native_selector_bits() & 6 != 0
 }
 
@@ -1131,8 +1142,11 @@ mod tests {
         assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
         inst.z_gradient = 0x1000;
         assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
-        // Raw-frame bit (0x400) is plain and eligible.
-        inst.z_gradient = 0x400;
+        // Unclipped HD composite rect bit (0x2000) needs zshape_origin, so it stays on Packed.
+        inst.z_gradient = crate::render::native_z::Z_GRADIENT_COMPOSITE_RECT_FLAG;
+        assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
+        // Raw-frame bit (0x4000) is plain and eligible.
+        inst.z_gradient = crate::render::native_z::Z_GRADIENT_RAW_FRAME_FLAG;
         assert!(translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
 
         let mut cam = CameraUniform {

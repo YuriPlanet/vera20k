@@ -616,7 +616,10 @@ fn draw_status_text_material<'a>(
 /// increasing instance order preserves the retained Display order.
 fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
     let ObjectExtrasRun::Status {
+        #[cfg(test)]
+        parent: _,
         bomb_clock: None,
+        bomb_image: _,
         wrench: None,
         power_off: None,
         rank: Some(first),
@@ -629,7 +632,8 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         talk_bubble: None,
         group_rectangles,
         group_text,
-        ..
+        digital_text,
+        digital_shapes,
     } = &runs[start]
     else {
         return start + 1;
@@ -638,12 +642,17 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         || !scale.is_empty()
         || !group_rectangles.is_empty()
         || !group_text.is_empty()
+        || !digital_text.is_empty()
+        || !digital_shapes.is_empty()
     {
         return start + 1;
     }
     let mut end = start + 1;
     while let Some(ObjectExtrasRun::Status {
+        #[cfg(test)]
+        parent: _,
         bomb_clock: None,
+        bomb_image: _,
         wrench: None,
         power_off: None,
         rank: Some(index),
@@ -656,13 +665,16 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         talk_bubble: None,
         group_rectangles,
         group_text,
-        ..
+        digital_text,
+        digital_shapes,
     }) = runs.get(end)
     {
         if !fills.is_empty()
             || !scale.is_empty()
             || !group_rectangles.is_empty()
             || !group_text.is_empty()
+            || !digital_text.is_empty()
+            || !digital_shapes.is_empty()
             || *index != *first + (end - start) as u32
             || rank_insignia != first_insignia
         {
