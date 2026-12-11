@@ -25,7 +25,6 @@ fn enclosing_app_bundle(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-#[cfg(target_os = "macos")]
 fn run_checked(cmd: &mut Command) -> Result<(), String> {
     let prog = cmd.get_program().to_string_lossy().to_string();
     let out = cmd
@@ -49,7 +48,6 @@ enum DmgInstallError {
     Other(String),
 }
 
-#[cfg(target_os = "macos")]
 fn install_app_from_dmg(
     dmg_path: &Path,
     source_app_name: &str,
