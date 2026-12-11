@@ -393,6 +393,18 @@ pub struct GlobalSoundReferences {
     building_slam: Option<String>,
     /// RA2 Rules+6E8, constructor 6415A7. Kept across TypeReset with the other Voc IDs.
     pub building_drop: Option<String>,
+    /// True once at least one pass bound against a non-empty `SoundRegistry`.
+    #[serde(default)]
+    catalog_bound: bool,
+    /// `AudioVisual` `PsychicDominatorActivateSound` (`ini.Get_VocType`).
+    #[serde(default)]
+    psychic_dominator: Option<String>,
+    /// `AudioVisual` `GeneticMutatorActivateSound` (`ini.Get_VocType`).
+    #[serde(default)]
+    genetic_mutator: Option<String>,
+    /// `AudioVisual` `SlavesFreeSound` (`ini.Get_VocType`).
+    #[serde(default)]
+    slaves_free: Option<String>,
 }
 
 impl GlobalSoundReferences {
@@ -429,7 +441,24 @@ impl GlobalSoundReferences {
         self.mastermind_overload.as_deref()
     }
 
+    pub(crate) fn catalog_bound(&self) -> bool {
+        self.catalog_bound
+    }
+
+    pub fn psychic_dominator(&self) -> Option<&str> {
+        self.psychic_dominator.as_deref()
+    }
+
+    pub fn genetic_mutator(&self) -> Option<&str> {
+        self.genetic_mutator.as_deref()
+    }
+
+    pub fn slaves_free(&self) -> Option<&str> {
+        self.slaves_free.as_deref()
+    }
+
     pub fn read_pass(&mut self, pass: &IniFile, sounds: &SoundRegistry) {
+        self.catalog_bound |= !sounds.is_empty();
         let Some(section) = pass.section("AudioVisual") else {
             return;
         };
@@ -452,6 +481,18 @@ impl GlobalSoundReferences {
             "PsychicRevealActivateSound",
             self.psychic_reveal.take(),
         );
+        self.psychic_dominator = sounds.read_rules_reference(
+            section,
+            "PsychicDominatorActivateSound",
+            self.psychic_dominator.take(),
+        );
+        self.genetic_mutator = sounds.read_rules_reference(
+            section,
+            "GeneticMutatorActivateSound",
+            self.genetic_mutator.take(),
+        );
+        self.slaves_free =
+            sounds.read_rules_reference(section, "SlavesFreeSound", self.slaves_free.take());
         // ReadAudioVisual669FFC..66A03B /66A0C1..66A100, in native order.
         self.mastermind_overload = sounds.read_rules_reference(
             section,
@@ -1560,5 +1601,46 @@ mod tests {
         assert_eq!(registry.entry_by_index(0).unwrap().sounds, ["a", "a"]);
         assert!(registry.entry_by_index(-1).is_none());
         assert!(registry.entry_by_index(3).is_none());
+    }
+
+    #[test]
+    fn yuri_global_sound_references_retain_valid_voc_across_invalid_map_overrides() {
+        let registry = SoundRegistry::from_ini(&IniFile::from_str(
+            "[SoundList]\n\
+             0=PsychicDominatorActivate\n\
+             1=GeneticMutatorActivate\n\
+             2=SlavesFreed\n\
+             [PsychicDominatorActivate]\nSounds=$spsydom\n\
+             [GeneticMutatorActivate]\nSounds=$sgenmut\n\
+             [SlavesFreed]\nSounds=islavfr\n",
+        ));
+        let mut refs = GlobalSoundReferences::default();
+        refs.read_pass(
+            &IniFile::from_str(
+                "[AudioVisual]\n\
+                 PsychicDominatorActivateSound=psychicdominatoractivate\n\
+                 GeneticMutatorActivateSound=GENETICMUTATORACTIVATE\n\
+                 SlavesFreeSound=slavesfreed\n",
+            ),
+            &registry,
+        );
+        assert!(refs.catalog_bound());
+        assert_eq!(refs.psychic_dominator(), Some("PsychicDominatorActivate"));
+        assert_eq!(refs.genetic_mutator(), Some("GeneticMutatorActivate"));
+        assert_eq!(refs.slaves_free(), Some("SlavesFreed"));
+
+        // Invalid or empty map overrides must retain the prior valid Voc IDs.
+        refs.read_pass(
+            &IniFile::from_str(
+                "[AudioVisual]\n\
+                 PsychicDominatorActivateSound=NoSuchSound\n\
+                 GeneticMutatorActivateSound=\n\
+                 SlavesFreeSound=BogusCue\n",
+            ),
+            &registry,
+        );
+        assert_eq!(refs.psychic_dominator(), Some("PsychicDominatorActivate"));
+        assert_eq!(refs.genetic_mutator(), Some("GeneticMutatorActivate"));
+        assert_eq!(refs.slaves_free(), Some("SlavesFreed"));
     }
 }

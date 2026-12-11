@@ -152,6 +152,30 @@ impl ProcessedRulesLayers {
             .psychic_reveal()
     }
 
+    pub(crate) fn global_sounds_catalog_bound(&self) -> bool {
+        self.native_registry_state()
+            .rules_global_sounds
+            .catalog_bound()
+    }
+
+    pub fn psychic_dominator_activate_sound(&self) -> Option<&str> {
+        self.native_registry_state()
+            .rules_global_sounds
+            .psychic_dominator()
+    }
+
+    pub fn genetic_mutator_activate_sound(&self) -> Option<&str> {
+        self.native_registry_state()
+            .rules_global_sounds
+            .genetic_mutator()
+    }
+
+    pub fn slaves_free_sound(&self) -> Option<&str> {
+        self.native_registry_state()
+            .rules_global_sounds
+            .slaves_free()
+    }
+
     /// ReadAudioVisual66B673..66B74E: current Unit, Infantry, Aircraft
     /// extra body light, in signed milliunits, retained with RulesClass.
     pub(crate) fn class_extra_lights(&self) -> [i32; 3] {

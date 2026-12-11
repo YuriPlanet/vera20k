@@ -1501,6 +1501,15 @@ impl RuleSet {
         general.bomb_attach_sound = processed.bomb_attach_sound().map(str::to_owned);
         general.psychic_reveal_activate_sound =
             processed.psychic_reveal_activate_sound().map(str::to_owned);
+        if processed.global_sounds_catalog_bound() {
+            general.psychic_dominator_activate_sound = processed
+                .psychic_dominator_activate_sound()
+                .map(str::to_owned);
+            general.genetic_mutator_activate_sound = processed
+                .genetic_mutator_activate_sound()
+                .map(str::to_owned);
+            general.slaves_free_sound = processed.slaves_free_sound().map(str::to_owned);
+        }
         let [gui_build, gui_tab, building_slam, building_drop] = processed.ui_sounds();
         general.gui_build_sound = gui_build.map(str::to_owned);
         general.gui_tab_sound = gui_tab.map(str::to_owned);

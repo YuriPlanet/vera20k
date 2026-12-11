@@ -358,7 +358,7 @@ pub fn dispatch_sim_sound_events(
                 // click `0x004470CF`, sale `0x0044A7AF`): the sound plays only
                 // when a human player owns one of its houses.
                 if let Some(houses) = audible_to
-                    && !houses.iter().any(|&house| sim.house_is_human_player(house))
+                    && !voc_at_audible_to_listener(sim, local_owner_name, &houses)
                 {
                     continue;
                 }
@@ -1405,6 +1405,51 @@ fn launch_drops_ready_line(
     }
 }
 
+/// Whether a house-scoped `SimSoundEvent::VocAt` cue (`YuriMindControlSound`,
+/// `MindClearedSound` under NPatch, `BombAttachSound`, `MIGMissionAborted`,
+/// crate pickups, building repair/sale clicks) is audible to the local
+/// listener:
+/// - the local viewer is observing via live watcher observer view
+///   (`watcher_observes`), replay observer view (`replay_observer`), or a
+///   seated lobby observer house (`is_observer_house`);
+/// - the local viewer is watching a running non-campaign match in unseated
+///   All-view (`local_owner_name` and `current_house` both `None`); or
+/// - any involved house passes native `HouseClass::IsHumanPlayer @ 0x0050B6F0`
+///   or delegated tactical control (`ControlProjection::can_order`).
+fn voc_at_audible_to_listener(
+    sim: ClientWorld<'_>,
+    local_owner_name: Option<&str>,
+    houses: &[crate::sim::intern::InternedId],
+) -> bool {
+    let session = sim.session();
+    if session.watcher_observes() || session.replay_observer() {
+        return true;
+    }
+    let listener = match local_owner_name {
+        Some(name) => sim
+            .houses()
+            .order()
+            .iter()
+            .copied()
+            .find(|&house| sim.interner().resolve(house).eq_ignore_ascii_case(name)),
+        None => session.current_house(),
+    };
+    if listener.is_some_and(|owner| session.is_observer_house(owner)) {
+        return true;
+    }
+    if local_owner_name.is_none()
+        && listener.is_none()
+        && session.started()
+        && session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Campaign
+    {
+        return true;
+    }
+    let control = sim.control_projection();
+    houses
+        .iter()
+        .any(|&house| sim.house_is_human_player(house) || control.can_order(house))
+}
+
 /// The PlayerPtr test (`[0x00A83D4C]` compared inline, or the owned-by-player
 /// byte `Techno+0x41A`): the owner is the local player, the scenario's current
 /// house. Arms whose native sites call `HouseClass::IsHumanPlayer @
@@ -2302,5 +2347,138 @@ mod tests {
             ],
             "House4F8D14's admitted EVA also posts4F8D5C's localized row"
         );
+    }
+
+    #[test]
+    fn yuri_mind_control_voc_at_plays_for_players_observers_spectators_and_delegates() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::control_authority::{ControlGrant, ControlGrantLevel};
+        use crate::sim::house_state::HouseState;
+        use crate::sim::scenario_session::ScenarioGameMode;
+
+        let rules = RuleSet::from_ini_with_sounds_for_test(
+            &IniFile::from_str("[AudioVisual]\nYuriMindControlSound=YuriMindControl\n"),
+            &["YuriMindControl"],
+        )
+        .unwrap();
+        let mut sim = Simulation::with_seed(42);
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+        let yuri = sim.intern("Yuri");
+        let victim = sim.intern("Allies");
+        let bystander = sim.intern("Soviets");
+        let observer = sim.intern("Observer");
+        sim.register_house(HouseState::new(yuri, 0, Some(yuri), false, 2, 10));
+        sim.register_house(HouseState::new(victim, 1, Some(victim), false, 0, 10));
+        sim.register_house(HouseState::new(bystander, 2, Some(bystander), true, 1, 10));
+        sim.register_house(HouseState::new(observer, 3, Some(observer), true, 0, 10));
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![observer]);
+        sim.publish_scenario_started();
+
+        let event = || SimSoundEvent::VocAt {
+            sound_id: rules.sound_name("YuriMindControl"),
+            audible_to: Some([yuri, victim]),
+            rx: 10,
+            ry: 12,
+            sub_x: SimFixed::from_num(128),
+            sub_y: SimFixed::from_num(128),
+            world_z_leptons: 0,
+        };
+        let heard = |sim: &Simulation, local_name: Option<&str>| {
+            let mut output = SoundEventQueue::new();
+            dispatch_sim_sound_events(
+                [event()],
+                sim.client_world(),
+                &rules,
+                local_name,
+                &mut |_| panic!("VocAt has no radar gate"),
+                &mut output,
+                None,
+            );
+            output
+                .drain()
+                .iter()
+                .any(|e| matches!(e, GameSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == "YuriMindControl"))
+        };
+
+        // Uninvolved living third-party player: stays silent (native parity).
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(bystander));
+        assert!(!heard(&sim, Some("Soviets")));
+
+        // Involved playing player (either capturer or victim): plays.
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(yuri));
+        assert!(heard(&sim, Some("Yuri")));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(victim));
+        assert!(heard(&sim, Some("Allies")));
+
+        // Seated lobby observer watching AI-vs-AI: plays (case-insensitive)!
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(observer));
+        assert!(heard(&sim, Some("Observer")));
+        assert!(heard(&sim, Some("observer")));
+
+        // Replay observer view plays even while focused on an uninvolved house.
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(bystander));
+        sim.set_replay_observer(true);
+        assert!(heard(&sim, Some("Soviets")));
+        sim.set_replay_observer(false);
+        assert!(!heard(&sim, Some("Soviets")));
+
+        // Running unseated All-view spectator plays, while an unknown explicit
+        // listener name stays silent.
+        sim.session_mut_for_test().set_current_house_for_test(None);
+        assert!(heard(&sim, None));
+        assert!(!heard(&sim, Some("UnknownHouse")));
+
+        // Delegated tactical control over Yuri by another seat: plays!
+        let mut sim_coop = Simulation::with_seed(43);
+        sim_coop
+            .session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Lan);
+        let yuri_c = sim_coop.intern("Yuri");
+        let victim_c = sim_coop.intern("Allies");
+        let delegate_c = sim_coop.intern("Soviets");
+        sim_coop.register_house(HouseState::new(yuri_c, 0, Some(yuri_c), false, 2, 10));
+        sim_coop.register_house(HouseState::new(victim_c, 1, Some(victim_c), false, 0, 10));
+        sim_coop.register_house(HouseState::new(delegate_c, 2, Some(delegate_c), true, 1, 10));
+        sim_coop
+            .session_mut_for_test()
+            .set_current_house_for_test(Some(delegate_c));
+        sim_coop
+            .session_mut_for_test()
+            .install_shared_house_sources_for_test(vec![0, 1, 2], Some(2));
+        sim_coop
+            .install_control_grants(vec![ControlGrant {
+                source: 2,
+                house: 0,
+                level: ControlGrantLevel::UnitsOnly,
+            }])
+            .unwrap();
+        let mut coop_out = SoundEventQueue::new();
+        dispatch_sim_sound_events(
+            [SimSoundEvent::VocAt {
+                sound_id: rules.sound_name("YuriMindControl"),
+                audible_to: Some([yuri_c, victim_c]),
+                rx: 10,
+                ry: 12,
+                sub_x: SimFixed::from_num(128),
+                sub_y: SimFixed::from_num(128),
+                world_z_leptons: 0,
+            }],
+            sim_coop.client_world(),
+            &rules,
+            Some("Soviets"),
+            &mut |_| panic!("VocAt has no radar gate"),
+            &mut coop_out,
+            None,
+        );
+        assert!(coop_out.drain().iter().any(
+            |e| matches!(e, GameSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == "YuriMindControl")
+        ));
     }
 }
