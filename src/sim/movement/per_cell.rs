@@ -2687,6 +2687,11 @@ impl Simulation {
                 cell,
                 UninitContext::new(rules).with_effects(effects),
             );
+            if reason == PerCellReason::Arrival {
+                // TS `TechnoClass::Per_Cell_Process` calls `Trigger_Veins` at
+                // its arrival tail, not on every in-cell callback.
+                crate::sim::veinhole::trigger_veins_at(self, rules, cell);
+            }
         }
     }
 }

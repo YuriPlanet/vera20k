@@ -31,6 +31,9 @@ pub struct MatchPresentationInit {
     #[cfg(feature = "phobos")]
     pub show_flash_on_selecting: bool,
     pub show_power_plant_enhancer_range: bool,
+    /// Phobos `[Phobos] ShowWeedsCounter`: the client half of the sidebar
+    /// weed total.
+    pub show_weeds_counter: bool,
     pub superweapon_sidebar_required_significance: i32,
     pub software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     pub ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
@@ -101,6 +104,11 @@ pub struct MatchPresentationState {
     detail: std::cell::RefCell<super::detail::DetailState>,
     /// Phobos placement preview SHP cache for the current placing type.
     placement_preview_art: super::placement_preview::PlacementPreviewArt,
+    /// Phobos `[Phobos] ShowWeedsCounter`, the client half of the sidebar weed
+    /// total.
+    pub(crate) show_weeds_counter: bool,
+    /// Phobos `uimd.ini [Sidebar] WeedsCounter.*` for this match.
+    pub(crate) weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
 }
 
 impl MatchPresentationState {
@@ -136,6 +144,8 @@ impl MatchPresentationState {
             flying_credits: Default::default(),
             detail: Default::default(),
             placement_preview_art: Default::default(),
+            show_weeds_counter: init.show_weeds_counter,
+            weeds_counter_ui: Default::default(),
         }
     }
 
@@ -679,6 +689,14 @@ impl MatchPresentationState {
     /// toggle flips.
     pub fn set_colour_override(&mut self, map: Option<HouseColorMap>) {
         self.colors.set_colour_override(map);
+    }
+
+    /// Install the loaded weeds-counter art.
+    pub fn set_weeds_counter_ui(
+        &mut self,
+        ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
+    ) {
+        self.weeds_counter_ui = ui;
     }
 
     /// Whether Phobos `[Phobos] ShowFlashOnSelecting` is active (always `false`

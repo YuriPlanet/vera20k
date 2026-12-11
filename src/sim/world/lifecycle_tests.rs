@@ -290,6 +290,7 @@ fn insert_anim(sim: &mut Simulation, stable_id: u64, inactive: bool) {
             constructor_reverse: false,
             inactive,
             paused: false,
+            is_veins: false,
             temporal_paused: false,
         },
     );

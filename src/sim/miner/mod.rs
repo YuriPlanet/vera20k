@@ -383,7 +383,7 @@ pub fn miner_kind_for_object(object: &ObjectType) -> Option<MinerKind> {
         return Some(MinerKind::Slave);
     }
 
-    if !object.harvester {
+    if !object.harvester && !object.weeder {
         return None;
     }
 
@@ -423,6 +423,18 @@ mod tests {
 
         war.teleporter = true;
         assert_eq!(miner_kind_for_object(&war), Some(MinerKind::Chrono));
+
+        let weeder = ObjectType::from_ini_section(
+            "WEEDTRUCK",
+            crate::rules::ini_parser::IniFile::from_str("[WEEDTRUCK]\nWeeder=yes\n")
+                .section("WEEDTRUCK")
+                .expect("section"),
+            crate::rules::object_type::ObjectCategory::Vehicle,
+        );
+        // `Weeder=` alone owns the native harvest mission; `Harvester=` is
+        // not required (Phobos clears the stock gate).
+        assert!(!weeder.harvester);
+        assert_eq!(miner_kind_for_object(&weeder), Some(MinerKind::War));
 
         let non_harvester = ObjectType::from_ini_section(
             "E1",

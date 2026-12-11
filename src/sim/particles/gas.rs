@@ -137,6 +137,30 @@ pub(crate) fn spawn_gas_particle(
     Some(id)
 }
 
+/// Set the `GasDrift` words of a just-spawned gas particle. The gas AI consumes
+/// these instead of the constructor's random Spark-style drift. Native stores
+/// them through a `ParticleClass*` returned by `Spawn_Particle`; VERA keeps the
+/// same particle in the shared GasCloudSys and finds its id here.
+pub(crate) fn set_gas_drift(
+    substrate: &mut ObjectSubstrate,
+    particle_id: u64,
+    drift: [i32; 3],
+) -> bool {
+    for system in substrate.particle_systems.systems.values_mut() {
+        if let Some(particle) = system
+            .particles
+            .iter_mut()
+            .find(|particle| particle.stable_id == particle_id)
+        {
+            particle.drift_x = drift[0];
+            particle.drift_y = drift[1];
+            particle.drift_z = drift[2];
+            return true;
+        }
+    }
+    false
+}
+
 /// SystemAI62E6D0, and Firestorm 2.0 `ParticleSystemClass::AI_Web`
 /// 0x005A7170, whose two walks are the same ([`super::web`]).
 pub(super) fn tick_system(

@@ -1963,6 +1963,10 @@ pub struct ObjectType {
     /// rules.ini. Also selects the deployed self-irradiate mission behaviour
     /// for deploy-fire units whose deploy weapon emits radiation.
     pub immune_to_radiation: bool,
+    /// `[TechnoType] ImmuneToVeins=`: Phobos `AnimExt::VeinAttackAI` skips this
+    /// type exactly as it skips the `VEIN_PROOF` ability. Stock YR authors it
+    /// on many TechnoTypes; the constructor default is false.
+    pub immune_to_veins: bool,
     /// Allows this object to be admitted as its own ground AoE receiver.
     /// CrushWarhead independently admits self regardless of this flag.
     pub damage_self: bool,

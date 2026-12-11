@@ -474,6 +474,24 @@ impl Simulation {
         if self.substrate.pending_delete.contains_object(&id) {
             return Ok(false);
         }
+        // Phobos `AnimExt::VeinAttackAI` (hook 0x4243BC): an `IsVeins=`
+        // animation owns its cell's veinhole attack, not CellAnim identity.
+        if config.is_veins {
+            let Some(location) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            ) else {
+                return Ok(false);
+            };
+            if !crate::sim::veinhole::anim_attack(self, rules, location, frame_effects) {
+                if let Some(anim) = self.substrate.anims.get_mut(id) {
+                    anim.runtime.inactive = true;
+                }
+                return Ok(false);
+            }
+        }
         // AnimAI4243BC..424427: compare the exact CellAnim type at virtual
         // GetCoords minus384 in XY. A mismatch writes inactive but falls
         // through this visit's frame/damage work; retirement is next visit.

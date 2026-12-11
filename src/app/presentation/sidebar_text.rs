@@ -84,7 +84,10 @@ pub(crate) fn credits_pen(
         TextAlign::Right => (plate_x + plate_width.round() - measured as f32).round(),
     };
     (
-        [x + money[0], view.panel_rect.y.round() + (credits[1] + money[1])],
+        [
+            x + money[0],
+            view.panel_rect.y.round() + (credits[1] + money[1]),
+        ],
         measured,
     )
 }
@@ -113,6 +116,47 @@ pub(crate) fn draw_credits(
         covering(x, y, width as f32, font.cell_height()),
         &text,
         [x + camera_offset[0], y + camera_offset[1]],
+        tint,
+        CREDITS_DEPTH,
+        Fit::NONE,
+    );
+}
+
+/// The Phobos weeds counter (`CreditsClass_GraphicLogic_HarvesterCounter`,
+/// third branch, `src/Misc/Hooks.UI.cpp:175-190`): the bare stored total at
+/// the sidebar midpoint `+50` on X and the literal row 2, plus the side's
+/// offset. No label, no building gate, and the alignment is hardcoded centre.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_weeds_counter(
+    hud: &mut TextHud,
+    font: &BitFont,
+    view: &SidebarView,
+    show: bool,
+    client_show: bool,
+    total: i64,
+    side: crate::rules::phobos_weeds_counter::WeedsCounterSideSettings,
+    tint: [f32; 3],
+) {
+    if !(show && client_show) {
+        return;
+    }
+    let text = total.max(0).to_string();
+    let tint = side.color.map_or(tint, |color| {
+        [
+            f32::from(color[0]) / 255.0,
+            f32::from(color[1]) / 255.0,
+            f32::from(color[2]) / 255.0,
+        ]
+    });
+    let width = font.text_width(&text) as f32;
+    let center = view.panel_rect.x + view.panel_rect.w / 2.0 + 50.0 + side.offset[0] as f32;
+    let x = (center - width / 2.0).round();
+    let y = view.panel_rect.y.round() + 2.0 + side.offset[1] as f32;
+    hud.part(SidebarPart::Money.name());
+    hud.fitted_text(
+        covering(x, y, width, font.cell_height()),
+        &text,
+        [x, y],
         tint,
         CREDITS_DEPTH,
         Fit::NONE,
@@ -196,6 +240,80 @@ mod tests {
         hud.glyphs().copied().collect()
     }
 
+    /// The weeds branch (`Hooks.UI.cpp:175-190`): the bare total on the
+    /// midpoint+50 column at row 2, with no label and no building gate.
+    #[test]
+    fn the_weeds_counter_draws_the_bare_total_at_midpoint_plus_fifty() {
+        let font = digit_font();
+        let view = stock_view(0);
+        let mut hud = TextHud::default();
+        hud.begin();
+        draw_weeds_counter(
+            &mut hud,
+            &font,
+            &view,
+            true,
+            true,
+            12,
+            crate::rules::phobos_weeds_counter::WeedsCounterSideSettings::default(),
+            [1.0, 1.0, 0.0],
+        );
+        hud.finish(&font);
+        let glyphs: Vec<_> = hud.glyphs().copied().collect();
+        assert_eq!(glyphs.len(), 2, "one quad per digit, no label");
+        let width = font.text_width("12") as f32;
+        let expected_x = (view.panel_rect.x + view.panel_rect.w / 2.0 + 50.0 - width / 2.0).round();
+        assert_eq!(glyphs[0].position[0], expected_x);
+        assert_eq!(glyphs[0].position[1], view.panel_rect.y.round() + 2.0);
+    }
+
+    #[test]
+    fn the_weeds_counter_obeys_both_switches_and_the_side_offset() {
+        let font = digit_font();
+        let view = stock_view(0);
+        for (show, client) in [(false, true), (true, false)] {
+            let mut hud = TextHud::default();
+            hud.begin();
+            draw_weeds_counter(
+                &mut hud,
+                &font,
+                &view,
+                show,
+                client,
+                7,
+                Default::default(),
+                [1.0, 1.0, 0.0],
+            );
+            hud.finish(&font);
+            assert_eq!(hud.glyphs().count(), 0);
+        }
+
+        let side = crate::rules::phobos_weeds_counter::WeedsCounterSideSettings {
+            offset: [10, -4],
+            color: Some([255, 128, 0]),
+        };
+        let mut hud = TextHud::default();
+        hud.begin();
+        draw_weeds_counter(
+            &mut hud,
+            &font,
+            &view,
+            true,
+            true,
+            12,
+            side,
+            [1.0, 1.0, 0.0],
+        );
+        hud.finish(&font);
+        let first = hud.glyphs().next().copied().expect("a glyph");
+        let width = font.text_width("12") as f32;
+        let expected_x =
+            (view.panel_rect.x + view.panel_rect.w / 2.0 + 50.0 + 10.0 - width / 2.0).round();
+        assert_eq!(first.position[0], expected_x);
+        assert_eq!(first.position[1], view.panel_rect.y.round() + 2.0 - 4.0);
+        assert_eq!(first.tint, [1.0, 128.0 / 255.0, 0.0]);
+    }
+
     #[test]
     fn credits_render_through_the_retail_font_glyph_table() {
         let font = digit_font();
@@ -236,7 +354,10 @@ mod tests {
         let ([x, _], width) = credits_pen(&font, "1", &view, spec, 167.0, TextAlign::Center);
         assert_eq!(width, 4);
         // 167/2 = 83, 4/2 = 2 → 81. Float halving would give 81.5.
-        assert_eq!(x, plate_x.round() + 81.0 + spec.place(SidebarPart::Money)[0]);
+        assert_eq!(
+            x,
+            plate_x.round() + 81.0 + spec.place(SidebarPart::Money)[0]
+        );
         assert_eq!(x.fract(), 0.0);
 
         // A fractional panel origin still resolves to a whole pixel.

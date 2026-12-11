@@ -104,6 +104,7 @@ released_saves! {
     phobos_alternate_flh_and_heal_base: "phobos-alternate-flh-and-heal-base", 0x84E5_8A65, Skirmish;
     phobos_airburst_splits: "phobos-airburst-splits", 0xFD8B_B179, Skirmish;
     phobos_missing_cameo: "phobos-missing-cameo", 0xF238_D1CA, Skirmish;
+    phobos_veinhole_weeds: "phobos-veinhole-weeds", 0xEF6A_D7E4, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

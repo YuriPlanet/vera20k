@@ -188,7 +188,7 @@ pub(crate) struct LeftSwBarInstances {
 /// Classify a superweapon as a Large Superweapon (right zone in Split mode) vs
 /// Tactical Support Power (left zone in Split mode).
 pub(crate) fn classify_superweapon(sw: &SuperWeaponType) -> LeftSwCategory {
-    if sw.show_timer
+    if sw.shows_timer()
         || matches!(
             sw.kind,
             SuperWeaponKind::MultiMissile

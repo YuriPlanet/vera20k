@@ -1254,6 +1254,7 @@ impl App {
                                     show_flash_on_selecting: phobos_client.show_flash_on_selecting,
                                     show_power_plant_enhancer_range: phobos_client
                                         .show_power_plant_enhancer_range,
+                                    show_weeds_counter: phobos_client.show_weeds_counter,
                                     superweapon_sidebar_required_significance: phobos_client
                                         .superweapon_sidebar_required_significance,
                                     software_cursor,

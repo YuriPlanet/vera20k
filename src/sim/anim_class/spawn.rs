@@ -1574,6 +1574,7 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
             constructor_reverse: descriptor.reverse,
             inactive: false,
             paused: false,
+            is_veins: config.is_veins,
             temporal_paused: false,
         },
         draw_runtime: descriptor.draw_runtime,

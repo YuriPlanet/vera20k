@@ -55,6 +55,31 @@ pub struct GeneralRules {
     /// A Weeder building's Tiberium pip maximum
     /// (`BuildingTypeClass::GetPipMax @ 0x0045ECE0`).
     pub weed_capacity: i32,
+    /// `[General] VeinholeGrowthRate=`: frames between growth steps
+    /// (`VeinholeMonsterClass::AI`). The VERA cold default is 100; retail sets
+    /// 300.
+    pub veinhole_growth_rate: i32,
+    /// `[General] VeinholeShrinkRate=`: frames between shrink steps after
+    /// the monster's health reaches zero.
+    pub veinhole_shrink_rate: i32,
+    /// `[General] MaxVeinholeGrowth=`: maximum recorded growth count and the
+    /// mature-vein cap the growth gate leaves 100 cells of headroom below.
+    pub max_veinhole_growth: i32,
+    /// `[General] VeinDamage=`: damage each eligible cell occupier takes from
+    /// an `IsVeins=` animation every even scenario frame
+    /// (`AnimExt::VeinAttackAI`). The constructor default is 2; retail
+    /// `[General]` overrides it with 0.
+    pub vein_damage: i32,
+    /// `[General] VeinholeTypeClass=`: the TerrainType backing each veinhole
+    /// monster (retail `VEINTREE`). Empty falls back to `VEINTREE`.
+    pub veinhole_type_class: String,
+    /// `[CombatDamage] VeinholeWarhead=`: warhead used by the animation
+    /// attack. `None` leaves the animation attack inert.
+    pub veinhole_warhead: Option<String>,
+    /// `[AudioVisual] VeinAttack=`: animation spawned on a fully grown weed
+    /// cell with an eligible occupier. `None` leaves cells without an attack
+    /// animation.
+    pub vein_attack: Option<String>,
     /// `[General] RadarCombatFlashTime=`, Rules `+0x8C`: the constructor's 21
     /// (`0x0066571B`), read by ReadInteger at `0x006719A1` without a clamp.
     /// ReceiveDamage starts each Techno's radar combat flash with it.
@@ -2153,6 +2178,13 @@ impl Default for GeneralRules {
             talk_bubble_time: 300,
             flash_frame_time: 7,
             weed_capacity: 0,
+            veinhole_growth_rate: 100,
+            veinhole_shrink_rate: 100,
+            max_veinhole_growth: 1000,
+            vein_damage: 2,
+            veinhole_type_class: "VEINTREE".to_owned(),
+            veinhole_warhead: None,
+            vein_attack: None,
             radar_combat_flash_time: 21,
             crater_level: 4,
             detail: DetailRules::default(),
@@ -3224,6 +3256,30 @@ impl GeneralRules {
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),
             flash_frame_time: general.read_int("FlashFrameTime", defaults.flash_frame_time),
             weed_capacity: general.read_int("WeedCapacity", defaults.weed_capacity),
+            veinhole_growth_rate: general
+                .read_int("VeinholeGrowthRate", defaults.veinhole_growth_rate),
+            veinhole_shrink_rate: general
+                .read_int("VeinholeShrinkRate", defaults.veinhole_shrink_rate),
+            max_veinhole_growth: general
+                .read_int("MaxVeinholeGrowth", defaults.max_veinhole_growth),
+            vein_damage: general.read_int("VeinDamage", defaults.vein_damage),
+            veinhole_type_class: {
+                let name =
+                    general.read_string("VeinholeTypeClass", &defaults.veinhole_type_class, 0x100);
+                if name.is_empty() {
+                    defaults.veinhole_type_class.clone()
+                } else {
+                    name
+                }
+            },
+            veinhole_warhead: {
+                let name = combat_damage.read_string("VeinholeWarhead", "", 0x100);
+                (!name.is_empty()).then_some(name)
+            },
+            vein_attack: {
+                let name = audio_visual.read_string("VeinAttack", "", 0x100);
+                (!name.is_empty()).then_some(name)
+            },
             radar_combat_flash_time: general
                 .read_int("RadarCombatFlashTime", defaults.radar_combat_flash_time),
             crater_level: general.read_int("CraterLevel", defaults.crater_level),
@@ -3948,9 +4004,9 @@ impl GeneralRules {
             building_start_facing_random: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("BuildingStartFacing.Random", false)
             }),
-            disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(
-                || general.read_bool("DisableOveroptimizationInTargeting", false),
-            ),
+            disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("DisableOveroptimizationInTargeting", false)
+            }),
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
                 combat_damage.read_ares_partial_int_pair(
