@@ -2,11 +2,15 @@
 layout: default
 title: "可选的 Phobos 弹头解除隐形"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 弹头解除隐形
 
-每个 VERA20K 构建都包含此 Phobos 功能。游戏规则、模式或地图在 `[General]` 或 `[Warheads]` 段出现 `DecloakDamagedTargets`，或设置 `[General] Phobos=yes` 时，本局的 Phobos 开关打开并启用它。开关关闭时，伤害仍执行 gamemd 无条件的 `StartUncloaking(0)`。
+每个 VERA20K 构建都包含此 Phobos 功能。游戏规则、模式或地图在 `[General]` 或 `[Warheads]` 列出的某个弹头段出现 `DecloakDamagedTargets`，或设置 `[General] Phobos=yes` 时，本局的 Phobos 开关打开并启用它。开关关闭时，伤害仍执行 gamemd 无条件的 `StartUncloaking(0)`。
 
 开关打开后，由弹头决定：它伤害到的隐形物体是否开始解除隐形。
 

@@ -493,25 +493,25 @@
     },
     "en/phobos-decloak-damaged-targets.md": {
       "status": "ok",
-      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
-      "hash": "1706f658732aad2a26521ca7dadd6ac1224a94ad99e8e08a9a42a35707e75b31",
-      "updated": "2026-12-10T01:56:06Z",
+      "note": "AI review: verified the key falls back from a warhead type to [General], the shield path, and the switch-off native uncloak; corrected the switch wording to a warhead listed in [Warheads]",
+      "hash": "90816de255c64e5194065533a1baafeb03881be0797a8c9361173ca35dc36f06",
+      "updated": "2026-12-11T15:45:20Z",
       "ai": true,
       "human": false
     },
     "de/phobos-decloak-damaged-targets.md": {
       "status": "ok",
-      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
-      "hash": "3df29f3cdf64ad125a7c3b66728f1b407146813e8b2237c40c33501dd290d07b",
-      "updated": "2026-12-10T01:56:06Z",
+      "note": "AI review: verified the key falls back from a warhead type to [General], the shield path, and the switch-off native uncloak; corrected the switch wording to a warhead listed in [Warheads]",
+      "hash": "2a568ab5a79024d007f843b8568a45cb568cf7ee10e34b596918796fd7def2fc",
+      "updated": "2026-12-11T15:45:20Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-decloak-damaged-targets.md": {
       "status": "ok",
-      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
-      "hash": "af8ca6279bc6ac95689b753521c28d0e5179aee1094b288293f15530e8856e1e",
-      "updated": "2026-12-10T01:56:06Z",
+      "note": "AI review: verified the key falls back from a warhead type to [General], the shield path, and the switch-off native uncloak; corrected the switch wording to a warhead listed in [Warheads]",
+      "hash": "44b88cfd0098d4982ef68ef969c3b35a4267e296392b26dd43b89c1b2af66d50",
+      "updated": "2026-12-11T15:45:20Z",
       "ai": true,
       "human": false
     },
