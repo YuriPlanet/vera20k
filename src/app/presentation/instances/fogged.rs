@@ -380,7 +380,20 @@ fn frozen_building_pieces(
         } else {
             PaletteLight::color_scheme(input.lighting.color_scheme_rgb(), brightness)
         };
-        let mut instance = sprite(entry, [x, y], depth, palette);
+        // Fogged building animations draw at the building anchor without
+        // applying XDrawOffset/YDrawOffset; cancel the offsets that
+        // SpriteAtlas baked into the animation entry.
+        let (x_draw_offset, y_draw_offset) = if config.is_some_and(|config| !config.art_body_read) {
+            (0, 0)
+        } else {
+            input.rules.art().draw_offsets(name)
+        };
+        let mut instance = sprite(
+            entry,
+            [x - x_draw_offset as f32, y - y_draw_offset as f32],
+            depth,
+            palette,
+        );
         instance.z_adjust = super::lifted_z_adjust(lift, record.z_adjust.wrapping_sub(2));
         instance.z_gradient = pack_z_gradient(
             if config.is_some_and(|config| config.flat) {
@@ -429,7 +442,7 @@ mod tests {
         let building = interner.intern("TEST");
         let anim = interner.intern("FLAME");
         let art = IniFile::from_str(
-            "[TEST]\nFoundation=1x1\nBibShape=PAD\nNormalZAdjust=9\n[FLAME]\nStart=4\nYDrawOffset=42\nShadow=yes\nTranslucency=50\nAltPalette=yes\n",
+            "[TEST]\nFoundation=1x1\nBibShape=PAD\nNormalZAdjust=9\n[FLAME]\nStart=4\nXDrawOffset=-7\nYDrawOffset=42\nShadow=yes\nTranslucency=50\nAltPalette=yes\n",
         );
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str("[BuildingTypes]\n0=TEST\n[TEST]\nStrength=100\nNoShadow=yes\n[Animations]\n0=FLAME\n"),
@@ -487,8 +500,14 @@ mod tests {
                     uv_origin: [0.0; 2],
                     uv_size: [1.0; 2],
                     pixel_size: [8.0; 2],
-                    offset_x: 3.0,
-                    offset_y: -4.0,
+                    // SpriteAtlas bakes art XDrawOffset/YDrawOffset into
+                    // animation entries; frozen building animations cancel them.
+                    offset_x: if type_id == "FLAME" { 3.0 - 7.0 } else { 3.0 },
+                    offset_y: if type_id == "FLAME" {
+                        -4.0 + 42.0
+                    } else {
+                        -4.0
+                    },
                     canvas_rect: [0.0, 0.0, 8.0, 8.0],
                     extended: true,
                     page,
