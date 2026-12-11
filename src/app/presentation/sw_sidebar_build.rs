@@ -62,8 +62,8 @@ const DEPTH_TEXT: f32 = 0.00041;
 
 /// The column this frame, through `huds`: nothing while `shown` is false
 /// (no sidebar). The labels' text draws at the font's raster of now.
-/// `camera` is the world camera the UI shader subtracts (the left support
-/// powers bar's and the timers' convention), added to every drawn piece.
+/// `camera` is the UI camera's position, which the UI shader subtracts; every
+/// drawn piece adds it back, as the left support powers bar's pieces do.
 pub(crate) fn build(
     renderer: &RendererState,
     match_state: PresentationMatch<'_>,
