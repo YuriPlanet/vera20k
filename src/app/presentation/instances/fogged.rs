@@ -37,7 +37,7 @@ pub(crate) fn build_fogged_instances(
 ) -> ObjectLayerPass {
     let (Some(runtime), Some(atlas)) = (
         match_state.sim_runtime.presentation(),
-        match_state.match_presentation.sprite_atlas.as_ref(),
+        match_state.match_presentation.atlases().sprite_atlas(),
     ) else {
         return ObjectLayerPass::default();
     };
@@ -58,12 +58,11 @@ pub(crate) fn build_fogged_instances(
         interner: sim.interner(),
         rules: &runtime.resources.rules,
         atlas,
-        lighting: presentation.lighting.grid(),
+        lighting: presentation.effects().lighting().grid(),
         house_colors: presentation.effective_house_color_map(),
         axis: super::depth_axis(&match_state.match_presentation),
         building_zshape: presentation
-            .building_zshape
-            .as_ref()
+            .atlases().building_zshape()
             .map(|zshape| zshape.frame_offset),
         view_left: crate::app::presentation::render::tactical_world_view(
             platform,
@@ -73,8 +72,8 @@ pub(crate) fn build_fogged_instances(
             settings,
         )
         .camera[0],
-        zshape_skips: &presentation.zshape_skips,
-        detail_level: presentation.in_game_options.detail_level as i32,
+        zshape_skips: presentation.zshape_skips_cell(),
+        detail_level: presentation.in_game_options().detail_level as i32,
         high_terrain,
     };
     // A saved picture far off the view puts no pixel on it: its cell passes

@@ -91,7 +91,7 @@ pub(crate) fn sidebar_scroll_command(
     let cursor = (match_state.input.cursor_x(), match_state.input.cursor_y());
     if match_state
         .match_presentation
-        .per_factory_bar
+        .sidebar_mut().per_factory_bar_mut()
         .wheel(cursor, action == WheelAction::SidebarDown)
     {
         return;
@@ -109,7 +109,7 @@ pub(crate) fn sidebar_scroll_command(
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
     )
     .point_to_layout(match_state.input.cursor_x(), match_state.input.cursor_y());
     let over = current_sidebar_view(&match_state.match_presentation).and_then(|view| {
@@ -119,7 +119,7 @@ pub(crate) fn sidebar_scroll_command(
             .copied()
     });
     if let Some(grid) = over {
-        let scroll = &mut match_state.match_presentation.added_grid_scroll;
+        let scroll = match_state.match_presentation.sidebar_mut().added_grid_scroll_mut();
         if scroll.len() <= grid.part {
             scroll.resize(grid.part + 1, 0);
         }
@@ -131,8 +131,9 @@ pub(crate) fn sidebar_scroll_command(
         return;
     }
     let presentation = &mut match_state.match_presentation;
-    presentation.sidebar_projection.model.queue_scroll(
-        presentation.active_sidebar_tab,
+    let active_tab = presentation.sidebar().active_tab();
+    presentation.sidebar_mut().projection_mut().model.queue_scroll(
+        active_tab,
         action == WheelAction::SidebarDown,
         visible_rows,
         1,
@@ -199,7 +200,7 @@ pub(crate) fn sidebar_cameo_wheel(
         settings,
         renderer,
         frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
     )
     .point_to_layout(match_state.input.cursor_x(), match_state.input.cursor_y());
     let Some((type_id, category, at_build_limit)) =
@@ -232,7 +233,7 @@ pub(crate) fn sidebar_cameo_wheel(
         let sim = &match_state.sim_runtime.runtime()?.simulation;
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .cameo_factory(sim, sim.interner().get(&owner)?, type_iid?)
             .map(|factory| factory.cameo_state())
@@ -240,7 +241,7 @@ pub(crate) fn sidebar_cameo_wheel(
     let request = type_iid.and_then(|id| {
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .cameo_request(id)
     });
@@ -301,7 +302,7 @@ pub(crate) fn sidebar_cameo_wheel(
     {
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .record_cameo_click(
                 &runtime.simulation,
@@ -313,7 +314,7 @@ pub(crate) fn sidebar_cameo_wheel(
         if own.is_none() && matches!(click.order, Some(sidebar_eva::CameoOrder::Abandon { .. })) {
             match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .clear_production_request(type_iid);
         }
@@ -397,9 +398,9 @@ pub(crate) fn unit_tab_cycle_index(
     if !settings.effective_six_tabs() {
         return 3;
     }
-    let projection = &match_state.match_presentation.sidebar_projection.model;
+    let projection = &match_state.match_presentation.sidebar().projection().model;
     let enabled = |tab: SidebarTab| projection.six_tab_has_entries(tab);
-    let current = match_state.match_presentation.active_sidebar_tab;
+    let current = match_state.match_presentation.sidebar().active_tab();
     let Some(at) = CYCLE.iter().position(|&(tab, _)| tab == current) else {
         return CYCLE
             .iter()
@@ -452,7 +453,7 @@ pub(crate) fn select_sidebar_tab_command(
             5 => SidebarTab::Naval,
             _ => return,
         };
-        let projection = &match_state.match_presentation.sidebar_projection.model;
+        let projection = &match_state.match_presentation.sidebar_mut().projection_mut().model;
         if !projection.six_tab_has_entries(target) {
             return;
         }
@@ -460,7 +461,7 @@ pub(crate) fn select_sidebar_tab_command(
     } else {
         let Some(tab) = match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .selectable_tab(index)
         else {
@@ -468,7 +469,7 @@ pub(crate) fn select_sidebar_tab_command(
         };
         tab
     };
-    match_state.match_presentation.active_sidebar_tab = tab;
+    match_state.match_presentation.sidebar_mut().set_active_tab(tab);
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
         place_ready_building_for_tab(
             platform,
@@ -519,7 +520,7 @@ pub(crate) fn place_ready_building_for_tab(
         };
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .ready_building_for_tab(sim, owner_id, tab)
             .and_then(|(type_id, held)| {
@@ -561,7 +562,7 @@ pub(crate) fn place_ready_building_for_tab(
             settings,
         );
         queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
-        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
+        let gadgets = match_state.match_presentation.sidebar_mut().gadgets_mut();
         gadgets.disable_cursor_modes();
     }
 }
@@ -655,7 +656,7 @@ fn begin_ready_placement(
             settings,
         );
         queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
-        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
+        let gadgets = match_state.match_presentation.sidebar_mut().gadgets_mut();
         gadgets.disable_cursor_modes();
     }
 }
@@ -887,7 +888,7 @@ pub(crate) fn sidebar_cameo_press(
         }
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .cameo_factory(sim, owner_id, tid)
             .map(|factory| {
@@ -934,7 +935,7 @@ pub(crate) fn sidebar_cameo_press(
         type_iid.and_then(|type_id| {
             match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .cameo_request(type_id)
         }),
@@ -1034,7 +1035,7 @@ pub(crate) fn sidebar_cameo_press(
     {
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .record_cameo_click(
                 &runtime.simulation,
@@ -1338,7 +1339,7 @@ pub(crate) fn press_super_weapon_slot(
     })();
     let click = crate::app::input::superweapon_cameo::press(
         &mut match_state.input,
-        &mut match_state.match_presentation.sidebar_gadget_state,
+        match_state.match_presentation.sidebar_mut().gadgets_mut(),
         selection.as_ref().map(|(view, _)| view),
         selection.as_ref().and_then(|(_, action)| action.as_deref()),
         right,
@@ -1482,7 +1483,7 @@ pub(crate) fn handle_left_sw_bar_pointer(
         || !settings.effective_left_sw_bar()
         || match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar().projection()
             .view()
             .is_none()
     {
@@ -1490,21 +1491,21 @@ pub(crate) fn handle_left_sw_bar_pointer(
     }
     let x = match_state.input.cursor_x();
     let y = match_state.input.cursor_y();
-    let Some(hit) = match_state.match_presentation.left_sw_bar.hit_test(x, y) else {
+    let Some(hit) = match_state.match_presentation.sidebar_mut().left_sw_bar_mut().hit_test(x, y) else {
         return false;
     };
     let mut sounds = UiSounds::default();
     match hit {
         crate::ui::left_sw_bar::LeftSwBarHit::ToggleCollapse => {
             if button == MouseButton::Left {
-                match_state.match_presentation.left_sw_bar.toggle_expanded();
+                match_state.match_presentation.sidebar_mut().left_sw_bar_mut().toggle_expanded();
                 sounds.push(UiSound::GuiMainButton);
             }
         }
         crate::ui::left_sw_bar::LeftSwBarHit::ClickSlot { slot_index } => {
             let slot_target = match_state
                 .match_presentation
-                .left_sw_bar
+                .sidebar_mut().left_sw_bar_mut()
                 .entry(slot_index)
                 .map(|entry| (entry.type_id.clone(), entry.building_id));
             if let Some((section, building_id)) = slot_target

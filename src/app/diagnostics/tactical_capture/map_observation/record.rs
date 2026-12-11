@@ -474,7 +474,7 @@ impl TacticalCaptureSession {
             radiation_beams: (profile.observe_radiation_beams == Some(true))
                 .then(|| {
                     MapRadiationBeamObservation::capture(
-                        &match_state.match_presentation.radiation_beams,
+                        match_state.match_presentation.effects().radiation_beams(),
                     )
                 })
                 .transpose()?,
@@ -560,7 +560,7 @@ impl TacticalCaptureSession {
         let radiation = (profile.observe_radiation_beams == Some(true))
             .then(|| {
                 MapRadiationBeamObservation::capture(
-                    &match_state.match_presentation.radiation_beams,
+                    match_state.match_presentation.effects().radiation_beams(),
                 )
             })
             .transpose()?;
@@ -689,7 +689,7 @@ impl TacticalCaptureSession {
             ),
             process_assets,
         )?;
-        let unit_atlas = unit_atlas_statistics(match_state.match_presentation.unit_atlas.as_ref())?;
+        let unit_atlas = unit_atlas_statistics(match_state.match_presentation.atlases().unit_atlas())?;
         let sidebar_drawn = output
             .drawn_sidebar_view(&match_state.match_presentation)
             .is_some();

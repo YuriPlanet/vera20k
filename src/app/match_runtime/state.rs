@@ -187,19 +187,22 @@ impl MatchState {
     /// menus: those menus never stop the score clock. Audio still combines
     /// every physical pause through presentation_paused.
     pub(crate) fn elapsed_clock_paused(&self, screen: &crate::ui::game_screen::GameScreen) -> bool {
-        self.match_presentation.narrative_sync.pending()
+        self.match_presentation.effects().narrative_sync().pending()
             || elapsed_clock_pause_for_screen(
                 screen,
                 self.session_mode(),
                 self.menus.is_open(),
                 self.match_presentation
-                    .radar_anim
-                    .as_ref()
+                    .radar()
+                    .radar_anim()
                     .is_some_and(|radar| radar.movie_pause()),
                 self.sim_runtime
                     .runtime()
                     .is_some_and(|runtime| runtime.simulation.session().scenario_paused()),
-                self.match_presentation.commander_feedback.result_waits(),
+                self.match_presentation
+                    .effects()
+                    .commander_feedback()
+                    .result_waits(),
             )
     }
 
@@ -214,12 +217,12 @@ impl MatchState {
     fn local_paused_excluding_debug_pause(&self) -> bool {
         local_pause_excluding_debug_pause(
             self.menus.is_open(),
-            self.match_presentation.narrative_sync.pending(),
+            self.match_presentation.effects().narrative_sync().pending(),
             self.spectate_hold,
             self.spectate_pause,
             self.match_presentation
-                .radar_anim
-                .as_ref()
+                .radar()
+                .radar_anim()
                 .is_some_and(|radar| radar.movie_pause()),
         )
     }
@@ -263,7 +266,7 @@ impl MatchState {
             .is_some_and(|rt| rt.simulation.pending_network_failure().is_some())
             || self.debug_pause
             || self.multiplayer_paused()
-            || self.match_presentation.narrative_sync.pending()
+            || self.match_presentation.effects().narrative_sync().pending()
             || super::scenario_pause::blocks_main_tick(
                 self.session_mode(),
                 self.sim_runtime
@@ -322,13 +325,9 @@ impl MatchState {
     pub(crate) fn camera_world(&self) -> crate::app::input::camera::CameraWorld<'_> {
         crate::app::input::camera::CameraWorld {
             sim_runtime: &self.sim_runtime,
-            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
-            terrain_rect: self
-                .match_presentation
-                .terrain_grid
-                .as_ref()
-                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
-            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            sidebar_layout_spec: self.match_presentation.sidebar_layout_spec(),
+            terrain_rect: self.match_presentation.map_view().terrain_rect(),
+            scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
         }
     }
@@ -343,13 +342,9 @@ impl MatchState {
     ) {
         let world = crate::app::input::camera::CameraWorld {
             sim_runtime: &self.sim_runtime,
-            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
-            terrain_rect: self
-                .match_presentation
-                .terrain_grid
-                .as_ref()
-                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
-            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            sidebar_layout_spec: self.match_presentation.sidebar_layout_spec(),
+            terrain_rect: self.match_presentation.map_view().terrain_rect(),
+            scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
         };
         (&mut self.input, world)
@@ -406,7 +401,7 @@ impl MatchState {
     ) {
         let mode = self.session_mode();
         crate::app::match_runtime::scenario_pause::enter_with_owners(
-            &mut self.match_presentation.scenario_pause,
+            self.match_presentation.effects_mut().scenario_pause_mut(),
             &mut self.scenario_elapsed_clock,
             mode,
             audio.sfx_player.as_mut(),
@@ -450,7 +445,7 @@ impl MatchState {
     ) {
         if crate::app::match_runtime::scenario_pause::timed_pause_due(
             self.session_mode(),
-            &self.match_presentation.scenario_pause,
+            self.match_presentation.effects().scenario_pause(),
             &self.sim_runtime,
             wall_ms,
         ) {
@@ -521,10 +516,10 @@ impl MatchState {
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules_source,
             shell_rules,
             settings,
@@ -562,10 +557,10 @@ impl MatchState {
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules_source,
             shell_rules,
             settings,
@@ -621,21 +616,21 @@ impl MatchState {
     ) {
         let mode = self.session_mode();
         let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let parts = self.match_presentation.selection_parts_mut();
         let message_env = crate::app::input::messages::MessageEnv::from_parts(
             platform,
             renderer,
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            parts.house_color_map,
             rules_source,
             shell_rules,
             settings,
         );
-        let show_flash_on_selecting = self.match_presentation.show_flash_on_selecting();
         let bus = crate::app::input::commands::CommandBus {
             sim_runtime: &mut self.sim_runtime,
             match_diagnostics: &self.match_diagnostics,
@@ -647,14 +642,10 @@ impl MatchState {
             input: &mut self.input,
             bus,
             match_audio: &mut self.match_audio,
-            beacons: &mut self.match_presentation.beacons,
-            show_flash_on_selecting,
+            beacons: parts.beacons,
+            show_flash_on_selecting: parts.show_flash_on_selecting,
         };
-        (
-            ctx,
-            &mut self.match_presentation.sidebar_gadget_state,
-            &mut self.match_presentation.target_lines,
-        )
+        (ctx, parts.gadgets, parts.target_lines)
     }
 
     /// Split-borrow owners for beacon placement (`Layer::Input`).
@@ -675,21 +666,21 @@ impl MatchState {
     ) {
         let mode = self.session_mode();
         let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let parts = self.match_presentation.selection_parts_mut();
         let message_env = crate::app::input::messages::MessageEnv::from_parts(
             platform,
             renderer,
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            parts.house_color_map,
             rules_source,
             shell_rules,
             settings,
         );
-        let show_flash_on_selecting = self.match_presentation.show_flash_on_selecting();
         let bus = crate::app::input::commands::CommandBus {
             sim_runtime: &mut self.sim_runtime,
             match_diagnostics: &self.match_diagnostics,
@@ -701,15 +692,10 @@ impl MatchState {
             input: &mut self.input,
             bus,
             match_audio: &mut self.match_audio,
-            beacons: &mut self.match_presentation.beacons,
-            show_flash_on_selecting,
+            beacons: parts.beacons,
+            show_flash_on_selecting: parts.show_flash_on_selecting,
         };
-        (
-            ctx,
-            &mut self.match_presentation.sidebar_gadget_state,
-            &mut self.session,
-            mode,
-        )
+        (ctx, parts.gadgets, &mut self.session, mode)
     }
 
     /// Split-borrow read-only picking inputs alongside [`CommandBus`] for
@@ -738,10 +724,10 @@ impl MatchState {
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules_source,
             shell_rules,
             settings,
@@ -755,9 +741,9 @@ impl MatchState {
         };
         (
             &self.input,
-            self.match_presentation.unit_motion.painted_anchors(),
+            self.match_presentation.effects().unit_motion().painted_anchors(),
             self.sandbox_full_visibility,
-            &self.match_presentation.sidebar_gadget_state,
+            self.match_presentation.sidebar().gadgets(),
             bus,
         )
     }
@@ -831,10 +817,10 @@ impl MatchState {
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules_source,
             shell_rules,
             settings,
@@ -850,7 +836,7 @@ impl MatchState {
             &mut self.input,
             bus,
             &mut self.match_audio,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
         )
     }
 
@@ -877,16 +863,18 @@ impl MatchState {
     ) {
         let mode = self.session_mode();
         let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let (sidebar_layout_spec, house_color_map, painted_anchors, target_lines) =
+            self.match_presentation.context_order_parts_mut();
         let message_env = crate::app::input::messages::MessageEnv::from_parts(
             platform,
             renderer,
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            sidebar_layout_spec,
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            house_color_map,
             rules_source,
             shell_rules,
             settings,
@@ -900,11 +888,11 @@ impl MatchState {
         };
         (
             &mut self.input,
-            self.match_presentation.unit_motion.painted_anchors(),
+            painted_anchors,
             self.sandbox_full_visibility,
             bus,
             &mut self.match_audio,
-            &mut self.match_presentation.target_lines,
+            target_lines,
         )
     }
 
@@ -1047,7 +1035,7 @@ impl MatchState {
             &frontend.screen,
             &self.input,
             &self.sim_runtime,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             rules,
             settings,
         );
@@ -1091,7 +1079,7 @@ impl MatchState {
             renderer,
             &frontend.screen,
             &self.input,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             |frame| self.radar_aperture_for_hit(frame),
             settings,
         )
@@ -1140,8 +1128,8 @@ impl MatchState {
             let rules = &runtime.resources.rules;
             if self
                 .match_presentation
-                .minimap
-                .as_mut()
+                .radar_mut()
+                .minimap_mut()
                 .is_some_and(|minimap| {
                     minimap.admit_radar_event(
                         crate::sim::radar::RadarEventRequest::new(
@@ -1158,11 +1146,11 @@ impl MatchState {
                 self.match_audio.push_local_eva(eva);
             }
         }
-        if let Some(coord) = effects.erase_minimap_coord
-            && let Some(art) = &self.match_presentation.beacon_art
-            && let Some(minimap) = &mut self.match_presentation.minimap
-        {
-            minimap.erase_beacon(art, coord);
+        if let Some(coord) = effects.erase_minimap_coord {
+            let (_, beacon_art, minimap) = self.match_presentation.beacon_ping_parts_mut();
+            if let (Some(art), Some(minimap)) = (beacon_art, minimap.as_mut()) {
+                minimap.erase_beacon(art, coord);
+            }
         }
     }
 
@@ -1178,7 +1166,7 @@ impl MatchState {
             config,
             &self.sim_runtime,
             self.sandbox_full_visibility,
-            Some(self.match_presentation.unit_motion.painted_anchors()),
+            Some(self.match_presentation.effects().unit_motion().painted_anchors()),
             rules,
             sim,
         )
@@ -1241,10 +1229,10 @@ impl MatchState {
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules,
             &mut self.messages,
             settings,
@@ -1270,10 +1258,10 @@ impl MatchState {
             diag,
             &frontend.screen,
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules,
             &mut self.messages,
             settings,
@@ -1313,9 +1301,13 @@ impl MatchState {
         // Teams are the match's REAL launch teams and never change, while the
         // alliance graph does; cache them the first time a team-colour view
         // asks, and never rebuild per frame.
-        if self.match_presentation.team_colors && self.match_presentation.team_by_owner.is_none() {
+        if self.match_presentation.colors().team_colors_enabled()
+            && !self.match_presentation.colors().has_team_by_owner()
+        {
             let teams = self.launch_teams_by_owner();
-            self.match_presentation.team_by_owner = Some(teams);
+            self.match_presentation
+                .colors_mut()
+                .ensure_team_by_owner(|| teams);
         }
         let Some(runtime) = self.sim_runtime.runtime() else {
             return;
@@ -1329,7 +1321,6 @@ impl MatchState {
         let map = self.match_presentation.colour_override(
             sim,
             local,
-            self.match_presentation.team_by_owner.as_ref(),
             &runtime.resources.rules.enemy_team_palette,
         );
         self.match_presentation.set_colour_override(map);

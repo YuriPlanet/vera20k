@@ -97,7 +97,7 @@ impl MapPresentationProfile {
             &state.renderer,
             &state.frontend.screen,
             &mut state.match_state.input,
-            &state.match_state.match_presentation.sidebar_layout_spec,
+            state.match_state.match_presentation.sidebar_layout_spec(),
             &state.settings,
             target,
         );

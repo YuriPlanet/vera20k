@@ -49,7 +49,7 @@ pub(crate) fn places(
     );
     let closed = match_state
         .match_presentation
-        .sidebar_gadget_state
+        .sidebar().gadgets()
         .command_bar_closed;
     places_for(
         layout.as_ref(),
@@ -59,7 +59,7 @@ pub(crate) fn places(
             settings,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
         ),
     )
 }
@@ -212,7 +212,7 @@ pub(super) fn apply(
         );
         match_state
             .match_presentation
-            .sidebar_gadget_state
+            .sidebar_mut().gadgets_mut()
             .command_bar_closed = !opening;
         return CommandBarClick::Consumed;
     }
@@ -231,7 +231,7 @@ pub(super) fn apply(
 /// PlanMgr owner's mode, written every frame by
 /// `sidebar_gadgets::update_sidebar_gadget_state`.
 pub(super) fn publish(presentation: &mut MatchPresentationState, pressed: [bool; 12]) {
-    let out = &mut presentation.sidebar_gadget_state;
+    let out = presentation.sidebar_mut().gadgets_mut();
     out.command_pressed[..9].copy_from_slice(&pressed[..9]);
     out.command_pressed[10] = pressed[10];
     out.command_thumb_pressed = pressed[11];

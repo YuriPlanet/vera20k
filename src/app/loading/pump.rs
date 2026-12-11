@@ -1586,14 +1586,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // GPU allocations (SHP pages up to the texture limit). Nothing draws them
     // once loading begins and the install replaces them, so free them before
     // this load builds its own.
-    let outgoing = &mut state.match_state.match_presentation;
-    outgoing.atlas_growth.cancel();
-    outgoing.sprite_atlas = None;
-    outgoing.zshape_skips.get_mut().forget_frames();
-    outgoing.unit_atlas = None;
-    outgoing.tile_atlas = None;
-    outgoing.overlay_atlas = None;
-    outgoing.bridge_atlas = None;
+    state.match_state.match_presentation.drop_outgoing_map_atlases();
     // Release any bind groups the kept terrain layer holds on those outgoing
     // atlases and their HD twins so GPU memory actually frees before the new
     // match allocates its own.
@@ -1958,7 +1951,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
     let result = (|| -> anyhow::Result<Option<MapLoadResult>> {
         let native_theater_cache_mismatch = theater_cache_mismatch(
             state.match_state.loaded_map_source.is_some(),
-            &state.match_state.match_presentation.theater_name,
+            state.match_state.match_presentation.map_view().theater_name(),
             initial.theater_name(),
         );
         // All mid-load milestones (12..98) are emitted inside the loader; the

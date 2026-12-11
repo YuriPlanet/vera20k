@@ -124,7 +124,7 @@ pub(crate) struct Target {
 }
 
 pub(crate) fn active(presentation: &MatchPresentationState) -> bool {
-    presentation.layout_edit.is_some()
+    presentation.sidebar().layout_edit().is_some()
 }
 
 /// The Edit Layout key: turn the mode on, or leave it without saving. It
@@ -205,9 +205,10 @@ pub(crate) fn start(
     {
         return;
     }
-    let presentation = &mut match_state.match_presentation;
-    presentation.layout_edit = Some(LayoutEditState {
-        before: presentation.player_layout_text.clone(),
+    let sidebar = match_state.match_presentation.sidebar_mut();
+    let before = sidebar.player_layout_text().to_vec();
+    *sidebar.layout_edit_mut() = Some(LayoutEditState {
+        before,
         ..Default::default()
     });
     // Whatever the mouse was doing in the match ends here; the mode's dialog
@@ -216,7 +217,7 @@ pub(crate) fn start(
     crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
     match_state
         .match_presentation
-        .dialog_ui
+        .dialog_ui_mut()
         .push_modal(EDIT_DIALOG);
     let mut ctx = match_state.message_ctx(
         platform,
@@ -282,13 +283,14 @@ fn finish(
     settings: &RetailOptionsProfile,
     save: bool,
 ) {
-    let presentation = &mut match_state.match_presentation;
-    let Some(edit) = presentation.layout_edit.take() else {
+    let (dialog_ui, sidebar) = match_state.match_presentation.chrome_and_dialog_ui_mut();
+    let (edit_slot, player_text, _, _) = sidebar.layout_edit_and_text_mut();
+    let Some(edit) = edit_slot.take() else {
         return;
     };
-    presentation.dialog_ui.close(EDIT_DIALOG);
-    let changed = presentation.player_layout_text != edit.before;
-    if edit.leave(&mut presentation.player_layout_text, save) {
+    dialog_ui.close(EDIT_DIALOG);
+    let changed = *player_text != edit.before;
+    if edit.leave(player_text, save) {
         crate::app::presentation::player_layout::write(
             platform,
             config,
@@ -358,14 +360,15 @@ fn reset(
     .map(str::to_owned) else {
         return;
     };
-    let presentation = &mut match_state.match_presentation;
-    let Some(layout) = presentation.match_layouts.layout_name_for_side(Some(&side)) else {
+    let sidebar = match_state.match_presentation.sidebar_mut();
+    let Some(layout) = sidebar.match_layouts().layout_name_for_side(Some(&side)) else {
         return;
     };
-    presentation.player_layout_text = crate::ui::match_layout::MatchLayoutFile::without_layout(
-        &presentation.player_layout_text,
+    let next = crate::ui::match_layout::MatchLayoutFile::without_layout(
+        sidebar.player_layout_text(),
         layout,
     );
+    sidebar.set_player_layout_text(next);
     relayout(
         platform,
         renderer,
@@ -444,13 +447,13 @@ pub(crate) fn targets(
     settings: &RetailOptionsProfile,
 ) -> Vec<Target> {
     let presentation = &match_state.match_presentation;
-    let spec = presentation.sidebar_layout_spec;
+    let spec = *presentation.sidebar_layout_spec();
     let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
         frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
     );
     let scale = frame.scale();
     let to_frame = |x: f32, y: f32, w: f32, h: f32| frame.rect_to_frame_px(Rect { x, y, w, h });
@@ -559,7 +562,7 @@ pub(crate) fn targets(
         settings,
     );
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
-    for (index, part) in presentation.added_parts.iter().enumerate() {
+    for (index, part) in presentation.sidebar().added_parts().iter().enumerate() {
         let part_scale = match part.holder {
             Holder::Side => scale,
             Holder::Field => 1.0,
@@ -625,7 +628,7 @@ fn buttons(
         platform,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
         settings,
     );
     let [x, y, w, h] = [x, y, w, h].map(|v| v as i32);
@@ -671,7 +674,7 @@ fn sync_nodes(
         &match_state.match_presentation,
         settings,
     );
-    let ui = &mut match_state.match_presentation.dialog_ui;
+    let ui = match_state.match_presentation.dialog_ui_mut();
     if ui.root_in(EDIT_DIALOG).is_none() {
         ui.push_modal(EDIT_DIALOG);
     }
@@ -714,7 +717,7 @@ fn sync_nodes(
 
 /// The button the mode's dialog holds pressed.
 fn pressed_button(presentation: &MatchPresentationState) -> Option<EditButton> {
-    let ui = &presentation.dialog_ui;
+    let ui = presentation.dialog_ui();
     let node = ui.pressed_node_in(EDIT_DIALOG)?;
     EditButton::of(ui.gui().id_of(node)?)
 }
@@ -752,7 +755,7 @@ pub(crate) fn mouse(
             strings,
             settings,
         );
-        let ui = &mut match_state.match_presentation.dialog_ui;
+        let ui = match_state.match_presentation.dialog_ui_mut();
         ui.on_pointer_move(cursor.0, cursor.1);
         ui.on_pointer_down(cursor.0, cursor.1);
         let _ = ui.drain_events();
@@ -770,19 +773,19 @@ pub(crate) fn mouse(
                 per_pixel: target.per_pixel,
                 at: target.xy,
             });
-        if let Some(edit) = &mut match_state.match_presentation.layout_edit {
+        if let Some(edit) = match_state.match_presentation.sidebar_mut().layout_edit_mut() {
             edit.grab = grab;
         }
         return;
     }
-    let ui = &mut match_state.match_presentation.dialog_ui;
+    let ui = match_state.match_presentation.dialog_ui_mut();
     ui.on_pointer_up(cursor.0, cursor.1);
     let events = ui.drain_events();
     let ran = events.iter().find_map(|event| match event {
         vera20k_gui::UiEvent::Activated { node } => EditButton::of(ui.gui().id_of(*node)?),
         _ => None,
     });
-    let Some(edit) = &mut match_state.match_presentation.layout_edit else {
+    let Some(edit) = match_state.match_presentation.sidebar_mut().layout_edit_mut() else {
         return;
     };
     edit.grab = None;
@@ -834,7 +837,7 @@ pub(crate) fn cursor_moved(
     settings: &RetailOptionsProfile,
 ) {
     let cursor = match_state.input.cursor_px();
-    let Some(edit) = &mut match_state.match_presentation.layout_edit else {
+    let Some(edit) = match_state.match_presentation.sidebar_mut().layout_edit_mut() else {
         return;
     };
     let Some(grab) = &mut edit.grab else {
@@ -857,14 +860,15 @@ pub(crate) fn cursor_moved(
     .map(str::to_owned) else {
         return;
     };
-    let presentation = &mut match_state.match_presentation;
-    presentation.player_layout_text = placed_in_text(
-        &presentation.player_layout_text,
-        presentation.match_layouts.layout_name_for_side(Some(&side)),
+    let sidebar = match_state.match_presentation.sidebar_mut();
+    let next = placed_in_text(
+        sidebar.player_layout_text(),
+        sidebar.match_layouts().layout_name_for_side(Some(&side)),
         &side,
         &name,
         at,
     );
+    sidebar.set_player_layout_text(next);
     relayout(
         platform,
         renderer,
@@ -962,12 +966,12 @@ fn pieces(
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<EditPiece> {
-    let Some(edit) = &match_state.match_presentation.layout_edit else {
+    let Some(edit) = match_state.match_presentation.sidebar().layout_edit() else {
         return Vec::new();
     };
     // The side's text colour as its layout gives it.
     let tint = crate::render::sidebar_text::native_outline_from(
-        match_state.match_presentation.sidebar_layout_spec.side_text,
+        match_state.match_presentation.sidebar_layout_spec().side_text,
     );
     let font = &renderer.bit_font;
     let grabbed = edit.grab.as_ref().map(|grab| grab.name.as_str());

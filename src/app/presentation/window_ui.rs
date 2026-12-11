@@ -51,7 +51,7 @@ pub(crate) fn sidebar_column_text(
             settings,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
         ),
         [input.camera_x(), input.camera_y()],
         battlefield_raster(renderer, screen, match_state),
@@ -122,7 +122,7 @@ pub(crate) fn shell_raster(
             settings,
             renderer,
             screen,
-            &presentation.sidebar_layout_spec,
+            presentation.sidebar_layout_spec(),
         );
         (frame.layout_origin(), frame.scale())
     } else {
@@ -169,8 +169,7 @@ pub(crate) fn draw_battlefield(
     let pool = &renderer.instance_pool;
     let white = match_state
         .match_presentation
-        .selection_overlay
-        .as_ref()
+        .atlases().selection_overlay()
         .map(|overlay| overlay.white_texture());
     let atlas = renderer.bit_font.atlas();
     let frame = frame_rect(renderer, screen, &match_state.input);
@@ -195,7 +194,7 @@ pub(crate) fn draw_battlefield(
                     settings,
                     renderer,
                     screen,
-                    &match_state.match_presentation.sidebar_layout_spec,
+                    match_state.match_presentation.sidebar_layout_spec(),
                 )
                 .column(),
             );
@@ -210,7 +209,7 @@ pub(crate) fn draw_battlefield(
                 platform,
                 renderer,
                 screen,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             ),
         );

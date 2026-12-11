@@ -61,8 +61,8 @@ pub(crate) fn build_sidebar_chrome_instances(
     if current_sidebar_view(match_state.match_presentation).is_none()
         || match_state
             .match_presentation
-            .sidebar_chrome
-            .as_ref()
+            .atlases()
+            .sidebar_chrome()
             .and_then(|set| set.resolve_side(side))
             .is_none()
     {
@@ -75,17 +75,19 @@ pub(crate) fn build_sidebar_chrome_instances(
     };
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let presentation = &mut *match_state.match_presentation;
-    let spec = presentation.sidebar_layout_spec;
+    let no_radar_anim = presentation.radar().radar_anim().is_none();
+    let (dialog_ui, chrome_paint, sidebar, atlases) =
+        presentation.sidebar_chrome_draw_parts_mut();
+    let spec = *sidebar.layout_spec();
     let (order, drawn) = sidebar_paint_order(&nodes.sidebar_parts, spec);
-    let mut hud = std::mem::take(&mut presentation.chrome_paint.sidebar);
+    let mut hud = std::mem::take(&mut chrome_paint.sidebar);
     let parts = &nodes.sidebar_parts;
     {
-        let mut frame = hud.frame(presentation.dialog_ui.gui_mut(), nodes.tree, parts, parts);
+        let mut frame = hud.frame(dialog_ui.gui_mut(), nodes.tree, parts, parts);
         if let (Some(view), Some(atlas)) = (
-            presentation.sidebar_projection.view(),
-            presentation
-                .sidebar_chrome
-                .as_ref()
+            sidebar.projection().view(),
+            atlases
+                .sidebar_chrome()
                 .and_then(|set| set.resolve_side(side))
                 .map(|resolved| resolved.atlas),
         ) {
@@ -107,16 +109,16 @@ pub(crate) fn build_sidebar_chrome_instances(
                 &|tab_index: usize, frame_index: usize| atlas.six_tab_art(tab_index, frame_index),
                 spec,
                 view,
-                &presentation.power_bar_anim,
+                sidebar.power_bar_anim(),
                 camera,
-                presentation.radar_anim.is_none(),
+                no_radar_anim,
             );
         }
     }
     let instances = hud
-        .finish(presentation.dialog_ui.gui_mut(), &order[..drawn])
+        .finish(dialog_ui.gui_mut(), &order[..drawn])
         .to_vec();
-    presentation.chrome_paint.sidebar = hud;
+    chrome_paint.sidebar = hud;
     instances
 }
 
@@ -156,8 +158,8 @@ pub(crate) fn build_command_bar_instances(
     let side = current_sidebar_side(match_state.sim_runtime, rules);
     if match_state
         .match_presentation
-        .sidebar_chrome
-        .as_ref()
+        .atlases()
+        .sidebar_chrome()
         .and_then(|set| set.resolve_side(side))
         .is_none()
     {
@@ -179,20 +181,20 @@ pub(crate) fn build_command_bar_instances(
     let slots = bar.as_ref().map_or(&[][..], |(_, slots)| slots.as_slice());
     let (order, drawn) = command_bar::paint_order(&nodes, slots);
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
-    let presentation = &mut *match_state.match_presentation;
-    let mut hud = std::mem::take(&mut presentation.chrome_paint.bar);
+    let (dialog_ui, chrome_paint, sidebar, atlases) =
+        match_state.match_presentation.sidebar_chrome_draw_parts_mut();
+    let mut hud = std::mem::take(&mut chrome_paint.bar);
     {
         let mut frame = hud.frame(
-            presentation.dialog_ui.gui_mut(),
+            dialog_ui.gui_mut(),
             nodes.tree,
             &nodes.bar_parts,
             &nodes.bar_buttons,
         );
         if let (Some((layout, slots)), Some(atlas)) = (
             &bar,
-            presentation
-                .sidebar_chrome
-                .as_ref()
+            atlases
+                .sidebar_chrome()
                 .and_then(|set| set.resolve_side(side))
                 .map(|resolved| resolved.atlas),
         ) {
@@ -201,15 +203,15 @@ pub(crate) fn build_command_bar_instances(
                 &atlas.command_bar,
                 *layout,
                 slots,
-                &presentation.sidebar_gadget_state,
+                sidebar.gadgets(),
                 camera,
             );
         }
     }
     let instances = hud
-        .finish(presentation.dialog_ui.gui_mut(), &order[..drawn])
+        .finish(dialog_ui.gui_mut(), &order[..drawn])
         .to_vec();
-    presentation.chrome_paint.bar = hud;
+    chrome_paint.bar = hud;
     instances
 }
 
@@ -891,7 +893,7 @@ pub(crate) fn build_sidebar_cameo_instances(
     view: &SidebarView,
     labels: CameoStatusLabels<'_>,
 ) -> SidebarCameoInstances {
-    let Some(atlas) = match_state.match_presentation.sidebar_cameo_atlas.as_ref() else {
+    let Some(atlas) = match_state.match_presentation.atlases().sidebar_cameo_atlas() else {
         return SidebarCameoInstances::default();
     };
     let mut instances = Vec::new();
@@ -917,7 +919,7 @@ pub(crate) fn build_sidebar_cameo_instances(
     let hover_tint = crate::render::sidebar_text::native_outline_from(
         match_state
             .match_presentation
-            .sidebar_layout_spec
+            .sidebar_layout_spec()
             .label_text,
     );
     for (slot_index, item) in view.items.iter().enumerate() {

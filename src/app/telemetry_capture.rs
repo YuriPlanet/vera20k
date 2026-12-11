@@ -103,7 +103,7 @@ pub fn capture_snapshot(
     // with, so the dashboard shows each player's real team colour instead of a
     // dashboard-invented palette.
     let schemes = &runtime.resources.rules.color_schemes;
-    let house_colors = &match_state.match_presentation.house_color_map;
+    let house_colors = match_state.match_presentation.house_color_map();
     for house in &mut snapshot.houses {
         house.color = house_colors
             .get(&house.name)
@@ -258,8 +258,7 @@ fn sprite_atlas_bytes(
     presentation: &crate::app::presentation::state::MatchPresentationState,
 ) -> u64 {
     presentation
-        .sprite_atlas
-        .as_ref()
+        .atlases().sprite_atlas()
         .map(|atlas| {
             atlas
                 .pages
@@ -272,8 +271,7 @@ fn sprite_atlas_bytes(
 
 fn unit_atlas_bytes(presentation: &crate::app::presentation::state::MatchPresentationState) -> u64 {
     presentation
-        .unit_atlas
-        .as_ref()
+        .atlases().unit_atlas()
         .map(|atlas| {
             atlas
                 .pages
@@ -627,8 +625,7 @@ fn capture_debug(
         active_speed_type: active_speed_type.name().to_string(),
         vxl_sprites: match_state
             .match_presentation
-            .unit_atlas
-            .as_ref()
+            .atlases().unit_atlas()
             .map(|atlas| u32::try_from(atlas.sprite_count()).unwrap_or(u32::MAX)),
         entities_at_cursor,
         footprint,

@@ -55,6 +55,7 @@ pub(crate) mod sidebar_render;
 pub(crate) use vera20k_app_leaf::app::presentation::sidebar_surface;
 pub(crate) mod sidebar_text;
 pub(crate) mod state;
+pub(crate) mod state_owners;
 pub(crate) mod sw_sidebar;
 pub(crate) mod sw_sidebar_build;
 pub(crate) mod super_timer_groups;

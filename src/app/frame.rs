@@ -125,7 +125,7 @@ fn shake_central_rect(
         settings,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
     );
     let (_, _, tactical_width, _) = sidebar_frame.tactical_rect();
     let (central_source_x, central_source_width) = (
@@ -235,7 +235,7 @@ impl App {
         let (game_speed, network_fps) = sim_tick::local_pacing_inputs(
             &match_state.sim_runtime,
             match_state.live_network.as_ref(),
-            match_state.match_presentation.in_game_options.game_speed as i32,
+            match_state.match_presentation.in_game_options().game_speed as i32,
         );
         frame_pacer
             .until_next_frame(
@@ -339,7 +339,7 @@ impl App {
                     state
                         .match_state
                         .match_presentation
-                        .screen_shake
+                        .effects_mut().screen_shake_mut()
                         .service_offset_snapshot(None, false)
                 }),
                 ..RuntimeServiceResult::default()
@@ -436,7 +436,7 @@ impl App {
                     crate::app::match_runtime::sim_tick::local_pacing_inputs(
                         &state.match_state.sim_runtime,
                         state.match_state.live_network.as_ref(),
-                        state.match_state.match_presentation.in_game_options.game_speed as i32,
+                        state.match_state.match_presentation.in_game_options().game_speed as i32,
                     );
                 if state.platform.frame_pacer.should_admit(
                     crate::app::match_runtime::frame_pacer::wall_clock_ms(),
@@ -519,7 +519,7 @@ impl App {
                 state
                     .match_state
                     .match_presentation
-                    .screen_shake
+                    .effects_mut().screen_shake_mut()
                     .service_offset_snapshot(input_frame.flatten(), paused_render_path),
             )
         } else {
@@ -1969,10 +1969,10 @@ impl App {
                 &state.diag,
                 &state.frontend.screen,
                 scroll_text,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state.match_presentation.sidebar_layout_spec(),
                 &match_state.match_diagnostics,
                 &match_state.sim_runtime,
-                &match_state.match_presentation.house_color_map,
+                match_state.match_presentation.house_color_map(),
                 rules,
                 &mut match_state.messages,
                 &state.settings,
@@ -2052,7 +2052,7 @@ impl App {
                     && state
                         .match_state
                         .match_presentation
-                        .unit_motion
+                        .effects_mut().unit_motion_mut()
                         .needs_redraw(motion_frame, phase),
             )
         });
@@ -2960,7 +2960,7 @@ impl App {
             GameScreen::InGame => {
                 // Sample after acquiring the surface: VSync may have waited
                 // nearly a refresh since the probe judged the picture.
-                state.match_state.match_presentation.unit_motion.begin_draw(
+                state.match_state.match_presentation.effects_mut().unit_motion_mut().begin_draw(
                     motion_frame,
                     motion_clock.map(|span| span.fraction(Instant::now())),
                     state.match_state.input.zoom_level(),
@@ -2975,14 +2975,14 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &state.match_state.match_presentation.sidebar_layout_spec,
+                        state.match_state.match_presentation.sidebar_layout_spec(),
                         &state.settings,
                     ),
                 );
                 state
                     .match_state
                     .match_presentation
-                    .chrono_screen
+                    .effects_mut().chrono_screen_mut()
                     .before_frame(
                         &state.renderer.gpu,
                         &mut encoder,
@@ -3031,7 +3031,7 @@ impl App {
                     &state.renderer,
                     &state.frontend.screen,
                     &state.match_state.menus,
-                    &mut state.match_state.match_presentation.dialog_ui,
+                    state.match_state.match_presentation.dialog_ui_mut(),
                 );
                 let game_output = if let Some(up) = state.renderer.upscale_pass.as_ref() {
                     // The frame's rect in the window: the game draws its
@@ -3523,7 +3523,7 @@ impl App {
             state
                 .match_state
                 .match_presentation
-                .unit_motion
+                .effects_mut().unit_motion_mut()
                 .commit_presented();
             if state.external_launch.progress().frame_cost.is_some() {
                 let population = || {
@@ -3542,7 +3542,7 @@ impl App {
                             .count(),
                     )
                 };
-                let unit_motion = &state.match_state.match_presentation.unit_motion;
+                let unit_motion = state.match_state.match_presentation.effects().unit_motion();
                 let kinds = unit_motion.intermediate_kinds();
                 state.external_launch.count_cost(
                     crate::app::spawn_frame_cost::Sample::Battlefield {
@@ -3564,7 +3564,7 @@ impl App {
             state
                 .match_state
                 .match_presentation
-                .outcome_banner_presentation
+                .effects_mut().outcome_banner_presentation_mut()
                 .record_presented(render_output.rendered_verdict);
         }
         let handoff_waited = state.renderer.gpu.take_handoff_wait();
@@ -3637,7 +3637,7 @@ impl App {
         state
             .match_state
             .match_presentation
-            .screen_shake
+            .effects_mut().screen_shake_mut()
             .record_presented(if state.frontend.screen == GameScreen::InGame {
                 runtime_pass.screen_shake_offset.unwrap_or([0, 0])
             } else {
@@ -3933,7 +3933,7 @@ fn performance_match_panel(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let (scale, origin) = renderer
@@ -3963,7 +3963,7 @@ fn performance_match_panel(
             .then(|| {
                 performance_match_sample(
                     &match_state.sim_runtime,
-                    &match_state.match_presentation.frame_cache,
+                    match_state.match_presentation.effects().frame_cache(),
                     platform.frame_pacer.loop_counts(),
                 )
             })

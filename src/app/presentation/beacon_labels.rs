@@ -129,12 +129,12 @@ pub(crate) fn instances(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let bounds = [left as i32, top as i32, width as i32, height as i32];
     let rgb565 = crate::render::native_surface_format::RGB565;
-    for (house, _, beacon) in presentation.beacons.iter() {
+    for (house, _, beacon) in presentation.beacons().iter() {
         // 0x004302FB..0x00430309: a record with no label draws no box.
         if beacon.label().is_empty()
             || !crate::app::match_runtime::beacons::visible_to_player(
@@ -173,7 +173,7 @@ pub(crate) fn instances(
         };
         let rgb = crate::app::input::messages::player_line_rgb(
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            match_state.match_presentation.house_color_map(),
             rules,
             owner,
         )

@@ -29,11 +29,11 @@ pub(crate) fn layout_and_slots(
             settings,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
         ),
         match_state
             .match_presentation
-            .sidebar_gadget_state
+            .sidebar().gadgets()
             .command_bar_closed,
     )?;
     let multiplayer = !match_state.session_mode().is_single_player();

@@ -42,7 +42,7 @@ pub(crate) fn observer_entries(
     };
     let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
-        &presentation.house_color_map,
+        presentation.house_color_map(),
         Some(rules),
         strings.table(),
         &computer,

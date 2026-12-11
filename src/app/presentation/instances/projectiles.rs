@@ -84,7 +84,7 @@ pub(crate) fn projectile_visitor<'a>(
     let frame = match_state
         .match_presentation
         .frame(&match_state.sim_runtime)?;
-    let atlas = match_state.match_presentation.sprite_atlas.as_ref();
+    let atlas = match_state.match_presentation.atlases().sprite_atlas();
     let assets = process_assets.manager();
     let sim = &rt.simulation;
     let terrain = sim.resolved_terrain()?;
@@ -105,7 +105,7 @@ pub(crate) fn projectile_visitor<'a>(
         .and_then(|name| sim.interner().get(name));
     let scheme_rgb = match_state
         .match_presentation
-        .lighting
+        .effects().lighting()
         .grid()
         .color_scheme_rgb();
     // Each firer's scheme, looked up once per draw.
@@ -187,7 +187,7 @@ pub(crate) fn projectile_visitor<'a>(
                         kind.color_scheme(),
                     );
                 }
-                let mut images = match_state.match_presentation.voxel_images.borrow_mut();
+                let mut images = match_state.match_presentation.voxel_images_mut();
                 let mut cache = renderer.unit_frame.poses().borrow_mut();
                 let mut render = |depth_tested, depth| {
                     cache.render_matrix(

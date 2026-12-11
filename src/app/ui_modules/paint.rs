@@ -224,7 +224,7 @@ pub(crate) fn build(
         renderer.render_height(screen_kind) as i32,
     );
     let tint = crate::render::sidebar_text::native_outline_from(
-        match_state.match_presentation.sidebar_layout_spec.side_text,
+        match_state.match_presentation.sidebar_layout_spec().side_text,
     );
     // The frame's instances follow the world camera's scroll, which the UI
     // camera takes back off (as the layout's parts over the battlefield).
@@ -235,7 +235,7 @@ pub(crate) fn build(
     let match_presentation = &mut *match_state.match_presentation;
     // The pictures named since the last frame: a picture file as the file
     // shows it, any other as the side's sidebar draws its own.
-    let source = match_presentation.sidebar_chrome.as_ref().and_then(|set| {
+    let source = match_presentation.atlases().sidebar_chrome().and_then(|set| {
         let resolved = set.resolve_side(side)?;
         Some(PictureSource {
             theme: resolved.actual_theme,
@@ -282,8 +282,8 @@ pub(crate) fn build(
         values: values.as_ref().map(|values| values.as_slice()),
     };
     ui.tree
-        .layout(match_presentation.dialog_ui.gui_mut(), screen, &measure);
-    let gui = match_presentation.dialog_ui.gui();
+        .layout(match_presentation.dialog_ui_mut().gui_mut(), screen, &measure);
+    let gui = match_presentation.dialog_ui().gui();
     let picture = |name: &str, look, play: Option<ArtPlay>| {
         node_picture(art, pictures, name, look, play.map(|play| (play, now)))
     };
@@ -527,8 +527,7 @@ pub(crate) fn draw<'a>(
     };
     let batch = &renderer.batch_renderer;
     let solid = presentation
-        .selection_overlay
-        .as_ref()
+        .atlases().selection_overlay()
         .map(|overlay| overlay.white_texture());
     let pictures = ui.art.texture();
     let painted = ui.huds.painted(layer).runs();

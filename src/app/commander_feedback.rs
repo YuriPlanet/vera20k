@@ -322,7 +322,7 @@ impl CommanderFeedback {
 /// wait gives up. It is also the reason the verdict banner draws nothing yet —
 /// the card belongs to the beat after the clip, not to the movie.
 pub(crate) fn verdict_is_waiting_for_clip(presentation: &MatchPresentationState) -> bool {
-    presentation.commander_feedback.result_waits()
+    presentation.effects().commander_feedback().result_waits()
 }
 
 /// When the result's card first went up, if a clip held the result back.
@@ -331,7 +331,7 @@ pub(crate) fn verdict_is_waiting_for_clip(presentation: &MatchPresentationState)
 /// the clip wait opens. The verdict's beat is measured from here, so a clip
 /// that played under the card has already spent it.
 pub(crate) fn verdict_card_shown_at_ms(presentation: &MatchPresentationState) -> Option<u64> {
-    presentation.commander_feedback.verdict_card_at_ms
+    presentation.effects().commander_feedback().verdict_card_at_ms
 }
 
 /// Cut the losing commander's clip short because the player asked to leave the
@@ -375,7 +375,7 @@ pub(crate) fn skip_verdict_clip(
         settings,
         wall_ms,
     );
-    let feedback = &mut match_state.match_presentation.commander_feedback;
+    let feedback = match_state.match_presentation.effects_mut().commander_feedback_mut();
     feedback.queue.clear();
     feedback.verdict_wait = None;
     // Never re-open: the verdict is the router's now.
@@ -413,7 +413,7 @@ fn applies(
 /// have handed to the radar FIFO is cleared by
 /// [`crate::app::radar_movie::retire`], which every teardown path calls first.
 pub(crate) fn retire(presentation: &mut MatchPresentationState) {
-    presentation.commander_feedback.retire();
+    presentation.effects_mut().commander_feedback_mut().retire();
 }
 
 /// Whether a finished match could owe the player a clip at all: Commander
@@ -485,14 +485,14 @@ pub(crate) fn withholds_verdict_line(
         );
     match_state
         .match_presentation
-        .commander_feedback
+        .effects_mut().commander_feedback_mut()
         .withhold_verdict_line(flagged, holds)
 }
 
 /// Take the withheld line for the exit router to say after the clip. `false`
 /// when nothing was withheld or [`service`] has already said it.
 pub(crate) fn take_withheld_verdict_line(presentation: &mut MatchPresentationState) -> bool {
-    presentation.commander_feedback.take_verdict_line()
+    presentation.effects_mut().commander_feedback_mut().take_verdict_line()
 }
 
 /// The local House's result, from the frame that flags it.
@@ -521,7 +521,7 @@ pub(crate) fn owe_the_verdict_a_clip(
     profile: &RetailOptionsProfile,
     wall_ms: u64,
 ) -> bool {
-    let feedback = &match_state.match_presentation.commander_feedback;
+    let feedback = match_state.match_presentation.effects().commander_feedback();
     if feedback.verdict_released {
         return false;
     }
@@ -545,7 +545,7 @@ pub(crate) fn owe_the_verdict_a_clip(
             feedback.queue.len(),
             crate::app::radar_movie::has_pending(&match_state.match_presentation),
         );
-        let feedback = &mut match_state.match_presentation.commander_feedback;
+        let feedback = match_state.match_presentation.effects_mut().commander_feedback_mut();
         feedback.verdict_held = true;
         feedback.verdict_card_at_ms = Some(wall_ms);
         feedback.verdict_wait = Some(VerdictWait {
@@ -571,7 +571,7 @@ pub(crate) fn owe_the_verdict_a_clip(
     } else {
         log::info!("The commander clip has finished; the verdict goes out");
     }
-    let feedback = &mut match_state.match_presentation.commander_feedback;
+    let feedback = match_state.match_presentation.effects_mut().commander_feedback_mut();
     feedback.verdict_wait = None;
     feedback.verdict_released = true;
     false
@@ -609,7 +609,7 @@ pub(crate) fn service(
     // Taken out for the pass: the pass reads the whole match (its rules,
     // world and exit) and hands clips to the radar FIFO beside the queue
     // while the queue is mutated.
-    let mut feedback = std::mem::take(&mut match_state.match_presentation.commander_feedback);
+    let mut feedback = std::mem::take(match_state.match_presentation.effects_mut().commander_feedback_mut());
     feedback.service_inner(
         renderer,
         screen,
@@ -624,7 +624,10 @@ pub(crate) fn service(
     // question is "has this layer looked at the world since the match ended",
     // and a retired layer has looked and found nothing to say.
     feedback.passes = feedback.passes.saturating_add(1);
-    match_state.match_presentation.commander_feedback = feedback;
+    match_state
+        .match_presentation
+        .effects_mut()
+        .set_commander_feedback(feedback);
     say_the_verdict_line_when_clear(match_state, process_assets, audio);
 }
 
@@ -639,7 +642,7 @@ fn say_the_verdict_line_when_clear(
     audio: &mut AppAudioRuntime,
 ) {
     let radar_pending = crate::app::radar_movie::has_pending(&match_state.match_presentation);
-    let feedback = &match_state.match_presentation.commander_feedback;
+    let feedback = match_state.match_presentation.effects().commander_feedback();
     if !feedback.verdict_line_owed() || !feedback.verdict_line_clear(radar_pending) {
         return;
     }
@@ -648,7 +651,7 @@ fn say_the_verdict_line_when_clear(
     };
     if match_state
         .match_presentation
-        .commander_feedback
+        .effects_mut().commander_feedback_mut()
         .take_verdict_line()
     {
         crate::app::match_runtime::sim_tick::play_outcome_eva(
@@ -1115,7 +1118,7 @@ impl CommanderFeedback {
     ) {
         // Without a radar housing there is no aperture at all; waiting keeps
         // clips from piling up in a FIFO that cannot draw them.
-        if match_state.match_presentation.radar_anim.is_none()
+        if match_state.match_presentation.radar().radar_anim().is_none()
             || crate::app::radar_movie::has_pending(&match_state.match_presentation)
         {
             return;

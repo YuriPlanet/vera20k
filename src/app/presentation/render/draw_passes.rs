@@ -129,9 +129,9 @@ fn draw_sidebar_surface(
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let presentation = &*match_state.match_presentation;
-    let chrome = presentation
-        .sidebar_chrome
-        .as_ref()
+    let atlases = presentation.atlases();
+    let chrome = atlases
+        .sidebar_chrome()
         .and_then(|set| set.resolve_side(side_index))
         .map(|resolved| resolved.atlas);
     // Instances moved to the smooth sidebar's chrome copy draw from it.
@@ -145,9 +145,8 @@ fn draw_sidebar_surface(
         })
     };
     let cameo_overlay_tex = renderer.bit_font.darken_texture().or_else(|| {
-        presentation
-            .selection_overlay
-            .as_ref()
+        atlases
+            .selection_overlay()
             .map(|o| o.white_texture())
     });
     let Some(surface) = renderer.sidebar_surface.as_mut() else {
@@ -155,8 +154,8 @@ fn draw_sidebar_surface(
     };
     let batch = &renderer.batch_renderer;
     let pool = &renderer.instance_pool;
-    let minimap = presentation.minimap.as_ref();
-    let radar_anim = presentation.radar_anim.as_ref();
+    let minimap = presentation.radar().minimap();
+    let radar_anim = presentation.radar().radar_anim();
     let darken = chrome.and_then(|atlas| atlas.darken.as_ref());
     let outline_on_minimap = data
         .minimap
@@ -172,13 +171,11 @@ fn draw_sidebar_surface(
         textures: [
             chrome_texture(data.smooth_chrome),
             chrome_texture(data.smooth_command_bar),
-            presentation
-                .sidebar_cameo_atlas
-                .as_ref()
+            atlases
+                .sidebar_cameo_atlas()
                 .map(|atlas| atlas.sidebar_texture()),
-            presentation
-                .selection_overlay
-                .as_ref()
+            atlases
+                .selection_overlay()
                 .map(|overlay| overlay.white_texture()),
             darken.map(|mask| &mask.texture),
             cameo_overlay_tex,
@@ -222,17 +219,15 @@ fn draw_sidebar_surface(
     };
     draw(chrome_texture(data.smooth_chrome), "sidebar_chrome");
     draw(
-        presentation
-            .sidebar_cameo_atlas
-            .as_ref()
+        atlases
+            .sidebar_cameo_atlas()
             .map(|atlas| atlas.sidebar_texture()),
         "sidebar_cameo",
     );
     // StripDraw6A9AF8 outlines the hovered slot before its masks.
     draw(
-        presentation
-            .selection_overlay
-            .as_ref()
+        atlases
+            .selection_overlay()
             .map(|overlay| overlay.white_texture()),
         "sidebar_cameo_hover",
     );
@@ -365,11 +360,12 @@ fn encode_radar_pictures(
     presentation: &mut MatchPresentationState,
     encoder: &mut wgpu::CommandEncoder,
 ) {
-    if let Some(minimap) = presentation.minimap.as_mut() {
+    let radar = presentation.radar_mut();
+    if let Some(minimap) = radar.minimap_mut() {
         minimap.encode_composition(renderer.gpu.device(), encoder);
     }
-    if let Some(radar) = presentation.radar_anim.as_mut() {
-        radar.encode_paints(
+    if let Some(radar_anim) = radar.radar_anim_mut() {
+        radar_anim.encode_paints(
             renderer.gpu.device(),
             renderer.gpu.queue(),
             &renderer.batch_renderer,
@@ -417,7 +413,7 @@ pub(super) fn dispatch_draw_passes<S>(
     let replay_hide_ui = false;
     // The voxel pictures this frame drew on first use, and the posed voxel
     // images the world draws sample.
-    if let Some(atlas) = match_state.match_presentation.unit_atlas.as_mut() {
+    if let Some(atlas) = match_state.match_presentation.atlases_mut().unit_atlas_mut() {
         atlas.upload(
             renderer.gpu.device(),
             renderer.gpu.queue(),
@@ -466,45 +462,42 @@ pub(super) fn dispatch_draw_passes<S>(
             platform,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         ),
     );
     let ground = GroundFrame {
         terrain: data.terrain,
         smudge: data.smudge,
-        a_plane: match_state.match_presentation.shroud_buffer.as_ref(),
+        a_plane: match_state.match_presentation.atlases().shroud_buffer(),
     };
     let terrain_step = {
         let presentation = &match_state.match_presentation;
+        let atlases = presentation.atlases();
         let batch = &renderer.batch_renderer;
-        let overlay_atlas = presentation.overlay_atlas.as_ref();
+        let overlay_atlas = atlases.overlay_atlas();
         let inputs = TerrainInputs {
             streams: TERRAIN_STREAMS.map(|stream| pool.generation(stream)),
             camera: batch.camera_uniform(),
             camera_group: batch.camera_bind_group().clone(),
-            a_plane: presentation
-                .shroud_buffer
-                .as_ref()
+            a_plane: atlases
+                .shroud_buffer()
                 .map_or(0, |shroud| shroud.generation()),
             tactical: [tac_x, tac_y, tac_w, tac_h],
             fogged_sources: fogged_sources(presentation, batch, &data.fogged_objects.runs),
             atlases: [
-                presentation
-                    .tile_atlas
-                    .as_ref()
+                atlases
+                    .tile_atlas()
                     .map(|atlas| atlas.zdepth_bind_group.clone()),
                 overlay_atlas.map(|atlas| atlas.texture.bind_group.clone()),
                 overlay_atlas.and_then(|atlas| atlas.zshape_bind_group().cloned()),
-                presentation
-                    .bridge_atlas
-                    .as_ref()
+                atlases
+                    .bridge_atlas()
                     .map(|atlas| atlas.texture.bind_group.clone()),
             ],
             twin_art: [
-                presentation
-                    .tile_atlas
-                    .as_ref()
+                atlases
+                    .tile_atlas()
                     .map_or(0, |atlas| atlas.hd_generation()),
                 overlay_atlas.map_or(0, |atlas| atlas.hd_generation()),
             ],
@@ -585,15 +578,15 @@ pub(super) fn dispatch_draw_passes<S>(
                 &renderer.batch_renderer,
                 pool.get("fogged_objects"),
                 data.fogged_objects,
-                match_state.match_presentation.overlay_atlas.as_ref(),
-                match_state.match_presentation.unit_atlas.as_ref(),
+                match_state.match_presentation.atlases().overlay_atlas(),
+                match_state.match_presentation.atlases().unit_atlas(),
                 Some(&pose_cache),
-                match_state.match_presentation.sprite_atlas.as_ref(),
-                match_state.match_presentation.palette_set.as_ref(),
+                match_state.match_presentation.atlases().sprite_atlas(),
+                match_state.match_presentation.atlases().palette_set(),
                 match_state
                     .match_presentation
-                    .building_zshape
-                    .as_ref()
+                    .atlases()
+                    .building_zshape()
                     .map_or(renderer.batch_renderer.default_zshape_bind_group(), |z| {
                         &z.bind_group
                     }),
@@ -615,8 +608,8 @@ pub(super) fn dispatch_draw_passes<S>(
             &mut pass,
             &renderer.batch_renderer,
             pool,
-            match_state.match_presentation.overlay_atlas.as_ref(),
-            match_state.match_presentation.bridge_atlas.as_ref(),
+            match_state.match_presentation.atlases().overlay_atlas(),
+            match_state.match_presentation.atlases().bridge_atlas(),
             "cell_body",
             data.cell_body_draws,
         );
@@ -635,8 +628,8 @@ pub(super) fn dispatch_draw_passes<S>(
 
     let bracket_tex = match_state
         .match_presentation
-        .selection_overlay
-        .as_ref()
+        .atlases()
+        .selection_overlay()
         .map(|o| o.white_texture());
     // VERA ground marks (the formation line's dots, the ferry's pick-up and
     // drop circles) lie on the ground. They follow the kept terrain picture,
@@ -674,8 +667,8 @@ pub(super) fn dispatch_draw_passes<S>(
             data.bridge_shadows,
             match_state
                 .match_presentation
-                .bridge_atlas
-                .as_ref()
+                .atlases()
+                .bridge_atlas()
                 .map(|atlas| &atlas.texture),
         );
         pass = begin_main_load_pass(encoder, view, &world_depth);
@@ -731,15 +724,15 @@ pub(super) fn dispatch_draw_passes<S>(
             &renderer.batch_renderer,
             pool.get_page("object_layer", 2),
             &data.object_layers[2],
-            match_state.match_presentation.overlay_atlas.as_ref(),
-            match_state.match_presentation.unit_atlas.as_ref(),
+            match_state.match_presentation.atlases().overlay_atlas(),
+            match_state.match_presentation.atlases().unit_atlas(),
             Some(&pose_cache),
-            match_state.match_presentation.sprite_atlas.as_ref(),
-            match_state.match_presentation.palette_set.as_ref(),
+            match_state.match_presentation.atlases().sprite_atlas(),
+            match_state.match_presentation.atlases().palette_set(),
             match_state
                 .match_presentation
-                .building_zshape
-                .as_ref()
+                .atlases()
+                .building_zshape()
                 .map_or(renderer.batch_renderer.default_zshape_bind_group(), |z| {
                     &z.bind_group
                 }),
@@ -798,22 +791,22 @@ pub(super) fn dispatch_draw_passes<S>(
             &renderer.batch_renderer,
             pool.get_page("object_layer", layer),
             &data.object_layers[layer],
-            match_state.match_presentation.overlay_atlas.as_ref(),
-            match_state.match_presentation.unit_atlas.as_ref(),
+            match_state.match_presentation.atlases().overlay_atlas(),
+            match_state.match_presentation.atlases().unit_atlas(),
             Some(&pose_cache),
-            match_state.match_presentation.sprite_atlas.as_ref(),
-            match_state.match_presentation.palette_set.as_ref(),
+            match_state.match_presentation.atlases().sprite_atlas(),
+            match_state.match_presentation.atlases().palette_set(),
             match_state
                 .match_presentation
-                .building_zshape
-                .as_ref()
+                .atlases()
+                .building_zshape()
                 .map_or(renderer.batch_renderer.default_zshape_bind_group(), |z| {
                     &z.bind_group
                 }),
             match_state
                 .match_presentation
-                .selection_overlay
-                .as_ref()
+                .atlases()
+                .selection_overlay()
                 .zip(
                     pool.get_page("object_extras", layer)
                         .map(|(buffer, _)| buffer),
@@ -836,7 +829,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 &mut renderer.terrain_draw_renderer,
                 [tac_x, tac_y, tac_w, tac_h],
                 &renderer.batch_renderer,
-                match_state.match_presentation.selection_overlay.as_ref(),
+                match_state.match_presentation.atlases().selection_overlay(),
                 pool.get("building_status_text").map(|(buffer, _)| buffer),
                 Some(renderer.bit_font.atlas()),
                 &data.building_status_text.runs,
@@ -865,22 +858,22 @@ pub(super) fn dispatch_draw_passes<S>(
         &renderer.batch_renderer,
         pool.get_page("object_layer", layer),
         &data.object_layers[layer],
-        match_state.match_presentation.overlay_atlas.as_ref(),
-        match_state.match_presentation.unit_atlas.as_ref(),
+        match_state.match_presentation.atlases().overlay_atlas(),
+        match_state.match_presentation.atlases().unit_atlas(),
         Some(&pose_cache),
-        match_state.match_presentation.sprite_atlas.as_ref(),
-        match_state.match_presentation.palette_set.as_ref(),
+        match_state.match_presentation.atlases().sprite_atlas(),
+        match_state.match_presentation.atlases().palette_set(),
         match_state
             .match_presentation
-            .building_zshape
-            .as_ref()
+            .atlases()
+            .building_zshape()
             .map_or(renderer.batch_renderer.default_zshape_bind_group(), |z| {
                 &z.bind_group
             }),
         match_state
             .match_presentation
-            .selection_overlay
-            .as_ref()
+            .atlases()
+            .selection_overlay()
             .zip(
                 pool.get_page("object_extras", layer)
                     .map(|(buffer, _)| buffer),
@@ -907,8 +900,8 @@ pub(super) fn dispatch_draw_passes<S>(
         // Use filled-diamond texture so cells appear as isometric diamonds, not rectangles.
         let debug_diamond_tex = match_state
             .match_presentation
-            .selection_overlay
-            .as_ref()
+            .atlases()
+            .selection_overlay()
             .map(|o| o.diamond_filled_texture());
         draw_pooled_no_depth(
             &mut pass,
@@ -919,8 +912,8 @@ pub(super) fn dispatch_draw_passes<S>(
         );
         let grid_tex = match_state
             .match_presentation
-            .selection_overlay
-            .as_ref()
+            .atlases()
+            .selection_overlay()
             .map(|o| o.diamond_outline_texture());
         draw_pooled_no_depth(
             &mut pass,
@@ -942,8 +935,8 @@ pub(super) fn dispatch_draw_passes<S>(
         // indices are GAME.FNT glyphs — a third texture, hence a third batch.
         let white_tex = match_state
             .match_presentation
-            .selection_overlay
-            .as_ref()
+            .atlases()
+            .selection_overlay()
             .map(|o| o.white_texture());
         draw_pooled_no_depth(
             &mut pass,
@@ -993,7 +986,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &mut renderer.terrain_draw_renderer,
             [tac_x, tac_y, tac_w, tac_h],
             &renderer.batch_renderer,
-            match_state.match_presentation.selection_overlay.as_ref(),
+            match_state.match_presentation.atlases().selection_overlay(),
             pool.get_page("object_extras", layer)
                 .map(|(buffer, _)| buffer),
             Some(renderer.bit_font.atlas()),
@@ -1040,7 +1033,7 @@ pub(super) fn dispatch_draw_passes<S>(
 
     // BeaconManager Draw 430AC0 (6D46B6) precedes BandBox. Its flags 600
     // bypass A and Z; each House row has its own Convert strip.
-    if let Some(art) = match_state.match_presentation.beacon_art.as_ref() {
+    if let Some(art) = match_state.match_presentation.atlases().beacon_art() {
         for house in 0..art.house_count() {
             if let (Some(strip), Some((buffer, count))) =
                 (art.tactical_strip(house), pool.get_page("beacons", house))
@@ -1058,8 +1051,8 @@ pub(super) fn dispatch_draw_passes<S>(
     // House-colour outline, then GAME.FNT text.
     let beacon_label_solid = match_state
         .match_presentation
-        .selection_overlay
-        .as_ref()
+        .atlases()
+        .selection_overlay()
         .map(|overlay| overlay.white_texture());
     for (texture, key) in [
         (beacon_label_solid, "beacon_label_fill"),
@@ -1073,8 +1066,8 @@ pub(super) fn dispatch_draw_passes<S>(
     // (`docs/en/zoom-one-pass.md`).
     let drag_tex = match_state
         .match_presentation
-        .selection_overlay
-        .as_ref()
+        .atlases()
+        .selection_overlay()
         .map(|o| o.drag_texture());
     draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, drag_tex, "drag");
     // Tactical6D46CF redraws rally pixels whose ABuffer sample is zero.
@@ -1093,8 +1086,8 @@ pub(super) fn dispatch_draw_passes<S>(
     if let (Some(shape), Some((buffer, count))) = (
         match_state
             .match_presentation
-            .selection_overlay
-            .as_ref()
+            .atlases()
+            .selection_overlay()
             .and_then(|overlay| overlay.placement_shape()),
         pool.get("placement"),
     ) {
@@ -1114,8 +1107,7 @@ pub(super) fn dispatch_draw_passes<S>(
         {
             let art = match_state
                 .match_presentation
-                .placement_preview_art
-                .borrow();
+                .placement_preview_art();
             if let Some(texture) = art.current_texture() {
                 drop(pass);
                 draw_placement_ghost_pass(
@@ -1156,7 +1148,7 @@ pub(super) fn dispatch_draw_passes<S>(
     // The passthrough pipeline bypasses depth; an empty buffer when
     // `[Options] DetailLevel=0` short-circuits at count == 0.
     if let (Some(overlay), Some((buf, count))) = (
-        match_state.match_presentation.selection_overlay.as_ref(),
+        match_state.match_presentation.atlases().selection_overlay(),
         pool.get("cell_sparkles"),
     ) {
         renderer.batch_renderer.draw_with_buffer_passthrough(
@@ -1182,7 +1174,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 renderer.gpu.device(),
                 renderer.batch_renderer.camera_uniform().zoom,
                 (!match_state.sandbox_full_visibility())
-                    .then_some(match_state.match_presentation.shroud_buffer.as_ref())
+                    .then_some(match_state.match_presentation.atlases().shroud_buffer())
                     .flatten(),
             )
         });
@@ -1193,7 +1185,7 @@ pub(super) fn dispatch_draw_passes<S>(
             super::object_extras::draw_frame_health(
                 &mut pass,
                 &renderer.batch_renderer,
-                match_state.match_presentation.selection_overlay.as_ref(),
+                match_state.match_presentation.atlases().selection_overlay(),
                 pool.get_page("object_extras", layer)
                     .map(|(buffer, _)| buffer),
                 objects,
@@ -1222,8 +1214,8 @@ pub(super) fn dispatch_draw_passes<S>(
             pool,
             match_state
                 .match_presentation
-                .selection_overlay
-                .as_ref()
+                .atlases()
+                .selection_overlay()
                 .map(|o| o.white_texture()),
             "super_timer_fill",
         );
@@ -1242,8 +1234,8 @@ pub(super) fn dispatch_draw_passes<S>(
     if match_state.ui_modules.is_some() {
         let white = match_state
             .match_presentation
-            .selection_overlay
-            .as_ref()
+            .atlases()
+            .selection_overlay()
             .map(|o| o.white_texture());
         let pictures = match_state
             .ui_modules
@@ -1322,13 +1314,17 @@ pub(super) fn dispatch_draw_passes<S>(
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
     )
     .places()
     .bar == Some(crate::ui::sidebar::Edge::Bottom);
     // The warp turns the battlefield's rows at the composition's pixels; the
     // bar's rows under it are the frame's 32, scaled.
-    match_state.match_presentation.chrono_screen.draw_tactical(
+    match_state
+        .match_presentation
+        .effects_mut()
+        .chrono_screen_mut()
+        .draw_tactical(
         &renderer.gpu,
         encoder,
         renderer.game_frame_texture(),
@@ -1433,7 +1429,7 @@ pub(super) fn dispatch_draw_passes<S>(
                     settings,
                     renderer,
                     screen,
-                    &match_state.match_presentation.sidebar_layout_spec,
+                    match_state.match_presentation.sidebar_layout_spec(),
                 )
                 .column(),
             );
@@ -1466,7 +1462,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &mut pass,
             &renderer.batch_renderer,
             pool,
-            presentation.sw_sidebar_art.as_ref().map(|art| &art.texture),
+            presentation.atlases().sw_sidebar_art().map(|art| &art.texture),
             "sw_sidebar_chrome",
         );
         draw_pooled_ui(
@@ -1474,8 +1470,8 @@ pub(super) fn dispatch_draw_passes<S>(
             &renderer.batch_renderer,
             pool,
             presentation
-                .sidebar_cameo_atlas
-                .as_ref()
+                .atlases()
+                .sidebar_cameo_atlas()
                 .map(|atlas| &atlas.texture),
             "sw_sidebar_cameo",
         );
@@ -1493,8 +1489,8 @@ pub(super) fn dispatch_draw_passes<S>(
             &renderer.batch_renderer,
             pool,
             presentation
-                .selection_overlay
-                .as_ref()
+                .atlases()
+                .selection_overlay()
                 .map(|overlay| overlay.white_texture()),
             "sw_sidebar_hover",
         );
@@ -1535,8 +1531,8 @@ pub(super) fn dispatch_draw_passes<S>(
             ),
         );
         let panel_solid = presentation
-            .selection_overlay
-            .as_ref()
+            .atlases()
+            .selection_overlay()
             .map(|o| o.white_texture());
         draw_pooled_ui_passthrough(
             &mut pass,
@@ -1550,8 +1546,8 @@ pub(super) fn dispatch_draw_passes<S>(
             &renderer.batch_renderer,
             pool,
             presentation
-                .sidebar_cameo_atlas
-                .as_ref()
+                .atlases()
+                .sidebar_cameo_atlas()
                 .map(|atlas| atlas.sidebar_texture()),
             "left_sw_cameo",
         );
@@ -1613,12 +1609,12 @@ pub(super) fn dispatch_draw_passes<S>(
             ),
         );
         let solid = presentation
-            .selection_overlay
-            .as_ref()
+            .atlases()
+            .selection_overlay()
             .map(|overlay| overlay.white_texture());
         let cameos = presentation
-            .sidebar_cameo_atlas
-            .as_ref()
+            .atlases()
+            .sidebar_cameo_atlas()
             .map(|atlas| &atlas.texture);
         let font = Some(renderer.bit_font.atlas());
         for (lane, texture) in [
@@ -1647,8 +1643,8 @@ pub(super) fn dispatch_draw_passes<S>(
     // used here.
     let solid = match_state
         .match_presentation
-        .selection_overlay
-        .as_ref()
+        .atlases()
+        .selection_overlay()
         .map(|o| o.white_texture());
     // VERA: the client modules' panels (`ui.wasm`, RFC 0001 section 10)
     // over the battlefield and the sidebar, where the pointer reaches them
@@ -1843,12 +1839,12 @@ fn fogged_sources(
 ) -> Vec<wgpu::BindGroup> {
     use super::draw_plan_lowering::ObjectTexture;
     let zshape = presentation
-        .building_zshape
-        .as_ref()
+        .atlases()
+        .building_zshape()
         .map_or(batch.default_zshape_bind_group(), |z| &z.bind_group);
     let pages = runs.iter().filter_map(|run| match run.target {
         ObjectTexture::ShpPage(page) | ObjectTexture::SpriteAtlasEdit(page, _) => {
-            presentation.sprite_atlas.as_ref()?.page(page)
+            presentation.atlases().sprite_atlas()?.page(page)
         }
         _ => None,
     });
@@ -1865,8 +1861,8 @@ fn draw_tiles_and_smudges<'a>(
     presentation: &'a crate::app::presentation::state::MatchPresentationState,
     cuts: &[u32],
 ) {
-    let tiles = presentation.tile_atlas.as_ref().zip(pool.get("terrain"));
-    let smudges = presentation.overlay_atlas.as_ref().zip(pool.get("smudge"));
+    let tiles = presentation.atlases().tile_atlas().zip(pool.get("terrain"));
+    let smudges = presentation.atlases().overlay_atlas().zip(pool.get("smudge"));
     let draw_tiles = |pass: &mut wgpu::RenderPass<'a>, range: std::ops::Range<u32>| {
         if let Some((atlas, (buffer, count))) = tiles {
             let range = range.start.min(count)..range.end.min(count);

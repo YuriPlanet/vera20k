@@ -404,7 +404,11 @@ pub(crate) fn step_next_command(ctx: &mut MobileHudCtx<'_>) -> Option<HudStep> {
 /// mouse press at the current cursor via `input_driver`.
 pub(crate) fn finish_tick(ctx: &mut MobileHudCtx<'_>) -> bool {
     if !active() {
-        ctx.match_state.match_presentation.touch_hud_rects.clear();
+        ctx.match_state
+            .match_presentation
+            .sidebar_mut()
+            .touch_hud_rects_mut()
+            .clear();
         return false;
     }
     let in_game = *ctx.frontend.screen == GameScreen::InGame
@@ -420,7 +424,11 @@ pub(crate) fn finish_tick(ctx: &mut MobileHudCtx<'_>) -> bool {
         keep_modes(ctx);
     } else {
         hud(|hud| *hud = Hud::default());
-        ctx.match_state.match_presentation.touch_hud_rects.clear();
+        ctx.match_state
+            .match_presentation
+            .sidebar_mut()
+            .touch_hud_rects_mut()
+            .clear();
     }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     // Only Android's overlay moves its keys with `aimAt`; the browser page
@@ -473,7 +481,8 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
             let at_build_limit = ctx
                 .match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar()
+                .projection()
                 .view()
                 .and_then(|view| view.items.iter().find(|item| item.type_id == id))
                 .is_some_and(|item| item.at_build_limit);
@@ -487,7 +496,10 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
                     &id,
                 )
             {
-                ctx.match_state.match_presentation.active_sidebar_tab = tab;
+                ctx.match_state
+                    .match_presentation
+                    .sidebar_mut()
+                    .set_active_tab(tab);
             }
             return Some(HudStep::Action(HudDispatch::Sidebar(
                 SidebarAction::CameoPress {
@@ -630,19 +642,22 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
         Command::Drawer { open, x, y, w, h } => {
             ctx.match_state
                 .match_presentation
-                .touch_hud_rects
+                .sidebar_mut()
+                .touch_hud_rects_mut()
                 .set_drawer(open, x, y, w, h);
         }
         Command::Dock { open, x, y, w, h } => {
             ctx.match_state
                 .match_presentation
-                .touch_hud_rects
+                .sidebar_mut()
+                .touch_hud_rects_mut()
                 .set_dock(open, x, y, w, h);
         }
         Command::Safe { x, y, w, h } => {
             ctx.match_state
                 .match_presentation
-                .touch_hud_rects
+                .sidebar_mut()
+                .touch_hud_rects_mut()
                 .set_safe(x, y, w, h);
         }
         Command::CancelAim => {
@@ -915,7 +930,7 @@ fn keep_modes(ctx: &mut MobileHudCtx<'_>) {
             ctx.platform,
             ctx.renderer,
             ctx.frontend.screen,
-            &ctx.match_state.match_presentation.sidebar_layout_spec,
+            ctx.match_state.match_presentation.sidebar_layout_spec(),
             ctx.settings,
         );
         ctx.match_state
@@ -1014,7 +1029,7 @@ pub(crate) fn aim_touch(
                         ctx.platform,
                         ctx.renderer,
                         ctx.frontend.screen,
-                        &ctx.match_state.match_presentation.sidebar_layout_spec,
+                        ctx.match_state.match_presentation.sidebar_layout_spec(),
                         ctx.settings,
                     );
                     ctx.match_state
@@ -1111,7 +1126,7 @@ pub(crate) fn aim_touch(
                     ctx.platform,
                     ctx.renderer,
                     ctx.frontend.screen,
-                    &ctx.match_state.match_presentation.sidebar_layout_spec,
+                    ctx.match_state.match_presentation.sidebar_layout_spec(),
                     ctx.settings,
                 );
                 ctx.match_state
@@ -1350,8 +1365,8 @@ fn attack_fraction(
 ) -> Option<[f32; 2]> {
     let (rx, ry) = match_state
         .match_presentation
-        .minimap
-        .as_ref()?
+        .radar()
+        .minimap()?
         .newest_attack_cell()?;
     let z = match_state
         .resolved_terrain()
@@ -1375,7 +1390,7 @@ pub(crate) fn radar_fraction(
     presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> Option<[f32; 4]> {
-    let spec = &presentation.sidebar_layout_spec;
+    let spec = presentation.sidebar_layout_spec();
     let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
@@ -1453,7 +1468,7 @@ fn aim_at(
     let frame_scale = renderer.frame_scale(screen);
     let rect = if let Some(id) = super_weapon_aim_cursor_id(input, rules) {
         // The superweapon targeting icon is the software cursor itself.
-        let cursor = presentation.software_cursor.as_ref()?;
+        let cursor = presentation.atlases().software_cursor()?;
         let sequence = cursor.get(id)?;
         let frame = sequence.frames.first()?;
         crate::app::presentation::placement_geometry::cursor_window_rect(
@@ -1469,8 +1484,8 @@ fn aim_at(
         let assets = process_assets.manager()?;
         let key = (
             type_id.to_owned(),
-            presentation.theater_name.clone(),
-            presentation.theater_ext.clone(),
+            presentation.map_view().theater_name().to_owned(),
+            presentation.map_view().theater_ext().to_owned(),
         );
         let bounds = hud(|hud| {
             if let Some(bounds) = hud.placement_bounds.get(&key) {
@@ -1480,8 +1495,8 @@ fn aim_at(
                 assets,
                 rules,
                 type_id,
-                &presentation.theater_name,
-                &presentation.theater_ext,
+                presentation.map_view().theater_name(),
+                presentation.map_view().theater_ext(),
             );
             hud.placement_bounds.insert(key, bounds);
             bounds
@@ -1501,7 +1516,7 @@ fn aim_at(
         platform,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
         settings,
     );
     let fraction = |value: f32, total: u32| value / total as f32;
@@ -1564,8 +1579,8 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
         "orderLock": lock,
         "attackMove": input.queued_order_mode() == crate::app::types::OrderMode::AttackMove,
         "forceFire": input.touch_force_fire(),
-        "repair": presentation.sidebar_gadget_state.repair_mode_on,
-        "sell": presentation.sidebar_gadget_state.sell_mode_on,
+        "repair": presentation.sidebar().gadgets().repair_mode_on,
+        "sell": presentation.sidebar().gadgets().sell_mode_on,
     });
     #[cfg(target_os = "android")]
     {
@@ -1585,7 +1600,7 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
         out["watching"] = json!(match_view.is_watching());
     }
 
-    if let Some(view) = presentation.sidebar_projection.view() {
+    if let Some(view) = presentation.sidebar().projection().view() {
         out["credits"] = json!(view.credits);
         out["power"] = json!({
             "out": view.power_produced,
@@ -1595,7 +1610,7 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
         out["observer"] = json!(view.observer.is_some());
         let six_tabs = ctx.settings.effective_six_tabs();
         let tabs = if six_tabs && view.tabs.len() != 6 {
-            let active_tab = presentation.active_sidebar_tab;
+            let active_tab = presentation.sidebar().active_tab();
             let vehicle_disabled = view.tabs.get(3).is_none_or(|tab| tab.disabled);
             SidebarTab::all_six()
                 .into_iter()
@@ -1787,7 +1802,7 @@ fn strip_items(
     let rules = &runtime.resources.rules;
     let owner = sim.interner().get(&owner_name).unwrap_or_default();
     let presentation = &match_state.match_presentation;
-    let Some(view) = presentation.sidebar_projection.view() else {
+    let Some(view) = presentation.sidebar().projection().view() else {
         return Default::default();
     };
     let armed = match_state
@@ -1803,7 +1818,7 @@ fn strip_items(
                 crate::ui::sidebar::ArmedSidebarEntry::SuperWeapon(section.clone())
             }
         });
-    let strips = presentation.sidebar_projection.model.cameo_strips();
+    let strips = presentation.sidebar().projection().model.cameo_strips();
     let mut scratch = view.clone();
     scratch.items = SidebarTab::all()
         .into_iter()
@@ -1825,7 +1840,8 @@ fn strip_items(
         .and_then(crate::ui::sidebar::ArmedSidebarEntry::as_building_placement)
         .and_then(|name| sim.interner().get(name));
     presentation
-        .sidebar_projection
+        .sidebar()
+        .projection()
         .model
         .apply_cameo_draw_state(&mut scratch, sim, &frame, rules, owner, armed_building);
     let six_tabs = settings.effective_six_tabs();

@@ -222,21 +222,20 @@ pub(crate) fn build_bridge_body_instances(
     let Some(terrain) = sim.resolved_terrain() else {
         return;
     };
-    let Some(atlas) = match_state.match_presentation.bridge_atlas.as_ref() else {
+    let Some(atlas) = match_state.match_presentation.atlases().bridge_atlas() else {
         return;
     };
     let (origin_y, world_height) = match_state
         .match_presentation
-        .terrain_grid
-        .as_ref()
+        .map_view().terrain_grid()
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
     build_bridge_body_instances_inner(
         terrain,
         sim.overlay_grid(),
         atlas,
-        &match_state.match_presentation.overlay_names,
-        match_state.match_presentation.lighting.grid(),
+        match_state.match_presentation.map_view().overlay_names(),
+        match_state.match_presentation.effects().lighting().grid(),
         origin_y,
         world_height,
         match_state.input.camera_x(),
@@ -482,13 +481,12 @@ pub(crate) fn build_bridge_shadow_instances(
     let Some(terrain) = sim.resolved_terrain() else {
         return;
     };
-    let Some(atlas) = match_state.match_presentation.bridge_atlas.as_ref() else {
+    let Some(atlas) = match_state.match_presentation.atlases().bridge_atlas() else {
         return;
     };
     let (origin_y, world_height) = match_state
         .match_presentation
-        .terrain_grid
-        .as_ref()
+        .map_view().terrain_grid()
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
     let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
@@ -498,7 +496,7 @@ pub(crate) fn build_bridge_shadow_instances(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let zoom = match_state.input.zoom_level().max(f32::EPSILON);
@@ -541,13 +539,13 @@ pub(crate) fn build_bridge_shadow_instances(
                 Some(terrain),
             ))
     };
-    let overlays = &match_state.match_presentation.overlays;
+    let overlays = match_state.match_presentation.map_view().overlays();
     let build = |window: CellWindow, entries: &[OverlayEntry], out: &mut Vec<SpriteInstance>| {
         build_bridge_shadow_instances_inner(
             window,
             terrain,
             atlas,
-            &match_state.match_presentation.overlay_names,
+            match_state.match_presentation.map_view().overlay_names(),
             entries,
             sim.overlay_grid(),
             overlay_registry,

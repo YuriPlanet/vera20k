@@ -218,7 +218,7 @@ impl MapLocalInputObservation {
     ) -> Self {
         use crate::app::types::TargetingMode;
         let input = &match_state.input;
-        let gadgets = &match_state.match_presentation.sidebar_gadget_state;
+        let gadgets = match_state.match_presentation.sidebar().gadgets();
         let main_rng = sim.rng_views().main;
         Self {
             camera_top_left: [input.camera_x(), input.camera_y()],
@@ -286,7 +286,7 @@ impl MapInputObservation {
             .runtime()
             .context("gesture observation requires a simulation")?
             .simulation;
-        let lines = &match_state.match_presentation.target_lines;
+        let lines = match_state.match_presentation.effects().target_lines();
         Ok(Self {
             selected_ids: crate::app::input::dispatch::selected_stable_ids_in_order(
                 Some(sim),
@@ -606,7 +606,7 @@ impl MapCommandBarThumbState {
         let owner = sim.session().current_house();
         let house = owner.and_then(|owner| sim.houses().get(&owner));
         Ok(Self {
-            closed: presentation.sidebar_gadget_state.command_bar_closed,
+            closed: presentation.sidebar().gadgets().command_bar_closed,
             pressed: gui.shows_pressed_in(nodes.layer, handle),
             sticky: gui.pressed_in(nodes.layer) == Some(handle),
             left_held: match_state.input.tactical_mouse.left_held(),
@@ -674,7 +674,7 @@ impl MapCommandBarThumbEdge {
         // Both ordinary input ingress and the chrome return before routing
         // while Scenario input is locked. Do not mistake the record of an
         // earlier edge for a dispatch of this blocked edge.
-        let chrome = &match_state.match_presentation.in_game_chrome;
+        let chrome = match_state.match_presentation.sidebar().in_game_chrome();
         let dispatch = (!snapshot.input_locked && chrome.last_route == Some(handle)).then(|| {
             let fired = chrome.last_fired.filter(|(node, _)| *node == handle);
             MapCommandBarDispatchObservation {

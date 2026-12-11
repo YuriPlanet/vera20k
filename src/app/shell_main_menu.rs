@@ -96,7 +96,7 @@ pub(crate) fn refresh_string_key_labels(
         page.dialog.set_labels(option_labels);
         page.dialog.set_languages(choices, selected);
         crate::app::input::pause_menu::refresh_in_game_options_labels(
-            &match_state.match_presentation.in_game_options,
+            match_state.match_presentation.in_game_options(),
             &mut page.dialog,
             strings,
         );

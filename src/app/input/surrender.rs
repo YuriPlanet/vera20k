@@ -172,7 +172,7 @@ pub(crate) fn sync(
 
 /// The box's widgets under its live dialog.
 pub(crate) fn root(presentation: &MatchPresentationState) -> Option<vera20k_gui::NodeId> {
-    presentation.dialog_ui.root_in(DIALOG)
+    presentation.dialog_ui().root_in(DIALOG)
 }
 
 /// One pointer message on the box (`down`: `None` moves).
@@ -198,7 +198,7 @@ pub(super) fn pointer(
     let layout = layout(renderer, &frontend.screen);
     let (x, y) = match_state.input.cursor_px();
     let event = super::dialog_page::event_at(x, y, down);
-    let ui = &mut match_state.match_presentation.dialog_ui;
+    let ui = match_state.match_presentation.dialog_ui_mut();
     let rect = |id| rect_of(&layout, id);
     let events =
         super::dialog_page::route(ui, DIALOG, nodes, rect, super::dialog_page::no_sync, event);
@@ -258,7 +258,7 @@ pub(super) fn pointer(
 
 /// Whether `button` shows pushed.
 pub(crate) fn pressed(presentation: &MatchPresentationState, button: SurrenderButton) -> bool {
-    super::dialog_page::pressed(&presentation.dialog_ui, button as u16)
+    super::dialog_page::pressed(presentation.dialog_ui(), button as u16)
 }
 
 /// Enter (IDOK) and Escape (IDCANCEL) both give result 1.

@@ -42,7 +42,7 @@ fn apply_radar_events(match_state: &mut MatchState, radar_events: &[(u16, u16)])
     };
     let tick = runtime.simulation.session().tick();
     let rules = &runtime.resources.rules;
-    let Some(minimap) = match_state.match_presentation.minimap.as_mut() else {
+    let Some(minimap) = match_state.match_presentation.radar_mut().minimap_mut() else {
         return;
     };
     for &(rx, ry) in radar_events {
@@ -171,16 +171,17 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -188,7 +189,7 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
         chat::key_edge(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -222,16 +223,17 @@ pub(crate) fn chat_commit_text(state: &mut AppState, text: &str) {
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -239,7 +241,7 @@ pub(crate) fn chat_commit_text(state: &mut AppState, text: &str) {
         chat::commit_text(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -259,7 +261,7 @@ pub(crate) fn chat_composition_changed(
     chat::composition_changed(
         ime,
         &mut match_state.messages,
-        &mut match_state.match_presentation.beacons,
+        match_state.match_presentation.beacons_mut(),
         &match_state.sim_runtime,
         &mut match_state.session,
         session_mode,
@@ -288,16 +290,17 @@ fn collect_chat_right_button(
         shell_rules,
         match_state.sim_runtime.rules(),
     );
+    let parts = match_state.match_presentation.selection_parts_mut();
     let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
         platform,
         renderer,
         diag,
         &frontend.screen,
         scroll_text,
-        &match_state.match_presentation.sidebar_layout_spec,
+        parts.sidebar_layout_spec,
         &match_state.match_diagnostics,
         &match_state.sim_runtime,
-        &match_state.match_presentation.house_color_map,
+        parts.house_color_map,
         rules,
         &mut match_state.messages,
         settings,
@@ -305,7 +308,7 @@ fn collect_chat_right_button(
     chat::right_button(
         &mut ctx,
         &mut match_state.session,
-        &mut match_state.match_presentation.beacons,
+        parts.beacons,
         &platform.ime,
         strings,
         session_mode,
@@ -343,10 +346,10 @@ pub(crate) fn chat_open_touch_edit(state: &mut AppState) -> bool {
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            match_state.match_presentation.house_color_map(),
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -386,16 +389,17 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -403,7 +407,7 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
         chat::send_line(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -434,16 +438,17 @@ pub(crate) fn chat_backspace(state: &mut AppState) {
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -451,7 +456,7 @@ pub(crate) fn chat_backspace(state: &mut AppState) {
         chat::backspace(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -480,16 +485,17 @@ pub(crate) fn chat_send_touch(state: &mut AppState) -> bool {
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -497,7 +503,7 @@ pub(crate) fn chat_send_touch(state: &mut AppState) -> bool {
         chat::send_touch(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -635,7 +641,7 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state.input,
-                &state.match_state.match_presentation.sidebar_layout_spec,
+                state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
                 state.match_state.pointer_over_chrome(),
             )
@@ -723,7 +729,7 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.input,
-        &state.match_state.match_presentation.sidebar_layout_spec,
+        state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
         state.match_state.pointer_over_chrome(),
     )
@@ -1344,7 +1350,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &state.renderer,
                 &state.frontend.screen,
                 &mut state.match_state.input,
-                &state.match_state.match_presentation.sidebar_layout_spec,
+                state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
             );
         }
@@ -1375,8 +1381,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.match_state.input.cursor_y(),
     );
     let shift = is_shift_held(&state.match_state.input);
-    let tab = state.match_state.match_presentation.active_sidebar_tab;
-    if let Some(action) = state.match_state.match_presentation.per_factory_bar.press(
+    let tab = state.match_state.match_presentation.sidebar().active_tab();
+    if let Some(action) = state.match_state.match_presentation.sidebar_mut().per_factory_bar_mut().press(
         cursor,
         button == MouseButton::Left,
         pressed,
@@ -1475,7 +1481,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     && state
                         .match_state
                         .match_presentation
-                        .sidebar_projection
+                        .sidebar().projection()
                         .view()
                         .is_some()
                     && state.match_state.input.captured_cursor().is_none()
@@ -1483,7 +1489,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     && state
                         .match_state
                         .match_presentation
-                        .left_sw_bar
+                        .sidebar_mut().left_sw_bar_mut()
                         .contains_point(
                             state.match_state.input.cursor_x(),
                             state.match_state.input.cursor_y(),
@@ -1817,7 +1823,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation.sidebar_layout_spec,
+            state.match_state.match_presentation.sidebar_layout_spec(),
             &state.settings,
         ),
     );
@@ -1871,7 +1877,7 @@ pub(crate) fn show_hardware_cursor(
             let (art, id, frame) = match offer.frame {
                 CursorFrame::Shell => (presentation.shell_cursor()?, CursorId::Default, 0),
                 CursorFrame::Battlefield(id, frame) => {
-                    (presentation.software_cursor.as_ref()?, id, frame)
+                    (presentation.atlases().software_cursor()?, id, frame)
                 }
             };
             let shape = Shape {
@@ -1907,16 +1913,16 @@ fn apply_watch_view_switched(
 ) {
     match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar_mut().projection_mut()
         .model
         .reset_cameo_seed();
     match_state.refresh_relation_colors();
     match_state.sandbox_full_visibility = switched.whole_map;
     let presentation = &mut match_state.match_presentation;
-    if let Some(shroud) = presentation.shroud_buffer.as_mut() {
+    if let Some(shroud) = presentation.atlases_mut().shroud_buffer_mut() {
         shroud.mark_stale();
     }
-    if let Some(minimap) = presentation.minimap.as_mut() {
+    if let Some(minimap) = presentation.radar_mut().minimap_mut() {
         minimap.mark_stale();
     }
     crate::app::presentation::building_anim::set_local_tactical_radar(
@@ -1986,7 +1992,7 @@ pub(crate) fn watching_mouse(
             renderer,
             &frontend.screen,
             &match_state.input,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
     match crate::app::match_runtime::watching::mouse_parts(
@@ -2013,7 +2019,7 @@ pub(crate) fn watching_mouse(
                 renderer,
                 &frontend.screen,
                 &mut match_state.input,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             );
         }

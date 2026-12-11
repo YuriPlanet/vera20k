@@ -106,7 +106,7 @@ pub(crate) fn sync_activity(
     presentation: &mut MatchPresentationState,
 ) {
     let activity = activity(platform, session, menu_open);
-    if let Some(player) = presentation.radar_movies.playing.as_mut() {
+    if let Some(player) = presentation.radar_mut().radar_movies_mut().playing.as_mut() {
         player.set_activity(activity);
     }
 }
@@ -239,7 +239,7 @@ pub(crate) fn enqueue_file(
                 "Radar movie admitted: {file_name}, source={}, pause={pause_simulation}",
                 surface.source_archive()
             );
-            presentation.radar_movies.queue.push_back(QueuedMovie {
+            presentation.radar_mut().radar_movies_mut().queue.push_back(QueuedMovie {
                 surface: Some(surface),
                 subtitles,
                 pause_simulation,
@@ -257,7 +257,7 @@ pub(crate) fn enqueue_file(
 /// running. A caller that adds its own clips waits for this to clear so it
 /// never stacks behind a transmission.
 pub(crate) fn has_pending(presentation: &MatchPresentationState) -> bool {
-    !presentation.radar_movies.queue.is_empty()
+    !presentation.radar().radar_movies().queue.is_empty()
 }
 
 /// Reconcile117's pause with an open modal. The existing clock is idempotent;
@@ -303,7 +303,7 @@ pub(crate) fn service(
             wall_ms,
         );
     }
-    if match_state.match_presentation.radar_movies.queue.is_empty() {
+    if match_state.match_presentation.radar_mut().radar_movies_mut().queue.is_empty() {
         wind_down_retired(
             platform,
             renderer,
@@ -385,8 +385,7 @@ fn wind_down_retired(
 ) {
     if !match_state
         .match_presentation
-        .radar_anim
-        .as_ref()
+        .radar().radar_anim()
         .is_some_and(|radar| radar.has_movie())
     {
         return;
@@ -396,15 +395,14 @@ fn wind_down_retired(
     let (selected_done, _) = prelude_inputs(audio, eva);
     let Some(movie_on) = match_state
         .match_presentation
-        .radar_anim
-        .as_mut()
+        .radar_mut().radar_anim_mut()
         .and_then(|radar| radar.wind_down_retired_movie(ai_runs, selected_done))
     else {
         return;
     };
     let pause = match_state
         .match_presentation
-        .radar_movies
+        .radar_mut().radar_movies_mut()
         .set_scenario_pause(false);
     if movie_on {
         if let Some(sfx) = audio.sfx_player.as_mut() {
@@ -462,11 +460,10 @@ fn radar_ai(
     process_assets: &ProcessAssets,
     wall_ms: u64,
 ) {
-    let queued = !match_state.match_presentation.radar_movies.queue.is_empty();
+    let queued = !match_state.match_presentation.radar_mut().radar_movies_mut().queue.is_empty();
     let prelude = match_state
         .match_presentation
-        .radar_anim
-        .as_mut()
+        .radar_mut().radar_anim_mut()
         .is_some_and(|radar| {
             if queued {
                 radar.admit_movie();
@@ -484,7 +481,7 @@ fn radar_ai(
     let catalog = process_assets.audio_catalog();
     let eva = catalog.map(|catalog| catalog.eva());
     let (selected_done, streams_ready) = prelude_inputs(audio, eva);
-    let Some(radar) = match_state.match_presentation.radar_anim.as_mut() else {
+    let Some(radar) = match_state.match_presentation.radar_mut().radar_anim_mut() else {
         return;
     };
     let command = radar.movie_command(selected_done, streams_ready);
@@ -600,28 +597,26 @@ fn play_head(
 ) {
     let ready = match_state
         .match_presentation
-        .radar_anim
-        .as_ref()
+        .radar().radar_anim()
         .is_some_and(|radar| radar.movie_ready_to_draw());
     if !ready {
         return;
     }
     let pause = match_state
         .match_presentation
-        .radar_movies
+        .radar_mut().radar_movies_mut()
         .queue
         .front()
         .expect("nonempty admitted FIFO")
         .pause_simulation;
     match_state
         .match_presentation
-        .radar_anim
-        .as_mut()
+        .radar_mut().radar_anim_mut()
         .expect("radar admission")
         .set_movie_pause(pause);
     if let Some(input) = match_state
         .match_presentation
-        .radar_movies
+        .radar_mut().radar_movies_mut()
         .set_scenario_pause(pause)
     {
         match_state.apply_pause_service(
@@ -647,13 +642,13 @@ fn play_head(
     );
     if match_state
         .match_presentation
-        .radar_movies
+        .radar_mut().radar_movies_mut()
         .playing
         .is_none()
     {
         let surface = match_state
             .match_presentation
-            .radar_movies
+            .radar_mut().radar_movies_mut()
             .queue
             .front_mut()
             .expect("FIFO head")
@@ -664,11 +659,17 @@ fn play_head(
         // Its cue cursor stays with the FIFO head and advances only while active.
         let playback =
             MoviePlayback::new(surface, audio.movie_mixer(), voice_volume, None, activity);
-        match_state.match_presentation.radar_movies.playing = Some(playback);
+        match_state.match_presentation.radar_mut().radar_movies_mut().playing = Some(playback);
     }
-    let playback = match_state
+    let movie_origin = match_state
         .match_presentation
-        .radar_movies
+        .sidebar_layout_spec()
+        .radar_movie_origin();
+    let (radar_movies, radar_anim) = match_state
+        .match_presentation
+        .radar_mut()
+        .paint_radar_movie_parts_mut();
+    let playback = radar_movies
         .playing
         .as_mut()
         .expect("started head");
@@ -684,24 +685,18 @@ fn play_head(
     };
     let surface = playback.surface();
     let movie_frame = surface.next_frame() as u32;
-    match_state
-        .match_presentation
-        .radar_anim
-        .as_mut()
+    radar_anim
         .expect("radar draw owner")
         .paint_movie(
             surface.batch_texture(),
             [surface.width(), surface.height()],
-            match_state
-                .match_presentation
-                .sidebar_layout_spec
-                .radar_movie_origin(),
+            movie_origin,
         );
     let mut due = Vec::new();
     if activity.runs()
         && let Some(subtitles) = match_state
             .match_presentation
-            .radar_movies
+            .radar_mut().radar_movies_mut()
             .queue
             .front_mut()
             .and_then(|movie| movie.subtitles.as_mut())
@@ -735,11 +730,10 @@ fn play_head(
         );
     }
     if completed {
-        let (has_next, service) = match_state.match_presentation.radar_movies.finish_playing();
+        let (has_next, service) = match_state.match_presentation.radar_mut().radar_movies_mut().finish_playing();
         match_state
             .match_presentation
-            .radar_anim
-            .as_mut()
+            .radar_mut().radar_anim_mut()
             .expect("radar retirement")
             .finish_movie(has_next);
         if has_next {
@@ -810,7 +804,7 @@ fn set_detail_floor(
 ) {
     if let Some(rules) = rules {
         apply_detail_floor(
-            &mut match_state.match_presentation.detail.borrow_mut(),
+            &mut match_state.match_presentation.detail_mut(),
             &rules.general.detail,
             playing,
         );
@@ -839,7 +833,7 @@ pub(crate) fn retire_for_load(
     audio: &mut AppAudioRuntime,
     wall_ms: u64,
 ) {
-    let movies = &mut presentation.radar_movies;
+    let movies = presentation.radar_mut().radar_movies_mut();
     movies.queue.clear();
     movies.playing = None;
     audio.retire_movie_audio(wall_ms);
@@ -862,12 +856,12 @@ pub(crate) fn retire(
     settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
-    let held = match_state.match_presentation.radar_movies.scenario_hold;
+    let held = match_state.match_presentation.radar_mut().radar_movies_mut().scenario_hold;
     // Clear Radar's own movie flag before its shared684180 output is applied.
     // 5BF450 leaves a prelude's EVA suspend to RadarClass::AI's next resume.
     let presentation = &mut match_state.match_presentation;
-    presentation.radar_movies = RadarMovies::default();
-    if let Some(radar) = presentation.radar_anim.as_mut() {
+    presentation.radar_mut().reset_radar_movies();
+    if let Some(radar) = presentation.radar_mut().radar_anim_mut() {
         radar.retire_movies();
     }
     if held {

@@ -148,7 +148,7 @@ impl InGameDialog {
         menus: &'a MatchMenusState,
     ) -> Option<&'a DialogController> {
         match self.controller {
-            InGameDialogController::Shared => Some(&presentation.dialog_ui),
+            InGameDialogController::Shared => Some(presentation.dialog_ui()),
             InGameDialogController::Connection => Some(menus.connection_ui()),
             InGameDialogController::Sound => Some(&menus.sound_dialog()?.ui),
         }
@@ -160,7 +160,7 @@ impl InGameDialog {
         menus: &'a mut MatchMenusState,
     ) -> Option<&'a mut DialogController> {
         match self.controller {
-            InGameDialogController::Shared => Some(&mut presentation.dialog_ui),
+            InGameDialogController::Shared => Some(presentation.dialog_ui_mut()),
             InGameDialogController::Connection => Some(menus.connection_ui_mut()),
             InGameDialogController::Sound => Some(&mut menus.sound_dialog_mut()?.ui),
         }

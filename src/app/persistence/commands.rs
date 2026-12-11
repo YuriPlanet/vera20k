@@ -284,14 +284,13 @@ fn prepare_save<'a>(
         .unwrap_or(0);
     let mut sinking_waterlines = match_state
         .match_presentation
-        .sinking_waterlines
-        .borrow()
+        .sinking_waterlines()
         .saved();
     sinking_waterlines.retain(|(id, _)| sim.entities().contains(*id));
     let presentation = &match_state.match_presentation;
-    let active_tab = saved_active_tab(presentation.active_sidebar_tab);
+    let active_tab = saved_active_tab(presentation.sidebar().active_tab());
     let sidebar_order = presentation
-        .sidebar_projection
+        .sidebar().projection()
         .model
         .saved_order()
         .map(|order| order.with_active_tab(active_tab));
@@ -300,7 +299,7 @@ fn prepare_save<'a>(
         renderer,
         screen,
         &match_state.input,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let rules_owner = rules_owner.ok_or(SaveCommandError::MissingResources("process rules"))?;
@@ -324,22 +323,21 @@ fn prepare_save<'a>(
     let mut local_view = match_state.input.capture_saved_local_view(
         sim,
         &runtime.resources.rules,
-        &presentation.sidebar_gadget_state,
+        presentation.sidebar().gadgets(),
     )?;
-    local_view.set_power_bar(presentation.power_bar_anim.saved());
+    local_view.set_power_bar(presentation.sidebar().power_bar_anim().saved());
     local_view.set_radar_housing(
         presentation
-            .radar_anim
-            .as_ref()
+            .radar().radar_anim()
             .map(crate::render::radar::anim::RadarAnimState::saved_housing),
     );
     local_view.set_credits_counter(match_state.local_player_owner().and_then(|owner| {
         presentation
-            .sidebar_projection
+            .sidebar().projection()
             .model
             .saved_credits_counter(owner)
     }));
-    local_view.set_radar_events(presentation.minimap.as_ref().map_or_else(
+    local_view.set_radar_events(presentation.radar().minimap().map_or_else(
         Default::default,
         crate::render::radar::minimap::MinimapRenderer::saved_radar_events,
     ));
@@ -349,7 +347,7 @@ fn prepare_save<'a>(
             diag,
             match_state.sim_runtime.committed_tick(),
         ),
-        presentation.power_bar_anim,
+        presentation.sidebar().power_bar_anim(),
     );
     let map = crate::sim::snapshot::scenario_resources::SavedMapMetadata::capture(
         map_hash,
@@ -357,14 +355,14 @@ fn prepare_save<'a>(
         &match_state.map_basic,
         &match_state.map_ranking,
         &match_state.campaign_names,
-        &presentation.terrain_objects,
-        &presentation.house_roster,
-        &presentation.house_color_map,
-        presentation.lighting.saved_config(),
+        presentation.map_view().terrain_objects(),
+        presentation.colors().house_roster(),
+        presentation.house_color_map(),
+        presentation.effects().lighting().saved_config(),
         0, // Patched from the authoritative clock at the actual save boundary.
         match_state.session.local_player_name(),
         audio.theme.saved_slots(),
-        presentation.radar_movies.scenario_hold(),
+        presentation.radar().radar_movies().scenario_hold(),
     )
     // Save_Game's VocClass::SaveStaticSounds (`0x00751620`): the map's
     // retained coordinate sounds, so a load can restart its ambient loops.
@@ -391,7 +389,7 @@ fn prepare_save<'a>(
         sanitized,
         timestamp: now,
         sinking_waterlines,
-        lighting: presentation.lighting.clone(),
+        lighting: presentation.effects().lighting().clone(),
         sidebar_order,
         tactical_view,
         local_view,
@@ -560,7 +558,7 @@ pub(crate) fn poll_autosave(
 pub(crate) fn apply_in_game_speed(match_state: &mut crate::app::match_runtime::state::MatchState) {
     if match_state.sim_runtime.is_installed() {
         let owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
-        let speed = u8::try_from(match_state.match_presentation.in_game_options.game_speed).ok();
+        let speed = u8::try_from(match_state.match_presentation.in_game_options().game_speed).ok();
         let command = speed.and_then(|speed| {
             super::options::in_game_speed_command(
                 &match_state.sim_runtime.runtime().unwrap().simulation,
@@ -575,7 +573,7 @@ pub(crate) fn apply_in_game_speed(match_state: &mut crate::app::match_runtime::s
         {
             log::warn!(
                 "In-game Options could not queue GameSpeed={} for the local house",
-                match_state.match_presentation.in_game_options.game_speed
+                match_state.match_presentation.in_game_options().game_speed
             );
         }
         // Native network Options retains the old speed when its OutList
@@ -754,7 +752,7 @@ fn restore_save_file(
                 frontend_main: state.random.main(),
                 rules_owner,
                 tile_cache: &state.process_assets.tile_variant_selector_cache,
-                lighting: &state.match_state.match_presentation.lighting,
+                lighting: state.match_state.match_presentation.effects().lighting(),
                 load_clock: &load_clock,
             },
             &mut assets,
@@ -764,7 +762,7 @@ fn restore_save_file(
             state
                 .match_state
                 .match_presentation
-                .in_game_options
+                .in_game_options()
                 .detail_level,
         )
     })();

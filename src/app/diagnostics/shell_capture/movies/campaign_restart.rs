@@ -233,7 +233,7 @@ impl RestartCapture {
             let projection = &mut state
                 .match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model;
             projection.displayed_credits_or_seed(&owner, actual);
             let target = if actual == 0 { 1000 } else { 0 };
@@ -328,7 +328,7 @@ impl RestartCapture {
                 state
                     .match_state
                     .match_presentation
-                    .sidebar_projection
+                    .sidebar_mut().projection_mut()
                     .model
                     .advance_credits(owner, *target);
             }
@@ -346,7 +346,7 @@ impl RestartCapture {
                 let warm = state
                     .match_state
                     .match_presentation
-                    .sidebar_projection
+                    .sidebar_mut().projection_mut()
                     .model
                     .displayed_credits_or_seed(owner, *actual);
                 ensure!(
@@ -358,13 +358,13 @@ impl RestartCapture {
                     "warm load changed the wallet"
                 );
                 App::return_to_main_menu(state);
-                state.match_state.match_presentation.sidebar_projection = Default::default();
+                state.match_state.match_presentation.sidebar_mut().reset_projection();
                 crate::app::persistence::commands::try_load_save_file(state, &path)
                     .context("cold counter admission through the menu saved-game loader")?;
                 let cold = state
                     .match_state
                     .match_presentation
-                    .sidebar_projection
+                    .sidebar_mut().projection_mut()
                     .model
                     .displayed_credits_or_seed(owner, *actual);
                 ensure!(
@@ -501,7 +501,7 @@ impl RestartCapture {
             &state.settings,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation.sidebar_layout_spec,
+            state.match_state.match_presentation.sidebar_layout_spec(),
         )
         .rect_to_frame(view.top_buttons[0].rect);
         let point = [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0];
@@ -1216,7 +1216,7 @@ impl RestartCapture {
                             );
                         }
                         self.opening_view = Some(
-                            json!({"incoming_global0":true,"bookmarks":views.saved_cells(),"tactical_view":crate::app::input::camera::saved_tactical_view(&state.platform, &state.renderer, &state.frontend.screen, &state.match_state.input, &state.match_state.match_presentation.sidebar_layout_spec, &state.settings)}),
+                            json!({"incoming_global0":true,"bookmarks":views.saved_cells(),"tactical_view":crate::app::input::camera::saved_tactical_view(&state.platform, &state.renderer, &state.frontend.screen, &state.match_state.input, state.match_state.match_presentation.sidebar_layout_spec(), &state.settings)}),
                         );
                     }
                     if self.target == RestartTarget::InheritedTimerVictory {

@@ -402,7 +402,7 @@ impl AbortReturnInput {
                 let point = press_in_game(state, rect);
                 ensure!(
                     crate::app::input::dialog_page::pressed(
-                        &state.match_state.match_presentation.dialog_ui,
+                        state.match_state.match_presentation.dialog_ui(),
                         choice.id()
                     ),
                     "physical B6 {choice:?} press missed its loaded control"
@@ -486,7 +486,7 @@ impl AbortReturnInput {
                 ensure!(
                     state.match_state.menus.in_game_menu() == InGameMenuState::AbortConfirm
                         && crate::app::input::dialog_page::pressed(
-                            &state.match_state.match_presentation.dialog_ui,
+                            state.match_state.match_presentation.dialog_ui(),
                             AbortButton::Secondary.id()
                         ),
                     "B6 secondary capture changed before its presented press/release"
@@ -561,7 +561,7 @@ impl AbortReturnInput {
                 ensure!(
                     state.match_state.menus.in_game_menu() == InGameMenuState::AbortConfirm
                         && crate::app::input::dialog_page::pressed(
-                            &state.match_state.match_presentation.dialog_ui,
+                            state.match_state.match_presentation.dialog_ui(),
                             AbortButton::Leave.id()
                         ),
                     "B6 Leave capture changed before its presented press/release"

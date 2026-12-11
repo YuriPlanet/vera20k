@@ -17,7 +17,7 @@ use crate::ui::game_screen::GameScreen;
 
 /// The local side's places for the pieces over the battlefield.
 pub(crate) fn layout(presentation: &MatchPresentationState) -> FieldLayout {
-    presentation.sidebar_layout_spec.field
+    presentation.sidebar_layout_spec().field
 }
 
 /// Whether the side's layout has this piece.
@@ -39,7 +39,7 @@ pub(crate) fn rect(
         platform,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
         settings,
         part,
     )

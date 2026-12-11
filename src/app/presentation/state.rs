@@ -7,337 +7,350 @@
 //! allocated while the shell is active.
 //! Process-lifetime GPU objects live in `app::renderer_state::RendererState`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
+use crate::app::presentation::state_owners::{
+    HouseColorPresentation, MapTerrainPresentation, MatchAtlases, MatchDisplayToggles,
+    MatchEffectsPresentation, MatchHudTrees, RadarPresentation, SidebarPresentation,
+    SuperTimersPresentation, WorldAtlasInstall,
+};
 use crate::app::strings::Strings;
-use crate::map::houses::{HouseColorMap, HouseRoster};
-use crate::map::overlay::TerrainObject;
-use crate::map::terrain::TerrainGrid;
-use crate::render::bridge_atlas::BridgeAtlas;
-use crate::render::overlay_atlas::OverlayAtlas;
-use crate::render::radar::minimap::MinimapRenderer;
-use crate::render::selection_overlay::SelectionOverlay;
-use crate::render::sidebar_cameo_atlas::SidebarCameoAtlas;
-use crate::render::sidebar_chrome::SidebarChromeSet;
-use crate::render::sprite_atlas::SpriteAtlas;
-use crate::render::tile_atlas::TileAtlas;
-use crate::render::unit_atlas::UnitAtlas;
+use crate::map::houses::HouseColorMap;
 use crate::rules::house_colors::{HouseColorIndex, RELATION_ALLY, RELATION_ENEMY, RELATION_SELF};
-use crate::ui::sidebar::{SidebarChromeLayoutSpec, SidebarTab};
+use crate::ui::sidebar::SidebarChromeLayoutSpec;
+
+/// Plain-data startup inputs for constructing [`MatchPresentationState`].
+pub(crate) struct MatchPresentationInit {
+    pub(crate) high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift,
+    pub(crate) sidebar_layout_spec: SidebarChromeLayoutSpec,
+    pub(crate) tooltips: crate::ui::tooltips::TooltipService,
+    pub(crate) in_game_options: crate::ui::shell::in_game_options_state::InGameOptionsState,
+    pub(crate) target_lines: crate::app::presentation::target_lines::TargetLineState,
+    pub(crate) digital_display_enabled: bool,
+    pub(crate) show_placement_preview: bool,
+    #[cfg(feature = "phobos")]
+    pub(crate) show_flash_on_selecting: bool,
+    pub(crate) show_power_plant_enhancer_range: bool,
+    pub(crate) superweapon_sidebar_required_significance: i32,
+    pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    pub(crate) ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+}
+
+/// Disjoint presentation borrows for `SelectionCtx` / `CommandBus` construction.
+pub(crate) struct SelectionPresentationMut<'a> {
+    pub(crate) sidebar_layout_spec: &'a SidebarChromeLayoutSpec,
+    pub(crate) house_color_map: &'a HouseColorMap,
+    pub(crate) show_flash_on_selecting: bool,
+    pub(crate) beacons: &'a mut crate::app::match_runtime::beacons::BeaconManager,
+    pub(crate) gadgets: &'a mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
+    pub(crate) target_lines: &'a mut crate::app::presentation::target_lines::TargetLineState,
+}
+
+/// Disjoint presentation borrows for the per-tick simulation frame boundary.
+pub(crate) struct TickBoundaryPresentationMut<'a> {
+    pub(crate) minimap: &'a mut Option<crate::render::radar::minimap::MinimapRenderer>,
+    pub(crate) has_radar: &'a mut bool,
+    pub(crate) radar_anim: &'a mut Option<crate::render::radar::anim::RadarAnimState>,
+    pub(crate) flying_credits: &'a mut super::flying_credits::FlyingCredits,
+    pub(crate) scenario_pause: &'a mut crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
+    pub(crate) sidebar_projection: &'a mut crate::app::sidebar_projection::SidebarProjectionState,
+}
 
 pub(crate) struct MatchPresentationState {
-    pub(crate) frame_cache: super::frame_cache::PresentationFrameCache,
-    pub(crate) unit_motion: super::unit_motion::UnitMotion,
+    atlases: MatchAtlases,
+    map_view: MapTerrainPresentation,
+    colors: HouseColorPresentation,
+    radar: RadarPresentation,
+    sidebar: SidebarPresentation,
+    super_timers: SuperTimersPresentation,
+    effects: MatchEffectsPresentation,
+    toggles: MatchDisplayToggles,
+    huds: MatchHudTrees,
+    /// Shared tooltip service (study S1) — the model is clock-injected; only
+    /// `input::tooltips` reads the wall clock.
+    tooltips: crate::ui::tooltips::TooltipService,
+    /// Last tactical tooltip text answered with the world home.
+    tactical_tip_cache: crate::app::input::tooltips::TacticalTipCache,
+    /// The client's `BeaconManagerClass` (`0x0089C3B0`): placed and received
+    /// multiplayer beacons, outside the world hash and saved games.
+    beacons: crate::app::match_runtime::beacons::BeaconManager,
+    /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
+    /// scenario modal dialogs that share it).
+    dialog_ui: crate::ui::shell::controller::DialogController,
     /// Native Techno+3CA waterline cache, captured by drawing and retained in
     /// the snapshot presentation supplement rather than simulation authority.
     /// A `RefCell`: the unit visitor writes it while the Display-order
     /// visitors share the match (`build_world_instances`).
-    pub(crate) sinking_waterlines: std::cell::RefCell<crate::render::sinking::SinkingWaterlines>,
+    sinking_waterlines: std::cell::RefCell<crate::render::sinking::SinkingWaterlines>,
     /// The original voxel image caches and UseBuffer flag every voxel draw
     /// replays: which style and barrel pitch each type's stored images hold.
     /// A `RefCell`: the unit, debris, building and bullet visitors, all alive
     /// at once over the shared match, render through it in Display order.
-    pub(crate) voxel_images: std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
+    voxel_images: std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
     /// The skip table of the building bodies the view's left edge cuts in
     /// this picture, and the frames it decoded for them. A `RefCell`: the
     /// building and fogged-object visitors fill it over the shared match.
-    pub(crate) zshape_skips: std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
-    pub(crate) tile_atlas: Option<TileAtlas>,
-    /// BUILDNGZ z-shape (`.SHA`, or `.SHP` in RA2 Mode) bound at group 2 of
-    /// the Z-writing building draw.
-    pub(crate) building_zshape: Option<crate::render::building_zshape::BuildingZShape>,
-    pub(crate) unit_atlas: Option<UnitAtlas>,
-    /// Palette + per-house RGB ramp GPU resources for the voxel sprite shader.
-    pub(crate) palette_set: Option<crate::render::palette_textures::PaletteSet>,
-    /// PALETTE.PAL as `surface_palette` parsed it; a world install empties it.
-    pub(crate) surface_palette: std::cell::OnceCell<crate::assets::pal_file::Palette>,
-    pub(crate) sprite_atlas: Option<SpriteAtlas>,
-    /// The unit and sprite atlas growths rasterizing on workers.
-    pub(crate) atlas_growth: crate::render::entity_atlas_growth::EntityAtlasGrowth,
-    /// The changed looks the tick's tail checks the atlases against.
-    pub(crate) atlas_check: crate::render::entity_atlas_growth::EntityAtlasCheck,
-    /// An atlas refresh asked beside a lent tick, which the tick's tail runs
-    /// (`sim_tick::refresh_entity_atlases`).
-    pub(crate) atlas_refresh_owed: bool,
-    pub(crate) overlay_atlas: Option<OverlayAtlas>,
-    pub(crate) bridge_atlas: Option<BridgeAtlas>,
-    pub(crate) sidebar_cameo_atlas: Option<SidebarCameoAtlas>,
-    pub(crate) sidebar_chrome: Option<SidebarChromeSet>,
-    /// This match's Ares `GraphicalText.Image/Palette` overlay art, rebuilt
-    /// with the incoming world like the sidebar chrome. `None` keeps the
-    /// process InitGame GRFXTXT art.
-    pub(crate) outcome_banner_side_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
-    /// This match's Ares `Text.*` superweapon status labels (hook 6CC2B0),
-    /// resolved once with the incoming world: its Rules and the process
-    /// string table stay fixed for the match. `None` unless Ares plays in
-    /// the game (`RuleSet::ares`).
-    pub(crate) ares_status_texts: Option<crate::app::presentation::sidebar_build::AresStatusTexts>,
-    /// The cameo status strip's own labels, resolved with the Ares ones.
-    pub(crate) status_texts: StatusTexts,
-    /// The local country's own win/lose card from `[EndGameScreens]`, drawn in
-    /// the same tactical slot as the retail banner. `None` keeps the native
-    /// art; the player's Custom End Game Banner switch is read at draw time.
-    pub(crate) end_game_banner: Option<crate::app::presentation::outcome_banner::EndGameBanner>,
-    pub(crate) outcome_banner_presentation:
-        crate::app::presentation::outcome_banner::OutcomeBannerPresentation,
-    pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
-    /// RA2's menu arrow belongs to the graphics device and survives match loads.
-    pub(crate) ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
-    pub(crate) terrain_grid: Option<TerrainGrid>,
-    /// Overlay entries from map for per-frame instance generation.
-    pub(crate) overlays: crate::app::presentation::overlay_index::OverlayRenderIndex,
-    /// Terrain objects from map for per-frame instance generation.
-    pub(crate) terrain_objects: Vec<TerrainObject>,
-    /// Overlay ID → type name mapping for atlas lookups at render time.
-    pub(crate) overlay_names: BTreeMap<u8, String>,
-    /// Exact SHP frame-header radar RGB for each native-selected overlay frame.
-    pub(crate) overlay_radar_colors: HashMap<(u8, u8), [u8; 3]>,
-    /// Owner name → house color index mapping for atlas key lookups.
-    pub(crate) house_color_map: HouseColorMap,
-    pub(crate) house_roster: HouseRoster,
-    /// VERA "relation colours" toggle: when on, `relation_color_map` overrides
-    /// each owner's player colour with its relation to the local house (self
-    /// = blue, ally = green, enemy = red; passive houses keep their colour).
-    /// Presentation only — never simulation input, so it cannot affect
-    /// determinism, networking, or replays.
-    pub(crate) relation_colors: bool,
-    /// VERA "team colours" toggle (Alt+T): when on, `relation_color_map`
-    /// instead draws each owner by its launch team, so one team shares one
-    /// colour on the map and the radar. Mutually exclusive with
-    /// [`Self::relation_colors`]; passive houses keep their colour.
-    /// Presentation only, exactly like the relation toggle.
-    pub(crate) team_colors: bool,
-    /// Owner name (upper case) → its launch team (`None`: no team, or an
-    /// observer). Filled once per match from the launch session, because
-    /// teams never change during a match — `house_alliances()` does, and must
-    /// not decide them. `None` until the first team-colour refresh.
-    pub(crate) team_by_owner: Option<HashMap<String, Option<u8>>>,
-    /// VERA's Super Weapon Building Timers: draw each provider building's
-    /// Super countdown above it. Started from `[VERA]
-    /// SuperweaponBuildingTimers=` when a scenario loads and flipped in a
-    /// match by its hotkey command. Presentation only — every consumer is a
-    /// draw, so it cannot affect determinism, networking, or replays.
-    pub(crate) superweapon_building_timers: bool,
-    /// VERA's Convenience Help: draw the quick status rows (building repair,
-    /// ammo reload, more later) above friendly buildings and units. Started
-    /// from `[VERA] ConvenienceHelp=` when a scenario loads and flipped in a
-    /// match by Ctrl+Alt+H. Presentation only — every consumer is a draw, so
-    /// it cannot affect determinism, networking, or replays.
-    pub(crate) convenience_help: bool,
-    /// Owner name → effective house-colour index under the relation-colours
-    /// toggle ([`relation_house_colors`]). `None` while the toggle is off or
-    /// there is no local house, so colour sites use `house_color_map`.
-    pub(crate) relation_color_map: Option<HouseColorMap>,
-    /// Bumped every time `relation_color_map` changes, so cached renderers
-    /// (e.g. the minimap) can detect a relation-colours change and repaint even
-    /// when the simulation is paused and nothing else would trigger a redraw.
-    pub(crate) relation_color_generation: u64,
-    pub(crate) lighting: super::lighting::MatchLighting,
-    pub(crate) line_trails: super::line_trails::LineTrails,
-    pub(crate) lasers: super::lasers::Lasers,
-    /// Ares DisplayCredits labels. A `RefCell`: the tick admits them through
-    /// the `Fn` bounty sink its frame-effect boundary calls (`sim_tick`).
-    pub(crate) flying_credits: std::cell::RefCell<super::flying_credits::FlyingCredits>,
-    pub(crate) talk_bubble: super::talk_bubble::TalkBubble,
-    pub(crate) electric_bolts: super::electric_bolts::ElectricBolts,
-    /// Process registry B04A60; ordinary kind1 beams copy their endpoints.
-    pub(crate) radiation_beams: super::radiation_beams::RadiationBeams,
-    /// The Main_Ticks the tactical effects above step on, and the last
-    /// composite's clock ([`super::tactical_composite`]).
-    pub(crate) tactical_composite: super::tactical_composite::TacticalComposite,
-    /// The airstrike flare shades of the last composite, by designating Techno.
-    pub(crate) airstrike_shades: super::airstrike_lines::AirstrikeShades,
-    /// Process-lived native Tactical placement and superweapon ring fade
-    /// states. Map loads replace map resources but keep these owners alive.
-    pub(crate) placement_range_pulse: crate::app::presentation::radial_indicators::RangePulse,
-    pub(crate) superweapon_range_pulse: crate::app::presentation::radial_indicators::RangePulse,
+    zshape_skips: std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
+    /// PALETTE.PAL as `ensure_surface_palette` parsed it; a world install empties it.
+    surface_palette: Option<crate::assets::pal_file::Palette>,
+    /// Ares DisplayCredits labels, admitted at the tick boundary and stepped on render.
+    flying_credits: super::flying_credits::FlyingCredits,
     /// Native process-lived FPS counter and detail hysteresis, never sim state.
     /// A `RefCell`: the particle, overlay-anim and light draws step it while
     /// they read the presentation through `&`.
-    pub(crate) detail: std::cell::RefCell<super::detail::DetailState>,
-    /// Ares' FPS counter switch (`Ares::bFPSCounter`, Ares.dll `100C0BB9`),
-    /// process-lived and off at start; the FPSCounter command flips it
-    /// ([`super::ares_tactical_text`]).
-    pub(crate) ares_fps_counter: bool,
-    /// The water and ore sparkles' per-cell PixelFX and clock.
-    pub(crate) pixel_fx: crate::render::pixel_fx_sparkles::PixelFxCells,
-    /// The client's AnimClass `+0x19D` for Supers' ChronoPlacement anims
-    /// (`match_runtime::super_selection`): hidden anims, by id.
-    pub(crate) hidden_super_anims: std::collections::BTreeSet<crate::sim::anim_class::AnimId>,
-    /// The Supers' timer blinks (`SuperClass+0x40`, `+0x48`), by owner and
-    /// type (`presentation::super_timers`).
-    pub(crate) super_timer_blinks: crate::app::presentation::super_timers::TimerBlinks,
-    /// The earliest clock ms a drawn 0 s Super line's blink flips at, as of
-    /// the last timer draw (`presentation::super_timers::blink_due`).
-    pub(crate) super_timer_next_flip_ms: Option<u64>,
-    /// Local timer-list folding and scroll state, independent of simulation.
-    pub(crate) super_timer_dock: crate::app::presentation::super_timers::TimerDock,
-    /// The touch HUD's reported drawer, category dock, and safe-area rects
-    /// (`[x, y, w, h]` window fractions) used to keep superweapon timers clear.
-    pub(crate) touch_hud_rects: TouchHudRects,
-    /// What the timer lines show this frame (`super_timers::update_super_timers`).
-    pub(crate) super_timer_frame: crate::app::presentation::super_timers::TimerFrame,
-    /// The outcome banner's drawing trees.
-    pub(crate) outcome_banner_huds: crate::app::presentation::outcome_banner::BannerHuds,
-    /// The layout edit mode's overlay tree.
-    pub(crate) layout_edit_hud: crate::app::presentation::text_hud::TextHud,
-    /// The tooltip's drawing tree.
-    pub(crate) tooltip_hud: crate::app::presentation::text_hud::TextHud,
-    /// The message rows' drawing tree.
-    pub(crate) message_hud: crate::app::presentation::text_hud::TextHud,
-    /// The timer lines' drawing tree.
-    pub(crate) super_timer_hud: crate::app::presentation::text_hud::TextHud,
-    pub(crate) combat_lights: crate::app::presentation::combat_lights::CombatLightRuntime,
-    /// The sole client owner of native GScreenClass shake offsets; input
-    /// events decay it and Simulation only sends ordered axis writes.
-    pub(crate) screen_shake: super::screen_shake::ScreenShakeState,
-    pub(crate) minimap: Option<MinimapRenderer>,
-    /// Animated radar chrome — plays 33-frame open/close animation when radar gained/lost.
-    pub(crate) radar_anim: Option<crate::render::radar::anim::RadarAnimState>,
-    pub(crate) radar_movies: crate::app::radar_movie::RadarMovies,
-    /// Computer opponents' skirmish talking heads. Presentation only: the
-    /// simulation never reads it, and switching it off leaves every
-    /// personality and trigger weight alone.
-    pub(crate) commander_feedback: crate::app::commander_feedback::CommanderFeedback,
-    pub(crate) chrono_screen: crate::app::chrono_screen::ChronoScreenPresentation,
-    pub(crate) scenario_pause: crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
-    pub(crate) narrative_sync: crate::app::match_runtime::narrative_sync::NarrativeSync,
-    /// Requested-versus-resolved atlas identity used to construct `radar_anim`.
-    ///
-    /// Kept beside the animation so tactical evidence never reconstructs
-    /// provenance from the currently selected sidebar theme.
-    pub(crate) radar_animation_source:
-        Option<crate::render::sidebar_chrome::ResolvedSidebarChromeIdentity>,
-    /// Content insets [left, top, right, bottom] derived from the transparent opening
-    /// in radar.shp frame 0. Used to position the minimap inside the chrome housing.
-    /// radar.shp pixels, which draw one-to-one in render pixels.
-    pub(crate) radar_content_insets: Option<[u32; 4]>,
-    /// Whether the local player currently has operational radar (power-gated).
-    pub(crate) has_radar: bool,
-    /// A loaded game's radar housing, held until the radar is built for it.
-    pub(crate) loaded_radar_housing:
-        Option<crate::sim::snapshot::saved_local_view::SavedRadarHousing>,
-    /// Selection overlay renderer — highlights and drag rectangle.
-    pub(crate) selection_overlay: Option<SelectionOverlay>,
-    /// Phobos `[Phobos] DigitalDisplay.Enable` from the imported client
-    /// profile.
-    pub(crate) digital_display_enabled: bool,
-    /// Phobos `[Phobos] ShowPlacementPreview` (source default true).
-    pub(crate) show_placement_preview: bool,
-    /// Phobos `[Phobos] ShowFlashOnSelecting` (source default false): gates
-    /// `[AudioVisual] SelectionFlashDuration` on each local selection.
-    #[cfg(feature = "phobos")]
-    pub(crate) show_flash_on_selecting: bool,
-    /// Phobos `[Phobos] ShowPowerPlantEnhancerRange` (source default false):
-    /// the client half of the placement-time enhancer ring switch.
-    pub(crate) show_power_plant_enhancer_range: bool,
-    /// Phobos placement preview SHP cache for the current placing type. A
-    /// `RefCell`: the placement-preview draw fills it over the shared match.
-    pub(crate) placement_preview_art:
-        std::cell::RefCell<super::placement_preview::PlacementPreviewArt>,
-    /// Phobos left superweapon sidebar: `uimd.ini` settings, toggle state,
-    /// filtered order and computed geometry.
-    pub(crate) sw_sidebar: super::sw_sidebar::SwSidebarState,
-    /// Loaded `[SIDE] SuperWeaponSidebar.*PCX` atlas for the current match.
-    pub(crate) sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
-    /// VERA experimental `PerFactoryQueues=yes`: the bottom production bar's
-    /// layout, drawing lanes and client state (`presentation::per_factory_bar`).
-    pub(crate) per_factory_bar: super::per_factory_bar::PerFactoryBarState,
-    /// Experimental C&C 3-style Left Support Powers & Superweapons sidebar
-    /// (`[VERA] LeftSupportPowerBar=yes`). Always compiled, runtime-gated.
-    pub(crate) left_sw_bar: super::left_sw_bar::LeftSwBarState,
-    /// PBEACON/RDRBEACN in each beacon row's House Convert, loaded with the
-    /// world (`Init_BeaconArt 0x004309D0`).
-    pub(crate) beacon_art: Option<crate::render::beacon_art::BeaconArt>,
-    /// Authentic SHROUD.SHP sprite-based shroud edge renderer.
-    /// GPU ABuffer — screen-resolution brightness texture for per-pixel shroud darkening.
-    /// SHROUD.SHP brightness pixels blitted per-cell, then a full-screen multiply pass
-    /// darkens the scene.
-    pub(crate) shroud_buffer: Option<crate::render::shroud_buffer::ShroudBuffer>,
-    /// Active map theater name (e.g., DESERT).
-    pub(crate) theater_name: String,
-    /// Active map theater extension (e.g., des).
-    pub(crate) theater_ext: String,
-    /// Target/action lines — colored lines from selected units to command destinations.
-    pub(crate) target_lines: crate::app::presentation::target_lines::TargetLineState,
-    // -- Reusable per-frame scratch buffers (avoid allocation each frame) --
-    /// Cell body instance scratch vec — cleared and refilled each frame.
-    pub(crate) cached_cell_body_instances: Vec<crate::render::batch::SpriteInstance>,
-    /// The ground tile list of the last draw, handed back so the next draw
-    /// fills the same allocation.
-    pub(crate) cached_terrain_instances: Vec<crate::render::batch::SpriteInstance>,
-    /// Animated power bar — segment-by-segment transition matching original PowerClass.
-    pub(crate) power_bar_anim: crate::ui::sidebar::PowerBarAnimState,
-    /// Persistent flash + mode state for in-game sidebar gadgets. Ticked from
-    /// `sidebar_gadgets::update_sidebar_gadget_state` on every pass;
-    /// read each frame by the sidebar view builder to pick SHP frame indices.
-    pub(crate) sidebar_gadget_state: crate::ui::sidebar::gadget_flash::SidebarGadgetState,
-    /// The match's chrome nodes on `dialog_ui`'s chrome layer
-    /// (`input::chrome_input`).
-    pub(crate) in_game_chrome: crate::app::input::chrome_input::InGameChrome,
-    /// Retained immutable sidebar view plus its per-owner animated credit state.
-    /// Consumers read the snapshot; explicit transitions rebuild it.
-    pub(crate) sidebar_projection: crate::app::sidebar_projection::SidebarProjectionState,
-    /// Active tab for the custom in-game sidebar.
-    pub(crate) active_sidebar_tab: SidebarTab,
-    /// The side's sidebar geometry in sidebar pixels: the original's, with
-    /// the numbers the side's `veraui.ini` layout changes.
-    pub(crate) sidebar_layout_spec: SidebarChromeLayoutSpec,
-    /// The layouts this match uses: the mod's `veraui.ini` with the player's
-    /// own laid over it (`presentation::player_layout`).
-    pub(crate) match_layouts: crate::ui::match_layout::MatchLayoutFile,
-    /// The mod's file as the loader parsed it.
-    pub(crate) mod_layout_ini: Option<crate::rules::ini_parser::IniFile>,
-    /// The player's own file's text, as read and as the edit mode changes it.
-    pub(crate) player_layout_text: Vec<u8>,
-    /// The layout edit mode, while it is on (`input::layout_edit`).
-    pub(crate) layout_edit: Option<crate::app::input::layout_edit::LayoutEditState>,
-    /// The buttons and texts the local side's layout adds.
-    pub(crate) added_parts: std::sync::Arc<[crate::ui::added_parts::AddedPart]>,
-    /// What the local side's layout gives the built-in parts' own code:
-    /// the buttons' commands and the money counter's value and alignment.
-    pub(crate) stock_parts: crate::app::presentation::layout_parts::StockParts,
-    /// Their drawing trees, brought to `added_parts` as each frame draws.
-    pub(crate) added_part_huds: crate::app::presentation::layout_parts::PartsHuds,
-    /// The radar's minimap as a host area of a tree.
-    pub(crate) minimap_hud: crate::app::presentation::picture_hud::AreaHud,
-    /// The sidebar column's chrome and the bottom command bar, drawn by
-    /// their nodes on `dialog_ui`'s chrome layer (`in_game_chrome`).
-    pub(crate) chrome_paint: crate::app::presentation::sidebar_build::ChromePaint,
-    /// The sidebar's texts and the observer's strip as drawing trees.
-    pub(crate) sidebar_huds: crate::app::presentation::sidebar_build::SidebarHuds,
-    /// The row each grid of build pictures the layout adds is scrolled to,
-    /// by the grid's place in `added_parts`.
-    pub(crate) added_grid_scroll: Vec<usize>,
-    /// Shared tooltip service (study S1) — the model is clock-injected; only
-    /// `input::tooltips` reads the wall clock.
-    pub(crate) tooltips: crate::ui::tooltips::TooltipService,
-    /// Last tactical tooltip text answered with the world home.
-    pub(crate) tactical_tip_cache: crate::app::input::tooltips::TacticalTipCache,
-    /// The client's `BeaconManagerClass` (`0x0089C3B0`): placed and received
-    /// multiplayer beacons, outside the world hash and saved games.
-    pub(crate) beacons: crate::app::match_runtime::beacons::BeaconManager,
-    /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
-    /// scenario modal dialogs that share it).
-    pub(crate) dialog_ui: crate::ui::shell::controller::DialogController,
-    /// What BBB's init (4E1FE0) reads when the menu opens: the [Options]
-    /// values, the speed context and whether the Game Speed row shows.
-    /// `game_speed` mirrors the world's speed, which BBB's init reads again
-    /// (`app::input::in_game_options`); a moved Game Speed on the menu's Game
-    /// Controls page queues an authoritative transition on close. VERA: under
-    /// the relay's clock it is the speed players set there, and a moved one
-    /// asks the relay (relay README "Speed").
-    pub(crate) in_game_options: crate::ui::shell::in_game_options_state::InGameOptionsState,
+    detail: std::cell::RefCell<super::detail::DetailState>,
+    /// Phobos placement preview SHP cache for the current placing type.
+    placement_preview_art: super::placement_preview::PlacementPreviewArt,
 }
 
 impl MatchPresentationState {
+    pub(crate) fn new(init: MatchPresentationInit) -> Self {
+        Self {
+            atlases: MatchAtlases::new(init.software_cursor, init.ra2_shell_cursor),
+            map_view: MapTerrainPresentation::default(),
+            colors: HouseColorPresentation::default(),
+            radar: RadarPresentation::default(),
+            sidebar: SidebarPresentation::new(
+                init.sidebar_layout_spec,
+                init.superweapon_sidebar_required_significance,
+            ),
+            super_timers: SuperTimersPresentation::default(),
+            effects: MatchEffectsPresentation::new(init.high_terrain_lift, init.target_lines),
+            toggles: MatchDisplayToggles::new(
+                init.in_game_options,
+                init.digital_display_enabled,
+                init.show_placement_preview,
+                #[cfg(feature = "phobos")]
+                init.show_flash_on_selecting,
+                init.show_power_plant_enhancer_range,
+            ),
+            huds: MatchHudTrees::new(),
+            tooltips: init.tooltips,
+            tactical_tip_cache: Default::default(),
+            beacons: Default::default(),
+            dialog_ui: Default::default(),
+            sinking_waterlines: Default::default(),
+            voxel_images: Default::default(),
+            zshape_skips: Default::default(),
+            surface_palette: Default::default(),
+            flying_credits: Default::default(),
+            detail: Default::default(),
+            placement_preview_art: Default::default(),
+        }
+    }
+
+    pub(crate) fn atlases(&self) -> &MatchAtlases {
+        &self.atlases
+    }
+
+    pub(crate) fn atlases_mut(&mut self) -> &mut MatchAtlases {
+        &mut self.atlases
+    }
+
+    pub(crate) fn map_view(&self) -> &MapTerrainPresentation {
+        &self.map_view
+    }
+
+    pub(crate) fn map_view_mut(&mut self) -> &mut MapTerrainPresentation {
+        &mut self.map_view
+    }
+
+    pub(crate) fn colors(&self) -> &HouseColorPresentation {
+        &self.colors
+    }
+
+    pub(crate) fn colors_mut(&mut self) -> &mut HouseColorPresentation {
+        &mut self.colors
+    }
+
+    pub(crate) fn radar(&self) -> &RadarPresentation {
+        &self.radar
+    }
+
+    pub(crate) fn radar_mut(&mut self) -> &mut RadarPresentation {
+        &mut self.radar
+    }
+
+    pub(crate) fn sidebar(&self) -> &SidebarPresentation {
+        &self.sidebar
+    }
+
+    pub(crate) fn sidebar_mut(&mut self) -> &mut SidebarPresentation {
+        &mut self.sidebar
+    }
+
+    pub(crate) fn super_timers(&self) -> &SuperTimersPresentation {
+        &self.super_timers
+    }
+
+    pub(crate) fn super_timers_mut(&mut self) -> &mut SuperTimersPresentation {
+        &mut self.super_timers
+    }
+
+    pub(crate) fn effects(&self) -> &MatchEffectsPresentation {
+        &self.effects
+    }
+
+    pub(crate) fn effects_mut(&mut self) -> &mut MatchEffectsPresentation {
+        &mut self.effects
+    }
+
+    pub(crate) fn toggles(&self) -> &MatchDisplayToggles {
+        &self.toggles
+    }
+
+    pub(crate) fn toggles_mut(&mut self) -> &mut MatchDisplayToggles {
+        &mut self.toggles
+    }
+
+    pub(crate) fn huds(&self) -> &MatchHudTrees {
+        &self.huds
+    }
+
+    pub(crate) fn huds_mut(&mut self) -> &mut MatchHudTrees {
+        &mut self.huds
+    }
+
+    pub(crate) fn tooltips(&self) -> &crate::ui::tooltips::TooltipService {
+        &self.tooltips
+    }
+
+    pub(crate) fn tooltips_mut(&mut self) -> &mut crate::ui::tooltips::TooltipService {
+        &mut self.tooltips
+    }
+
+    pub(crate) fn tactical_tip_cache(&self) -> &crate::app::input::tooltips::TacticalTipCache {
+        &self.tactical_tip_cache
+    }
+
+    pub(crate) fn beacons(&self) -> &crate::app::match_runtime::beacons::BeaconManager {
+        &self.beacons
+    }
+
+    pub(crate) fn beacons_mut(&mut self) -> &mut crate::app::match_runtime::beacons::BeaconManager {
+        &mut self.beacons
+    }
+
+    pub(crate) fn reset_beacons(&mut self) {
+        self.beacons = Default::default();
+    }
+
+    pub(crate) fn dialog_ui(&self) -> &crate::ui::shell::controller::DialogController {
+        &self.dialog_ui
+    }
+
+    pub(crate) fn dialog_ui_mut(&mut self) -> &mut crate::ui::shell::controller::DialogController {
+        &mut self.dialog_ui
+    }
+
+    pub(crate) fn reset_dialog_ui(&mut self) {
+        self.dialog_ui = Default::default();
+    }
+
+    pub(crate) fn sinking_waterlines(
+        &self,
+    ) -> std::cell::Ref<'_, crate::render::sinking::SinkingWaterlines> {
+        self.sinking_waterlines.borrow()
+    }
+
+    pub(crate) fn sinking_waterlines_mut(
+        &self,
+    ) -> std::cell::RefMut<'_, crate::render::sinking::SinkingWaterlines> {
+        self.sinking_waterlines.borrow_mut()
+    }
+
+    pub(crate) fn voxel_images(
+        &self,
+    ) -> std::cell::Ref<'_, crate::render::voxel_image_cache::VoxelImageCache> {
+        self.voxel_images.borrow()
+    }
+
+    pub(crate) fn voxel_images_mut(
+        &self,
+    ) -> std::cell::RefMut<'_, crate::render::voxel_image_cache::VoxelImageCache> {
+        self.voxel_images.borrow_mut()
+    }
+
+    pub(crate) fn voxel_images_cell(
+        &self,
+    ) -> &std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache> {
+        &self.voxel_images
+    }
+
+    pub(crate) fn zshape_skips_mut(
+        &self,
+    ) -> std::cell::RefMut<'_, crate::render::zshape_skips::ZShapeSkips> {
+        self.zshape_skips.borrow_mut()
+    }
+
+    pub(crate) fn zshape_skips_cell(
+        &self,
+    ) -> &std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips> {
+        &self.zshape_skips
+    }
+
+    pub(crate) fn flying_credits(&self) -> &super::flying_credits::FlyingCredits {
+        &self.flying_credits
+    }
+
+    pub(crate) fn flying_credits_mut(&mut self) -> &mut super::flying_credits::FlyingCredits {
+        &mut self.flying_credits
+    }
+
+    pub(crate) fn detail(&self) -> std::cell::Ref<'_, super::detail::DetailState> {
+        self.detail.borrow()
+    }
+
+    pub(crate) fn detail_mut(&self) -> std::cell::RefMut<'_, super::detail::DetailState> {
+        self.detail.borrow_mut()
+    }
+
+    pub(crate) fn detail_cell(&self) -> &std::cell::RefCell<super::detail::DetailState> {
+        &self.detail
+    }
+
+    pub(crate) fn placement_preview_art(&self) -> &super::placement_preview::PlacementPreviewArt {
+        &self.placement_preview_art
+    }
+
+    pub(crate) fn placement_preview_build_parts_mut(
+        &mut self,
+    ) -> (
+        &mut super::placement_preview::PlacementPreviewArt,
+        &MapTerrainPresentation,
+    ) {
+        (&mut self.placement_preview_art, &self.map_view)
+    }
+
+    // -- Frequently-used narrow shortcuts and multi-sub-owner domain operations --
+
+    pub(crate) fn sidebar_layout_spec(&self) -> &SidebarChromeLayoutSpec {
+        self.sidebar.layout_spec()
+    }
+
+    pub(crate) fn house_color_map(&self) -> &HouseColorMap {
+        self.colors.house_color_map()
+    }
+
+    pub(crate) fn in_game_options(
+        &self,
+    ) -> &crate::ui::shell::in_game_options_state::InGameOptionsState {
+        self.toggles.in_game_options()
+    }
+
+    pub(crate) fn in_game_options_mut(
+        &mut self,
+    ) -> &mut crate::ui::shell::in_game_options_state::InGameOptionsState {
+        self.toggles.in_game_options_mut()
+    }
+
     /// Cached [`PresentationFrame`] for `host` (frozen while lent, lazily
     /// captured when home and never stale across writes).
     pub(crate) fn frame(
         &self,
         host: &crate::app::match_runtime::sim_host::SimHost,
     ) -> Option<std::sync::Arc<super::frame::PresentationFrame>> {
-        self.frame_cache.frame(host)
+        self.effects.frame_cache().frame(host)
     }
 
     /// Capture the current home frame before a draw (and the debug world copy).
@@ -345,12 +358,12 @@ impl MatchPresentationState {
         &mut self,
         host: &mut crate::app::match_runtime::sim_host::SimHost,
     ) {
-        self.frame_cache.ensure_frame(host);
+        self.effects.frame_cache_mut().ensure_frame(host);
     }
 
     /// Explicitly retire any cached presentation frame when a world is removed.
     pub(crate) fn retire_frame(&mut self) {
-        self.frame_cache.retire_frame();
+        self.effects.frame_cache_mut().retire_frame();
     }
 
     /// Prepare the presentation frame and world copy before lending a tick.
@@ -358,7 +371,253 @@ impl MatchPresentationState {
         &mut self,
         host: &mut crate::app::match_runtime::sim_host::SimHost,
     ) -> crate::app::match_runtime::sim_host::LendPreparation {
-        self.frame_cache.prepare_lend(host)
+        self.effects.frame_cache_mut().prepare_lend(host)
+    }
+
+    /// Reset transient effects, caches, super timers, and detail hysteresis for
+    /// an incoming scenario load.
+    pub(crate) fn reset_for_world_load(
+        &mut self,
+        detail_rules: Option<&crate::rules::ruleset::sections::DetailRules>,
+    ) {
+        self.effects.reset_for_load();
+        self.flying_credits.clear_on_load();
+        if let Some(detail) = detail_rules {
+            self.detail.get_mut().configure_normal(detail);
+        }
+        self.super_timers.reset_for_load();
+        self.surface_palette = None;
+        self.zshape_skips.get_mut().forget_frames();
+        self.placement_preview_art.reset();
+    }
+
+    /// Install incoming world GPU atlases atomically, resetting growth/check
+    /// and cached surface palette/z-shape skips.
+    pub(crate) fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
+        self.atlases.install_world_atlases(install);
+        self.surface_palette = None;
+        self.zshape_skips.get_mut().forget_frames();
+    }
+
+    /// Free outgoing map/entity GPU atlases before loading a new match.
+    pub(crate) fn drop_outgoing_map_atlases(&mut self) {
+        self.atlases.drop_world_map_atlases();
+        self.zshape_skips.get_mut().forget_frames();
+    }
+
+    /// Drop every GPU resource held outside `RendererState` on device loss.
+    pub(crate) fn drop_device_art(&mut self) {
+        self.atlases.drop_device_art();
+        self.radar.drop_device_art();
+        self.zshape_skips.get_mut().forget_frames();
+        self.placement_preview_art.reset();
+    }
+
+    /// Apply scenario-start presentation toggles and sync frame-cache status rows.
+    pub(crate) fn apply_scenario_start_toggles(
+        &mut self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+        superweapon_building_timers: bool,
+        convenience_help: bool,
+    ) {
+        self.toggles
+            .apply_scenario_start(superweapon_building_timers, convenience_help);
+        self.effects
+            .frame_cache_mut()
+            .show_status_rows(host, convenience_help);
+    }
+
+    /// Flip convenience help and update the frame cache's status-row projection.
+    pub(crate) fn toggle_convenience_help(
+        &mut self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+    ) -> bool {
+        let on = self.toggles.toggle_convenience_help();
+        self.effects.frame_cache_mut().show_status_rows(host, on);
+        on
+    }
+
+    /// Disjoint mutable borrows for `SelectionCtx` / `CommandBus` construction.
+    pub(crate) fn selection_parts_mut(&mut self) -> SelectionPresentationMut<'_> {
+        let (sidebar_layout_spec, gadgets) = self.sidebar.layout_spec_and_gadgets_mut();
+        SelectionPresentationMut {
+            sidebar_layout_spec,
+            house_color_map: self.colors.house_color_map(),
+            show_flash_on_selecting: self.toggles.show_flash_on_selecting(),
+            beacons: &mut self.beacons,
+            gadgets,
+            target_lines: self.effects.target_lines_mut(),
+        }
+    }
+
+    /// Disjoint borrows for `MatchState::context_order_ctx`.
+    pub(crate) fn context_order_parts_mut(
+        &mut self,
+    ) -> (
+        &SidebarChromeLayoutSpec,
+        &HouseColorMap,
+        &crate::app::types::PaintedAnchors,
+        &mut crate::app::presentation::target_lines::TargetLineState,
+    ) {
+        let (anchors, target_lines) = self.effects.painted_anchors_and_target_lines_mut();
+        (
+            self.sidebar.layout_spec(),
+            self.colors.house_color_map(),
+            anchors,
+            target_lines,
+        )
+    }
+
+    /// Disjoint mutable effects alongside immutable house colors.
+    pub(crate) fn effects_and_colors_mut(
+        &mut self,
+    ) -> (&mut MatchEffectsPresentation, &HouseColorPresentation) {
+        (&mut self.effects, &self.colors)
+    }
+
+    /// Disjoint mutable borrows for `sim_tick_driver`'s frame client boundary.
+    pub(crate) fn tick_boundary_parts_mut(&mut self) -> TickBoundaryPresentationMut<'_> {
+        let (minimap, has_radar, radar_anim) = self.radar.tick_radar_parts_mut();
+        TickBoundaryPresentationMut {
+            minimap,
+            has_radar,
+            radar_anim,
+            flying_credits: &mut self.flying_credits,
+            scenario_pause: self.effects.scenario_pause_mut(),
+            sidebar_projection: self.sidebar.projection_mut(),
+        }
+    }
+
+    /// Disjoint mutable borrows for beacon ping delivery.
+    pub(crate) fn beacon_ping_parts_mut(
+        &mut self,
+    ) -> (
+        &mut crate::app::match_runtime::beacons::BeaconManager,
+        Option<&crate::render::beacon_art::BeaconArt>,
+        &mut Option<crate::render::radar::minimap::MinimapRenderer>,
+    ) {
+        (
+            &mut self.beacons,
+            self.atlases.beacon_art(),
+            self.radar.minimap_slot_mut(),
+        )
+    }
+
+    /// Disjoint borrows for drawing the sidebar chrome and command bar on `dialog_ui`.
+    pub(crate) fn sidebar_chrome_draw_parts_mut(
+        &mut self,
+    ) -> (
+        &mut crate::ui::shell::controller::DialogController,
+        &mut crate::app::presentation::sidebar_build::ChromePaint,
+        &SidebarPresentation,
+        &MatchAtlases,
+    ) {
+        (
+            &mut self.dialog_ui,
+            self.huds.chrome_paint_mut(),
+            &self.sidebar,
+            &self.atlases,
+        )
+    }
+
+    /// Disjoint borrows for `chrome_input` mutating `in_game_chrome` + `dialog_ui`.
+    pub(crate) fn chrome_and_dialog_ui_mut(
+        &mut self,
+    ) -> (
+        &mut crate::ui::shell::controller::DialogController,
+        &mut SidebarPresentation,
+    ) {
+        (&mut self.dialog_ui, &mut self.sidebar)
+    }
+
+    /// Disjoint borrows for `build_instances::prepare_minimap` playfield reconcile.
+    #[allow(clippy::too_many_arguments, reason = "forwards minimap playfield reconcile inputs")]
+    pub(crate) fn reconcile_minimap_playfield(
+        &mut self,
+        gpu: &crate::render::gpu::GpuContext,
+        runtime: Option<&crate::sim::runtime::SimRuntime>,
+        overlay_data: &[crate::render::radar::minimap::MinimapOverlayDatum],
+        playfield_bounds: Option<crate::map::playfield::PlayfieldBounds>,
+        playfield_revision: u64,
+    ) {
+        if let (Some(minimap), Some(grid)) = (
+            self.radar.minimap_mut(),
+            self.map_view.terrain_grid(),
+        ) {
+            minimap.reconcile_playfield(
+                gpu,
+                grid,
+                runtime,
+                overlay_data,
+                self.map_view.overlay_radar_colors(),
+                self.map_view.theater_name(),
+                playfield_bounds,
+                playfield_revision,
+            );
+        }
+    }
+
+    /// Disjoint borrows for `build_instances::update_minimap`.
+    pub(crate) fn minimap_update_parts_mut(
+        &mut self,
+    ) -> (
+        &mut Option<crate::render::radar::minimap::MinimapRenderer>,
+        &HouseColorPresentation,
+        &MapTerrainPresentation,
+        Option<&crate::render::beacon_art::BeaconArt>,
+    ) {
+        (
+            self.radar.minimap_slot_mut(),
+            &self.colors,
+            &self.map_view,
+            self.atlases.beacon_art(),
+        )
+    }
+
+    /// Disjoint borrows for `build_instances::build_sidebar_instances` minimap quad + hud.
+    pub(crate) fn minimap_and_hud_mut(
+        &mut self,
+    ) -> (
+        &mut Option<crate::render::radar::minimap::MinimapRenderer>,
+        &mut crate::app::presentation::picture_hud::AreaHud,
+    ) {
+        (self.radar.minimap_slot_mut(), self.huds.minimap_hud_mut())
+    }
+
+    /// Disjoint borrows for `build_instances` left SW bar build.
+    pub(crate) fn left_sw_bar_build_parts_mut(
+        &mut self,
+    ) -> (
+        &mut SidebarPresentation,
+        &MatchAtlases,
+    ) {
+        (&mut self.sidebar, &self.atlases)
+    }
+
+    /// Disjoint borrows for `render/mod.rs` radial indicator & composite effect passes.
+    pub(crate) fn effects_draw_parts_mut(
+        &mut self,
+    ) -> (
+        &mut MatchEffectsPresentation,
+        &HouseColorPresentation,
+        &MatchDisplayToggles,
+        &mut super::detail::DetailState,
+        &mut super::flying_credits::FlyingCredits,
+    ) {
+        (
+            &mut self.effects,
+            &self.colors,
+            &self.toggles,
+            self.detail.get_mut(),
+            &mut self.flying_credits,
+        )
+    }
+
+    /// Disjoint borrows for `entity_atlases` miss check and growth start.
+    pub(crate) fn atlas_sync_parts_mut(
+        &mut self,
+    ) -> (&mut MatchAtlases, &HouseColorPresentation, &MapTerrainPresentation) {
+        (&mut self.atlases, &self.colors, &self.map_view)
     }
 
     #[cfg(any(
@@ -369,83 +628,63 @@ impl MatchPresentationState {
         &self,
         frame: crate::ui::sidebar::SidebarFrame,
     ) -> Option<crate::ui::sidebar::Rect> {
-        let view = self.sidebar_projection.view()?;
-        Some(frame.rect_to_frame(view.layout.minimap_rect(&self.sidebar_layout_spec)))
+        let view = self.sidebar.projection().view()?;
+        Some(frame.rect_to_frame(view.layout.minimap_rect(self.sidebar.layout_spec())))
     }
 
     pub(crate) fn shell_cursor(&self) -> Option<&crate::app::presentation::render::SoftwareCursor> {
-        self.ra2_shell_cursor
-            .as_ref()
-            .or(self.software_cursor.as_ref())
+        self.atlases.shell_cursor()
     }
 
-    /// PALETTE.PAL in gamemd's converted form, for every per-frame reader:
-    /// action lines, lasers, bolts and the selected building's brackets. A
-    /// missing archive is not remembered, so a later draw can still find it.
-    pub(crate) fn surface_palette(
-        &self,
+    /// Load PALETTE.PAL in gamemd's converted form once per world when assets are
+    /// ready. A missing archive is not remembered, so a later draw can retry.
+    pub(crate) fn ensure_surface_palette(
+        &mut self,
         assets: Option<&crate::assets::asset_manager::AssetManager>,
     ) -> Option<&crate::assets::pal_file::Palette> {
-        if let Some(palette) = self.surface_palette.get() {
-            return Some(palette);
+        if self.surface_palette.is_none()
+            && let Some(bytes) = assets.and_then(|a| a.get_ref("palette.pal"))
+            && let Ok(palette) = crate::assets::pal_file::Palette::from_bytes(bytes)
+        {
+            self.surface_palette = Some(palette);
         }
-        let bytes = assets?.get_ref("palette.pal")?;
-        let palette = crate::assets::pal_file::Palette::from_bytes(bytes).ok()?;
-        Some(self.surface_palette.get_or_init(|| palette))
+        self.surface_palette.as_ref()
+    }
+
+    /// Cached converted PALETTE.PAL for per-frame readers (action lines, lasers,
+    /// bolts and selected building brackets).
+    pub(crate) fn surface_palette(&self) -> Option<&crate::assets::pal_file::Palette> {
+        self.surface_palette.as_ref()
     }
 
     /// The house colours drawing reads: the relation colours while that
     /// toggle has a map, else each owner's player colour.
     pub(crate) fn effective_house_color_map(&self) -> &HouseColorMap {
-        self.relation_color_map
-            .as_ref()
-            .unwrap_or(&self.house_color_map)
+        self.colors.effective_house_color_map()
     }
 
     /// The colour override the current toggle asks for, as `local_owner`
-    /// sees it: the relation view while Alt+A is on, the same view with each
-    /// enemy team in its own colour while Alt+T is, and nothing while both
-    /// are off. `teams` is the match's cached [`Self::team_by_owner`] and
-    /// `enemy_teams` the rules' palette
-    /// ([`crate::rules::team_colors`]); without either, the team view falls
-    /// back to the plain relation view rather than guessing.
+    /// sees it.
     pub(crate) fn colour_override(
         &self,
         sim: &crate::sim::world::Simulation,
         local_owner: Option<&str>,
-        teams: Option<&HashMap<String, Option<u8>>>,
         enemy_teams: &crate::rules::team_colors::EnemyTeamPalette,
     ) -> Option<HouseColorMap> {
-        if self.team_colors {
-            team_house_colors(sim, &self.house_color_map, local_owner, teams, enemy_teams)
-        } else if self.relation_colors {
-            relation_house_colors(sim, &self.house_color_map, local_owner)
-        } else {
-            None
-        }
+        self.colors.colour_override(sim, local_owner, enemy_teams)
     }
 
     /// Publish `map` as the override drawing reads. The generation moves only
     /// when a colour changes, so a paused frame still repaints when the
     /// toggle flips.
     pub(crate) fn set_colour_override(&mut self, map: Option<HouseColorMap>) {
-        if map != self.relation_color_map {
-            self.relation_color_map = map;
-            self.relation_color_generation = self.relation_color_generation.wrapping_add(1);
-        }
+        self.colors.set_colour_override(map);
     }
 
     /// Whether Phobos `[Phobos] ShowFlashOnSelecting` is active (always `false`
     /// without the `phobos` feature).
     pub(crate) fn show_flash_on_selecting(&self) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            self.show_flash_on_selecting
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
+        self.toggles.show_flash_on_selecting()
     }
 }
 

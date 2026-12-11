@@ -193,7 +193,7 @@ impl App {
         );
         state.match_state.menus.set_options_page_category(None);
         state.match_state.menus.set_in_game_menu(crate::ui::pause_menu::InGameMenuState::Closed);
-        state.match_state.match_presentation.dialog_ui = Default::default();
+        state.match_state.match_presentation.reset_dialog_ui();
         state.match_state.menus.reset_diplomacy_page();
         state.match_state.menus.set_sound_dialog(None);
         state.match_state.menus.set_saved_game_browser(None);
@@ -659,8 +659,7 @@ impl App {
             if will_be_open
                 || match_state
                     .match_presentation
-                    .radar_anim
-                    .as_ref()
+                    .radar().radar_anim()
                     .is_some_and(|radar| radar.movie_pause())
             {
                 match_state.scenario_elapsed_clock.pause(now_ms);
@@ -677,7 +676,7 @@ impl App {
         );
         // The menus' dialogs go; the chrome under them (the sidebar's and
         // the command bar's nodes) stays.
-        match_state.match_presentation.dialog_ui.close_all();
+        match_state.match_presentation.dialog_ui_mut().close_all();
         match_state.menus.reset_diplomacy_page();
         match_state.menus.set_sound_dialog(None);
         if will_be_open {

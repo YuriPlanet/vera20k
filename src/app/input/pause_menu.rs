@@ -344,7 +344,7 @@ fn run_options_page(
         let labels = App::launcher_options_labels(frontend.shell_route, strings);
         let choices = crate::i18n::choices();
         let selected = crate::i18n::selected_language();
-        let in_game_options = &match_state.match_presentation.in_game_options;
+        let in_game_options = match_state.match_presentation.in_game_options();
         let (speed_caption, speed_names, sound_label) =
             in_game_options_labels(in_game_options, strings);
         if let Some(page) = match_state.menus.options_page_mut() {
@@ -787,7 +787,7 @@ pub(crate) fn on_open(
     // BBB's init (4E1FE0, message 0x497) decides the Game Speed row and
     // reads the speed in effect.
     crate::app::input::in_game_options::on_open(match_state);
-    let options = &match_state.match_presentation.in_game_options;
+    let options = match_state.match_presentation.in_game_options();
     let game_speed_shown = !options.game_speed_hidden;
     let speed_position = u8::try_from(options.game_speed_position()).unwrap_or(0);
     let (speed_caption, speed_names, sound_label) = in_game_options_labels(options, strings);
@@ -918,7 +918,7 @@ fn close_page(
     // the match take it, and the commit below writes the profile once.
     // VERA: under the relay's clock it is the match's speed, which the relay
     // sets for every player; the profile keeps the player's own.
-    let context = match_state.match_presentation.in_game_options.speed_context;
+    let context = match_state.match_presentation.in_game_options_mut().speed_context;
     let speed = page
         .moved_speed_position()
         .filter(|_| apply_speed)
@@ -931,7 +931,7 @@ fn close_page(
         speed => speed,
     };
     if let Some(stored) = speed {
-        let options = &mut match_state.match_presentation.in_game_options;
+        let options = match_state.match_presentation.in_game_options_mut();
         options.game_speed = u32::try_from(stored).unwrap_or(0);
         settings.choose_game_speed(stored);
         crate::app::persistence::commands::apply_in_game_speed(match_state);
@@ -986,7 +986,7 @@ fn request_relay_speed(match_state: &mut MatchState, stored: i32) {
 }
 
 pub(crate) fn button_states(match_state: &MatchState) -> [PauseMenuButtonState; 8] {
-    let ui = &match_state.match_presentation.dialog_ui;
+    let ui = match_state.match_presentation.dialog_ui();
     let template = current_template(&match_state.menus);
     // Native4F17D9..4F1832 applies559C20 eligibility to Load/Delete only, and
     // only in modes0/5; BBA/FF have neither control.
@@ -1020,7 +1020,7 @@ pub(crate) fn hovered_help<'a>(
     {
         return Some(help);
     }
-    super::dialog_page::help(&presentation.dialog_ui, None)
+    super::dialog_page::help(presentation.dialog_ui(), None)
 }
 
 /// Puts the menu's live values on its nodes: each button's enable and lit
@@ -1090,7 +1090,7 @@ pub(crate) fn sync(
     let template = layout.template;
     let positions = (*match_state.menus.internet_pause()).positions;
     super::dialog_page::sync_dialog(
-        &mut match_state.match_presentation.dialog_ui,
+        match_state.match_presentation.dialog_ui_mut(),
         template.dialog(),
         || pause_menu::spec(template, positions, IN_GAME_KEYBOARD_HELP),
         |id| layout.rect(id),
@@ -1164,7 +1164,7 @@ pub(super) fn pointer(
         settings,
         down,
     );
-    let ui = &mut match_state.match_presentation.dialog_ui;
+    let ui = match_state.match_presentation.dialog_ui_mut();
     let rect = |id| {
         let enabled = template
             .button(id)

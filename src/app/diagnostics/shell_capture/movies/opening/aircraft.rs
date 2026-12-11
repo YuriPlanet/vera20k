@@ -43,7 +43,7 @@ pub(super) fn observe(
         .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Aircraft)
         .map(|entity| {
             let name = sim.interner().resolve(entity.type_ref());
-            let frames = match_state.match_presentation.unit_atlas.as_ref()
+            let frames = match_state.match_presentation.atlases().unit_atlas()
                 .map(|atlas| atlas.frame_counts.iter().filter(|((model,_,_),_)| model == name)
                     .map(|((_,layer,turret),count)| json!({"layer": format!("{layer:?}"), "turret": turret, "frames": count}))
                     .collect::<Vec<_>>()).unwrap_or_default();
@@ -113,7 +113,7 @@ pub(super) fn observe(
                 "image": path, "bgra_sha256": crate::util::sha256::sha256_hex(&pixels)}),
             );
         }
-        let shroud = match_state.match_presentation.shroud_buffer.as_ref();
+        let shroud = match_state.match_presentation.atlases().shroud_buffer();
         let input = &match_state.input;
         let gpu = &renderer.gpu;
         observations.push(json!({
@@ -170,8 +170,7 @@ fn raster(
     let mut encoder = gpu.device().create_command_encoder(&Default::default());
     let pose = renderer.unit_frame.poses().borrow();
     let palette = match_presentation
-        .palette_set
-        .as_ref()
+        .atlases().palette_set()
         .context("aircraft palette absent")?;
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -206,15 +205,14 @@ fn raster(
             platform,
             renderer,
             screen,
-            &match_presentation.sidebar_layout_spec,
+            match_presentation.sidebar_layout_spec(),
             settings,
         );
         pass.set_scissor_rect(x, y, w, h);
         for (index, piece) in pieces.iter().enumerate() {
             let texture = match piece.target {
                 ObjectTexture::UnitAtlasPage(page) => match_presentation
-                    .unit_atlas
-                    .as_ref()
+                    .atlases().unit_atlas()
                     .and_then(|atlas| atlas.page_texture(page)),
                 ObjectTexture::UnitPosePage(page) => pose.page_texture(page),
                 _ => None,

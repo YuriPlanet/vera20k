@@ -2839,7 +2839,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &state.settings,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation.sidebar_layout_spec,
+            state.match_state.match_presentation.sidebar_layout_spec(),
         )
         .rect_to_frame(view.top_buttons[index].rect);
         state.match_state.input.set_cursor_position(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);

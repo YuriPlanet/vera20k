@@ -1180,7 +1180,7 @@ pub(crate) fn build_control_group_status_instances(
             platform,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
     let zoom = match_state.input.zoom_level();
@@ -1197,7 +1197,7 @@ pub(crate) fn build_control_group_status_instances(
         hovered_entity_id,
         local_owner_id,
         match_state.sandbox_full_visibility(),
-        &match_state.match_presentation.house_color_map,
+        match_state.match_presentation.house_color_map(),
         &rules.house_color_ramps,
         &renderer.bit_font,
         [match_state.input.camera_x(), match_state.input.camera_y()],
@@ -1571,7 +1571,7 @@ pub(crate) fn build_building_status_instances(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let zoom = match_state.input.zoom_level();
@@ -1580,7 +1580,7 @@ pub(crate) fn build_building_status_instances(
         &frame,
         body_opportunities,
         current_house,
-        &match_state.match_presentation.house_color_map,
+        match_state.match_presentation.house_color_map(),
         &rules.house_color_ramps,
         &renderer.bit_font,
         csf,
@@ -1588,8 +1588,11 @@ pub(crate) fn build_building_status_instances(
         zoom,
         [left as i32, top as i32, width as i32, height as i32],
         rules,
-        match_state.match_presentation.superweapon_building_timers,
-        match_state.match_presentation.convenience_help,
+        match_state
+            .match_presentation
+            .toggles()
+            .superweapon_building_timers(),
+        match_state.match_presentation.toggles().convenience_help(),
     )
 }
 
@@ -3739,7 +3742,7 @@ fn active_cursor_id(
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorId> {
-    match_state.match_presentation.software_cursor.as_ref()?;
+    match_state.match_presentation.atlases().software_cursor()?;
     let kind = match_state.as_view().current_cursor_feedback_kind(
         platform,
         config,
@@ -3766,7 +3769,7 @@ fn loaded_cursor_sequence(
     presentation: &MatchPresentationState,
     id: CursorId,
 ) -> Option<&SoftwareCursorSequence> {
-    presentation.software_cursor.as_ref()?.get(id)
+    presentation.atlases().software_cursor()?.get(id)
 }
 
 /// The cursor id the production draw shows now. Like a draw, it notes the
@@ -3896,7 +3899,7 @@ pub(crate) fn build_software_cursor_instances(
             screen,
             match_state.input,
             match_state.sim_runtime,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -3907,7 +3910,7 @@ pub(crate) fn build_software_cursor_instances(
         .is_some()
     {
         //63AC41..4E selects row0's static small frame when only hovering.
-        let Some(cursor) = match_state.match_presentation.software_cursor.as_ref() else {
+        let Some(cursor) = match_state.match_presentation.atlases().software_cursor() else {
             return (Vec::new(), None);
         };
         let (small, frame) = cursor.planning_arrow();
@@ -3955,7 +3958,7 @@ pub(crate) fn software_cursor_texture(
     presentation: &MatchPresentationState,
     draw: SoftwareCursorDraw,
 ) -> Option<&BatchTexture> {
-    let cursor = presentation.software_cursor.as_ref()?;
+    let cursor = presentation.atlases().software_cursor()?;
     Some(&cursor.get(draw.id)?.frames.get(draw.frame)?.texture)
 }
 

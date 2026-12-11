@@ -182,7 +182,7 @@ fn paint_surrender_box(
         pressed_of: Some(&pressed_of),
         ..GuiStyle::default()
     };
-    let gui = match_state.match_presentation.dialog_ui.gui();
+    let gui = match_state.match_presentation.dialog_ui().gui();
     extend(
         &mut paint,
         paint_gui_styled(

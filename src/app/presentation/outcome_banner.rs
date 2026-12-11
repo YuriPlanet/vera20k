@@ -154,8 +154,8 @@ pub(crate) fn active_art<'a>(
     let kind = local_outcome(match_state)?;
     match_state
         .match_presentation
-        .end_game_banner
-        .as_ref()?
+        .atlases().end_game_banner()
+        ?
         .art(kind)
         .filter(|art| art.has_usable_art())
 }
@@ -171,8 +171,8 @@ pub(crate) fn texture<'a>(
     active_art(match_state, options_profile)
         .or(match_state
             .match_presentation
-            .outcome_banner_side_art
-            .as_ref())
+            .atlases().outcome_banner_side_art()
+            )
         .or(outcome_banner_art.as_ref())
         .map(OutcomeBannerArt::texture)
 }
@@ -337,8 +337,7 @@ fn banner_quad(
     }
     if let Some(quad) = match_state
         .match_presentation
-        .outcome_banner_side_art
-        .as_ref()
+        .atlases().outcome_banner_side_art()
         .or(renderer.outcome_banner_art.as_ref())
         .and_then(|art| art.quad(frame, view, camera))
     {

@@ -56,7 +56,7 @@ pub(crate) fn execute_fps_counter(
         .is_some_and(RuleSet::ares)
     {
         let presentation = &mut match_state.match_presentation;
-        presentation.ares_fps_counter = !presentation.ares_fps_counter;
+        presentation.toggles_mut().toggle_ares_fps_counter();
     }
 }
 
@@ -117,8 +117,8 @@ pub(crate) fn build_instances(
         return (Vec::new(), Vec::new());
     }
     let presentation = match_state.match_presentation;
-    let fps = presentation.ares_fps_counter.then(|| {
-        let detail = presentation.detail.borrow();
+    let fps = presentation.toggles().ares_fps_counter().then(|| {
+        let detail = presentation.detail();
         fps_text(detail.frame_rate(), detail.average_frame_rate())
     });
     let release_note = strings.table().and_then(|csf| csf.get(RELEASE_NOTE_LABEL));
@@ -127,7 +127,7 @@ pub(crate) fn build_instances(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let lines = place_lines(release_note, fps, view_height as i32, |text| {
@@ -141,7 +141,7 @@ pub(crate) fn build_instances(
         renderer,
         screen,
         match_state.input,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let mut fills = Vec::with_capacity(lines.len());

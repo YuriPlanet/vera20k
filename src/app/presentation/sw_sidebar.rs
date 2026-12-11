@@ -163,12 +163,10 @@ pub(crate) fn plan(
     else {
         return (SwSidebarLayout::default(), Vec::new());
     };
-    let ui = match_state.match_presentation.sw_sidebar.ui;
-    let required_significance = match_state
-        .match_presentation
-        .sw_sidebar
-        .required_significance;
-    let art = match_state.match_presentation.sw_sidebar_art.as_ref();
+    let sw = match_state.match_presentation.sidebar().sw_sidebar();
+    let ui = sw.ui;
+    let required_significance = sw.required_significance;
+    let art = match_state.match_presentation.atlases().sw_sidebar_art();
     let (top, bottom, toggle) = art.map_or((0, 0, None), |art| {
         (
             art.top_size().map_or(0, |s| s[1]),
@@ -198,7 +196,7 @@ pub(crate) fn plan(
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
     );
     let [field_x, field_y, _, field_height] = field_parts::rect(
         platform,
@@ -228,7 +226,8 @@ pub(crate) fn plan(
         .collect();
     let expanded = match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar()
+        .projection()
         .model
         .sw_sidebar_expanded();
     let layout = compute_layout(ui, &type_ids, screen_height, top, bottom, toggle, expanded)
@@ -262,7 +261,7 @@ pub(crate) fn refresh_draw_state(match_state: &mut PresentationMatchMut<'_>) {
     let owner = sim.interner().get(&owner_name).unwrap_or_default();
     let rules = &runtime.resources.rules;
     let views = crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner);
-    let sw = &mut match_state.match_presentation.sw_sidebar;
+    let sw = match_state.match_presentation.sidebar_mut().sw_sidebar_mut();
     for entry in &mut sw.entries {
         if let Some(view) = views.iter().find(|view| {
             sim.interner()
@@ -276,16 +275,24 @@ pub(crate) fn refresh_draw_state(match_state: &mut PresentationMatchMut<'_>) {
 
 /// Whether the column is expanded (`ScenarioExt::SWSidebar_Enable`).
 pub(crate) fn expanded(presentation: &MatchPresentationState) -> bool {
-    presentation.sidebar_projection.model.sw_sidebar_expanded()
+    presentation
+        .sidebar()
+        .projection()
+        .model
+        .sw_sidebar_expanded()
 }
 
 /// `ToggleSWButtonClass::SwitchSidebar`: flips the expanded state when the
 /// sidebar is configured. Returns whether anything changed.
 pub(crate) fn toggle(presentation: &mut MatchPresentationState) -> bool {
-    if !presentation.sw_sidebar.ui.enabled {
+    if !presentation.sidebar().sw_sidebar().ui.enabled {
         return false;
     }
-    presentation.sidebar_projection.model.toggle_sw_sidebar();
+    presentation
+        .sidebar_mut()
+        .projection_mut()
+        .model
+        .toggle_sw_sidebar();
     true
 }
 
@@ -294,8 +301,13 @@ pub(crate) fn toggle(presentation: &mut MatchPresentationState) -> bool {
 pub(crate) fn toggle_art(
     presentation: &MatchPresentationState,
 ) -> Option<&crate::render::sw_sidebar_art::SwSidebarArtEntry> {
-    presentation.sw_sidebar_art.as_ref()?.entry(
-        if presentation.sidebar_projection.model.sw_sidebar_expanded() {
+    presentation.atlases().sw_sidebar_art()?.entry(
+        if presentation
+            .sidebar()
+            .projection()
+            .model
+            .sw_sidebar_expanded()
+        {
             crate::render::sw_sidebar_art::SwSidebarArtKind::On
         } else {
             crate::render::sw_sidebar_art::SwSidebarArtKind::Off
@@ -309,7 +321,7 @@ pub(crate) fn positional_entry(
     presentation: &MatchPresentationState,
     index: usize,
 ) -> Option<&SwSidebarRuntimeEntry> {
-    let sw = &presentation.sw_sidebar;
+    let sw = presentation.sidebar().sw_sidebar();
     if !sw.ui.enabled || !expanded(presentation) {
         return None;
     }
@@ -321,7 +333,7 @@ pub(crate) fn positional_entry(
 /// Immediate cameo hover for `SWButtonClass::OnMouseEnter`'s outline. Phobos
 /// darkens/outlines on the gadget's hover state, not after the tooltip delay.
 pub(crate) fn hovered_entry_rect(presentation: &MatchPresentationState) -> Option<Rect> {
-    let sw = &presentation.sw_sidebar;
+    let sw = presentation.sidebar().sw_sidebar();
     if !sw.ui.enabled || !expanded(presentation) {
         return None;
     }

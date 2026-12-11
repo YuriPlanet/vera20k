@@ -122,7 +122,7 @@ impl StockParts {
 /// than the credits; `None` for the credits, which the counter formats
 /// itself (an observer's shows the match's time).
 pub(crate) fn money_value_text(match_state: PresentationMatch<'_>) -> Option<String> {
-    match match_state.match_presentation.stock_parts.money.value {
+    match match_state.match_presentation.sidebar().stock_parts().money.value {
         TextValue::Credits => None,
         value => Some(value_text(
             &match_state.session,
@@ -285,7 +285,7 @@ pub(crate) fn placed(
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<Placed> {
-    let parts = &match_state.match_presentation.added_parts;
+    let parts = match_state.match_presentation.sidebar().added_parts();
     if parts.is_empty() {
         return Vec::new();
     }
@@ -295,14 +295,14 @@ pub(crate) fn placed(
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
     )
     .side_area();
     let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let field = [x as i32, y as i32, width as i32, height as i32];
@@ -495,7 +495,7 @@ pub(crate) fn click_rect(
             settings,
             renderer,
             screen,
-            &presentation.sidebar_layout_spec,
+            presentation.sidebar_layout_spec(),
         )
         .rect_to_frame_px(crate::ui::sidebar::Rect {
             x: x as f32,
@@ -512,7 +512,8 @@ pub(crate) fn button_command(
     index: usize,
 ) -> Option<ButtonCommand> {
     presentation
-        .added_parts
+        .sidebar()
+        .added_parts()
         .get(index)
         .and_then(|part| match &part.kind {
             AddedKind::Button { command, .. } => command.as_deref().and_then(command_named),

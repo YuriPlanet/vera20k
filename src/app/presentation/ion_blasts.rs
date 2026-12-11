@@ -86,7 +86,7 @@ pub(super) fn draws(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let origin = crate::app::input::camera::tactical_origin_world(
@@ -94,7 +94,7 @@ pub(super) fn draws(
         renderer,
         screen,
         &match_state.input,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     ion_blast_draws(
@@ -105,7 +105,7 @@ pub(super) fn draws(
             width as f32 / input.zoom_level(),
             height as f32 / input.zoom_level(),
         ],
-        match_state.match_presentation.in_game_options.detail_level,
+        match_state.match_presentation.in_game_options().detail_level,
         renderer.native_z_seed.seed(),
     )
 }

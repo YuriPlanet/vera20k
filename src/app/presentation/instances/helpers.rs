@@ -344,7 +344,7 @@ fn tactical_bounded_entity_encounter_order(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let left = match_state.input.camera_x() + left_px as f32 / zoom;
@@ -360,7 +360,7 @@ fn tactical_bounded_entity_encounter_order(
     compose_tactical_screen_entity_encounter_order(
         sim,
         &frame,
-        &match_state.match_presentation.unit_motion,
+        match_state.match_presentation.effects().unit_motion(),
         (min_x, min_y, max_x, max_y),
         local_owner_id,
         match_state.sandbox_full_visibility(),
@@ -524,8 +524,7 @@ pub(crate) fn compute_sprite_depth(
 /// match): what `BatchRenderer::update_camera` uploads for the shaders.
 pub(crate) fn depth_axis(presentation: &MatchPresentationState) -> DepthAxis {
     presentation
-        .terrain_grid
-        .as_ref()
+        .map_view().terrain_grid()
         .map(|g| DepthAxis {
             origin_y: g.origin_y,
             world_height: g.world_height,
@@ -721,7 +720,7 @@ impl TacticalAdmission {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
         Self::of(
@@ -821,7 +820,7 @@ impl PassByWindow {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
         let from_camera = |width: u32, height: u32| {

@@ -168,7 +168,7 @@ pub(crate) fn apply(
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     match command {
         ChronoScreenCommand::Start => {
-            let screen = &mut match_state.match_presentation.chrono_screen;
+            let screen = match_state.match_presentation.effects_mut().chrono_screen_mut();
             screen.renderer = None;
             screen.capture_prior = true;
             screen.capture_destination = false;
@@ -180,17 +180,17 @@ pub(crate) fn apply(
             }
         }
         ChronoScreenCommand::Draw { step, duration } => {
-            match_state.match_presentation.chrono_screen.draw =
+            match_state.match_presentation.effects_mut().chrono_screen_mut().draw =
                 Some(ChronoScreenDraw::Warp { step, duration });
         }
         ChronoScreenCommand::White => {
-            match_state.match_presentation.chrono_screen.draw = Some(ChronoScreenDraw::White);
+            match_state.match_presentation.effects_mut().chrono_screen_mut().draw = Some(ChronoScreenDraw::White);
         }
         ChronoScreenCommand::Pause => {}
         ChronoScreenCommand::CaptureDestination => {
             match_state
                 .match_presentation
-                .chrono_screen
+                .effects_mut().chrono_screen_mut()
                 .capture_destination = true;
             let cue = cue_name(&match_state.sim_runtime, true);
             if let Some(sfx) = audio.sfx_player.as_mut() {
@@ -205,7 +205,7 @@ pub(crate) fn apply(
             if !match_state.elapsed_clock_paused(screen) {
                 match_state.scenario_elapsed_clock.resume(wall_ms);
             }
-            match_state.match_presentation.chrono_screen.draw = Some(ChronoScreenDraw::Restore);
+            match_state.match_presentation.effects_mut().chrono_screen_mut().draw = Some(ChronoScreenDraw::Restore);
         }
     }
 }
@@ -219,7 +219,7 @@ pub(crate) fn retire(
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     wall_ms: u64,
 ) {
-    match_state.match_presentation.chrono_screen = Default::default();
+    match_state.match_presentation.effects_mut().reset_chrono_screen();
     if let Some(sfx) = audio.sfx_player.as_mut() {
         sfx.stop_animation_sound(HANDLE);
         sfx.set_voc_enabled(true);

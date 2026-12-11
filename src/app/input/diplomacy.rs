@@ -392,7 +392,7 @@ pub(crate) fn view(
         rules,
         switches,
         &HouseUiSources::new(
-            &match_state.match_presentation.house_color_map,
+            match_state.match_presentation.house_color_map(),
             Some(rules),
             strings.table(),
             &computer,

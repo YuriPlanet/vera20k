@@ -872,8 +872,7 @@ impl TacticalCaptureSession {
         ensure!(
             match_state
                 .match_presentation
-                .software_cursor
-                .as_ref()
+                .atlases().software_cursor()
                 .and_then(|cursor| cursor.get(CursorId::Default))
                 .is_some(),
             "Rust L0 lacks the Default software cursor sequence"
@@ -1025,8 +1024,7 @@ impl TacticalCaptureSession {
         let radar_authority_active = crate::sim::radar::has_radar_for_owner(sim, rules, &owner);
         let radar_online = match_state
             .match_presentation
-            .radar_anim
-            .as_ref()
+            .radar().radar_anim()
             .is_some_and(|radar| radar.is_minimap_visible());
         let match_ended = sim
             .houses()
@@ -1175,7 +1173,7 @@ impl TacticalCaptureSession {
         // The profile seals the original sidebar geometry, which a layout
         // file in the game folder or a mod MIX would move.
         ensure!(
-            match_state.match_presentation.match_layouts.is_original(),
+            match_state.match_presentation.sidebar().match_layouts().is_original(),
             "tactical capture requires the original interface: remove {} from the game files",
             crate::ui::match_layout::FILE_NAME
         );
@@ -1200,13 +1198,11 @@ impl TacticalCaptureSession {
         );
         let radar_phase_online = match_state
             .match_presentation
-            .radar_anim
-            .as_ref()
+            .radar().radar_anim()
             .is_some_and(|radar| radar.is_minimap_visible());
         let radar_source = match_state
             .match_presentation
-            .radar_animation_source
-            .as_ref()
+            .radar().radar_animation_source()
             .context("radar animation lacks construction provenance")?;
         let source_evidence = SidebarSourceEvidence::from_identity(radar_source);
         let aperture = crate::app::presentation::sidebar_render::active_minimap_screen_rect(
@@ -1220,7 +1216,7 @@ impl TacticalCaptureSession {
         );
         let insets = match_state
             .match_presentation
-            .radar_content_insets
+            .radar().radar_content_insets()
             .context("radar content insets are absent")?;
         let drawn_sidebar = output.drawn_sidebar_view(&match_state.match_presentation);
         let render_evidence = SidebarRenderEvidence::from_render_output(
@@ -1234,7 +1230,7 @@ impl TacticalCaptureSession {
             ],
         )?;
         let sidebar = drawn_sidebar.context("production render emitted no SidebarView")?;
-        let spec = match_state.match_presentation.sidebar_layout_spec;
+        let spec = match_state.match_presentation.sidebar_layout_spec();
         let top_of = |part: SidebarPart| sidebar.layout.origin(&spec, part)[1];
         let panel_contains_aperture = aperture.x >= sidebar.panel_rect.x
             && aperture.y >= 0.0
@@ -1284,11 +1280,13 @@ impl TacticalCaptureSession {
             && !match_state.input.minimap_press_active()
             && !match_state
                 .match_presentation
-                .sidebar_gadget_state
+                .sidebar()
+                .gadgets()
                 .repair_mode_on
             && !match_state
                 .match_presentation
-                .sidebar_gadget_state
+                .sidebar()
+                .gadgets()
                 .sell_mode_on;
         let counts_ready = output.instance_counts.minimap > 0
             && output.instance_counts.viewport_rect > 0
@@ -1317,7 +1315,7 @@ impl TacticalCaptureSession {
         let ready = bound_structures_ready
             && power_ready
             && radar_authority
-            && match_state.match_presentation.has_radar
+            && match_state.match_presentation.radar().has_radar()
             && radar_phase_online
             && actual_theme == expected_theme
             && source_matches_owner
@@ -1338,7 +1336,7 @@ impl TacticalCaptureSession {
                 "expected_theme": format!("{expected_theme:?}"),
                 "radar_phase": if radar_phase_online { "Online" } else { "NotOnline" },
                 "radar_authority_active": radar_authority,
-                "app_has_radar": match_state.match_presentation.has_radar,
+                "app_has_radar": match_state.match_presentation.radar().has_radar(),
                 "power_ready": power_ready,
                 "bound_structures_ready": bound_structures_ready,
                 "cursor_id": format!("{cursor_id:?}"),
@@ -1493,8 +1491,8 @@ impl TacticalCaptureSession {
                 "authority_active": rules.is_some_and(|rules| {
                     crate::sim::radar::has_radar_for_owner(sim, rules, owner)
                 }),
-                "app_has_radar": match_state.match_presentation.has_radar,
-                "phase": match_state.match_presentation.radar_anim.as_ref().map(|radar| format!("{:?}", radar.phase())),
+                "app_has_radar": match_state.match_presentation.radar().has_radar(),
+                "phase": match_state.match_presentation.radar().radar_anim().map(|radar| format!("{:?}", radar.phase())),
             },
             "script": {
                 "stage": script.stage(),
@@ -1815,15 +1813,15 @@ fn validate_loaded_resources(
         .simulation;
     ensure!(
         rules.is_some()
-            && match_state.match_presentation.tile_atlas.is_some()
-            && match_state.match_presentation.terrain_grid.is_some()
+            && match_state.match_presentation.atlases().tile_atlas().is_some()
+            && match_state.match_presentation.map_view().terrain_grid().is_some()
             && match_state.terrain_template().is_some()
-            && match_state.match_presentation.palette_set.is_some()
-            && match_state.match_presentation.sprite_atlas.is_some()
-            && match_state.match_presentation.overlay_atlas.is_some()
-            && match_state.match_presentation.minimap.is_some()
-            && match_state.match_presentation.sidebar_chrome.is_some()
-            && match_state.match_presentation.software_cursor.is_some()
+            && match_state.match_presentation.atlases().palette_set().is_some()
+            && match_state.match_presentation.atlases().sprite_atlas().is_some()
+            && match_state.match_presentation.atlases().overlay_atlas().is_some()
+            && match_state.match_presentation.radar().minimap().is_some()
+            && match_state.match_presentation.atlases().sidebar_chrome().is_some()
+            && match_state.match_presentation.atlases().software_cursor().is_some()
             && sim.path_grid().is_some()
             && process_assets.is_available(),
         "Rust L0 is missing one or more production render/simulation resources"

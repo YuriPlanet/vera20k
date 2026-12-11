@@ -409,7 +409,7 @@ impl LatencyCapture {
                             &state.platform,
                             &state.renderer,
                             &state.frontend.screen,
-                            &state.match_state.match_presentation.sidebar_layout_spec,
+                            state.match_state.match_presentation.sidebar_layout_spec(),
                             &state.settings,
                         ),
                         first_draw: None,
@@ -462,7 +462,7 @@ impl LatencyCapture {
                             &state.platform,
                             &state.renderer,
                             &state.frontend.screen,
-                            &state.match_state.match_presentation.sidebar_layout_spec,
+                            state.match_state.match_presentation.sidebar_layout_spec(),
                             &state.settings,
                         ))
             {

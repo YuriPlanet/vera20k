@@ -126,16 +126,16 @@ fn draw(
     labels: CameoStatusLabels<'_>,
     ready_tint: [f32; 3],
 ) {
-    let sw = &match_state.match_presentation.sw_sidebar;
+    let sw = match_state.match_presentation.sidebar().sw_sidebar();
     if !sw.ui.enabled {
         return;
     }
-    let art = match_state.match_presentation.sw_sidebar_art.as_ref();
+    let art = match_state.match_presentation.atlases().sw_sidebar_art();
     // The cameo labels' colour of the layout (`[Cameos] LabelColor=`).
     let hover_tint = crate::render::sidebar_text::side_text_tint(
         match_state
             .match_presentation
-            .sidebar_layout_spec
+            .sidebar_layout_spec()
             .label_text,
     );
     let (cursor_x, cursor_y) = match_state.input.cursor_px();
@@ -220,7 +220,7 @@ fn draw(
         }
     }
 
-    let atlas = match_state.match_presentation.sidebar_cameo_atlas.as_ref();
+    let atlas = match_state.match_presentation.atlases().sidebar_cameo_atlas();
     let chrome =
         crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules);
     let gclock_frames: &[SidebarChromeEntry] = chrome

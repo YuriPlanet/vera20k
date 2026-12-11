@@ -201,7 +201,7 @@ impl App {
         ))]
         crate::app::mobile_hud::cancel_aim_radar_touch();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
-        match_state.match_presentation.dialog_ui.gui_mut().cancel_pointer();
+        match_state.match_presentation.dialog_ui_mut().gui_mut().cancel_pointer();
         match_state.menus.reset_diplomacy_page();
         if let Some(page) = match_state.menus.options_page_mut() {
             page.dialog.shell_cancel_pointer_gesture();
@@ -2320,7 +2320,7 @@ impl App {
                         &state.renderer,
                         &state.frontend.screen,
                         &state.match_state.input,
-                        &state.match_state.match_presentation.sidebar_layout_spec,
+                        state.match_state.match_presentation.sidebar_layout_spec(),
                         &state.settings,
                     )
                 {

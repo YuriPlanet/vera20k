@@ -22,7 +22,7 @@ pub(crate) fn on_open(match_state: &mut MatchState) {
         .runtime()
         .map(|runtime| &runtime.simulation);
     init(
-        &mut match_state.match_presentation.in_game_options,
+        match_state.match_presentation.in_game_options_mut(),
         world,
         mode,
         relay_speed,

@@ -271,8 +271,8 @@ impl InGameChrome {
 
 /// The match's chrome nodes and the GUI they live in.
 pub(crate) fn chrome(presentation: &MatchPresentationState) -> Option<(&Gui, &ChromeNodes)> {
-    let gui = presentation.dialog_ui.gui();
-    Some((gui, presentation.in_game_chrome.nodes(gui)?))
+    let gui = presentation.dialog_ui().gui();
+    Some((gui, presentation.sidebar().in_game_chrome().nodes(gui)?))
 }
 
 fn button(gui: &mut Gui, parent: NodeId, id: u16, buttons: i32) -> Result<NodeId, Refused> {
@@ -435,17 +435,16 @@ fn ensure<'a>(chrome: &'a mut InGameChrome, gui: &mut Gui) -> Option<&'a mut Chr
 /// Builds the match's chrome as the match starts; it then stays until the
 /// match ends.
 pub(crate) fn build_for_match(presentation: &mut MatchPresentationState) {
-    ensure(
-        &mut presentation.in_game_chrome,
-        presentation.dialog_ui.gui_mut(),
-    );
+    let (dialog_ui, sidebar) = presentation.chrome_and_dialog_ui_mut();
+    ensure(sidebar.in_game_chrome_mut(), dialog_ui.gui_mut());
 }
 
 /// The chrome's nodes the sidebar and the command bar draw into, built if
 /// the match's GUI has none.
 pub(crate) fn paint_nodes(presentation: &mut MatchPresentationState) -> Option<ChromePaintNodes> {
-    let gui = presentation.dialog_ui.gui_mut();
-    Some(ensure(&mut presentation.in_game_chrome, gui)?.paint())
+    let (dialog_ui, sidebar) = presentation.chrome_and_dialog_ui_mut();
+    let gui = dialog_ui.gui_mut();
+    Some(ensure(sidebar.in_game_chrome_mut(), gui)?.paint())
 }
 
 /// Puts `node`'s hit rect on `rect` taking the pointer, or takes it off the
@@ -496,11 +495,15 @@ struct SwPlaces {
 /// (`ToggleSWButtonClass::Draw` draws nothing and its `Action` ignores
 /// input), and the columns are inert while collapsed.
 fn sw_places(presentation: &MatchPresentationState) -> SwPlaces {
-    let sw = &presentation.sw_sidebar;
+    let sw = presentation.sidebar().sw_sidebar();
     if !sw.ui.enabled {
         return SwPlaces::default();
     }
-    let expanded = presentation.sidebar_projection.model.sw_sidebar_expanded();
+    let expanded = presentation
+        .sidebar()
+        .projection()
+        .model
+        .sw_sidebar_expanded();
     let has_toggle = crate::app::presentation::sw_sidebar::toggle_art(presentation).is_some();
     sw_layout_places(&sw.layout, expanded, has_toggle)
 }
@@ -550,7 +553,7 @@ fn places(
         settings,
         renderer,
         frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
     );
     let tab = |i: usize| {
         view.tabs
@@ -570,7 +573,7 @@ fn places(
         platform,
         renderer,
         frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     // Minimap region rect = the radar's map gadget (`0x00B04A10`), online or
@@ -580,7 +583,7 @@ fn places(
     // through to the full-frame tactical catcher underneath.
     let minimap = match_state
         .match_presentation
-        .sidebar_layout_spec
+        .sidebar_layout_spec()
         .shows(SidebarPart::Radar)
         .then(|| {
             rect_px(
@@ -645,7 +648,7 @@ fn timer_rect(
     presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> Option<Rect> {
-    let rect = presentation.super_timer_dock.toggle_rect()?;
+    let rect = presentation.super_timers().dock().toggle_rect()?;
     let [left, top, _, _] = crate::app::presentation::field_parts::rect(
         platform,
         renderer,
@@ -700,7 +703,8 @@ fn layout_rects(
 fn layout_parts(presentation: &MatchPresentationState) -> Vec<(String, NodeKind)> {
     use crate::ui::added_parts::AddedKind;
     presentation
-        .added_parts
+        .sidebar()
+        .added_parts()
         .iter()
         .take(LAYOUT_BUTTONS_MAX)
         .map(|part| {
@@ -762,17 +766,17 @@ fn sync_key(
     let presentation = &match_state.match_presentation;
     SyncKey {
         sw: sw_places(&match_state.match_presentation),
-        placement_revision: presentation.sidebar_projection.placement_revision(),
+        placement_revision: presentation.sidebar().projection().placement_revision(),
         frame: crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
             frontend.screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
         ),
-        command_bar_closed: presentation.sidebar_gadget_state.command_bar_closed,
+        command_bar_closed: presentation.sidebar().gadgets().command_bar_closed,
         minimap: presentation
-            .sidebar_layout_spec
+            .sidebar_layout_spec()
             .shows(SidebarPart::Radar),
         timer: timer_rect(
             platform,
@@ -808,13 +812,14 @@ fn sync(
     settings: &RetailOptionsProfile,
     force: bool,
 ) -> bool {
-    let Some(view) = match_state.match_presentation.sidebar_projection.view() else {
+    let Some(view) = match_state.match_presentation.sidebar().projection().view() else {
         return false;
     };
     let presentation = &match_state.match_presentation;
     let built = presentation
-        .in_game_chrome
-        .nodes(presentation.dialog_ui.gui())
+        .sidebar()
+        .in_game_chrome()
+        .nodes(presentation.dialog_ui().gui())
         .is_some();
     let key = sync_key(
         platform,
@@ -825,7 +830,7 @@ fn sync(
         strings,
         settings,
     );
-    let changed = !built || presentation.in_game_chrome.key.as_ref() != Some(&key);
+    let changed = !built || presentation.sidebar().in_game_chrome().key.as_ref() != Some(&key);
     if changed || force {
         let places = places(
             platform,
@@ -840,18 +845,18 @@ fn sync(
             settings,
             view,
         );
-        let presentation = &mut match_state.match_presentation;
-        let gui = presentation.dialog_ui.gui_mut();
-        let Some(nodes) = ensure(&mut presentation.in_game_chrome, gui) else {
+        let (dialog_ui, sidebar) = match_state.match_presentation.chrome_and_dialog_ui_mut();
+        let gui = dialog_ui.gui_mut();
+        let Some(nodes) = ensure(sidebar.in_game_chrome_mut(), gui) else {
             return false;
         };
         write_places(gui, nodes, &places, &key);
-        presentation.in_game_chrome.key = Some(key);
+        sidebar.in_game_chrome_mut().key = Some(key);
     }
     let point = match_state.input.cursor_px();
-    let presentation = &mut match_state.match_presentation;
-    if let Some((hovered, held)) = presentation.in_game_chrome.refresh_hover(
-        &mut presentation.dialog_ui,
+    let (dialog_ui, sidebar) = match_state.match_presentation.chrome_and_dialog_ui_mut();
+    if let Some((hovered, held)) = sidebar.in_game_chrome_mut().refresh_hover(
+        dialog_ui,
         point,
         changed || force,
     ) {
@@ -1047,12 +1052,13 @@ fn route(
     event: InputEvent,
 ) -> Option<(InputResult, Vec<UiEvent>, Option<NodeId>, Option<NodeId>)> {
     let layer = presentation
-        .in_game_chrome
-        .nodes(presentation.dialog_ui.gui())?
+        .sidebar()
+        .in_game_chrome()
+        .nodes(presentation.dialog_ui().gui())?
         .layer;
-    let gui = presentation.dialog_ui.gui();
+    let gui = presentation.dialog_ui().gui();
     let (hovered, held) = (gui.hovered_in(layer), gui.pressed_in(layer));
-    let (result, events) = presentation.dialog_ui.chrome_input(event)?;
+    let (result, events) = presentation.dialog_ui_mut().chrome_input(event)?;
     Some((result, events, hovered, held))
 }
 
@@ -1158,7 +1164,7 @@ pub(crate) fn route_mouse_button(
         UiEvent::Pressed { node } => Some(node),
         _ => None,
     });
-    let kept = &mut match_state.match_presentation.in_game_chrome;
+    let kept = match_state.match_presentation.sidebar_mut().in_game_chrome_mut();
     kept.last_route = result
         .passthrough
         .or(fired.map(|(node, _)| node))
@@ -1284,13 +1290,14 @@ pub(crate) fn refresh_pointer(
 /// modal takes the pointer. No delayed release may fire the pre-lock button;
 /// toggle/mode state stays with its sidebar owner.
 pub(crate) fn cancel(presentation: &mut MatchPresentationState) {
-    presentation.in_game_chrome.hover_point = None;
-    if let Some(layer) = presentation
-        .in_game_chrome
-        .nodes(presentation.dialog_ui.gui())
+    let (dialog_ui, sidebar) = presentation.chrome_and_dialog_ui_mut();
+    sidebar.in_game_chrome_mut().hover_point = None;
+    if let Some(layer) = sidebar
+        .in_game_chrome()
+        .nodes(dialog_ui.gui())
         .map(|nodes| nodes.layer)
     {
-        presentation.dialog_ui.gui_mut().drop_pointer_in(layer);
+        dialog_ui.gui_mut().drop_pointer_in(layer);
     }
     publish_pressed_visuals(presentation);
 }
@@ -1365,7 +1372,7 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
     }
     let is_cameo = |node: Option<NodeId>| node.is_some_and(|node| nodes.cameos.contains(&node));
     let (entered_cameo, left_cameo) = (is_cameo(after), is_cameo(before));
-    let tooltips = &mut presentation.tooltips;
+    let tooltips = presentation.tooltips_mut();
     if entered_cameo {
         tooltips.set_delay_override(Some(0));
     } else if left_cameo {
@@ -1404,7 +1411,7 @@ pub(crate) fn scroll_sidebar(
                     renderer,
                     frontend.screen,
                     &match_state.input,
-                    &match_state.match_presentation.sidebar_layout_spec,
+                    match_state.match_presentation.sidebar_layout_spec(),
                     settings,
                 )
             {
@@ -1418,9 +1425,13 @@ pub(crate) fn scroll_sidebar(
         }
     };
     let rules_source = frontend.rules_source;
-    let presentation = &mut match_state.match_presentation;
-    let model = &mut presentation.sidebar_projection.model;
-    let queued = model.queue_scroll(presentation.active_sidebar_tab, down, visible_rows, amount);
+    let active_tab = match_state.match_presentation.sidebar().active_tab();
+    let model = &mut match_state
+        .match_presentation
+        .sidebar_mut()
+        .projection_mut()
+        .model;
+    let queued = model.queue_scroll(active_tab, down, visible_rows, amount);
     if queued && frontend.replays_playing {
         // The final replay frame can remain on screen without another tick.
         model.step_pending_scroll(visible_rows, 1);
@@ -1500,14 +1511,18 @@ fn resolve_result(
         ID_SCROLL_UP => Some(sidebar::SidebarPart::ScrollUp),
         _ => None,
     };
-    if let Some(command) =
-        stock.and_then(|part| match_state.match_presentation.stock_parts.commands[part as usize])
-    {
+    if let Some(command) = stock.and_then(|part| {
+        match_state
+            .match_presentation
+            .sidebar()
+            .stock_parts()
+            .commands[part as usize]
+    }) {
         return ChromeEffect::ButtonCommand { command, right };
     }
     match id {
         ID_TIMER_DOCK => {
-            match_state.match_presentation.super_timer_dock.toggle();
+            match_state.match_presentation.super_timers_mut().dock_mut().toggle();
             ChromeEffect::None
         }
         _ if (ID_LAYOUT_BASE..ID_LAYOUT_BASE + LAYOUT_BUTTONS_MAX as u16).contains(&id) => {
@@ -1612,7 +1627,8 @@ fn resolve_sw(
     let index = nodes.sw_index(node)?;
     let section = match_state
         .match_presentation
-        .sw_sidebar
+        .sidebar()
+        .sw_sidebar()
         .entries
         .get(index)
         .map(|entry| entry.type_id.clone());
@@ -1640,7 +1656,7 @@ fn publish_pressed_visuals(presentation: &mut MatchPresentationState) {
     });
     let (down, up, top, bar) = looks.unwrap_or_default();
     command_bar::publish(presentation, bar);
-    let gs = &mut presentation.sidebar_gadget_state;
+    let gs = presentation.sidebar_mut().gadgets_mut();
     gs.scroll_down_pressed = down;
     gs.scroll_up_pressed = up;
     gs.top_pressed = top;

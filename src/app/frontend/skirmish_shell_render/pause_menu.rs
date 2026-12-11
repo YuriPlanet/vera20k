@@ -84,7 +84,7 @@ pub(crate) fn render_pause_menu_shell<R>(
             settings,
         );
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
-        let ui = &match_state.match_presentation.dialog_ui;
+        let ui = match_state.match_presentation.dialog_ui();
         let pause = match_state.menus.internet_pause();
         let shared_pause = crate::app::input::pause_menu::multiplayer_control(match_state)
             .map(|control| control.caption);

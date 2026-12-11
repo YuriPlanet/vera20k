@@ -196,7 +196,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 kind,
                 sim,
                 presentation.effective_house_color_map(),
-                presentation.lighting.grid(),
+                presentation.effects().lighting().grid(),
             );
             let remap_row = palette.0;
             voxel_anim_draw_instance(
@@ -229,7 +229,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
             kind,
             sim,
             presentation.effective_house_color_map(),
-            presentation.lighting.grid(),
+            presentation.effects().lighting().grid(),
         );
         voxel_anim_draw_instance(
             id,
@@ -242,7 +242,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
             // VoxelAnimClass draws uncached in the style 0xB43180 holds: its
             // shadow renders, then its body (`0x00749CBE`, `0x00749DA8`).
             |section, matrix| {
-                let mut images = presentation.voxel_images.borrow_mut();
+                let mut images = presentation.voxel_images_mut();
                 let mut cache = renderer.unit_frame.poses().borrow_mut();
                 let depth_tested = images.part_style(false);
                 let (body, shadow) =

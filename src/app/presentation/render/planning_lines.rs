@@ -69,7 +69,7 @@ pub(super) fn build(
         screen,
         &match_state.input,
         &match_state.sim_runtime,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         rules,
         settings,
     ));
@@ -306,7 +306,7 @@ pub(super) fn stroke_rgb(
 ) -> [u8; 3] {
     let name = sim.interner().resolve(owner);
     let index = presentation
-        .house_color_map
+        .house_color_map()
         .get(name)
         .copied()
         .unwrap_or(crate::rules::house_colors::NO_REMAP);
@@ -427,8 +427,7 @@ fn emit_badge(
         PlanningBadgeKind::AttackMove => 434,
     };
     let Some(badge) = presentation
-        .software_cursor
-        .as_ref()
+        .atlases().software_cursor()
         .and_then(|cursor| cursor.planning_badge(frame))
     else {
         return;

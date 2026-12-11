@@ -766,7 +766,7 @@ impl SkirmishCapture {
             &state.settings,
             &state.renderer,
             &state.frontend.screen,
-            &presentation.sidebar_layout_spec,
+            presentation.sidebar_layout_spec(),
         );
         let arrows = [(true, view.scroll_down_button.rect), (false, view.scroll_up_button.rect)];
         let (x, y, width, height) = sidebar_frame.tactical_rect();
@@ -2224,7 +2224,7 @@ impl SkirmishCapture {
                     crate::app::input_driver::handle_cursor_moved_in_game(state);
                     ensure!(
                         crate::app::input::dialog_page::hovered(
-                            &state.match_state.match_presentation.dialog_ui
+                            state.match_state.match_presentation.dialog_ui()
                         ) == Some(crate::ui::shell::diplomacy::DiplomacyControl::Name(1).id()),
                         "the pointer missed row 1's name"
                     );
@@ -2382,7 +2382,7 @@ impl SkirmishCapture {
                 if let Some(view) = state
                     .match_state
                     .match_presentation
-                    .sidebar_projection
+                    .sidebar().projection()
                     .view()
                     && view.observer.is_some()
                 {
@@ -2406,13 +2406,13 @@ impl SkirmishCapture {
                         runtime.simulation.session().replay_observer()
                             && !runtime.simulation.session().watcher()
                             && state.match_state.sandbox_full_visibility
-                            && state.match_state.match_presentation.has_radar,
+                            && state.match_state.match_presentation.radar().has_radar(),
                         "replay did not show the full-map observer view and minimap"
                     );
                     let observer = state
                         .match_state
                         .match_presentation
-                        .sidebar_projection
+                        .sidebar().projection()
                         .view()
                         .and_then(|view| view.observer.as_ref())
                         .context("replay observer sidebar")?;

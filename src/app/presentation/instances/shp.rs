@@ -136,20 +136,20 @@ pub(crate) fn shp_inputs<'a>(
     );
     Some(ShpInputs {
         motion: presentation
-            .unit_motion
+            .effects().unit_motion()
             .sampling()
-            .then_some(&presentation.unit_motion),
+            .then_some(presentation.effects().unit_motion()),
         diagnostics: match_state
             .match_diagnostics
             .traces_actor_draws()
             .then_some(&match_state.match_diagnostics),
         runtime,
         frame,
-        atlas: presentation.sprite_atlas.as_ref(),
-        overlay_atlas: presentation.overlay_atlas.as_ref(),
-        unit_atlas: presentation.unit_atlas.as_ref(),
-        voxel_images: &presentation.voxel_images,
-        zshape_skips: &presentation.zshape_skips,
+        atlas: presentation.atlases().sprite_atlas(),
+        overlay_atlas: presentation.atlases().overlay_atlas(),
+        unit_atlas: presentation.atlases().unit_atlas(),
+        voxel_images: presentation.voxel_images_cell(),
+        zshape_skips: presentation.zshape_skips_cell(),
         depth_tested_images: super::units::DepthTestedImages::of(
             renderer.unit_frame.poses(),
             rules,
@@ -165,11 +165,10 @@ pub(crate) fn shp_inputs<'a>(
         axis: depth_axis(&match_state.match_presentation),
         local_owner,
         ignore_visibility: match_state.sandbox_full_visibility(),
-        lighting: presentation.lighting.grid(),
+        lighting: presentation.effects().lighting().grid(),
         house_colors: presentation.effective_house_color_map(),
         building_zshape: presentation
-            .building_zshape
-            .as_ref()
+            .atlases().building_zshape()
             .map(|zshape| zshape.frame_offset),
         model_frame: Some(renderer.unit_frame.models()),
     })
@@ -2457,7 +2456,7 @@ pub(crate) fn build_building_anim_instances(
 ) {
     let (Some(runtime), Some(atlas), Some(rules)) = (
         match_state.sim_runtime.presentation(),
-        match_state.match_presentation.sprite_atlas.as_ref(),
+        match_state.match_presentation.atlases().sprite_atlas(),
         rules,
     ) else {
         return;
@@ -2469,7 +2468,7 @@ pub(crate) fn build_building_anim_instances(
     else {
         return;
     };
-    let grid = match_state.match_presentation.lighting.grid();
+    let grid = match_state.match_presentation.effects().lighting().grid();
     let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner
         .as_deref()
@@ -2577,7 +2576,7 @@ pub(crate) fn build_building_anim_instances(
             viewport,
             draw_state,
             fade_ramp,
-            match_state.match_presentation.in_game_options.detail_level as i32,
+            match_state.match_presentation.in_game_options().detail_level as i32,
         );
     }
 }

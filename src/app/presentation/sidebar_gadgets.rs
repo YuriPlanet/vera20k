@@ -93,7 +93,7 @@ pub(crate) fn current_sidebar_action_visits(
         tick,
         match_state
             .match_presentation
-            .sidebar_gadget_state
+            .sidebar().gadgets()
             .last_sim_tick,
     )
 }
@@ -120,7 +120,7 @@ pub(crate) fn update_sidebar_gadget_state(
     let planning = match_state.input.planning.active();
     match_state
         .match_presentation
-        .sidebar_gadget_state
+        .sidebar_mut().gadgets_mut()
         .command_pressed[9] = planning;
     // A ready tab's completed object is the frame's (`presentation::frame`).
     match_state
@@ -157,7 +157,8 @@ pub(crate) fn update_sidebar_gadget_state(
             |type_id| {
                 match_state
                     .match_presentation
-                    .left_sw_bar
+                    .sidebar()
+                    .left_sw_bar()
                     .claims_type(sim.interner().resolve(type_id))
             },
         )
@@ -165,7 +166,7 @@ pub(crate) fn update_sidebar_gadget_state(
     let ready = sim.interner().get(&owner).map_or([false; 2], |owner| {
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .ready_building_tabs(sim, &frame, owner)
     });
@@ -173,23 +174,23 @@ pub(crate) fn update_sidebar_gadget_state(
     let presentation = &mut match_state.match_presentation;
     // StripClass::AI scrolls before its tab poll, once per Sidebar Action.
     if let Some(rows) = presentation
-        .sidebar_projection
+        .sidebar().projection()
         .view()
         .map(|view| view.layout.side2_tile_count)
     {
         presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .step_pending_scroll(rows, visits);
     }
     update_tab_flashes_for_owner(
-        &mut presentation.sidebar_gadget_state,
+        presentation.sidebar_mut().gadgets_mut(),
         ready,
         &superweapon_views,
         visits,
         frame,
     );
-    presentation.sidebar_gadget_state.last_sim_tick = tick;
+    presentation.sidebar_mut().gadgets_mut().last_sim_tick = tick;
 }
 
 /// Retain only superweapon views still owned by right Tab 1 (Defense).

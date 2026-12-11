@@ -607,7 +607,7 @@ fn viewport(
         platform,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
         settings,
     )
 }
@@ -730,7 +730,7 @@ pub(crate) fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModul
     }
     let map_layout = sources.map_layout.filter(|_| map_allowed);
     if let Some(layout) = map_layout.as_ref() {
-        let gui = ctx.match_state.match_presentation.dialog_ui.gui_mut();
+        let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
         let problems = ui.tree.add_map_parts(gui, layout, map_ui, |name| {
             crate::app::presentation::layout_parts::command_named(name).is_some()
         });
@@ -755,7 +755,7 @@ pub(crate) fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModul
             source: Source::Mod,
         };
         let mut out = CallOutput::default();
-        let gui = ctx.match_state.match_presentation.dialog_ui.gui_mut();
+        let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
         ui.call_each(gui, &view, &inputs, &mut out, |module, host| module.init(host));
         lines.extend(out.lines);
         // `client_init` may only look names up and log (appendix 2.2):
@@ -800,7 +800,7 @@ pub(crate) fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModul
     {
         ctx.match_state
             .match_presentation
-            .frame_cache
+            .effects_mut().frame_cache_mut()
             .capture_status_amounts(ctx.match_state.sim_runtime, ui.status.has_templates());
         *ctx.match_state.ui_modules = Some(ui);
         rebind_game_keys(ctx.match_state.ui_modules, ctx.match_state.input);
@@ -820,12 +820,12 @@ pub(crate) fn drop_modules(
         return;
     }
     match_presentation
-        .frame_cache
+        .effects_mut().frame_cache_mut()
         .set_local_looks(sim_runtime, Default::default());
     match_presentation
-        .frame_cache
+        .effects_mut().frame_cache_mut()
         .capture_status_amounts(sim_runtime, false);
-    let gui = match_presentation.dialog_ui.gui_mut();
+    let gui = match_presentation.dialog_ui_mut().gui_mut();
     for origin in [tree::MOD_MODULE, tree::MAP_MODULE, tree::MAP_LAYOUT] {
         gui.remove_origin(origin);
     }
@@ -920,7 +920,7 @@ pub(crate) fn render_frame(
         ) else {
             return Vec::new();
         };
-        let gui = ctx.match_state.match_presentation.dialog_ui.gui_mut();
+        let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
         // The animations played once to their end say so before the modules
         // hear this frame's events.
         ui.tree.end_art(gui, &ui.pictures);
@@ -970,7 +970,7 @@ fn publish_local_looks(
         return;
     };
     match_presentation
-        .frame_cache
+        .effects_mut().frame_cache_mut()
         .capture_status_amounts(sim_runtime, ui.status.has_templates());
     let revision = ui.tree.attached_revision();
     if ui.published_looks == Some(revision) {
@@ -999,7 +999,7 @@ fn publish_local_looks(
     }
     looks.retain(|_, look| look.tint.is_some() || look.hidden);
     match_presentation
-        .frame_cache
+        .effects_mut().frame_cache_mut()
         .set_local_looks(sim_runtime, looks);
 }
 
@@ -1090,7 +1090,7 @@ pub(crate) fn pointer_moved(
         x,
         y,
     );
-    let gui = match_presentation.dialog_ui.gui();
+    let gui = match_presentation.dialog_ui().gui();
     ui.tree.pointer_move(gui, x as i32, y as i32, cell);
 }
 
@@ -1133,7 +1133,7 @@ pub(crate) fn pointer_button(
     let Some(ui) = ui_modules.as_mut() else {
         return false;
     };
-    let gui = match_presentation.dialog_ui.gui_mut();
+    let gui = match_presentation.dialog_ui_mut().gui_mut();
     let bit = 1 << index;
     if !pressed {
         // A held button comes up wherever the release is.
@@ -1157,7 +1157,7 @@ pub(crate) fn key_escape(
     ui_modules: &mut Option<UiModules>,
     match_presentation: &MatchPresentationState,
 ) -> bool {
-    let gui = match_presentation.dialog_ui.gui();
+    let gui = match_presentation.dialog_ui().gui();
     ui_modules
         .as_mut()
         .is_some_and(|ui| ui.tree.key_escape(gui))

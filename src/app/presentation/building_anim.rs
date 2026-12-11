@@ -29,7 +29,7 @@ pub(crate) fn sound_listener(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     // The listener sits at the battlefield's corner, which a layout may set
@@ -39,7 +39,7 @@ pub(crate) fn sound_listener(
         renderer,
         screen,
         &match_state.input,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     crate::audio::sfx::SpatialListener {
@@ -446,7 +446,7 @@ pub(crate) fn update_power_bar_anim(
     let frame = match_state
         .match_presentation
         .frame(&match_state.sim_runtime);
-    let anim = &mut match_state.match_presentation.power_bar_anim;
+    let anim = match_state.match_presentation.sidebar_mut().power_bar_anim_mut();
     match (
         match_state.sim_runtime.presentation(),
         frame.as_deref(),
@@ -563,9 +563,10 @@ pub(crate) fn set_local_tactical_radar(
     };
     let available = available || rt.simulation.session().replay_observer();
     let presentation = &mut match_state.match_presentation;
+    let (has_radar, radar_anim) = presentation.radar_mut().tactical_radar_parts_mut();
     if let Some(sound) = set_tactical_radar(
-        &mut presentation.has_radar,
-        presentation.radar_anim.as_mut(),
+        has_radar,
+        radar_anim,
         sfx_player.as_mut(),
         &rt.resources.rules,
         available,

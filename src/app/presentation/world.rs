@@ -166,12 +166,12 @@ impl<'a> PresentationMatch<'a> {
         self.flags.debug_pause
             || local_pause_excluding_debug_pause(
                 self.flags.menu_open,
-                self.match_presentation.narrative_sync.pending(),
+                self.match_presentation.effects().narrative_sync().pending(),
                 self.flags.spectate_hold,
                 self.flags.spectate_pause,
                 self.match_presentation
-                    .radar_anim
-                    .as_ref()
+                    .radar()
+                    .radar_anim()
                     .is_some_and(|radar| radar.movie_pause()),
             )
     }
@@ -202,32 +202,31 @@ impl<'a> PresentationMatch<'a> {
     }
 
     pub(crate) fn elapsed_clock_paused(&self, screen: &GameScreen) -> bool {
-        self.match_presentation.narrative_sync.pending()
+        self.match_presentation.effects().narrative_sync().pending()
             || elapsed_clock_pause_for_screen(
                 screen,
                 self.session_mode(),
                 self.flags.menu_open,
                 self.match_presentation
-                    .radar_anim
-                    .as_ref()
+                    .radar()
+                    .radar_anim()
                     .is_some_and(|radar| radar.movie_pause()),
                 self.sim_runtime
                     .runtime()
                     .is_some_and(|runtime| runtime.simulation.session().scenario_paused()),
-                self.match_presentation.commander_feedback.result_waits(),
+                self.match_presentation
+                    .effects()
+                    .commander_feedback()
+                    .result_waits(),
             )
     }
 
     pub(crate) fn camera_world(self) -> CameraWorld<'a> {
         CameraWorld {
             sim_runtime: self.sim_runtime,
-            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
-            terrain_rect: self
-                .match_presentation
-                .terrain_grid
-                .as_ref()
-                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
-            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            sidebar_layout_spec: self.match_presentation.sidebar_layout_spec(),
+            terrain_rect: self.match_presentation.map_view().terrain_rect(),
+            scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
         }
     }
@@ -265,7 +264,7 @@ impl<'a> PresentationMatch<'a> {
             config,
             self.sim_runtime,
             self.flags.sandbox_full_visibility,
-            Some(self.match_presentation.unit_motion.painted_anchors()),
+            Some(self.match_presentation.effects().unit_motion().painted_anchors()),
             rules,
             sim,
         )
@@ -371,7 +370,7 @@ impl<'a> PresentationMatch<'a> {
                             settings,
                             renderer,
                             screen,
-                            &self.match_presentation.sidebar_layout_spec,
+                            self.match_presentation.sidebar_layout_spec(),
                         ),
                         view.top_buttons.iter().map(|button| button.rect),
                         self.input.cursor_x(),
@@ -384,18 +383,20 @@ impl<'a> PresentationMatch<'a> {
             renderer,
             screen,
             self.input,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             |frame| self.radar_aperture_for_hit(frame),
             settings,
         );
         let over_left_sw_bar = self
             .match_presentation
-            .sidebar_projection
+            .sidebar()
+            .projection()
             .view()
             .is_some()
             && self
                 .match_presentation
-                .left_sw_bar
+                .sidebar()
+                .left_sw_bar()
                 .contains_point(self.input.cursor_x(), self.input.cursor_y());
         let (timer_x, timer_y) = crate::app::presentation::super_timers::cursor_in_view(
             platform,
@@ -406,7 +407,8 @@ impl<'a> PresentationMatch<'a> {
         );
         let over_super_timer_toggle = self
             .match_presentation
-            .super_timer_dock
+            .super_timers()
+            .dock()
             .over_toggle(timer_x, timer_y);
         crate::app::input::cursor::CursorPresentationFacts {
             in_game_menu_open,
@@ -416,9 +418,9 @@ impl<'a> PresentationMatch<'a> {
             over_left_sw_bar,
             over_super_timer_toggle,
             pointer_over_chrome: self.pointer_over_chrome(),
-            gadgets: &self.match_presentation.sidebar_gadget_state,
-            beacons: &self.match_presentation.beacons,
-            painted_anchors: self.match_presentation.unit_motion.painted_anchors(),
+            gadgets: self.match_presentation.sidebar().gadgets(),
+            beacons: self.match_presentation.beacons(),
+            painted_anchors: self.match_presentation.effects().unit_motion().painted_anchors(),
             camera_world: self.camera_world(),
         }
     }
@@ -507,13 +509,9 @@ impl<'a> PresentationMatchMut<'a> {
     pub(crate) fn camera_world(&self) -> CameraWorld<'_> {
         CameraWorld {
             sim_runtime: self.sim_runtime,
-            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
-            terrain_rect: self
-                .match_presentation
-                .terrain_grid
-                .as_ref()
-                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
-            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            sidebar_layout_spec: self.match_presentation.sidebar_layout_spec(),
+            terrain_rect: self.match_presentation.map_view().terrain_rect(),
+            scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
         }
     }
@@ -521,13 +519,9 @@ impl<'a> PresentationMatchMut<'a> {
     pub(crate) fn camera_mut(&mut self) -> (&mut MatchInputState, CameraWorld<'_>) {
         let world = CameraWorld {
             sim_runtime: self.sim_runtime,
-            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
-            terrain_rect: self
-                .match_presentation
-                .terrain_grid
-                .as_ref()
-                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
-            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            sidebar_layout_spec: self.match_presentation.sidebar_layout_spec(),
+            terrain_rect: self.match_presentation.map_view().terrain_rect(),
+            scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
         };
         (self.input, world)
@@ -549,10 +543,10 @@ impl<'a> PresentationMatchMut<'a> {
             diag,
             frontend.screen,
             frontend.scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             self.match_diagnostics,
             self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             frontend.rules_source,
             shell_rules,
             settings,
@@ -582,10 +576,10 @@ impl<'a> PresentationMatchMut<'a> {
             diag,
             frontend.screen,
             frontend.scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             self.match_diagnostics,
             self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             frontend.rules_source,
             shell_rules,
             settings,
@@ -609,7 +603,7 @@ impl<'a> PresentationMatchMut<'a> {
     ) {
         let mode = self.session_mode();
         crate::app::match_runtime::scenario_pause::enter_with_owners(
-            &mut self.match_presentation.scenario_pause,
+            self.match_presentation.effects_mut().scenario_pause_mut(),
             self.scenario_elapsed_clock,
             mode,
             audio.sfx_player.as_mut(),
@@ -646,17 +640,17 @@ impl<'a> PresentationMatchMut<'a> {
         shell_rules: &'b ShellRules,
         settings: &RetailOptionsProfile,
     ) -> SelectionCtx<'b> {
-        let show_flash = self.match_presentation.show_flash_on_selecting();
+        let parts = self.match_presentation.selection_parts_mut();
         let message_env = MessageEnv::from_parts(
             platform,
             renderer,
             diag,
             frontend.screen,
             frontend.scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             self.match_diagnostics,
             self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            parts.house_color_map,
             frontend.rules_source,
             shell_rules,
             settings,
@@ -672,8 +666,8 @@ impl<'a> PresentationMatchMut<'a> {
             input: self.input,
             bus,
             match_audio: self.match_audio,
-            beacons: &mut self.match_presentation.beacons,
-            show_flash_on_selecting: show_flash,
+            beacons: parts.beacons,
+            show_flash_on_selecting: parts.show_flash_on_selecting,
         }
     }
 
@@ -694,10 +688,10 @@ impl<'a> PresentationMatchMut<'a> {
             diag,
             frontend.screen,
             frontend.scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             self.match_diagnostics,
             self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules,
             self.messages,
             settings,
@@ -721,10 +715,10 @@ impl<'a> PresentationMatchMut<'a> {
             diag,
             frontend.screen,
             frontend.scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             self.match_diagnostics,
             self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules,
             self.messages,
             settings,

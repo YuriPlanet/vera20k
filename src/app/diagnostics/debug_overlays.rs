@@ -254,7 +254,7 @@ pub(crate) fn build_cell_grid_overlay_instances(
     const GRID_DEPTH: f32 = 0.0003;
 
     // Terrain grid cells.
-    if let Some(grid) = &match_state.match_presentation.terrain_grid {
+    if let Some(grid) = match_state.match_presentation.map_view().terrain_grid() {
         for cell in &grid.cells {
             if !in_view(
                 cell.screen_x,
@@ -284,7 +284,7 @@ pub(crate) fn build_cell_grid_overlay_instances(
 
     // Overlay cells — re-compute iso_to_screen for each overlay entry so the
     // diamond outline uses the exact same formula as overlay rendering.
-    for entry in match_state.match_presentation.overlays.iter() {
+    for entry in match_state.match_presentation.map_view().overlays().iter() {
         let z: u8 = match_state
             .resolved_terrain()
             .and_then(|terrain| terrain.cell(entry.rx, entry.ry))

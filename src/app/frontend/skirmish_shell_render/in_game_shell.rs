@@ -86,7 +86,7 @@ pub(crate) fn in_game_shell_size(
         settings,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
         renderer.window_chrome_size(screen),
     )
     .layout_size();
@@ -108,7 +108,7 @@ pub(crate) fn in_game_shell_cursor(
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         renderer.window_chrome_size(screen),
     )
     .pixel_to_layout(x.round() as i32, y.round() as i32)
@@ -770,7 +770,7 @@ pub(super) fn render_shell_frame<R>(
             settings,
             renderer,
             &frontend.screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             (width, height),
         )
     });

@@ -201,8 +201,7 @@ impl OpeningCapture {
             };
             let radar = match_state
                 .match_presentation
-                .minimap
-                .as_ref()
+                .radar().minimap()
                 .context("restored radar")?;
             let actual = radar.saved_radar_events();
             // after_present may have just resumed the first gameplay frame
@@ -216,8 +215,7 @@ impl OpeningCapture {
             );
             let visible = match_state
                 .match_presentation
-                .radar_anim
-                .as_ref()
+                .radar().radar_anim()
                 .is_none_or(|radar| radar.is_minimap_visible());
             return Ok(
                 visible && (self.target == OpeningTarget::RadarAlert || self.restored.is_some())
@@ -238,7 +236,7 @@ impl OpeningCapture {
             renderer,
             screen,
             &match_state.input,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
         Ok(self.saw_lock
@@ -456,7 +454,7 @@ impl OpeningCapture {
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state.input,
-                &state.match_state.match_presentation.sidebar_layout_spec,
+                state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
             ))
         {
@@ -469,7 +467,7 @@ impl OpeningCapture {
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state.input,
-                &state.match_state.match_presentation.sidebar_layout_spec,
+                state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
             );
             let depth = state.match_state.input.cursor_visibility.level();
@@ -502,7 +500,7 @@ impl OpeningCapture {
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state.input,
-                &state.match_state.match_presentation.sidebar_layout_spec,
+                state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
             );
             ensure!(
@@ -618,7 +616,7 @@ impl OpeningCapture {
         if self.saved_radar.is_some() {
             return Ok(());
         }
-        let Some(minimap) = state.match_state.match_presentation.minimap.as_ref() else {
+        let Some(minimap) = state.match_state.match_presentation.radar().minimap() else {
             return Ok(());
         };
         let before = minimap.saved_radar_events();
@@ -641,8 +639,7 @@ impl OpeningCapture {
         let ring_before = state
             .match_state
             .match_presentation
-            .minimap
-            .as_mut()
+            .radar_mut().minimap_mut()
             .unwrap()
             .cycle_radar_event(Instant::now());
         ensure!(
@@ -666,8 +663,7 @@ impl OpeningCapture {
         let minimap = state
             .match_state
             .match_presentation
-            .minimap
-            .as_mut()
+            .radar_mut().minimap_mut()
             .context("incoming saved radar")?;
         let after = minimap.saved_radar_events();
         ensure!(
@@ -1285,7 +1281,7 @@ impl OpeningCapture {
             "unlocked_mouse_probe": self.unlocked_mouse_probe,
             "save_restore": self.restored, "current": opening_observation(platform, renderer, frontend, match_state, rules, sfx_player, settings, high_terrain)?,
             "retained_radar": self.saved_radar,
-            "radar_display": match_state.match_presentation.radar_anim.as_ref()
+            "radar_display": match_state.match_presentation.radar().radar_anim()
                 .map(|radar| json!({"phase": format!("{:?}", radar.phase()),
                     "minimap_visible": radar.is_minimap_visible()})),
             "pre_lock_save": self.pre_lock_save, "unlocked_save": self.unlocked_save,
@@ -1473,7 +1469,7 @@ fn opening_observation(
             renderer,
             &frontend.screen,
             &match_state.input,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         ),
         "camera_origin": [match_state.input.camera_x(), match_state.input.camera_y()],
