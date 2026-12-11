@@ -66,7 +66,10 @@
 //! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the per-projectile gravity (a
-//! `[Projectiles]` entry's `Gravity=`), and the power plant enhancers (a
+//! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
+//! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
+//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), and
+//! the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,

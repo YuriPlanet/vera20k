@@ -104,11 +104,6 @@ pub struct MatchPresentationState {
     detail: std::cell::RefCell<super::detail::DetailState>,
     /// Phobos placement preview SHP cache for the current placing type.
     placement_preview_art: super::placement_preview::PlacementPreviewArt,
-    /// Phobos `[Phobos] ShowWeedsCounter`, the client half of the sidebar weed
-    /// total.
-    pub(crate) show_weeds_counter: bool,
-    /// Phobos `uimd.ini [Sidebar] WeedsCounter.*` for this match.
-    pub(crate) weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
 }
 
 impl MatchPresentationState {
@@ -131,6 +126,7 @@ impl MatchPresentationState {
                 #[cfg(feature = "phobos")]
                 init.show_flash_on_selecting,
                 init.show_power_plant_enhancer_range,
+                init.show_weeds_counter,
             ),
             huds: MatchHudTrees::new(),
             tooltips: init.tooltips,
@@ -144,8 +140,6 @@ impl MatchPresentationState {
             flying_credits: Default::default(),
             detail: Default::default(),
             placement_preview_art: Default::default(),
-            show_weeds_counter: init.show_weeds_counter,
-            weeds_counter_ui: Default::default(),
         }
     }
 
@@ -691,12 +685,22 @@ impl MatchPresentationState {
         self.colors.set_colour_override(map);
     }
 
+    /// Whether Phobos `[Phobos] ShowWeedsCounter` is active.
+    pub fn show_weeds_counter(&self) -> bool {
+        self.toggles.show_weeds_counter()
+    }
+
+    /// Phobos `uimd.ini [Sidebar] WeedsCounter.*` for this match.
+    pub fn weeds_counter_ui(&self) -> crate::rules::phobos_weeds_counter::WeedsCounterUi {
+        self.toggles.weeds_counter_ui()
+    }
+
     /// Install the loaded weeds-counter art.
     pub fn set_weeds_counter_ui(
         &mut self,
         ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
     ) {
-        self.weeds_counter_ui = ui;
+        self.toggles.set_weeds_counter_ui(ui);
     }
 
     /// Whether Phobos `[Phobos] ShowFlashOnSelecting` is active (always `false`

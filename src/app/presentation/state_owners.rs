@@ -1479,6 +1479,8 @@ pub struct MatchDisplayToggles {
     #[cfg(feature = "phobos")]
     show_flash_on_selecting: bool,
     show_power_plant_enhancer_range: bool,
+    show_weeds_counter: bool,
+    weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
     in_game_options: InGameOptionsState,
 }
 
@@ -1489,6 +1491,7 @@ impl MatchDisplayToggles {
         show_placement_preview: bool,
         #[cfg(feature = "phobos")] show_flash_on_selecting: bool,
         show_power_plant_enhancer_range: bool,
+        show_weeds_counter: bool,
     ) -> Self {
         Self {
             superweapon_building_timers: false,
@@ -1499,6 +1502,8 @@ impl MatchDisplayToggles {
             #[cfg(feature = "phobos")]
             show_flash_on_selecting,
             show_power_plant_enhancer_range,
+            show_weeds_counter,
+            weeds_counter_ui: Default::default(),
             in_game_options,
         }
     }
@@ -1532,6 +1537,18 @@ impl MatchDisplayToggles {
 
     pub fn ares_fps_counter(&self) -> bool {
         self.ares_fps_counter
+    }
+
+    pub fn show_weeds_counter(&self) -> bool {
+        self.show_weeds_counter
+    }
+
+    pub fn weeds_counter_ui(&self) -> crate::rules::phobos_weeds_counter::WeedsCounterUi {
+        self.weeds_counter_ui
+    }
+
+    pub fn set_weeds_counter_ui(&mut self, ui: crate::rules::phobos_weeds_counter::WeedsCounterUi) {
+        self.weeds_counter_ui = ui;
     }
 
     pub(crate) fn toggle_ares_fps_counter(&mut self) -> bool {

@@ -795,6 +795,11 @@ pub struct ObjectType {
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.
     pub speed: i32,
+    /// Phobos `UnitTypeExt::DamagedSpeed` (`Nullable<double>`): the Drive/Ship
+    /// multiplier while this type is at or below
+    /// `[AudioVisual] ConditionYellow`. `None` inherits
+    /// `[General] DamagedSpeed` (stock `0.75`).
+    pub(crate) damaged_speed: Option<NativeF64Bits>,
     /// Phobos `SubterraneanHeight=` (`TechnoTypeExt::SubterraneanHeight`, a
     /// `Nullable<int>`): the Z a Tunnel unit travels at. `None` uses
     /// `[General] SubterraneanHeight`.
@@ -1019,6 +1024,12 @@ pub struct ObjectType {
     pub phobos_falling_down_damage_water: Option<f64>,
     /// Phobos `FallingDownDamage.AllowEMP`; `None` inherits the global.
     pub phobos_falling_down_allow_emp: Option<bool>,
+    /// Phobos `TechnoTypeExt::Explodes_KillPassengers` (`Nullable<bool>`);
+    /// `None` inherits `[General] Explodes.KillPassengers`, default true.
+    pub phobos_explodes_kill_passengers: Option<bool>,
+    /// Phobos `BuildingTypeExt::Explodes_DuringBuildup` (`Nullable<bool>`);
+    /// `None` inherits `[General] Explodes.DuringBuildup`, default true.
+    pub phobos_explodes_during_buildup: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is

@@ -1579,10 +1579,10 @@ fn publish_fresh_speed(
     let Some(terrain) = resolved_terrain else {
         return;
     };
-    let Some(strength) = entities
+    let Some((strength, damaged_speed)) = entities
         .get(id)
         .and_then(|actor| interner.object_type(actor.type_ref(), rules))
-        .map(|object| object.strength)
+        .map(|object| (object.strength, rules.damaged_speed_for(object)))
     else {
         return;
     };
@@ -1599,6 +1599,7 @@ fn publish_fresh_speed(
         &terrain_speed,
         (cell.0 as u16, cell.1 as u16),
         road,
+        damaged_speed,
     );
 }
 

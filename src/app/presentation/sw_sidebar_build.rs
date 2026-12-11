@@ -52,10 +52,13 @@ pub(crate) struct SwSidebarHuds {
 }
 
 // Fixed-UI depths (smaller draws in front): text 0.00041, strip 0.00042,
-// progress clock 0.00040, cameo 0.00045, column art 0.00048 — the same layers
-// and order as the right sidebar, with `SWButtonClass::Draw`'s progress last.
+// progress clock 0.00040, darken 0.00044, cameo 0.00045, column art 0.00048 —
+// the same layers as the right sidebar; `draw_passes` renders these lanes via
+// `draw_pooled_ui_passthrough` in painter's order so translucent darken and
+// gclock layers blend without writing depth.
 const DEPTH_ART: f32 = 0.00048;
 const DEPTH_CAMEO: f32 = 0.00045;
+const DEPTH_DARKEN: f32 = 0.00044;
 const DEPTH_CLOCK: f32 = 0.00040;
 const DEPTH_STRIP: f32 = 0.00042;
 const DEPTH_TEXT: f32 = 0.00041;
@@ -270,12 +273,13 @@ fn draw(
         let instance = sprite_cameo(cameo, rect, DEPTH_CAMEO);
         // `SWButtonClass::Draw` darkens a ready superweapon its owner cannot
         // pay for, or one whose Ares targeting constraints refuse manual fire.
-        // Phobos blits DARKEN.SHP with `BlitterFlags::Darken`.
+        // Phobos blits DARKEN.SHP with `BlitterFlags::Darken`; on the main UI
+        // pass, tint the mask black at 50% alpha with a non-zero layer depth.
         if ((entry.view.is_ready && !entry.view.can_afford) || entry.view.constraints_blocked)
             && let Some(mask) = chrome.and_then(|atlas| atlas.darken.as_ref())
             && let Some(instance) = build_darken_instance(mask, slot, [0.0, 0.0], 1)
         {
-            picture(&mut huds.darken, instance, camera);
+            picture(&mut huds.darken, darken_overlay(instance), camera);
         }
         picture(&mut huds.cameo, instance, camera);
         if entry.view.display.draw_progress
@@ -387,6 +391,16 @@ fn sprite_art(
     }
 }
 
+/// Convert a `DARKEN.SHP` mask instance built for the packed sidebar surface
+/// into a 50% black translucent darken quad for the main UI passthrough pass.
+fn darken_overlay(mut instance: SpriteInstance) -> SpriteInstance {
+    instance.depth = DEPTH_DARKEN;
+    instance.tint = [0.0, 0.0, 0.0];
+    instance.alpha = 0.5;
+    instance.draw_state = crate::render::draw_state::DrawState::default();
+    instance
+}
+
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
@@ -455,6 +469,27 @@ mod tests {
         assert_eq!(
             [left, top, right, bottom],
             [SLOT.x, SLOT.y, SLOT.x + SLOT.w, SLOT.y + SLOT.h]
+        );
+    }
+
+    #[test]
+    fn darken_overlay_uses_translucent_black_at_non_zero_depth() {
+        let raw = SpriteInstance {
+            position: [SLOT.x, SLOT.y],
+            size: [SLOT.w, SLOT.h],
+            tint: [1.0, 1.0, 1.0],
+            alpha: 1.0,
+            draw_state: crate::render::draw_state::DrawState::from_native_selector(0, 1),
+            ..Default::default()
+        };
+        let shaded = darken_overlay(raw);
+        assert_eq!(shaded.depth, DEPTH_DARKEN);
+        assert!(shaded.depth > 0.0 && shaded.depth < DEPTH_CAMEO);
+        assert_eq!(shaded.tint, [0.0, 0.0, 0.0]);
+        assert_eq!(shaded.alpha, 0.5);
+        assert_eq!(
+            shaded.draw_state,
+            crate::render::draw_state::DrawState::default()
         );
     }
 }

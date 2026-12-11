@@ -542,6 +542,7 @@ impl RuleSet {
     /// stays off while the Phobos switch is off.
     pub fn infantry_auto_deploy_for(&self, ty: &ObjectType) -> bool {
         self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Infantry
             && ty
                 .infantry_auto_deploy()
                 .unwrap_or(self.general.infantry_auto_deploy)
@@ -656,6 +657,17 @@ impl RuleSet {
             self.fly_no_wobbles,
             ty.is_dropship(),
         )
+    }
+
+    /// Phobos `DamagedSpeed`, resolved the way the Drive `0x004B3DF0` / Ship
+    /// `0x006A343F` hook resolves it: the type's own value, then
+    /// `[General] DamagedSpeed`, then the stock `0.75`. Phobos off keeps the
+    /// stock multiplier even when a layer carries the keys.
+    pub fn damaged_speed_for(&self, ty: &ObjectType) -> NativeF64Bits {
+        if !self.phobos() {
+            return crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED;
+        }
+        ty.damaged_speed().unwrap_or(self.general.damaged_speed)
     }
 
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` for a native side index.
