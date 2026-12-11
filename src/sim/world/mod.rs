@@ -1195,9 +1195,10 @@ pub struct Simulation {
     /// the render-side fire-event approximation.
     #[serde(default)]
     pub(crate) projectiles: crate::sim::projectile::ProjectileStore,
-    /// Phobos per-warhead-type animation creation counters.
-    #[cfg_attr(feature = "phobos", serde(default))]
-    #[cfg_attr(not(feature = "phobos"), serde(skip))]
+    /// Phobos per-warhead-type animation creation counters. Transient across a
+    /// save, like `Seldom::wh_anim_remaining_creation_interval`: a load
+    /// restarts the gate.
+    #[serde(skip)]
     pub(crate) warhead_anim_runtime: gated::WarheadAnimRuntime,
     /// Persistent WaveClass registrations. They have their own logic lifetime;
     /// this is not a one-frame weapon-fire presentation list.

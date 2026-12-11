@@ -636,7 +636,6 @@ fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
     }
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
     let make = |keys: &str, general: &str| {
@@ -646,9 +645,9 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
         )))
         .unwrap()
     };
-    let base = make("", "");
-    let mut per_warhead = make("AnimList.CreateAll=yes\n", "");
-    let mut global = make("", "Conventional.IgnoreUnits=yes\n");
+    let base = make("", "Phobos=yes");
+    let mut per_warhead = make("AnimList.CreateAll=yes\n", "Phobos=yes");
+    let mut global = make("", "Phobos=yes\nConventional.IgnoreUnits=yes\n");
     per_warhead.source_ini_hash = base.source_ini_hash;
     global.source_ini_hash = base.source_ini_hash;
     assert_ne!(
@@ -660,6 +659,44 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
         base.simulation_config_hash(),
         global.simulation_config_hash(),
         "a [General] animation default changes the simulation config"
+    );
+
+    let off_base = make("", "Phobos=no");
+    let mut off_changed = make(
+        "AnimList.CreateAll=yes\n",
+        "Phobos=no\nConventional.IgnoreUnits=yes\n",
+    );
+    off_changed.source_ini_hash = off_base.source_ini_hash;
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_changed.simulation_config_hash(),
+        "with Phobos=no warhead animation keys stay out of the stock digest"
+    );
+
+    let with_art = |general: &str, art: &str| {
+        let ini = IniFile::from_str(&format!(
+            "[General]\n{general}\n[Warheads]\n0=WH\n[WH]\nAnimList=A\n[Animations]\n0=A\n"
+        ));
+        let art_ini = IniFile::from_str(&format!("[A]\nRate=900\n{art}\n"));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+        rules
+    };
+    assert_ne!(
+        with_art("Phobos=yes", "").simulation_config_hash(),
+        with_art("Phobos=yes", "MakeInfantryOwner=Invoker\n").simulation_config_hash(),
+        "MakeInfantryOwner changes the Phobos digest"
+    );
+    assert_eq!(
+        with_art("Phobos=no", "").simulation_config_hash(),
+        with_art("Phobos=no", "MakeInfantryOwner=Invoker\nCreateUnit=E1\n")
+            .simulation_config_hash(),
+        "with Phobos=no Phobos anim owner keys stay out of the stock digest"
+    );
+    assert_eq!(
+        with_art("Ares=yes\nPhobos=no", "").simulation_config_hash(),
+        with_art("Ares=yes\nPhobos=no", "MakeInfantryOwner=Invoker\n").simulation_config_hash(),
+        "an Ares default MakeInfantryOwner=Invoker does not perturb the non-Phobos digest"
     );
 }
 

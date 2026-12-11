@@ -480,7 +480,6 @@ impl Simulation {
         self.session.binary_frame().hash(hasher);
         self.planning.hash_state(hasher);
         hash_ion_blasts(&self.ion_blasts, hasher);
-        #[cfg(feature = "phobos")]
         self.warhead_anim_runtime.hash_state(hasher);
         // ScenarioClass's RNG; Main is a process global.
         self.scenario_rng.hash_state(hasher);
