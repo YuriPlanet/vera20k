@@ -1029,7 +1029,7 @@ impl OpeningCapture {
                 crate::app::input::commands::try_schedule_command(
                     match_state.sim_runtime,
                     match_state.match_diagnostics,
-                    match_state.live_network.as_ref(),
+                    match_state.live_network,
                     &owner,
                     Command::AssignControlGroup {
                         group,
@@ -1045,7 +1045,7 @@ impl OpeningCapture {
                 crate::app::input::commands::try_schedule_command(
                     match_state.sim_runtime,
                     match_state.match_diagnostics,
-                    match_state.live_network.as_ref(),
+                    match_state.live_network,
                     &owner,
                     Command::AttackMove {
                         entity_id,
@@ -1109,7 +1109,7 @@ impl OpeningCapture {
                 crate::app::input::commands::try_schedule_command(
                     match_state.sim_runtime,
                     match_state.match_diagnostics,
-                    match_state.live_network.as_ref(),
+                    match_state.live_network,
                     &owner,
                     Command::AttackMove {
                         entity_id,

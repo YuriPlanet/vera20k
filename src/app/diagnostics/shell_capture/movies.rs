@@ -25,7 +25,7 @@ pub(super) use opening::OpeningTarget;
 /// Native control corpus read from this checkout's `tools/` at capture time.
 /// Diagnostics run from a development checkout, so the release binary does
 /// not embed the corpus (`architecture_guards` keeps fixtures out of builds).
-fn native_corpus(path: &str) -> Result<Value> {
+pub(super) fn native_corpus(path: &str) -> Result<Value> {
     let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(3)

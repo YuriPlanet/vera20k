@@ -521,3 +521,35 @@ fn running_title_waits_for_the_retained_terminal_frame() {
     snapshot.title_terminal_persistent = false;
     assert!(!steady_main_menu_capture_ready(snapshot).expect("wait"));
 }
+
+#[test]
+fn extracted_crate_resolves_workspace_native_corpus() {
+    let corpus = movies::native_corpus("tools/storage_oracle/lan_lobby.json")
+        .expect("native corpus should resolve relative to the workspace root");
+    assert!(corpus.is_object(), "expected JSON object corpus");
+}
+
+#[test]
+fn host_view_projections_preserve_flags_and_frames() {
+    let control = host::ShellControlView {
+        sandbox_full_visibility: true,
+        scenario_restart_requested: true,
+        debug_pause: false,
+        spectate_hold: false,
+        spectate_pause: false,
+    };
+    assert!(control.sandbox_full_visibility());
+    assert!(control.scenario_restart_requested());
+
+    let empty_exit = host::ShellExitView::default();
+    assert!(empty_exit.is_none());
+    assert!(!empty_exit.is_some());
+    assert!(empty_exit.wave(ShellSlideKind::MainMenu).is_none());
+
+    let movie = host::ShellMoviePlayerView {
+        playing: true,
+        displayed_frame: Some(42),
+    };
+    assert!(movie.is_playing());
+    assert_eq!(movie.displayed_frame(), Some(42));
+}

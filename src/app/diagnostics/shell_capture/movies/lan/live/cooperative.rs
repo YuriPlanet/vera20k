@@ -19,7 +19,6 @@
 use super::*;
 use crate::app::diagnostics::shell_capture::movies::abort_return::{AbortGoal, AbortReturnInput};
 use crate::app::maps::Maps;
-use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 

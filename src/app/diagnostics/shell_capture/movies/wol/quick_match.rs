@@ -572,8 +572,7 @@ impl WolCapture {
                     .map(|human| &human.name)
                     .collect::<Vec<_>>()
             );
-            // `+0x94` (`0x005E2FA0` from `0x007A6E5A`): the campaign with both
-            // names, before the slot names and options.
+            // Publish the cooperative campaign with both names before the slot names and options.
             let campaign = requests.iter().position(|request| {
                 matches!(request, NetworkSetupRequest::PublishCooperativeCampaign(_))
             });

@@ -432,7 +432,7 @@ impl WolCapture {
                 let owners = host.owners();
                 ensure!(
                     requests == Self::applied(owners.frontend.wol_preferences.as_ref()),
-                    "0x0077E110 did not send the preferences: {requests:?}"
+                    "WOL options close did not send the preferences: {requests:?}"
                 );
                 let live = owners.frontend.wol_preferences.get();
                 ensure!(
@@ -450,7 +450,7 @@ impl WolCapture {
             let owners = host.owners();
             ensure!(
                 requests == Self::applied(owners.frontend.wol_preferences.as_ref()),
-                "0x0077E110 did not send the preferences: {requests:?}"
+                "WOL options close did not send the preferences: {requests:?}"
             );
             let live = owners.frontend.wol_preferences.get();
             let expected = WolPreferences {

@@ -71,15 +71,15 @@ fn shell_frontend_mut(frontend: &mut FrontendState) -> ShellFrontendMut<'_> {
         },
         quit_cascade: frontend.quit_cascade.as_ref(),
         wol: &mut frontend.wol,
-        online_cleanup: &mut frontend.online_cleanup,
+        online_cleanup: &frontend.online_cleanup,
         wol_account: &mut frontend.wol_account,
         wol_test_buddies: frontend.wol_test.buddies(),
         lan: &mut frontend.lan,
         network_setup_protocol: &mut frontend.network_setup_protocol,
         multiplayer_setup: &mut frontend.multiplayer_setup,
         room_prefs: &mut frontend.room_prefs,
-        wol_buddies: &mut frontend.wol_buddies,
-        wol_lobby_globals: &mut frontend.wol_lobby_globals,
+        wol_buddies: &frontend.wol_buddies,
+        wol_lobby_globals: &frontend.wol_lobby_globals,
         wol_preferences: &mut frontend.wol_preferences,
         replays: &mut frontend.replays,
         login_info: &mut frontend.login_info,
@@ -92,7 +92,6 @@ pub(crate) fn shell_match_view(match_state: &MatchState) -> ShellMatchView<'_> {
     ShellMatchView {
         startup: &match_state.startup,
         session: &match_state.session,
-        session_mode: match_state.session_mode(),
         network_wait: &match_state.network_wait,
         network_failure: match_state.network_failure.as_ref(),
         live_network: match_state.live_network.as_ref(),
@@ -111,30 +110,32 @@ pub(crate) fn shell_match_view(match_state: &MatchState) -> ShellMatchView<'_> {
         control: ShellControlView {
             sandbox_full_visibility: match_state.control.sandbox_full_visibility(),
             scenario_restart_requested: match_state.control.scenario_restart_requested(),
+            debug_pause: match_state.control.debug_pause(),
+            spectate_hold: match_state.control.spectate_hold(),
+            spectate_pause: match_state.control.spectate_pause(),
         },
         scenario_outcome: match_state.scenario_outcome.as_ref(),
         scenario_exit: match_state.scenario_exit.as_ref(),
         campaign_names: &match_state.campaign_names,
         ui_modules: match_state.ui_modules.as_ref(),
         cheat_panel: &match_state.cheat_panel,
-        paused: match_state.paused(),
-        presentation_flags: match_state.presentation_flags(),
     }
 }
 
 fn shell_match_mut(match_state: &mut MatchState) -> ShellMatchMut<'_> {
-    let session_mode = match_state.session_mode();
-    let paused = match_state.paused();
-    let presentation_flags = match_state.presentation_flags();
-    let sandbox_full_visibility = match_state.control.sandbox_full_visibility();
-    let scenario_restart_requested = match_state.control.scenario_restart_requested();
+    let control = ShellControlView {
+        sandbox_full_visibility: match_state.control.sandbox_full_visibility(),
+        scenario_restart_requested: match_state.control.scenario_restart_requested(),
+        debug_pause: match_state.control.debug_pause(),
+        spectate_hold: match_state.control.spectate_hold(),
+        spectate_pause: match_state.control.spectate_pause(),
+    };
     ShellMatchMut {
-        startup: &mut match_state.startup,
+        startup: &match_state.startup,
         session: &mut match_state.session,
-        session_mode,
-        network_wait: &mut match_state.network_wait,
+        network_wait: &match_state.network_wait,
         network_failure: &mut match_state.network_failure,
-        live_network: &mut match_state.live_network,
+        live_network: match_state.live_network.as_ref(),
         lan_service: &mut match_state.lan_service,
         sim_runtime: &mut match_state.sim_runtime,
         input: &mut match_state.input,
@@ -147,18 +148,13 @@ fn shell_match_mut(match_state: &mut MatchState) -> ShellMatchMut<'_> {
             basic: match_state.map_meta.basic(),
             source: match_state.map_meta.source(),
         },
-        control: ShellControlView {
-            sandbox_full_visibility,
-            scenario_restart_requested,
-        },
+        control,
         scenario_outcome: match_state.scenario_outcome.as_ref(),
         scenario_exit: match_state.scenario_exit.as_ref(),
         scenario_elapsed_clock: &mut match_state.scenario_elapsed_clock,
         campaign_names: &match_state.campaign_names,
         ui_modules: &mut match_state.ui_modules,
-        cheat_panel: &mut match_state.cheat_panel,
-        paused,
-        presentation_flags,
+        cheat_panel: &match_state.cheat_panel,
     }
 }
 
@@ -172,22 +168,28 @@ pub(crate) fn shell_loading_view(loading: &LoadingScreen) -> ShellLoadingView<'_
             NextLoadingFrame::First => CaptureLoadingFrame::First,
             NextLoadingFrame::Later => CaptureLoadingFrame::Later,
         }),
-        network_presentation: network_loading_presentation(loading).map(|presentation| {
-            CaptureNetworkLoadingPresentation {
-                local_player_index: presentation.local_player_index,
-                art: presentation.art,
-                participants: presentation
-                    .participants
-                    .into_iter()
-                    .map(|row| CaptureNetworkLoadingParticipant {
-                        label: row.label,
-                        art: row.art,
-                    })
-                    .collect(),
-                atlas_ready: presentation.atlas_ready,
-            }
-        }),
+        network_presentation: None,
     }
+}
+
+pub(crate) fn shell_loading_view_for_receipt(loading: &LoadingScreen) -> ShellLoadingView<'_> {
+    let mut view = shell_loading_view(loading);
+    view.network_presentation = network_loading_presentation(loading).map(|presentation| {
+        CaptureNetworkLoadingPresentation {
+            local_player_index: presentation.local_player_index,
+            art: presentation.art,
+            participants: presentation
+                .participants
+                .into_iter()
+                .map(|row| CaptureNetworkLoadingParticipant {
+                    label: row.label,
+                    art: row.art,
+                })
+                .collect(),
+            atlas_ready: presentation.atlas_ready,
+        }
+    });
+    view
 }
 
 pub(crate) fn shell_movie_player_view(
@@ -235,8 +237,8 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
         ShellCaptureOwnersMut {
             platform: &mut state.platform,
             config: &state.config,
-            renderer: &mut state.renderer,
-            diag: &mut state.diag,
+            renderer: &state.renderer,
+            diag: &state.diag,
             shell_art: &mut state.shell_art,
             frontend: shell_frontend_mut(&mut state.frontend),
             dialogs: &mut state.dialogs,
@@ -248,7 +250,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
             saved_games: &mut state.saved_games,
             shell_rules: &state.shell_rules,
             process_assets: &mut state.process_assets,
-            strings: &mut state.strings,
+            strings: &state.strings,
             persistence: &mut state.persistence,
             settings: &mut state.settings,
             audio: &mut state.audio,

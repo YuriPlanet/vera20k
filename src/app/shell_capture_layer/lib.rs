@@ -40,28 +40,28 @@ use vera20k_util::util;
 
 #[path = ".."]
 pub mod app {
-    // Lower client layers re-exported at their exact `crate::app::...` paths.
-    pub use vera20k_app_frontend::app::{
+    // Lower client layers re-exported internally at their exact `crate::app::...` paths.
+    pub(crate) use vera20k_app_frontend::app::{
         persistence, shell_campaign, shell_load_saved_game, shell_main_menu, shell_mods,
         shell_movies_credits, shell_random_map, shell_saved_seeds, shell_skirmish,
     };
-    pub use vera20k_app_leaf::app::{
+    pub(crate) use vera20k_app_leaf::app::{
         PlatformState, audio_runtime, cheat_panel, config, maps, mods, process_assets,
         process_exit, process_random, recent_replays, renderer_state, saved_games_page,
         scenario_catalog, shell_route, shell_rules, strings, ui_sound,
     };
-    pub use vera20k_app_match::app::{
+    pub(crate) use vera20k_app_match::app::{
         match_audio, match_bootstrap, match_diagnostics, match_protocol,
     };
-    pub use vera20k_app_online::app::{
+    pub(crate) use vera20k_app_online::app::{
         frontend, input, match_runtime, shell_lan, shell_network_setup, shell_wol,
     };
-    pub use vera20k_app_presentation::app::{presentation, ui_modules};
-    pub use vera20k_app_services::app::{lan_service, services_protocol};
+    pub(crate) use vera20k_app_presentation::app::{presentation, ui_modules};
+    pub(crate) use vera20k_app_services::app::{lan_service, services_protocol};
 
     #[path = "diagnostics"]
     pub mod diagnostics {
-        pub use vera20k_app_leaf::app::diagnostics::state;
+        pub(crate) use vera20k_app_leaf::app::diagnostics::state;
 
         pub mod shell_capture;
     }

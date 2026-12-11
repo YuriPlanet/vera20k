@@ -217,6 +217,9 @@ impl<'a> ShellMapMetaView<'a> {
 pub struct ShellControlView {
     pub sandbox_full_visibility: bool,
     pub scenario_restart_requested: bool,
+    pub debug_pause: bool,
+    pub spectate_hold: bool,
+    pub spectate_pause: bool,
 }
 
 impl ShellControlView {
@@ -226,6 +229,66 @@ impl ShellControlView {
 
     pub fn scenario_restart_requested(&self) -> bool {
         self.scenario_restart_requested
+    }
+}
+
+fn live_session_mode(session: &MatchSession, sim_runtime: &SimHost) -> SessionMode {
+    crate::app::match_runtime::scenario_pause::held_session_mode(
+        session,
+        sim_runtime.runtime().map(|rt| rt.simulation.session()),
+    )
+}
+
+fn live_paused(
+    control: ShellControlView,
+    menus: &MatchMenusState,
+    match_presentation: &MatchPresentationState,
+    live_network: Option<&LiveCommandSession>,
+    sim_runtime: &SimHost,
+) -> bool {
+    if control.debug_pause {
+        return true;
+    }
+    let local = crate::app::match_runtime::scenario_pause::local_pause_excluding_debug_pause(
+        menus.is_open(),
+        match_presentation.effects().narrative_sync().pending(),
+        control.spectate_hold,
+        control.spectate_pause,
+        match_presentation
+            .radar()
+            .radar_anim()
+            .is_some_and(|radar| radar.movie_pause()),
+    );
+    let multiplayer = live_network
+        .and_then(|live| live.multiplayer_pause())
+        .zip(sim_runtime.runtime())
+        .is_some_and(|(pause, runtime)| {
+            crate::app::match_runtime::scenario_pause::multiplayer_pause_reached(
+                pause,
+                runtime.simulation.session().binary_frame(),
+                runtime.simulation.pending_network_wait(),
+            )
+        });
+    local || multiplayer
+}
+
+fn live_presentation_flags(
+    control: ShellControlView,
+    menus: &MatchMenusState,
+    scenario_exit: Option<&ScenarioExitCascade>,
+    cheat_panel: &CheatPanelState,
+) -> PresentationMatchFlags {
+    PresentationMatchFlags {
+        sandbox_full_visibility: control.sandbox_full_visibility,
+        debug_pause: control.debug_pause,
+        spectate_hold: control.spectate_hold,
+        spectate_pause: control.spectate_pause,
+        menu_open: menus.is_open(),
+        surrender_menu_open: menus.in_game_menu() == InGameMenuState::Surrender,
+        has_scenario_exit: scenario_exit.is_some(),
+        scenario_exit_verdict: scenario_exit.and_then(|exit| exit.verdict()),
+        pointer_over_cheat_panel: false,
+        cheat_panel_dragging: cheat_panel.is_dragging(),
     }
 }
 
@@ -319,15 +382,15 @@ pub struct ShellFrontendMut<'a> {
     pub shell_exit: ShellExitView<'a>,
     pub quit_cascade: Option<&'a QuitCascade>,
     pub wol: &'a mut Option<WolVisit>,
-    pub online_cleanup: &'a mut OnlineCleanup,
+    pub online_cleanup: &'a OnlineCleanup,
     pub wol_account: &'a mut WolAccountOwner,
     pub wol_test_buddies: &'a [String],
     pub lan: &'a mut Option<LanShellRuntime>,
     pub network_setup_protocol: &'a mut Option<NetworkSetupProtocol>,
     pub multiplayer_setup: &'a mut MultiplayerSetupOwner,
     pub room_prefs: &'a mut OnlineRoomPrefsOwner,
-    pub wol_buddies: &'a mut WolBuddies,
-    pub wol_lobby_globals: &'a mut WolLobbyGlobals,
+    pub wol_buddies: &'a WolBuddies,
+    pub wol_lobby_globals: &'a WolLobbyGlobals,
     pub wol_preferences: &'a mut WolPreferencesOwner,
     pub replays: &'a mut ReplayPage,
     pub login_info: &'a mut LoginInfo,
@@ -427,7 +490,6 @@ impl ShellFrontendMut<'_> {
 pub struct ShellMatchView<'a> {
     pub startup: &'a MatchStartup,
     pub session: &'a MatchSession,
-    pub session_mode: SessionMode,
     pub network_wait: &'a NetworkMatchWait,
     pub network_failure: Option<&'a NetworkFailureModal>,
     pub live_network: Option<&'a LiveCommandSession>,
@@ -446,21 +508,25 @@ pub struct ShellMatchView<'a> {
     pub campaign_names: &'a CampaignScenarioNames,
     pub ui_modules: Option<&'a UiModules>,
     pub cheat_panel: &'a CheatPanelState,
-    pub paused: bool,
-    pub presentation_flags: PresentationMatchFlags,
 }
 
 impl ShellMatchView<'_> {
     pub fn session_mode(&self) -> SessionMode {
-        self.session_mode
+        live_session_mode(self.session, self.sim_runtime)
     }
 
     pub fn paused(&self) -> bool {
-        self.paused
+        live_paused(
+            self.control,
+            self.menus,
+            self.match_presentation,
+            self.live_network,
+            self.sim_runtime,
+        )
     }
 
     pub fn is_input_locked(&self) -> bool {
-        crate::app::input::campaign_input::is_locked(self.sim_runtime, self.session_mode)
+        crate::app::input::campaign_input::is_locked(self.sim_runtime, self.session_mode())
     }
 
     pub fn is_watching(&self) -> bool {
@@ -497,7 +563,12 @@ impl ShellMatchView<'_> {
             match_diagnostics: self.match_diagnostics,
             live_network: self.live_network,
             ui_modules: self.ui_modules,
-            flags: self.presentation_flags,
+            flags: live_presentation_flags(
+                self.control,
+                self.menus,
+                self.scenario_exit,
+                self.cheat_panel,
+            ),
         }
     }
 
@@ -544,7 +615,7 @@ impl ShellMatchView<'_> {
             self.sim_runtime,
             self.match_presentation,
             self.menus,
-            self.paused,
+            self.paused(),
             rules,
             settings,
         )
@@ -553,12 +624,11 @@ impl ShellMatchView<'_> {
 
 /// Narrow mutable view of lower-layer match owners for `shell_capture`.
 pub struct ShellMatchMut<'a> {
-    pub startup: &'a mut MatchStartup,
+    pub startup: &'a MatchStartup,
     pub session: &'a mut MatchSession,
-    pub session_mode: SessionMode,
-    pub network_wait: &'a mut NetworkMatchWait,
+    pub network_wait: &'a NetworkMatchWait,
     pub network_failure: &'a mut Option<NetworkFailureModal>,
-    pub live_network: &'a mut Option<LiveCommandSession>,
+    pub live_network: Option<&'a LiveCommandSession>,
     pub lan_service: &'a mut Option<LanService>,
     pub sim_runtime: &'a mut SimHost,
     pub input: &'a mut MatchInputState,
@@ -574,9 +644,7 @@ pub struct ShellMatchMut<'a> {
     pub scenario_elapsed_clock: &'a mut ScenarioElapsedClock,
     pub campaign_names: &'a CampaignScenarioNames,
     pub ui_modules: &'a mut Option<UiModules>,
-    pub cheat_panel: &'a mut CheatPanelState,
-    pub paused: bool,
-    pub presentation_flags: PresentationMatchFlags,
+    pub cheat_panel: &'a CheatPanelState,
 }
 
 impl ShellMatchMut<'_> {
@@ -584,10 +652,9 @@ impl ShellMatchMut<'_> {
         ShellMatchView {
             startup: self.startup,
             session: self.session,
-            session_mode: self.session_mode,
             network_wait: self.network_wait,
             network_failure: self.network_failure.as_ref(),
-            live_network: self.live_network.as_ref(),
+            live_network: self.live_network,
             lan_service: self.lan_service.as_ref(),
             sim_runtime: self.sim_runtime,
             input: self.input,
@@ -603,21 +670,25 @@ impl ShellMatchMut<'_> {
             campaign_names: self.campaign_names,
             ui_modules: self.ui_modules.as_ref(),
             cheat_panel: self.cheat_panel,
-            paused: self.paused,
-            presentation_flags: self.presentation_flags,
         }
     }
 
     pub fn session_mode(&self) -> SessionMode {
-        self.session_mode
+        live_session_mode(self.session, self.sim_runtime)
     }
 
     pub fn paused(&self) -> bool {
-        self.paused
+        live_paused(
+            self.control,
+            self.menus,
+            self.match_presentation,
+            self.live_network,
+            self.sim_runtime,
+        )
     }
 
     pub fn is_input_locked(&self) -> bool {
-        crate::app::input::campaign_input::is_locked(self.sim_runtime, self.session_mode)
+        crate::app::input::campaign_input::is_locked(self.sim_runtime, self.session_mode())
     }
 
     pub fn is_watching(&self) -> bool {
@@ -627,7 +698,7 @@ impl ShellMatchMut<'_> {
     pub fn watcher_catching_up(&self, now_ms: u32) -> bool {
         crate::app::match_runtime::watching::catching_up_parts(
             self.session,
-            self.live_network.as_ref(),
+            self.live_network,
             self.sim_runtime,
             now_ms,
         )
@@ -664,13 +735,24 @@ impl ShellMatchMut<'_> {
             messages: self.messages,
             match_presentation: self.match_presentation,
             match_diagnostics: self.match_diagnostics,
-            live_network: self.live_network.as_ref(),
+            live_network: self.live_network,
             ui_modules: self.ui_modules.as_ref(),
-            flags: self.presentation_flags,
+            flags: live_presentation_flags(
+                self.control,
+                self.menus,
+                self.scenario_exit,
+                self.cheat_panel,
+            ),
         }
     }
 
     pub fn presentation_mut(&mut self) -> PresentationMatchMut<'_> {
+        let flags = live_presentation_flags(
+            self.control,
+            self.menus,
+            self.scenario_exit,
+            self.cheat_panel,
+        );
         PresentationMatchMut {
             startup: self.startup,
             session: self.session,
@@ -680,10 +762,10 @@ impl ShellMatchMut<'_> {
             match_presentation: self.match_presentation,
             match_audio: self.match_audio,
             match_diagnostics: self.match_diagnostics,
-            live_network: self.live_network.as_ref(),
+            live_network: self.live_network,
             ui_modules: self.ui_modules,
             scenario_elapsed_clock: self.scenario_elapsed_clock,
-            flags: self.presentation_flags,
+            flags,
         }
     }
 
@@ -726,9 +808,8 @@ impl ShellMatchMut<'_> {
         &'b mut MatchAudioState,
         CommandBus<'b>,
     ) {
-        let scroll_text = frontend
-            .multiplayer_shell_runtime
-            .scroll_text(self.session_mode);
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
         let message_env = MessageEnv::from_parts(
             platform,
             renderer,
@@ -746,7 +827,7 @@ impl ShellMatchMut<'_> {
         let bus = CommandBus {
             sim_runtime: self.sim_runtime,
             match_diagnostics: self.match_diagnostics,
-            live_network: self.live_network.as_ref(),
+            live_network: self.live_network,
             messages: self.messages,
             message_env,
         };
@@ -809,8 +890,8 @@ pub struct ShellCaptureOwners<'a> {
 pub struct ShellCaptureOwnersMut<'a> {
     pub platform: &'a mut PlatformState,
     pub config: &'a Config,
-    pub renderer: &'a mut RendererState,
-    pub diag: &'a mut DiagnosticsState,
+    pub renderer: &'a RendererState,
+    pub diag: &'a DiagnosticsState,
     pub shell_art: &'a mut ShellArt,
     pub frontend: ShellFrontendMut<'a>,
     pub dialogs: &'a mut DialogController,
@@ -822,7 +903,7 @@ pub struct ShellCaptureOwnersMut<'a> {
     pub saved_games: &'a mut SavedGamesPage,
     pub shell_rules: &'a ShellRules,
     pub process_assets: &'a mut ProcessAssets,
-    pub strings: &'a mut Strings,
+    pub strings: &'a Strings,
     pub persistence: &'a mut PersistenceState,
     pub settings: &'a mut RetailOptionsProfile,
     pub audio: &'a mut AppAudioRuntime,

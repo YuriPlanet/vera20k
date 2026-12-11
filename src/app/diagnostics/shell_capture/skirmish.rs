@@ -1756,7 +1756,7 @@ impl SkirmishCapture {
                 }
             }
             (Phase::Skirmish, PresentedShell::Skirmish) => {
-                let settled_now = self.selected_scene.is_none() && {
+                let settled = {
                     let owners = host.owners();
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
@@ -1777,7 +1777,7 @@ impl SkirmishCapture {
                         owners.settings,
                     )?
                 };
-                if settled_now {
+                if settled && self.selected_scene.is_none() {
                     let owners = host.owners();
                     self.selected_scene = Some(selected_scene(
                         owners.shell_art,

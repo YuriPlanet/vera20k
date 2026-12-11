@@ -1873,65 +1873,99 @@ fn layer_scan_exempts_closures_over_app_state() {
     );
 }
 
+fn assert_manifest_excludes_deps(manifest_rel: &str, forbidden: &[&str]) {
+    let manifest_path = super::src_root().join(manifest_rel);
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let mut section = String::new();
+    let mut in_dep_table = false;
+    for (idx, raw) in manifest.lines().enumerate() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_string();
+            let parts: Vec<&str> = section.split('.').map(str::trim).collect();
+            let dep_table = |s: &str| {
+                matches!(s, "dependencies" | "dev-dependencies" | "build-dependencies")
+            };
+            in_dep_table = parts.iter().any(|part| dep_table(part));
+            // Check dotted dependency subtable name: e.g. `[dependencies.vera20k-core]`
+            if let Some(pos) = parts.iter().position(|part| dep_table(part))
+                && let Some(&subkey) = parts.get(pos + 1)
+            {
+                let subkey = subkey.trim_matches('"').trim_matches('\'');
+                assert!(
+                    !forbidden.contains(&subkey),
+                    "{}:{} declares forbidden dependency `{subkey}` in [{section}]",
+                    manifest_path.display(),
+                    idx + 1,
+                );
+            }
+            continue;
+        }
+        if !in_dep_table {
+            continue;
+        }
+        if let Some((lhs, rhs)) = line.split_once('=') {
+            let key = lhs.trim().trim_matches('"').trim_matches('\'');
+            if key == "package" {
+                let pkg = rhs.trim().trim_matches('"').trim_matches('\'');
+                assert!(
+                    !forbidden.contains(&pkg),
+                    "{}:{} renames forbidden dependency `{pkg}` in [{section}]",
+                    manifest_path.display(),
+                    idx + 1,
+                );
+            } else {
+                assert!(
+                    !forbidden.contains(&key),
+                    "{}:{} declares forbidden dependency `{key}` in [{section}]",
+                    manifest_path.display(),
+                    idx + 1,
+                );
+                // Check inline table rename: `foo = { package = "vera20k-core", ... }`
+                if let Some(rest) = rhs.split("package").nth(1)
+                    && let Some((_, val)) = rest.split_once('=')
+                {
+                    let pkg = val
+                        .split([',', '}'])
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .trim_matches('"')
+                        .trim_matches('\'');
+                    assert!(
+                        !forbidden.contains(&pkg),
+                        "{}:{} renames forbidden dependency `{pkg}` in [{section}]",
+                        manifest_path.display(),
+                        idx + 1,
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// `vera20k-app-tactical-capture` stays independent of `vera20k-app-services`,
 /// `vera20k-app-online`, and the full `vera20k-core` facade (its layer ranks
 /// above `Navigation` and `Services`, so the upward layer check alone would not
 /// block a future dependency on them).
 #[test]
 fn tactical_capture_manifest_excludes_services_online_and_core() {
-    let manifest_path = super::src_root().join("app/tactical_capture_layer/Cargo.toml");
-    let manifest = std::fs::read_to_string(&manifest_path)
-        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
-    let mut section = "";
-    for (idx, raw) in manifest.lines().enumerate() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line;
-            continue;
-        }
-        if section == "[dependencies]" || section.ends_with(".dependencies]") {
-            let key = line.split('=').next().unwrap_or("").trim();
-            assert!(
-                !matches!(
-                    key,
-                    "vera20k-app-services" | "vera20k-app-online" | "vera20k-core"
-                ),
-                "{}:{} declares forbidden dependency `{key}` in {section}",
-                manifest_path.display(),
-                idx + 1,
-            );
-        }
-    }
+    assert_manifest_excludes_deps(
+        "app/tactical_capture_layer/Cargo.toml",
+        &["vera20k-app-services", "vera20k-app-online", "vera20k-core"],
+    );
 }
 
 /// `vera20k-app-shell-capture` stays independent of the full `vera20k-core`
 /// facade and sibling `vera20k-app-tactical-capture` crate.
 #[test]
 fn shell_capture_manifest_excludes_core_and_tactical_capture() {
-    let manifest_path = super::src_root().join("app/shell_capture_layer/Cargo.toml");
-    let manifest = std::fs::read_to_string(&manifest_path)
-        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
-    let mut section = "";
-    for (idx, raw) in manifest.lines().enumerate() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line;
-            continue;
-        }
-        if section == "[dependencies]" || section.ends_with(".dependencies]") {
-            let key = line.split('=').next().unwrap_or("").trim();
-            assert!(
-                !matches!(key, "vera20k-core" | "vera20k-app-tactical-capture"),
-                "{}:{} declares forbidden dependency `{key}` in {section}",
-                manifest_path.display(),
-                idx + 1,
-            );
-        }
-    }
+    assert_manifest_excludes_deps(
+        "app/shell_capture_layer/Cargo.toml",
+        &["vera20k-core", "vera20k-app-tactical-capture"],
+    );
 }

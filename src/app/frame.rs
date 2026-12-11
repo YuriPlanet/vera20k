@@ -4325,8 +4325,10 @@ impl App {
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
-                let frontend = crate::app::shell_capture_driver::shell_frontend_view(&state.frontend);
-                let loading = crate::app::shell_capture_driver::shell_loading_view(&state.loading);
+                let frontend =
+                    crate::app::shell_capture_driver::shell_frontend_view(&state.frontend);
+                let loading =
+                    crate::app::shell_capture_driver::shell_loading_view_for_receipt(&state.loading);
                 let movie_player =
                     crate::app::shell_capture_driver::shell_movie_player_view(&state.movie_player);
                 let match_state =

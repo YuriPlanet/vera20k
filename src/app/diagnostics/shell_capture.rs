@@ -53,7 +53,6 @@ use crate::skirmish_modes::SkirmishGameMode;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_dialogs::options::Category;
 use crate::ui::main_menu_shell::MainMenuMovieBase;
-use crate::ui::multiplayer_setup::MultiplayerSetupState;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
