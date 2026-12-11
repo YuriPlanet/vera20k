@@ -10,7 +10,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::Simulation;
 
-pub const MAX_SPAWN_COUNT: u16 = 1_000;
+pub const MAX_SPAWN_COUNT: u16 = 2_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,7 +179,12 @@ impl Simulation {
         };
         self.note_revision();
         let mut placed = 0;
-        let rings = (1..=i32::from(RADIUS_HARD_CAP)).flat_map(|r| square_ring_cells(center, r));
+        let max_radius = if count > 1_000 {
+            i32::from(RADIUS_HARD_CAP).max(64)
+        } else {
+            i32::from(RADIUS_HARD_CAP)
+        };
+        let rings = (1..=max_radius).flat_map(|r| square_ring_cells(center, r));
         for (x, y) in std::iter::once(center).chain(rings) {
             let (Ok(rx), Ok(ry)) = (u16::try_from(x), u16::try_from(y)) else {
                 continue;

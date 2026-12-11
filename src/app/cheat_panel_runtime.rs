@@ -14,7 +14,10 @@
 use winit::event::MouseButton;
 use winit::keyboard::Key;
 
-use crate::app::cheat_panel::{CheatPanelAction, CheatPanelSnapshot, CheatPanelState, PanelRect};
+use crate::app::cheat_panel::{
+    CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme, PanelRect,
+    SpawnHouseEntry,
+};
 use crate::app::input::chat::SpawnOrder;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_diagnostics::MatchDiagnosticsState;
@@ -27,9 +30,12 @@ use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::i18n::{tr, tr_fill};
 use crate::map::entities::EntityCategory;
+use crate::map::houses::HouseColorMap;
+use crate::rules::house_colors::{NO_REMAP, house_text_rgb};
 use crate::sim::cheats::{
     CheatFlags, DebugSessionContext, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET, TrainerAction,
 };
+use crate::sim::house_state::HouseUiName;
 use crate::sim::skirmish_cheats::{CheatEffect, skirmish_spawn_type};
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::geom::RectPx;
@@ -192,9 +198,11 @@ pub(crate) fn service(
     screen: &GameScreen,
     tactical_viewport: (u32, u32, u32, u32),
     facts: AdmissionFacts,
+    theme: CheatPanelTheme,
     sim_runtime: &mut SimHost,
     match_diagnostics: &mut MatchDiagnosticsState,
     input: &mut MatchInputState,
+    house_colors: &HouseColorMap,
     sandbox_full_visibility: &mut bool,
     watching_whole_map: bool,
     panel: &mut CheatPanelState,
@@ -252,11 +260,20 @@ pub(crate) fn service(
         .clamp(1.0, 2.0);
 
     let active_spawn_prompt = input.skirmish_spawn.as_ref().map(|order| {
-        format!(
-            "Click battlefield to place {}x {} (Right-click/Esc cancels)",
-            order.count(),
-            order.type_id()
-        )
+        if let Some(target) = order.target_label() {
+            format!(
+                "CLICK MAP: {}x {} -> {} (Right-click/Esc cancels)",
+                order.count(),
+                order.type_id(),
+                target
+            )
+        } else {
+            format!(
+                "CLICK MAP: {}x {} (Right-click/Esc cancels)",
+                order.count(),
+                order.type_id()
+            )
+        }
     });
 
     let current_owner = rt.simulation.session().current_house();
@@ -277,6 +294,13 @@ pub(crate) fn service(
             })
             .count()
     });
+    let houses = build_spawn_houses(
+        &rt.simulation,
+        &rt.resources.rules,
+        house_colors,
+        strings,
+        current_owner,
+    );
     let rules_hash = rt.resources.rules.simulation_config_hash();
     if panel.needs_catalog(rules_hash) {
         let catalog =
@@ -284,15 +308,107 @@ pub(crate) fn service(
         panel.install_catalog(catalog, rules_hash);
     }
     panel.sync_snapshot(CheatPanelSnapshot {
+        theme,
         flags,
         credits,
         selected_units,
         active_spawn_prompt,
+        houses,
         viewport,
         frame_bounds,
         window_size,
         scale,
     });
+}
+
+fn resolve_country_label(
+    rules: &crate::rules::ruleset::RuleSet,
+    strings: &Strings,
+    sim: &crate::sim::world::Simulation,
+    country: Option<crate::sim::intern::InternedId>,
+) -> Option<String> {
+    let country = sim.interner().resolve(country?);
+    let (ui_key, plain) = rules.country_display_name_sources(country);
+    ui_key
+        .and_then(|key| strings.table().and_then(|csf| csf.get(key)))
+        .or(plain)
+        .map(str::to_owned)
+        .or_else(|| Some(country.to_owned()))
+}
+
+fn build_spawn_houses(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    house_colors: &HouseColorMap,
+    strings: &Strings,
+    current_owner: Option<crate::sim::intern::InternedId>,
+) -> Vec<SpawnHouseEntry> {
+    let mut local = Vec::new();
+    let mut combatants = Vec::new();
+    let mut neutrals = Vec::new();
+    let mut ai_counter = 0usize;
+
+    for house in sim.houses().in_order() {
+        let id = house.name();
+        if house.is_defeated() || sim.session().is_observer_house(id) {
+            continue;
+        }
+        let key = sim.interner().resolve(id);
+        if key.eq_ignore_ascii_case("Special") {
+            continue;
+        }
+        let is_local = current_owner == Some(id);
+        let is_neutral = key.eq_ignore_ascii_case("Neutral")
+            || key.eq_ignore_ascii_case("Civilian")
+            || key.eq_ignore_ascii_case("Passive");
+        let color_idx = house_colors.get(key).copied().unwrap_or(NO_REMAP);
+        let color_rgb = house_text_rgb(&rules.color_schemes, color_idx);
+        let country_label = resolve_country_label(rules, strings, sim, house.country());
+        let base_label = match house.ui_name() {
+            HouseUiName::Handle(handle) if !handle.trim().is_empty() => handle.clone(),
+            HouseUiName::Computer => {
+                ai_counter += 1;
+                match country_label.as_deref() {
+                    Some(country) => format!("AI #{ai_counter} ({country})"),
+                    None => format!("AI #{ai_counter}"),
+                }
+            }
+            HouseUiName::Csf(csf_key) => strings
+                .table()
+                .and_then(|csf| csf.get(csf_key))
+                .map(str::to_owned)
+                .unwrap_or_else(|| key.to_owned()),
+            HouseUiName::TypeName | HouseUiName::Handle(_) => {
+                country_label.clone().unwrap_or_else(|| key.to_owned())
+            }
+        };
+        let display_name = if is_local {
+            match country_label.as_deref() {
+                Some(country) if !base_label.eq_ignore_ascii_case(country) => {
+                    format!("Me ({country})")
+                }
+                _ => format!("Me ({base_label})"),
+            }
+        } else {
+            base_label
+        };
+        let entry = SpawnHouseEntry {
+            house_key: key.to_owned(),
+            display_name,
+            color_rgb,
+            is_local,
+        };
+        if is_local {
+            local.push(entry);
+        } else if is_neutral {
+            neutrals.push(entry);
+        } else {
+            combatants.push(entry);
+        }
+    }
+    local.extend(combatants);
+    local.extend(neutrals);
+    local
 }
 
 /// Window-pixel cursor coordinate matching the panel's draw space.
@@ -439,7 +555,12 @@ fn handle_input_action(
     action: CheatPanelAction,
 ) {
     match action {
-        CheatPanelAction::ArmMapSpawn { type_id, count } => {
+        CheatPanelAction::ArmMapSpawn {
+            type_id,
+            count,
+            target_house,
+            target_label,
+        } => {
             let valid_id = sim_runtime
                 .rules()
                 .and_then(|rules| skirmish_spawn_type(rules, &type_id, count).ok())
@@ -449,8 +570,17 @@ fn handle_input_action(
                 return;
             };
             input.cancel_tactical_drag();
-            input.skirmish_spawn = Some(SpawnOrder::new(resolved.clone(), count));
-            panel.set_status(format!("Click map to place {count}x {resolved}"));
+            let status = match target_label.as_deref() {
+                Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
+                None => format!("Click map to place {count}x {resolved}"),
+            };
+            input.skirmish_spawn = Some(SpawnOrder::new_for_house(
+                resolved,
+                count,
+                target_house,
+                target_label,
+            ));
+            panel.set_status(status);
         }
         CheatPanelAction::CancelMapSpawn => {
             if input.skirmish_spawn.take().is_some() {
@@ -576,7 +706,12 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 }
             }
         }
-        CheatPanelAction::ArmMapSpawn { type_id, count } => {
+        CheatPanelAction::ArmMapSpawn {
+            type_id,
+            count,
+            target_house,
+            target_label,
+        } => {
             let valid_id = ctx
                 .sim_runtime
                 .rules()
@@ -587,19 +722,47 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 return;
             };
             ctx.input.cancel_tactical_drag();
-            ctx.input.skirmish_spawn = Some(SpawnOrder::new(resolved.clone(), count));
-            ctx.panel
-                .set_status(format!("Click map to place {count}x {resolved}"));
+            let status = match target_label.as_deref() {
+                Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
+                None => format!("Click map to place {count}x {resolved}"),
+            };
+            ctx.input.skirmish_spawn = Some(SpawnOrder::new_for_house(
+                resolved,
+                count,
+                target_house,
+                target_label,
+            ));
+            ctx.panel.set_status(status);
         }
-        CheatPanelAction::SpawnAtBase { type_id, count } => {
+        CheatPanelAction::SpawnAtBase {
+            type_id,
+            count,
+            target_house,
+            target_label,
+        } => {
             close_unmodified_recording(ctx);
             let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
                 return;
             };
-            let result = rt
-                .simulation
-                .trainer_spawn_units(&type_id, count, None, &rt.resources.rules);
-            ctx.panel.set_status(format_spawn_result(result));
+            let result = rt.simulation.trainer_spawn_units(
+                &type_id,
+                count,
+                None,
+                target_house.as_deref(),
+                &rt.resources.rules,
+            );
+            let status = match (&result, target_label.as_deref()) {
+                (
+                    Ok(CheatEffect::Spawned {
+                        placed,
+                        requested,
+                        type_id,
+                    }),
+                    Some(label),
+                ) => format!("Spawned {placed}/{requested} {type_id} for {label}"),
+                _ => format_spawn_result(result),
+            };
+            ctx.panel.set_status(status);
         }
         CheatPanelAction::CancelMapSpawn => {
             if ctx.input.skirmish_spawn.take().is_some() {
@@ -1001,5 +1164,36 @@ mod tests {
         assert!(ime_edit_rect(&GameScreen::InGame, &panel, true, false, false).is_none());
         assert!(ime_edit_rect(&GameScreen::InGame, &panel, false, true, false).is_none());
         assert!(ime_edit_rect(&GameScreen::InGame, &panel, false, false, true).is_none());
+    }
+
+    #[test]
+    fn build_spawn_houses_orders_local_first_then_living_combatants_then_neutral() {
+        use crate::sim::house_state::HouseState;
+        use crate::sim::world::Simulation;
+        let mut sim = Simulation::new();
+        let neutral = sim.intern("Neutral");
+        let special = sim.intern("Special");
+        let enemy = sim.intern("Soviet");
+        let defeated = sim.intern("Defeated");
+        let me = sim.intern("Allies");
+        sim.register_house(HouseState::new(neutral, 0, None, false, 0, 10));
+        sim.register_house(HouseState::new(special, 1, None, false, 0, 10));
+        sim.register_house(HouseState::new(enemy, 2, None, false, 1000, 10));
+        let mut dead_house = HouseState::new(defeated, 3, None, false, 0, 10);
+        dead_house.set_is_defeated_for_test(true);
+        sim.register_house(dead_house);
+        sim.register_house(HouseState::new(me, 4, None, true, 5000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(me));
+
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        let colors = HouseColorMap::default();
+        let strings = Strings::new(None);
+        let list = build_spawn_houses(&sim, rules, &colors, &strings, Some(me));
+        let keys: Vec<&str> = list.iter().map(|h| h.house_key.as_str()).collect();
+        assert_eq!(keys, vec!["Allies", "Soviet", "Neutral"]);
+        assert!(list[0].is_local);
+        assert!(!list[1].is_local);
+        assert!(!list[2].is_local);
     }
 }

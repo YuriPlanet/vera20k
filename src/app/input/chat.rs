@@ -914,11 +914,32 @@ fn skirmish_input_available(match_state: &MatchState) -> bool {
 pub(crate) struct SpawnOrder {
     type_id: String,
     count: u16,
+    target_house: Option<String>,
+    target_label: Option<String>,
 }
 
 impl SpawnOrder {
     pub(crate) fn new(type_id: String, count: u16) -> Self {
-        Self { type_id, count }
+        Self {
+            type_id,
+            count,
+            target_house: None,
+            target_label: None,
+        }
+    }
+
+    pub(crate) fn new_for_house(
+        type_id: String,
+        count: u16,
+        target_house: Option<String>,
+        target_label: Option<String>,
+    ) -> Self {
+        Self {
+            type_id,
+            count,
+            target_house,
+            target_label,
+        }
     }
 
     pub(crate) fn type_id(&self) -> &str {
@@ -927,6 +948,14 @@ impl SpawnOrder {
 
     pub(crate) fn count(&self) -> u16 {
         self.count
+    }
+
+    pub(crate) fn target_house(&self) -> Option<&str> {
+        self.target_house.as_deref()
+    }
+
+    pub(crate) fn target_label(&self) -> Option<&str> {
+        self.target_label.as_deref()
     }
 }
 
@@ -962,10 +991,7 @@ fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static str> {
             words.next().ok_or(USAGE)?
         };
         let count = words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?;
-        SkirmishCommand::Place(SpawnOrder {
-            type_id: type_id.to_owned(),
-            count,
-        })
+        SkirmishCommand::Place(SpawnOrder::new(type_id.to_owned(), count))
     } else {
         return Err(USAGE);
     };
@@ -1152,12 +1178,14 @@ pub(crate) fn skirmish_spawn_mouse(
     true
 }
 
-fn campaign_cheat_spawn_available(
+fn offline_trainer_spawn_available(
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    match_state.session_mode() == SessionMode::Campaign
-        && settings.skirmish_cheats()
+    matches!(
+        match_state.session_mode(),
+        SessionMode::Campaign | SessionMode::Skirmish
+    ) && settings.skirmish_cheats()
         && !match_state.match_diagnostics.is_replay_playback()
         && match_state.live_network.is_none()
         && !match_state.frame_stopped
@@ -1179,16 +1207,23 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         &state.settings,
     )
     .ok_or("VERA:CheatPointAtMap")?;
-    // Offline Campaign spawn placement (armed from the Cheat Panel) routes
-    // through the offline trainer, while offline Skirmish preserves the
-    // replay-recorded SkirmishCheat path.
+    // Offline Campaign spawns and spawns targeted at another house route
+    // through the offline trainer, while self-targeted offline Skirmish spawns
+    // preserve the replay-recorded SkirmishCheat path.
     let is_campaign = state.match_state.session_mode() == SessionMode::Campaign;
-    if is_campaign {
-        if !campaign_cheat_spawn_available(&state.match_state, &state.settings) {
+    let has_target_house = state
+        .match_state
+        .input
+        .skirmish_spawn
+        .as_ref()
+        .is_some_and(|order| order.target_house().is_some());
+    let use_trainer = is_campaign || has_target_house;
+    if use_trainer {
+        if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
             return Err("VERA:CheatUnavailable");
         }
         crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
-        if !campaign_cheat_spawn_available(&state.match_state, &state.settings) {
+        if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
             return Err("VERA:CheatUnavailable");
         }
     } else {
@@ -1208,9 +1243,11 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         .skirmish_spawn
         .as_ref()
         .ok_or("VERA:CheatUnavailable")?;
-    if is_campaign {
+    if use_trainer {
         let type_id = order.type_id.clone();
         let count = order.count;
+        let target_house = order.target_house.clone();
+        let target_label = order.target_label.clone();
         if state
             .match_state
             .sim_runtime
@@ -1230,22 +1267,32 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         else {
             return Err("VERA:CheatUnavailable");
         };
-        let effect = rt
-            .simulation
-            .trainer_spawn_units(&type_id, count, Some(cell), &rt.resources.rules)?;
+        let effect = rt.simulation.trainer_spawn_units(
+            &type_id,
+            count,
+            Some(cell),
+            target_house.as_deref(),
+            &rt.resources.rules,
+        )?;
         return Ok(match effect {
             crate::sim::skirmish_cheats::CheatEffect::Spawned {
                 placed,
                 requested,
                 type_id,
-            } => crate::i18n::tr_fill(
-                "VERA:CheatSpawn",
-                &[
-                    ("placed", &placed),
-                    ("count", &requested),
-                    ("unit", &type_id),
-                ],
-            ),
+            } => {
+                if let Some(label) = target_label {
+                    format!("Spawned {placed}/{requested} {type_id} for {label}")
+                } else {
+                    crate::i18n::tr_fill(
+                        "VERA:CheatSpawn",
+                        &[
+                            ("placed", &placed),
+                            ("count", &requested),
+                            ("unit", &type_id),
+                        ],
+                    )
+                }
+            }
             _ => String::new(),
         });
     }

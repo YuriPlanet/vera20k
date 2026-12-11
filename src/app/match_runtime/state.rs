@@ -142,6 +142,7 @@ impl MatchState {
         &mut super::sim_host::SimHost,
         &mut crate::app::match_diagnostics::MatchDiagnosticsState,
         &mut crate::app::input::state::MatchInputState,
+        &crate::map::houses::HouseColorMap,
         &mut bool,
         &mut crate::app::cheat_panel::CheatPanelState,
     ) {
@@ -149,6 +150,7 @@ impl MatchState {
             &mut self.sim_runtime,
             &mut self.match_diagnostics,
             &mut self.input,
+            &self.match_presentation.house_color_map,
             &mut self.sandbox_full_visibility,
             &mut self.cheat_panel,
         )
