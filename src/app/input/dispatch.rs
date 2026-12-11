@@ -38,21 +38,21 @@ mod unit_orders;
 // Sibling input modules the parts reach as `super::<module>`.
 use super::{commands, context_order, transport_orders};
 
-pub(crate) use control_groups::{
+pub use control_groups::{
     GroupPress, GroupPressAction, handle_control_group_command, queue_control_group_assignment,
 };
-#[cfg(all(test, tests_app_input_d_z))]
-use control_groups::{
+#[cfg(any(all(test, tests_app_input_d_z), feature = "test-support"))]
+pub use control_groups::{
     control_group_press_action, schedule_control_group_assignment, team_selection,
     team_walk_members,
 };
-pub(crate) use dev_tools::report_black_cell_causes;
+pub use dev_tools::report_black_cell_causes;
 #[cfg(feature = "dev-overlays")]
-pub(crate) use dev_tools::{
+pub use dev_tools::{
     cycle_terrain_cost_speed_type, request_debug_frame_step_if_paused, toggle_debug_overlay,
     toggle_debug_pause_flags,
 };
-pub(crate) use selection::{
+pub use selection::{
     CommittedSelection, KeyModifiers, SelectionCtx, apply_selection_action_line_policy,
     apply_selection_mutation, is_alt_held, is_ctrl_held, is_shift_held,
     queue_selection_snapshot_command, reconcile_selection_order_after_sim, selected_in_order,
@@ -68,22 +68,22 @@ use unit_orders::{
     deploy_key_command, deploy_key_commands, queue_area_guard_orders, queue_scatter_orders,
     queue_stop_orders,
 };
-pub(crate) use unit_orders::{
+pub use unit_orders::{
     queue_deploy_undeploy_for_selected, queue_guard_for_selected, queue_scatter_for_selected,
     queue_stop_for_selected,
 };
 
 #[path = "selection_navigation.rs"]
-pub(crate) mod selection_navigation;
+pub mod selection_navigation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ClickActionRoute<T> {
+pub enum ClickActionRoute<T> {
     ContextOrder(T),
     Selection,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SelectionVoicePolicy {
+pub enum SelectionVoicePolicy {
     FirstAdded,
     /// The team walks clear the latch after the first Select they *call*,
     /// whatever it returns (Recall `0x00731344`/`0x00731369`, AddTeam
@@ -95,29 +95,29 @@ pub(crate) enum SelectionVoicePolicy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SelectionActionLinePolicy {
+pub enum SelectionActionLinePolicy {
     Start,
     Preserve,
 }
 
-pub(crate) const ORDINARY_SELECTION_VOICE_POLICY: SelectionVoicePolicy =
+pub const ORDINARY_SELECTION_VOICE_POLICY: SelectionVoicePolicy =
     SelectionVoicePolicy::FirstAdded;
-pub(crate) const TYPE_SELECT_TAP_VOICE_POLICY: SelectionVoicePolicy =
+pub const TYPE_SELECT_TAP_VOICE_POLICY: SelectionVoicePolicy =
     SelectionVoicePolicy::EveryAdded;
-pub(crate) const TEAM_SELECTION_VOICE_POLICY: SelectionVoicePolicy =
+pub const TEAM_SELECTION_VOICE_POLICY: SelectionVoicePolicy =
     SelectionVoicePolicy::FirstAttempted;
-pub(crate) const HELD_TYPE_SELECT_VOICE_POLICY: SelectionVoicePolicy =
+pub const HELD_TYPE_SELECT_VOICE_POLICY: SelectionVoicePolicy =
     SelectionVoicePolicy::Suppressed;
-pub(crate) const ORDINARY_SELECTION_ACTION_LINE_POLICY: SelectionActionLinePolicy =
+pub const ORDINARY_SELECTION_ACTION_LINE_POLICY: SelectionActionLinePolicy =
     SelectionActionLinePolicy::Start;
-pub(crate) const TYPE_SELECT_TAP_ACTION_LINE_POLICY: SelectionActionLinePolicy =
+pub const TYPE_SELECT_TAP_ACTION_LINE_POLICY: SelectionActionLinePolicy =
     SelectionActionLinePolicy::Preserve;
 
 /// Ask the context action before applying selection/TypeSelect. Raw Shift
 /// cannot bypass WhatAction: Ctrl+Shift cancels the selection modifier, and
 /// Shift over bare ground is still Move (Techno700706..70071B/700B03).
 /// The context owner returns a selection click for Shift over an object.
-pub(crate) fn route_click_action_before_type_select<T>(
+pub fn route_click_action_before_type_select<T>(
     action: SelectAction,
     context_orders: bool,
     resolve_context_order: impl FnOnce(f32, f32) -> Option<T>,
@@ -135,7 +135,7 @@ pub(crate) fn route_click_action_before_type_select<T>(
 
 /// VERA-only input mapping. Explicit attack-move and force-command chords
 /// still accept a left-click target; an ordinary left click only selects.
-pub(crate) fn left_click_can_issue_orders(
+pub fn left_click_can_issue_orders(
     input: &MatchInputState,
     options_profile: &RetailOptionsProfile,
 ) -> bool {
@@ -147,7 +147,7 @@ pub(crate) fn left_click_can_issue_orders(
 
 /// What reaches `DisplayClass::BandBox_LeftUp @ 0x004AB9B0`.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum LeftUp {
+pub enum LeftUp {
     /// A tactical left release that held the capture, at the cursor. The
     /// release resolves its own pick and action (`0x00693271..0x0069328B`).
     Tactical,
@@ -165,7 +165,7 @@ pub(crate) enum LeftUp {
 
 /// Did the band rectangle cover any drawn object? Screen-space rectangle in, the
 /// native "is the box empty" answer out.
-pub(crate) fn band_caught_drawn_object(
+pub fn band_caught_drawn_object(
     config: &crate::app::config::Config,
     input: &MatchInputState,
     sim_runtime: &SimHost,
@@ -201,7 +201,7 @@ pub(crate) fn band_caught_drawn_object(
 }
 
 /// Clamp a live or released tactical drag endpoint to the tactical viewport.
-pub(crate) fn clamp_tactical_drag_endpoint(
+pub fn clamp_tactical_drag_endpoint(
     cursor_x: f32,
     cursor_y: f32,
     (left, top, width, height): (u32, u32, u32, u32),
@@ -218,7 +218,7 @@ pub(crate) fn clamp_tactical_drag_endpoint(
 /// (`0x005F5C20`), or with Ares (0, 1), a powered one
 /// (Set{Structure,Defense}TabCommandClass_Execute_Power, Ares.dll
 /// `10025150`/`10025130`, hooks `0x00535DB6`/`0x00535E76`).
-pub(crate) fn ready_tab_factory(
+pub fn ready_tab_factory(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     held: u64,
@@ -229,7 +229,7 @@ pub(crate) fn ready_tab_factory(
 /// Restrict a multi-silo superweapon view to the readiness of the clicked silo
 /// (`building_id`) so clicking a still-charging silo `#2` refuses cleanly via
 /// the native/Ares refusal path instead of firing ready silo `#1`.
-pub(crate) fn mask_view_for_silo(
+pub fn mask_view_for_silo(
     view: &mut crate::sim::superweapon::SuperWeaponView,
     building_id: Option<u64>,
     ares: bool,
@@ -294,9 +294,6 @@ mod item83_selection_order_tests;
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod deploy_key_tests;
-
-#[cfg(all(test, tests_app_input_d_z))]
-mod control_group_tests;
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod stop_command_tests {

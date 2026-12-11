@@ -44,18 +44,18 @@ struct Repeat {
 
 /// The types the local player has set to build endlessly.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct BuildRepeat {
+pub struct BuildRepeat {
     types: Vec<Repeat>,
 }
 
 impl BuildRepeat {
-    pub(crate) fn is_repeating(&self, type_id: &str) -> bool {
+    pub fn is_repeating(&self, type_id: &str) -> bool {
         self.types.iter().any(|repeat| repeat.type_id == type_id)
     }
 
     /// Turn the repeat for `type_id` on or off; answers whether it is now on.
     /// `scope` is the per-factory scope it keeps, `None` in stock play.
-    pub(crate) fn toggle(&mut self, type_id: &str, scope: Option<Vec<u64>>) -> bool {
+    pub fn toggle(&mut self, type_id: &str, scope: Option<Vec<u64>>) -> bool {
         if self.stop(type_id) {
             return false;
         }
@@ -68,7 +68,7 @@ impl BuildRepeat {
     }
 
     /// End the repeat for `type_id`; answers whether it was on.
-    pub(crate) fn stop(&mut self, type_id: &str) -> bool {
+    pub fn stop(&mut self, type_id: &str) -> bool {
         let before = self.types.len();
         self.types.retain(|repeat| repeat.type_id != type_id);
         self.types.len() != before
@@ -126,7 +126,7 @@ impl BuildRepeat {
 
 /// Whether Ctrl + left click may repeat a type of this strip: the mobile
 /// strips, the same ones Shift-Click Batch Queue fills.
-pub(crate) fn repeats(category: ProductionCategory) -> bool {
+pub fn repeats(category: ProductionCategory) -> bool {
     matches!(
         category,
         ProductionCategory::Infantry | ProductionCategory::Vehicle | ProductionCategory::Aircraft
@@ -134,7 +134,7 @@ pub(crate) fn repeats(category: ProductionCategory) -> bool {
 }
 
 /// Top up every repeated type once per game frame, before the frame's logic.
-pub(crate) fn top_up(
+pub fn top_up(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,

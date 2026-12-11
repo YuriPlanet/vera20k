@@ -42,7 +42,7 @@ const MAX_ORDERS: usize = 16;
 
 /// The Repair orders sent whose buildings are still held back.
 #[derive(Debug, Default)]
-pub(crate) struct AutoRepairState {
+pub struct AutoRepairState {
     /// Building and the last frame its order holds it back.
     sent: Vec<(u64, u64)>,
 }
@@ -51,7 +51,7 @@ impl AutoRepairState {
     /// Of the buildings that want repair, the ones to send the order now:
     /// those no earlier order holds back, at most [`MAX_ORDERS`]. Each is
     /// held back until frame `until`.
-    pub(crate) fn orders(&mut self, wanting: &[u64], now: u64, until: u64) -> Vec<u64> {
+    pub fn orders(&mut self, wanting: &[u64], now: u64, until: u64) -> Vec<u64> {
         self.sent.retain(|&(_, last)| now < last);
         let mut orders = Vec::new();
         for &building in wanting {
@@ -98,7 +98,7 @@ fn start_sounds(sim: &Simulation, rules: &RuleSet, building: u64) -> Vec<QuietSo
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames, while the option is
 /// on, send the Repair order to the local player's buildings that want it.
-pub(crate) fn frame_pass(
+pub fn frame_pass(
     input: &mut MatchInputState,
     sim_runtime: &mut SimHost,
     match_audio: &mut MatchAudioState,

@@ -15,11 +15,10 @@ pub(crate) mod network_match_driver;
 pub(crate) use vera20k_app_leaf::app::match_runtime::{frame_pacer, redraw_gate};
 pub(crate) mod sim_tick_driver;
 pub(crate) mod state;
-pub(crate) mod super_selection;
+pub(crate) use vera20k_app_input::app::match_runtime::{super_selection, watching};
 
 pub(crate) mod restore;
 pub(crate) mod stage_result;
-pub(crate) mod watching;
 
 #[cfg(feature = "telemetry-dashboard")]
 pub use vera20k_app_leaf::app::match_runtime::telemetry;

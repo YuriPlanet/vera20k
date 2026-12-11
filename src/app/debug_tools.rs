@@ -10,7 +10,7 @@ use crate::app::telemetry_server::{DebugCommand, DebugSwitch};
 use crate::sim::cheats::CheatFlags;
 
 /// A replaced world or a lost viewer invalidates every outstanding request.
-pub(crate) fn reset_session(
+pub fn reset_session(
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
     sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost,
 ) {
@@ -39,23 +39,23 @@ fn context(
 }
 
 /// Narrow disjoint borrows needed to service or apply offline debug commands.
-pub(crate) struct DebugToolsContext<'a> {
-    pub(crate) frame_pacer: &'a mut crate::app::match_runtime::frame_pacer::LocalFramePacer,
-    pub(crate) diag: &'a mut crate::app::diagnostics::state::DiagnosticsState,
-    pub(crate) screen: &'a crate::ui::game_screen::GameScreen,
-    pub(crate) session: &'a crate::app::match_runtime::session::MatchSession,
-    pub(crate) live_network_present: bool,
-    pub(crate) sim_runtime: &'a mut crate::app::match_runtime::sim_host::SimHost,
-    pub(crate) match_diagnostics: &'a mut crate::app::match_diagnostics::MatchDiagnosticsState,
-    pub(crate) scenario_exit_or_outcome: bool,
-    pub(crate) frame_stopped: bool,
-    pub(crate) sandbox_full_visibility: &'a mut bool,
-    pub(crate) debug_pause: &'a mut bool,
-    pub(crate) other_paused: bool,
+pub struct DebugToolsContext<'a> {
+    pub frame_pacer: &'a mut crate::app::match_runtime::frame_pacer::LocalFramePacer,
+    pub diag: &'a mut crate::app::diagnostics::state::DiagnosticsState,
+    pub screen: &'a crate::ui::game_screen::GameScreen,
+    pub session: &'a crate::app::match_runtime::session::MatchSession,
+    pub live_network_present: bool,
+    pub sim_runtime: &'a mut crate::app::match_runtime::sim_host::SimHost,
+    pub match_diagnostics: &'a mut crate::app::match_diagnostics::MatchDiagnosticsState,
+    pub scenario_exit_or_outcome: bool,
+    pub frame_stopped: bool,
+    pub sandbox_full_visibility: &'a mut bool,
+    pub debug_pause: &'a mut bool,
+    pub other_paused: bool,
 }
 
 /// Runs outside tick admission so a paused game can answer a control request.
-pub(crate) fn service(ctx: &mut DebugToolsContext<'_>) {
+pub fn service(ctx: &mut DebugToolsContext<'_>) {
     if ctx.sim_runtime.is_lent() || ctx.sim_runtime.has_pending_job_result() {
         return;
     }
@@ -176,7 +176,7 @@ fn set_flags(
         );
 }
 
-pub(crate) fn toggle_reveal(
+pub fn toggle_reveal(
     session: &crate::app::match_runtime::session::MatchSession,
     live_network_present: bool,
     sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost,
@@ -204,7 +204,7 @@ pub(crate) fn toggle_reveal(
     );
 }
 
-pub(crate) fn toggle_inspector(sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost) {
+pub fn toggle_inspector(sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost) {
     if let Some(runtime) = sim_runtime.write_sim(SimWrite::Debug) {
         let enabled = !runtime.simulation.debug_event_logging();
         runtime.simulation.set_debug_event_logging(enabled);
@@ -269,7 +269,7 @@ fn apply(ctx: &mut DebugToolsContext<'_>, command: DebugCommand) {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
 

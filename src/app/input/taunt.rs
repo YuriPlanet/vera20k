@@ -41,7 +41,7 @@ fn taunt_byte(country: u16, number: u8) -> u8 {
 /// plays locally before any send (`0x00536438`), and the packet goes to
 /// every Multiplay House whose chat-mask byte is set
 /// (`0x0053645A..0x0053652B`); alliance does not matter.
-pub(crate) fn execute(
+pub fn execute(
     shell_runtime: &mut MultiplayerShellRuntime,
     mode: SessionMode,
     session: &mut MatchSession,
@@ -96,7 +96,7 @@ pub(crate) fn execute(
 /// Receive `0x0048D9BD..0x0048DA35`: the receiver's own TauntsOn is the only
 /// gate; it plays the sender's country voice from the byte, whoever sent it
 /// and whatever the receiver's chat mask, alliances or defeat.
-pub(crate) fn receive(
+pub fn receive(
     shell_runtime: &MultiplayerShellRuntime,
     mode: SessionMode,
     sim_runtime: &SimHost,

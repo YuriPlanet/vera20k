@@ -47,44 +47,44 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 /// Plain-data side effects produced by a pure in-match chat step
 /// (`Layer::Messages`) for higher layers (`Entry`) to apply.
 #[derive(Debug, Default)]
-pub(crate) struct ChatEffects {
-    pub(crate) sounds: UiSounds,
+pub struct ChatEffects {
+    pub sounds: UiSounds,
     /// Radar events from beacon label broadcasts (`(rx, ry)`).
-    pub(crate) radar_events: Vec<(u16, u16)>,
+    pub radar_events: Vec<(u16, u16)>,
     /// Whole-line `/pause` (`true`) or `/resume` (`false`) commands typed in
     /// network chat, for `pause_menu::chat_command`.
-    pub(crate) pause_commands: Vec<bool>,
+    pub pause_commands: Vec<bool>,
     /// Offline skirmish slash commands to execute (e.g. `/money 10000`, `/spawn ...`).
-    pub(crate) skirmish_commands: Vec<String>,
+    pub skirmish_commands: Vec<String>,
     /// True when opening skirmish chat or pressing Esc with a skirmish spawn
     /// armed should cancel the armed spawn order.
-    pub(crate) cancel_skirmish_spawn: bool,
+    pub cancel_skirmish_spawn: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct SpawnOrder {
+pub struct SpawnOrder {
     type_id: String,
     count: u16,
 }
 
 impl SpawnOrder {
-    pub(crate) fn type_id(&self) -> &str {
+    pub fn type_id(&self) -> &str {
         &self.type_id
     }
 
-    pub(crate) fn count(&self) -> u16 {
+    pub fn count(&self) -> u16 {
         self.count
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum SkirmishCommand {
+pub enum SkirmishCommand {
     Help,
     Apply(SkirmishCheat),
     Place(SpawnOrder),
 }
 
-pub(crate) fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static str> {
+pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static str> {
     const USAGE: &str = "VERA:CheatUsage";
     let mut words = line.split_ascii_whitespace();
     let name = words
@@ -121,7 +121,7 @@ pub(crate) fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'st
 
 /// `[0xABCE18]`: who the open line goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum ChatTarget {
+pub enum ChatTarget {
     #[default]
     None,
     /// Local messages and cheat commands in an offline skirmish.
@@ -138,7 +138,7 @@ pub(crate) enum ChatTarget {
 /// Post_Map_Init (`0x00686B08`) set every mask byte, so a new scenario
 /// starts from `default()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ChatState {
+pub struct ChatState {
     target: ChatTarget,
     /// Indexed by House array index. Dialog 0x73 writes it (`0x006582C3`);
     /// the local player's own byte is never written there.
@@ -204,7 +204,7 @@ impl ChatState {
         }
     }
 
-    pub(crate) fn listens(&self, house_index: usize) -> bool {
+    pub fn listens(&self, house_index: usize) -> bool {
         // VERA extends the native eight-byte mask to actual House indices,
         // including player Houses after Neutral/Special in a large roster.
         !self.muted.contains(&house_index)
@@ -212,7 +212,7 @@ impl ChatState {
 
     /// A chat box click: the byte takes the box's new check state
     /// (`HIWORD(wParam) == 1`, `0x00658294..0x006582C3`).
-    pub(crate) fn set_listens(&mut self, house_index: usize, listens: bool) {
+    pub fn set_listens(&mut self, house_index: usize, listens: bool) {
         if listens {
             self.muted.remove(&house_index);
         } else {
@@ -221,7 +221,7 @@ impl ChatState {
     }
 
     /// MPlayer_Defeated's local branch (`0x004FC23E`) sets every byte.
-    pub(crate) fn local_player_defeated(&mut self) {
+    pub fn local_player_defeated(&mut self) {
         self.muted.clear();
     }
 }
@@ -269,7 +269,7 @@ fn edit_keys(edge: &InGameKeyEdge<'_>) -> Vec<EditKey> {
 
 /// The pre-hook for one in-game key edge. True when the key is consumed:
 /// it opened the edit, or an edit is open (Input zeroes every key's slot).
-pub(crate) fn key_edge(
+pub fn key_edge(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     beacons: &mut BeaconManager,
@@ -354,7 +354,7 @@ pub(crate) fn key_edge(
 
 /// The pre-hook's head (`0x0055E42C..0x0055E465`): every unit queued from
 /// WM_IME_CHAR at `0xB730EC` goes to Input before the frame's key.
-pub(crate) fn commit_text(
+pub fn commit_text(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     beacons: &mut BeaconManager,
@@ -399,7 +399,7 @@ pub(crate) fn commit_text(
 /// The pre-hook's composition test `[0x00B7356C]` (`0x0055E671`): while an
 /// input-method composition is open, the selected beacon's label follows
 /// the line and the composition.
-pub(crate) fn composition_changed(
+pub fn composition_changed(
     ime: &ImeState,
     messages: &mut MatchMessagesState,
     beacons: &mut BeaconManager,
@@ -490,7 +490,7 @@ fn edit_beacon_and_apply(
 
 /// A right press or release (key 2 or `0x802`) ends an open edit; the game
 /// still handles the click.
-pub(crate) fn right_button(
+pub fn right_button(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     beacons: &mut BeaconManager,
@@ -528,7 +528,7 @@ pub(crate) fn right_button(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-pub(crate) fn open_touch_edit(
+pub fn open_touch_edit(
     ctx: &mut MessageCtx<'_>,
     session: &MatchSession,
     strings: &Strings,
@@ -561,7 +561,7 @@ pub(crate) fn open_touch_edit(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-pub(crate) fn send_line(
+pub fn send_line(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     beacons: &mut BeaconManager,
@@ -602,7 +602,7 @@ pub(crate) fn send_line(
 
 /// Android: one Backspace in the open chat edit.
 #[cfg(target_os = "android")]
-pub(crate) fn backspace(
+pub fn backspace(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     beacons: &mut BeaconManager,
@@ -628,7 +628,7 @@ pub(crate) fn backspace(
 /// Android: a tap on the message lane while the edit is open sends it, as
 /// Enter does; returns whether it did.
 #[cfg(target_os = "android")]
-pub(crate) fn send_touch(
+pub fn send_touch(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     beacons: &mut BeaconManager,
@@ -922,7 +922,7 @@ fn pause_command(line: &str) -> Option<bool> {
 
 /// VERA: a line this game sends to everyone by itself, sent and echoed like
 /// a typed one: the caught-up line (`network_match::post_caught_up`).
-pub(crate) fn send_to_all(
+pub fn send_to_all(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     session_mode: SessionMode,
@@ -1044,7 +1044,7 @@ fn route(
 /// the Multiplay Houses whose chat-mask byte is set. The taunt command has
 /// already refused a local player who is out, so the observer gate never
 /// refuses here.
-pub(crate) fn listener_peers(
+pub fn listener_peers(
     session: &crate::app::match_runtime::session::MatchSession,
     sim_runtime: &SimHost,
     chat: &ChatState,
@@ -1101,7 +1101,7 @@ fn route_houses(
 /// Returns the UTF-16 units for optional WOL translation.
 /// RESIDUAL: the `-MESSAGES` game-name hash filter (`[0xA8D60D]`, off by
 /// default) is not ported; the switch is accepted and ignored.
-pub(crate) fn receive_packet(
+pub fn receive_packet(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     name: &str,

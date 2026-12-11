@@ -37,7 +37,7 @@ fn formation_units(
 
 /// How many of the selection's units a VERA formation line or block would
 /// order: one dot each.
-pub(crate) fn formation_unit_count(
+pub fn formation_unit_count(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -97,7 +97,7 @@ fn heading_cell(entity: &crate::sim::game_entity::GameEntity) -> (i32, i32) {
 ///
 /// Returns `false`, having ordered nothing, in Planning Mode and when fewer
 /// than two units can take a point; the release is then an ordinary click.
-pub(crate) fn queue_formation_line(
+pub fn queue_formation_line(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -217,7 +217,7 @@ fn clamp_to_cell(cell: (i32, i32)) -> (u16, u16) {
 /// heading for; pressed on units that are one locked formation already, it
 /// unlocks them. Says which happened in the message list. Fewer than two
 /// units cannot be locked.
-pub(crate) fn toggle_formation_lock(
+pub fn toggle_formation_lock(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,

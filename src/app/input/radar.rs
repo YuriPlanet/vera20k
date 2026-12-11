@@ -46,11 +46,11 @@ use winit::event::MouseButton;
 /// Presentation-side minimap geometry and hit-test facts captured at the
 /// `Entry`/`Presentation` boundary for `Layer::Input` radar queries.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct RadarCursorSnapshot {
-    pub(crate) over_radar_gadget: bool,
-    pub(crate) minimap_shown: bool,
-    pub(crate) over_minimap_image: bool,
-    pub(crate) target: Option<NativeRadarInputTarget>,
+pub struct RadarCursorSnapshot {
+    pub over_radar_gadget: bool,
+    pub minimap_shown: bool,
+    pub over_minimap_image: bool,
+    pub target: Option<NativeRadarInputTarget>,
 }
 
 /// An action `RadarClass::Action` keeps. Its keep table (`0x00653F04`,
@@ -59,7 +59,7 @@ pub(crate) struct RadarCursorSnapshot {
 /// LightningStorm, ParaDrop, AmerParaDrop, PsychicDominator, SpyPlane and
 /// PsychicReveal targeting actions, and drops every other one like Action0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RadarAction {
+pub enum RadarAction {
     /// Move (1).
     Move,
     /// Move or Attack while the attack-move chord or mode is active, which
@@ -95,7 +95,7 @@ pub(crate) enum RadarAction {
 impl RadarAction {
     /// The keep table for the selection's action as the cursor's What_Action
     /// port answers it ([`ActionQuery::selection_action`]).
-    pub(crate) fn kept(kind: CursorFeedbackKind) -> Option<Self> {
+    pub fn kept(kind: CursorFeedbackKind) -> Option<Self> {
         use CursorFeedbackKind as Kind;
         Some(match kind {
             Kind::Move => Self::Move,
@@ -157,7 +157,7 @@ impl RadarAction {
     /// mini set. Row 52 has none and keeps its main set (`0x005BDCA3`).
     /// `lead_moves_to_shroud` is whether the first selected object's type has
     /// MoveToShroud (`0x004AB3EC..0x004AB42B`).
-    pub(crate) fn cursor(self, shrouded: bool, lead_moves_to_shroud: bool) -> CursorId {
+    pub fn cursor(self, shrouded: bool, lead_moves_to_shroud: bool) -> CursorId {
         match self {
             // Row 18 in both switches.
             Self::Move => CursorId::MinimapMove,
@@ -196,7 +196,7 @@ impl RadarAction {
 /// A superweapon targeting action the radar keeps, by the armed type's
 /// `[SuperWeaponTypes]` index ([`armed_action`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RadarSuperWeapon {
+pub enum RadarSuperWeapon {
     /// Nuke (0x14), index 0.
     Nuke,
     /// LightningStorm (0x26), index 2.
@@ -216,7 +216,7 @@ pub(crate) enum RadarSuperWeapon {
 impl RadarSuperWeapon {
     /// The action's name in the ActionType table (`0x007E4C50`), which
     /// `CCINIClass::ReadAction @ 0x00474EE0` matches `Action=` against.
-    pub(crate) const fn action_name(self) -> &'static str {
+    pub const fn action_name(self) -> &'static str {
         match self {
             Self::Nuke => "Nuke",
             Self::LightningStorm => "LightningStorm",
@@ -279,7 +279,7 @@ const fn armed_action(index: usize) -> Armed {
 /// Techno (vt+0x74) or on the Cell (vt+0x70, mouse-over 0), shrouded or not:
 /// with Ctrl an armed building's Attack stays over shroud (`0x00447540`),
 /// which the shrouded switch draws with the Move mini (`0x004AB35A`).
-pub(crate) fn action(
+pub fn action(
     query: &ActionQuery<'_>,
     armed: Option<usize>,
     cell: (u16, u16),
@@ -332,7 +332,7 @@ pub(crate) fn action(
 /// mode just recentres the view. With the option on, that click answers the
 /// beacon action the tactical release places (`0x006929AF`, `0x004AC033`).
 /// Any action gamemd's radar does answer keeps priority.
-pub(crate) fn with_minimap_beacon(
+pub fn with_minimap_beacon(
     native: Option<RadarAction>,
     enabled: bool,
     beacon_mode: bool,
@@ -349,7 +349,7 @@ pub(crate) fn with_minimap_beacon(
 /// ([`with_minimap_beacon`]), which VERA's right-click scheme otherwise
 /// leaves the left press to the camera for.
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for minimap beacon check")]
-pub(crate) fn minimap_beacon_armed(
+pub fn minimap_beacon_armed(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     sandbox_full_visibility: bool,
@@ -455,7 +455,7 @@ fn hover(
 
 /// What `RadarClass::Action @ 0x006539D0` writes to the cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RadarCursor {
+pub enum RadarCursor {
     /// It writes none, and the last cursor stays: nothing else's region
     /// covers the map gadget (`0x00B04A10`).
     Kept,
@@ -471,7 +471,7 @@ pub(crate) enum RadarCursor {
 /// `0x00653ECB`), so a press dragged off it leaves the cursor to what lies
 /// there.
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar cursor")]
-pub(crate) fn cursor(
+pub fn cursor(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     sandbox_full_visibility: bool,
@@ -531,7 +531,7 @@ fn written_cursor(
 /// Retain an order press on the online radar image until the same button
 /// releases. Hit admission is Radar6539E6..653A83; MatchInputState owns the
 /// pending button and selection-drag cancellation.
-pub(crate) fn begin_order_press(
+pub fn begin_order_press(
     input: &mut MatchInputState,
     over_minimap_image: bool,
     button: MouseButton,
@@ -546,7 +546,7 @@ pub(crate) fn begin_order_press(
 /// no action so the caller recentres the camera on the minimap pick; an
 /// admitted action waits for release.
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar press")]
-pub(crate) fn begin_context_press(
+pub fn begin_context_press(
     input: &mut MatchInputState,
     sim_runtime: &SimHost,
     sandbox_full_visibility: bool,
@@ -580,7 +580,7 @@ pub(crate) fn begin_context_press(
 /// superweapons on, the armed type for an Ares action or its own `Action=`,
 /// else none ([`crate::app::input::commands::special_place_type`]).
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar release")]
-pub(crate) fn finish_order_press(
+pub fn finish_order_press(
     input: &mut MatchInputState,
     sim_runtime: &SimHost,
     sandbox_full_visibility: bool,
@@ -633,7 +633,7 @@ pub(crate) fn finish_order_press(
 
 /// Whether the minimap snapshot should recentre the camera: over the minimap
 /// image and not on the empty Cell `(0, 0)` (`0x00653D84..0x00653D8C`).
-pub(crate) fn should_centre_view_on_pick(snapshot: RadarCursorSnapshot) -> bool {
+pub fn should_centre_view_on_pick(snapshot: RadarCursorSnapshot) -> bool {
     snapshot.over_minimap_image && !snapshot.target.is_some_and(|target| target.cell == (0, 0))
 }
 

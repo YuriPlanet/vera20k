@@ -190,6 +190,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/input/taunt.rs", Layer::Messages),
     ("app/input/tooltips.rs", Layer::Presentation),
     ("app/input_driver.rs", Layer::Entry),
+    ("app/input_layer/", Layer::Input),
     ("app/lan_service", Layer::Services),
     ("app/lan_service_driver/", Layer::Entry),
     ("app/loading/", Layer::Entry),

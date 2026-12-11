@@ -15,7 +15,7 @@ use crate::render::tile_atlas::TileAtlas;
 /// fixes: the vision system never revealed it, or it was revealed but its tile key is
 /// missing from the atlas. Both look identical on screen, so this counts them separately
 /// instead of leaving the diagnosis to guesswork.
-pub(crate) fn report_black_cell_causes(
+pub fn report_black_cell_causes(
     terrain_grid: Option<&TerrainGrid>,
     tile_atlas: Option<&TileAtlas>,
     sim_runtime: &SimHost,
@@ -106,7 +106,7 @@ pub(crate) fn report_black_cell_causes(
 
 /// Toggle one dev-chord overlay and log its new state.
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn toggle_debug_overlay(overlays: &mut DebugOverlays, overlay: DebugOverlay) {
+pub fn toggle_debug_overlay(overlays: &mut DebugOverlays, overlay: DebugOverlay) {
     let shown = overlays.toggle(overlay);
     let (name, on) = match overlay {
         DebugOverlay::TerrainCosts => ("Debug terrain cost overlay", "ON"),
@@ -127,7 +127,7 @@ pub(crate) fn toggle_debug_overlay(overlays: &mut DebugOverlays, overlay: DebugO
 }
 
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn cycle_terrain_cost_speed_type(
+pub fn cycle_terrain_cost_speed_type(
     overlays: &mut DebugOverlays,
     sim_runtime: &SimHost,
     forward: bool,
@@ -140,7 +140,7 @@ pub(crate) fn cycle_terrain_cost_speed_type(
 }
 
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn request_debug_frame_step_if_paused(frame_step: &mut DebugFrameStep, paused: bool) {
+pub fn request_debug_frame_step_if_paused(frame_step: &mut DebugFrameStep, paused: bool) {
     if paused {
         frame_step.request();
     }
@@ -151,7 +151,7 @@ pub(crate) fn request_debug_frame_step_if_paused(frame_step: &mut DebugFrameStep
 /// On resume, local frame admission is re-anchored so elapsed modal time
 /// cannot cause a catch-up frame.
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn toggle_debug_pause_flags(
+pub fn toggle_debug_pause_flags(
     frame_pacer: &mut LocalFramePacer,
     debug_pause: &mut bool,
     other_paused: bool,

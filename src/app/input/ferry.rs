@@ -54,10 +54,10 @@ type Cell = (u16, u16);
 /// Logic frames between two looks at the routes.
 const CHECK_INTERVAL: u64 = 8;
 /// Radius of the pick-up circle in cells, measured between cell centres.
-pub(crate) const PICKUP_RADIUS_CELLS: i64 = 4;
+pub const PICKUP_RADIUS_CELLS: i64 = 4;
 /// Radius of the drop zone in cells: a transport leaving for the drop spot
 /// heads for the free cell nearest the spot within it.
-pub(crate) const DROP_RADIUS_CELLS: i64 = 3;
+pub const DROP_RADIUS_CELLS: i64 = 3;
 /// A loading transport farther than this from its pick-up spot has been
 /// driven away.
 const LEASH_CELLS: i64 = PICKUP_RADIUS_CELLS + 3;
@@ -117,7 +117,7 @@ enum Leg {
 
 /// What one look reads from a route's live transport.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct TransportFacts {
+pub struct TransportFacts {
     pub cell: Cell,
     /// On Guard with no destination and a locomotor at rest.
     pub idle: bool,
@@ -136,7 +136,7 @@ pub(crate) struct TransportFacts {
 
 /// The order a look sends for a route's transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FerryAction {
+pub enum FerryAction {
     None,
     /// Move to a leg's end: the pick-up spot, or the drop zone.
     MoveTo(Cell),
@@ -149,7 +149,7 @@ pub(crate) enum FerryAction {
 
 /// One transport's route and where it is on it.
 #[derive(Debug, Clone)]
-pub(crate) struct FerryRoute {
+pub struct FerryRoute {
     transport: u64,
     pickup: Cell,
     drop: Cell,
@@ -173,7 +173,7 @@ pub(crate) struct FerryRoute {
 }
 
 impl FerryRoute {
-    pub(crate) fn new(transport: u64, pickup: Cell, drop: Cell, passengers: u32, now: u64) -> Self {
+    pub fn new(transport: u64, pickup: Cell, drop: Cell, passengers: u32, now: u64) -> Self {
         Self {
             transport,
             pickup,
@@ -190,7 +190,7 @@ impl FerryRoute {
     }
 
     /// The same route through these waypoints.
-    pub(crate) fn with_via(mut self, via: Vec<Cell>) -> Self {
+    pub fn with_via(mut self, via: Vec<Cell>) -> Self {
         self.via = via;
         self
     }
@@ -269,7 +269,7 @@ impl FerryRoute {
     }
 
     /// Advance the route by one look and name the order to send.
-    pub(crate) fn step(&mut self, transport: &TransportFacts, now: u64) -> FerryAction {
+    pub fn step(&mut self, transport: &TransportFacts, now: u64) -> FerryAction {
         if !transport.idle {
             self.seen_busy = true;
         }
@@ -393,7 +393,7 @@ impl Boarder {
 
 /// The local player's ferry routes and the armed drop click.
 #[derive(Debug, Default)]
-pub(crate) struct FerryState {
+pub struct FerryState {
     /// The Ferry key was pressed: the next left click names the drop spot.
     armed: bool,
     /// The Planning Mode key, held while the click is armed: clicks add
@@ -411,12 +411,12 @@ pub(crate) struct FerryState {
 }
 
 impl FerryState {
-    pub(crate) fn armed(&self) -> bool {
+    pub fn armed(&self) -> bool {
         self.armed
     }
 
     /// Drop the armed click; whether there was one.
-    pub(crate) fn disarm(&mut self) -> bool {
+    pub fn disarm(&mut self) -> bool {
         self.via_key = None;
         self.pending_via.clear();
         std::mem::take(&mut self.armed)
@@ -439,18 +439,18 @@ impl FerryState {
     }
 
     /// Whether the waypoint key is held: the armed click adds a waypoint.
-    pub(crate) fn waypoint_click(&self) -> bool {
+    pub fn waypoint_click(&self) -> bool {
         self.armed && self.via_key.is_some()
     }
 
     /// End the routes of these transports, as the Stop key does.
-    pub(crate) fn end_for(&mut self, transports: &[u64]) {
+    pub fn end_for(&mut self, transports: &[u64]) {
         self.routes
             .retain(|route| !transports.contains(&route.transport));
     }
 
     /// Add a route; a transport's earlier route is replaced.
-    pub(crate) fn add(&mut self, route: FerryRoute) {
+    pub fn add(&mut self, route: FerryRoute) {
         self.end_for(&[route.transport]);
         if self.routes.len() < MAX_ROUTES {
             self.routes.push(route);
@@ -459,7 +459,7 @@ impl FerryState {
 
     /// One look at every route: the orders to send, in issue order. Routes
     /// that ended are dropped.
-    pub(crate) fn check(
+    pub fn check(
         &mut self,
         sim: &Simulation,
         rules: &RuleSet,
@@ -898,7 +898,7 @@ fn find_selected_transports(input: &MatchInputState, sim_runtime: &SimHost) -> V
 
 /// The Ferry key: arm the drop click when a transport is selected; a second
 /// press drops it again.
-pub(crate) fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost) {
+pub fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost) {
     if input.ferry.disarm() {
         return;
     }
@@ -910,7 +910,7 @@ pub(crate) fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost)
 /// add waypoints. Going down and coming up it gives Planning Mode's own
 /// sounds (`StartPlanningModeSound`, `EndPlanningModeSound`), as the key does
 /// there.
-pub(crate) fn via_key_edge(
+pub fn via_key_edge(
     input: &mut MatchInputState,
     match_audio: &mut MatchAudioState,
     rules: Option<&RuleSet>,
@@ -971,7 +971,7 @@ fn route_for(
 
 /// The armed left click: every selected transport ferries from where it
 /// stands to the clicked cell. Returns whether the click was taken.
-pub(crate) fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> bool {
+pub fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> bool {
     // With the Planning Mode key held, the click is a waypoint and the drop
     // click stays armed.
     if input.ferry.waypoint_click() {
@@ -1040,13 +1040,13 @@ pub(crate) fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> 
 }
 
 /// The Stop key ends the selected transports' routes.
-pub(crate) fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
+pub fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
     input.ferry.end_for(selected);
 }
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames look at the routes
 /// and send their orders.
-pub(crate) fn frame_pass(
+pub fn frame_pass(
     input: &mut MatchInputState,
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,
@@ -1152,14 +1152,14 @@ fn find_armed_preview(
 
 /// Whether the armed drop click would be taken where the cursor is; `None`
 /// while none is armed. The cursor shows a refusal.
-pub(crate) fn armed_click_accepted(input: &MatchInputState, sim_runtime: &SimHost) -> Option<bool> {
+pub fn armed_click_accepted(input: &MatchInputState, sim_runtime: &SimHost) -> Option<bool> {
     armed_preview(input, sim_runtime).map(|(_, _, accepted)| accepted)
 }
 
 /// One circle of the ferry's marks: the corners of a closed line, in leptons
 /// at the height of the ground under its centre.
 #[derive(Debug, Clone)]
-pub(crate) struct FerryRing {
+pub struct FerryRing {
     pub points: Vec<DriveCoord>,
     /// The drop zone's circle; otherwise a pick-up area's.
     pub drop: bool,
@@ -1182,7 +1182,7 @@ fn shown_routes(
 
 /// A ferry's waypoints as one path of cells, drawn in Planning Mode's look.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FerryPath {
+pub struct FerryPath {
     /// The pick-up spot, the waypoints in order, and the drop spot once it is
     /// clicked.
     pub cells: Vec<Cell>,
@@ -1194,7 +1194,7 @@ pub(crate) struct FerryPath {
 /// The waypoint paths to draw: one for each selected transport's route that
 /// has waypoints, and while the drop click is armed one from each selected
 /// transport through the waypoints clicked so far.
-pub(crate) fn waypoint_paths(
+pub fn waypoint_paths(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     is_selected: impl Fn(u64) -> bool,
@@ -1231,7 +1231,7 @@ pub(crate) fn waypoint_paths(
 /// pick-up area and one around its drop zone; and, while a drop click is
 /// armed, the same circles for the selected transports and the cell under the
 /// cursor. The waypoints are [`waypoint_paths`].
-pub(crate) fn marks(
+pub fn marks(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     is_selected: impl Fn(u64) -> bool,

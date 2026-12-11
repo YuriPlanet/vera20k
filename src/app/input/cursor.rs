@@ -37,34 +37,34 @@ use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 /// in-game menus' `State_Machine` (`0x0048C8B0`) shows it on entry and hides
 /// it once on exit while the Scenario lock is set.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct CursorVisibility {
+pub struct CursorVisibility {
     level: i32,
 }
 
 impl CursorVisibility {
-    pub(crate) fn level(self) -> i32 {
+    pub fn level(self) -> i32 {
         self.level
     }
 
     /// Supply a native WWMouse prior in tests. LoadMission559D60 restores the
     /// pre-load depth; production keeps this client's existing counter across
     /// the view transition. Every i32 is a valid stored WWMouse depth.
-    #[cfg(test)]
-    pub(crate) fn restore_level(&mut self, level: i32) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restore_level(&mut self, level: i32) {
         self.level = level;
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.level = 0;
     }
 
-    pub(crate) fn is_visible(self) -> bool {
+    pub fn is_visible(self) -> bool {
         self.level >= 0
     }
 
     /// `State_Machine` entry shows the mouse until `GetShowLevel` (`+0x28`)
     /// reads 0 (`ShowCursor` `+0x10`, `0x0048C928..0x0048C94F`).
-    pub(crate) fn show_for_menus(&mut self) {
+    pub fn show_for_menus(&mut self) {
         self.level = 0;
     }
 
@@ -72,13 +72,13 @@ impl CursorVisibility {
     /// (`+0xC`) once when the Scenario's input lock (`+0x35A2`) is set, read
     /// after any load the menus made: `LoadOptionsClass::LoadMission`
     /// (`0x00559D60`) restores the depth it was called at.
-    pub(crate) fn leave_menus(&mut self, locked: bool) {
+    pub fn leave_menus(&mut self, locked: bool) {
         if locked {
             self.level -= 1;
         }
     }
 
-    pub(crate) fn apply_input_lock(&mut self, locked: bool, was_locked: bool) {
+    pub fn apply_input_lock(&mut self, locked: bool, was_locked: bool) {
         if locked {
             if self.level == 0 {
                 self.level = -1;
@@ -100,13 +100,13 @@ impl CursorVisibility {
 /// Read with the world home and kept for the draws beside a lent tick
 /// (`sim_host::home_answer`).
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CursorTargets {
-    pub(crate) selected: Vec<u64>,
-    pub(crate) hover: Option<HoverObject>,
+pub struct CursorTargets {
+    pub selected: Vec<u64>,
+    pub hover: Option<HoverObject>,
 }
 
 impl CursorTargets {
-    pub(crate) fn read(
+    pub fn read(
         input: &MatchInputState,
         sim_runtime: &SimHost,
         rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -122,25 +122,25 @@ impl CursorTargets {
 /// Read-only presentation facts captured at the `Entry`/`Presentation`
 /// boundary for [`current_cursor_feedback_kind`] (`Layer::Input`).
 #[derive(Clone, Copy)]
-pub(crate) struct CursorPresentationFacts<'a> {
-    pub(crate) in_game_menu_open: bool,
-    pub(crate) over_radar_top_button: bool,
-    pub(crate) radar_snapshot: RadarCursorSnapshot,
-    pub(crate) over_sidebar_view: bool,
-    pub(crate) over_left_sw_bar: bool,
-    pub(crate) over_super_timer_toggle: bool,
-    pub(crate) pointer_over_chrome: bool,
-    pub(crate) gadgets: &'a SidebarGadgetState,
-    pub(crate) beacons: &'a BeaconManager,
-    pub(crate) painted_anchors: &'a PaintedAnchors,
-    pub(crate) camera_world: CameraWorld<'a>,
+pub struct CursorPresentationFacts<'a> {
+    pub in_game_menu_open: bool,
+    pub over_radar_top_button: bool,
+    pub radar_snapshot: RadarCursorSnapshot,
+    pub over_sidebar_view: bool,
+    pub over_left_sw_bar: bool,
+    pub over_super_timer_toggle: bool,
+    pub pointer_over_chrome: bool,
+    pub gadgets: &'a SidebarGadgetState,
+    pub beacons: &'a BeaconManager,
+    pub painted_anchors: &'a PaintedAnchors,
+    pub camera_world: CameraWorld<'a>,
 }
 
 /// The cursor feedback for this frame's `targets`. Its action asks the live
 /// objects, so it is answered with the world home and kept for the draws
 /// beside a lent tick (`sim_host::home_answer`).
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for cursor feedback")]
-pub(crate) fn current_cursor_feedback_kind(
+pub fn current_cursor_feedback_kind(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -522,31 +522,31 @@ fn find_cursor_feedback_kind(
 /// RadarClass::Action's (`0x006539D0`) for the radar. Both resolve one object
 /// for the whole selection (`SelectBestObjectForAction @ 0x005353D0`) and
 /// answer its What_Action, which reads the modifier keys itself.
-pub(crate) struct ActionQuery<'a> {
-    pub(crate) sim: &'a crate::sim::world::Simulation,
-    pub(crate) rules: Option<&'a crate::rules::ruleset::RuleSet>,
-    pub(crate) overlays: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
-    pub(crate) viewer: Option<crate::sim::intern::InternedId>,
-    pub(crate) selected: &'a [u64],
-    pub(crate) modifier: super::context_order::OrderModifier,
-    pub(crate) force_move_key: bool,
+pub struct ActionQuery<'a> {
+    pub sim: &'a crate::sim::world::Simulation,
+    pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    pub overlays: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+    pub viewer: Option<crate::sim::intern::InternedId>,
+    pub selected: &'a [u64],
+    pub modifier: super::context_order::OrderModifier,
+    pub force_move_key: bool,
     /// The force-fire key's own state, which Ares' Ivan rung reads
     /// ([`super::context_order::ares_ivan_grinds`]); [`Self::modifier`]
     /// drops it from a Ctrl+Shift chord the selection cannot attack-move.
-    pub(crate) force_fire_key: bool,
-    pub(crate) order_mode: crate::app::types::OrderMode,
-    pub(crate) planning: bool,
+    pub force_fire_key: bool,
+    pub order_mode: crate::app::types::OrderMode,
+    pub planning: bool,
     /// The Cell What_Action's mouse-over argument
     /// ([`crate::sim::world::CellActionQuery::mouse_over`]): 1 from the
     /// cursor update (`0x0069300B`), 0 from the radar (`0x00653C9A`).
-    pub(crate) mouse_over: bool,
+    pub mouse_over: bool,
     /// The sandbox's full-visibility switch, under which no Cell is hidden.
-    pub(crate) full_visibility: bool,
+    pub full_visibility: bool,
 }
 
 impl<'a> ActionQuery<'a> {
     #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for action query")]
-    pub(crate) fn new(
+    pub fn new(
         input: &MatchInputState,
         sim_runtime: &SimHost,
         sandbox_full_visibility: bool,
@@ -590,7 +590,7 @@ impl<'a> ActionQuery<'a> {
 
     /// Whether the local player sees `cell`. Over a shrouded or fogged Cell
     /// no object is offered and the Cell's What_Action answers.
-    pub(crate) fn cell_visible(&self, (rx, ry): (u16, u16)) -> bool {
+    pub fn cell_visible(&self, (rx, ry): (u16, u16)) -> bool {
         cell_visibility_for_local_owner(
             self.viewer,
             Some(self.sim.fog()),
@@ -605,7 +605,7 @@ impl<'a> ActionQuery<'a> {
     /// (`MapClass::IsShrouded @ 0x00586360`), which the tactical cursor
     /// (`0x00692480`) and the radar (`0x00653B1E`) hand SetCursorFromAction.
     /// Nothing is shrouded under the sandbox's full visibility.
-    pub(crate) fn cell_shrouded(&self, cell: (u16, u16)) -> bool {
+    pub fn cell_shrouded(&self, cell: (u16, u16)) -> bool {
         !self.full_visibility
             && self
                 .viewer
@@ -614,7 +614,7 @@ impl<'a> ActionQuery<'a> {
 
     /// Whether the first selected object's type has MoveToShroud, which the
     /// shrouded switch reads for NoMove (`0x004AB3EC..0x004AB42B`).
-    pub(crate) fn lead_moves_to_shroud(&self) -> bool {
+    pub fn lead_moves_to_shroud(&self) -> bool {
         self.selected.first().is_some_and(|&id| {
             self.sim.entities().get(id).is_some_and(|entity| {
                 self.rules
@@ -648,7 +648,7 @@ impl<'a> ActionQuery<'a> {
     /// the tactical map and the radar alike). `None` is Action0, the arrow.
     /// The selection is not empty. Beside the answer, the Ares cursor
     /// overrides this query wrote, which only the Ares cursor readers take.
-    pub(crate) fn selection_action(
+    pub fn selection_action(
         &self,
         cell: (u16, u16),
         hover_object: Option<HoverObject>,
@@ -871,7 +871,7 @@ impl<'a> ActionQuery<'a> {
 ///
 /// Ctrl+Shift and the sticky attack-move mode take the unforced answer,
 /// whose Move ClickedMission promotes to attack-move (`0x006FFC09..0x006FFC1E`).
-pub(crate) fn terrain_object_feedback(
+pub fn terrain_object_feedback(
     sim: &crate::sim::world::Simulation,
     actor_id: u64,
     terrain_id: u64,
@@ -1939,7 +1939,7 @@ fn action_feedback(
 /// gamemd's resolver takes a cell *or* an object: with a cell it measures to the
 /// cell centre at ground level, with an object to that object's GetCoords.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ActionDistanceTarget {
+pub enum ActionDistanceTarget {
     /// Cell centre, in cell coordinates.
     CellCentre(u16, u16),
     /// A specific object's GetCoords: a Techno's or a Terrain object's.
@@ -1962,7 +1962,7 @@ pub(crate) enum ActionDistanceTarget {
 /// (`0x00535532..0x00535557`), from the object's GetCoords (`vt+0x48`) to the
 /// cell centre at height 0 when a cell was supplied, else to the target
 /// object's GetCoords.
-pub(crate) fn select_best_for_action(
+pub fn select_best_for_action(
     sim: &crate::sim::world::Simulation,
     selected: &[u64],
     target: ActionDistanceTarget,
@@ -2047,7 +2047,7 @@ pub(crate) fn select_best_for_action(
 /// type has MoveToShroud (`0x004AB3EC..0x004AB42B`). Move, GuardArea and
 /// attack-move keep their rows. The radar draws the same switch with its
 /// mini set ([`crate::app::input::radar::RadarAction::cursor`]).
-pub(crate) fn shrouded_cell_feedback(
+pub fn shrouded_cell_feedback(
     kind: CursorFeedbackKind,
     lead_moves_to_shroud: bool,
 ) -> CursorFeedbackKind {
@@ -2064,7 +2064,7 @@ pub(crate) fn shrouded_cell_feedback(
 /// Returns None for feedback kinds that use procedural visuals instead of a software cursor
 /// (e.g. building placement preview).
 /// Alias mappings live here: FriendlyUnit→Select, etc.
-pub(crate) fn cursor_id_for_feedback(kind: CursorFeedbackKind) -> Option<CursorId> {
+pub fn cursor_id_for_feedback(kind: CursorFeedbackKind) -> Option<CursorId> {
     match kind {
         CursorFeedbackKind::Default => Some(CursorId::Default),
         // Row 17 — the empty-selection select answer of DetermineAction's
@@ -2216,7 +2216,7 @@ fn blocked_scroll_dir_to_cursor_id(dir: ScrollDir) -> CursorId {
 /// only in network modes), so at slow game speeds a step waits for the next
 /// tick; VERA steps on the next drawn frame instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CursorAnimation {
+pub struct CursorAnimation {
     shape: Option<CursorId>,
     frame: usize,
     /// The 16 ms bucket the cursor timer last started in.
@@ -2226,7 +2226,7 @@ pub(crate) struct CursorAnimation {
 }
 
 impl CursorAnimation {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             shape: None,
             frame: 0,
@@ -2236,7 +2236,7 @@ impl CursorAnimation {
     }
 
     /// Resolve the frame index to draw for `id` at `now_ms`, updating the phase.
-    pub(crate) fn advance(
+    pub fn advance(
         &mut self,
         id: CursorId,
         frame_count: usize,
@@ -2271,7 +2271,7 @@ impl CursorAnimation {
     /// The id is part of the query because the phase is keyed on it: asking
     /// for a different cursor than last frame restarts that cursor's
     /// animation.
-    pub(crate) fn frame_index(
+    pub fn frame_index(
         &mut self,
         id: CursorId,
         sequence: &SoftwareCursorSequence,
@@ -2285,7 +2285,7 @@ impl CursorAnimation {
 
     /// Whether the drawn cursor's next frame is due: the next draw would
     /// step it.
-    pub(crate) fn step_due(&self) -> bool {
+    pub fn step_due(&self) -> bool {
         self.next_step_ms
             .is_some_and(|next| cursor_animation_now_ms() >= next)
     }
@@ -2360,7 +2360,7 @@ fn command_bar_arrow_hit(frame: crate::ui::sidebar::SidebarFrame, x: f32, y: f32
 /// the radar's own press drew its row: a radar press dragged onto them shows
 /// Whether (`x`, `y`) lies in one of `rects`, placed by `frame`: left and
 /// top inclusive, right and bottom exclusive (`0x0065388E..0x006538A9`).
-pub(crate) fn top_button_hit(
+pub fn top_button_hit(
     frame: crate::ui::sidebar::SidebarFrame,
     rects: impl IntoIterator<Item = crate::ui::sidebar::Rect>,
     x: f32,
@@ -2372,7 +2372,7 @@ pub(crate) fn top_button_hit(
 }
 
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for sidebar view hit")]
-pub(crate) fn current_sidebar_view_hit(
+pub fn current_sidebar_view_hit(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -2450,7 +2450,7 @@ fn sidebar_view_hit(frame: crate::ui::sidebar::SidebarFrame, cursor_x: f32, curs
 ///
 /// Returns `None` for any unrecognized string. Caller should fall back to
 /// `CursorId::Default`.
-pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
+pub fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
     match action {
         "Attack" => Some(CursorId::Attack),
         "Nuke" => Some(CursorId::Nuke),
@@ -2488,7 +2488,7 @@ pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
 /// did; false when nothing holds the pointer (the lock is off and it left
 /// another way, the window is not active, or the platform clips the pointer
 /// itself). Presentation-only.
-pub(crate) fn hold_pointer_in_window(
+pub fn hold_pointer_in_window(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,

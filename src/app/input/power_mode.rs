@@ -21,7 +21,7 @@ use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 /// `10002A80`): with RulesExt `TogglePowerAllowed` (`+0x1C`) set it calls
 /// `SetTogglePowerMode(-1)`; entry unselects (`0x004AC89B`). The command
 /// exists only while Ares plays.
-pub(crate) fn execute_command(
+pub fn execute_command(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
@@ -47,7 +47,7 @@ pub(crate) fn execute_command(
 /// `SetTogglePowerMode(0)`, which Cancel (`0x004AADDE`), the team keys
 /// (`0x007311D3`, `0x007313AC`, `0x007314CB`) and Next/Previous Object
 /// (`0x00536617`, `0x00536A87`) call before their other mode clears.
-pub(crate) fn disable(input: &MatchInputState, gadgets: &mut SidebarGadgetState) {
+pub fn disable(input: &MatchInputState, gadgets: &mut SidebarGadgetState) {
     let placement_armed = input.armed_building_type().is_some();
     gadgets.set_power_mode(false, placement_armed, 0);
 }
@@ -62,7 +62,7 @@ pub(crate) fn disable(input: &MatchInputState, gadgets: &mut SidebarGadgetState)
 /// resuming at `0x0069289B`) also refuses one warping out (vt+0x1D4) or
 /// under EMP (vt+0x37C). The owner test is the local player's, as for the
 /// Repair and Sell arms.
-pub(crate) fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool {
+pub fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool {
     let control = sim.control_projection();
     let (Some(player), Some(building)) =
         (control.local_command_house(), sim.entities().get(stable_id))
@@ -81,7 +81,7 @@ pub(crate) fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool 
 }
 
 /// The building under the cursor that [`admits`] power mode's switch.
-pub(crate) fn building_under_cursor(
+pub fn building_under_cursor(
     input: &MatchInputState,
     pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -98,7 +98,7 @@ pub(crate) fn building_under_cursor(
 /// queues the Off Line event (2), any other the On Line event (1), as the
 /// player's House. NoTogglePower does nothing. With nothing selected the
 /// selection dispatch before it (`0x004AE750`) has no receiver.
-pub(crate) fn click(
+pub fn click(
     config: &crate::app::config::Config,
     input: &MatchInputState,
     painted_anchors: &PaintedAnchors,

@@ -8,7 +8,7 @@ use crate::app::match_runtime::sim_host::SimHost;
 
 /// Native mirror A8ED9C is copied from Scenario+35A2. App consumers read the
 /// session owner directly, including before its presentation effect drains.
-pub(crate) fn is_locked(sim_runtime: &SimHost, mode: SessionMode) -> bool {
+pub fn is_locked(sim_runtime: &SimHost, mode: SessionMode) -> bool {
     sim_runtime.campaign_input_locked(mode)
 }
 
@@ -19,7 +19,7 @@ pub(crate) fn is_locked(sim_runtime: &SimHost, mode: SessionMode) -> bool {
 /// clear because the type is already null, and the Power, Planning and
 /// Beacon bytes +0x11B2..+0x11B4. The pending foundation 0x0088097C and the
 /// super pointer +0x11B8 stay armed.
-pub(crate) fn cancel_placement_modes(
+pub fn cancel_placement_modes(
     input: &mut MatchInputState,
     gadgets: &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
 ) {
@@ -30,7 +30,7 @@ pub(crate) fn cancel_placement_modes(
 /// The input half of a lock transition (`Lock_User_Input 0x00684240` /
 /// `Unlock 0x00684290`). Entry callers cancel chrome before calling this and
 /// refresh the sidebar projection afterwards.
-pub(crate) fn apply_input_lock_transition(
+pub fn apply_input_lock_transition(
     input: &mut MatchInputState,
     locked: bool,
     was_locked: bool,

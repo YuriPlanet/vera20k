@@ -15,12 +15,12 @@ use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 /// Narrow-borrow form of active watching check (`Layer::Input`).
-pub(crate) fn active_parts(session: &MatchSession, live_network_present: bool) -> bool {
+pub fn active_parts(session: &MatchSession, live_network_present: bool) -> bool {
     session.local_connection_watches() && live_network_present
 }
 
 /// Whether the viewer sees the whole map in the observer's view.
-pub(crate) fn whole_map_parts(
+pub fn whole_map_parts(
     sim_runtime: &SimHost,
     session: &MatchSession,
     live_network_present: bool,
@@ -34,7 +34,7 @@ pub(crate) fn whole_map_parts(
 
 /// A watcher still catching up to the match plays minutes of it at speed:
 /// its sounds stay off meanwhile, as a returning player's do.
-pub(crate) fn catching_up_parts(
+pub fn catching_up_parts(
     session: &MatchSession,
     live_network: Option<&LiveCommandSession>,
     sim_runtime: &SimHost,
@@ -57,7 +57,7 @@ pub(crate) fn catching_up_parts(
 
 /// A player's view or the observer view of a live match or replay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WatchView {
+pub enum WatchView {
     /// A player's sidebar and sounds (`Simulation::follow_house`).
     Player(InternedId),
     /// The observer's sidebar, with the last player's sounds
@@ -68,21 +68,21 @@ pub(crate) enum WatchView {
 
 /// Presentation refresh facts emitted when a watcher switches views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WatchViewSwitched {
-    pub(crate) whole_map: bool,
-    pub(crate) radar_available: bool,
+pub struct WatchViewSwitched {
+    pub whole_map: bool,
+    pub radar_available: bool,
 }
 
 /// Outcome of handling one watcher key press (`Layer::Input`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WatchKeyOutcome {
-    pub(crate) handled: bool,
-    pub(crate) switched: Option<WatchViewSwitched>,
+pub struct WatchKeyOutcome {
+    pub handled: bool,
+    pub switched: Option<WatchViewSwitched>,
 }
 
 /// Action the Entry driver should run after a watcher mouse button edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WatchMouseAction {
+pub enum WatchMouseAction {
     None,
     CentreRadarAtCursor,
     ResetViewDistance,
@@ -90,7 +90,7 @@ pub(crate) enum WatchMouseAction {
 
 /// A watcher's own keys: Escape marks the live connection for exit, Tab moves
 /// to the next view ([`next_view`]).
-pub(crate) fn key_parts(
+pub fn key_parts(
     sim_runtime: &mut SimHost,
     session: &MatchSession,
     live_network: Option<&mut LiveCommandSession>,
@@ -143,7 +143,7 @@ pub(crate) fn key_parts(
 }
 
 /// A watcher's mouse button edge on narrow input state + caller hit tests.
-pub(crate) fn mouse_parts(
+pub fn mouse_parts(
     input: &mut MatchInputState,
     over_minimap: bool,
     over_battlefield: bool,
@@ -173,7 +173,7 @@ pub(crate) fn mouse_parts(
 }
 
 /// Switch the simulation's watched view and return presentation refresh facts.
-pub(crate) fn switch_view_parts(
+pub fn switch_view_parts(
     sim_runtime: &mut SimHost,
     session: &MatchSession,
     live_network_present: bool,
@@ -237,7 +237,7 @@ fn show(sim: &mut Simulation, view: WatchView) -> bool {
     }
 }
 
-#[cfg(all(test, tests_app_match_host))]
+#[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
     use crate::app::match_runtime::tactical_queries::observer_houses;

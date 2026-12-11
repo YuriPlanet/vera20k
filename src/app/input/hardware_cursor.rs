@@ -22,12 +22,12 @@
 use crate::app::PlatformState;
 use crate::app::input::state::MatchInputState;
 use crate::app::renderer_state::RendererState;
-pub(crate) use crate::app::state::platform::hardware_cursor::{
+pub use crate::app::state::platform::hardware_cursor::{
     CursorFrame, HardwareCursor, Shape, Shown,
 };
 use crate::ui::game_screen::GameScreen;
 
-pub(crate) fn takes_shell_cursor(
+pub fn takes_shell_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -38,7 +38,7 @@ pub(crate) fn takes_shell_cursor(
 
 /// Whether the window system shows the cursor frame this draw offers, so
 /// the draw paints no sprite for it. The offer is kept for [`show`].
-pub(crate) fn takes_cursor(
+pub fn takes_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -68,7 +68,7 @@ fn pointer_is_on_cursor(pointer: (f32, f32), cursor: (f32, f32), scale: f32) -> 
     (pointer.0 - cursor.0).abs() <= slack && (pointer.1 - cursor.1).abs() <= slack
 }
 
-pub(crate) fn zoom_scale(renderer: &RendererState, screen: &GameScreen) -> f32 {
+pub fn zoom_scale(renderer: &RendererState, screen: &GameScreen) -> f32 {
     renderer
         .tactical_zoom(screen)
         .map_or(1.0, |zoom| zoom.scale())
@@ -76,13 +76,13 @@ pub(crate) fn zoom_scale(renderer: &RendererState, screen: &GameScreen) -> f32 {
 
 /// The window went to the background and may draw no frame that would give
 /// the arrow back.
-pub(crate) fn give_back_arrow(platform: &mut PlatformState) {
+pub fn give_back_arrow(platform: &mut PlatformState) {
     HardwareCursor::apply(platform, Shown::Arrow);
 }
 
 /// A frame presented outside the ordinary draw, which paints no cursor (the
 /// saved-game load's progress dialog): take the game's image off the screen.
-pub(crate) fn hide_game_cursor(platform: &mut PlatformState) {
+pub fn hide_game_cursor(platform: &mut PlatformState) {
     if platform.hardware_cursor.showing_game() {
         HardwareCursor::apply(platform, Shown::Hidden);
     }

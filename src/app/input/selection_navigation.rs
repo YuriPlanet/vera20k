@@ -20,7 +20,7 @@ use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 mod object_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ObjectDirection {
+pub enum ObjectDirection {
     Next,
     Previous,
 }
@@ -91,7 +91,7 @@ fn after_anchor(
 
 /// Returns `true` when an object was selected so the caller centres the
 /// camera on the selection and requests a redraw.
-pub(crate) fn execute_object_navigation(
+pub fn execute_object_navigation(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
@@ -144,7 +144,7 @@ struct CombatantSelection {
 /// House4FC1B0..4FC205 sets it only for PlayerPtr; session52DA94 and
 /// cooperative setup5C38A8..5C3ABE clear it. The House defeat owner supplies
 /// this state; input keeps no competing defeat flag.
-pub(crate) fn selection_navigation_allowed(sim: &crate::sim::world::Simulation) -> bool {
+pub fn selection_navigation_allowed(sim: &crate::sim::world::Simulation) -> bool {
     !sim.local_player_defeated()
 }
 
@@ -226,7 +226,7 @@ fn combatant_selection(
     }
 }
 
-pub(crate) fn execute_combatant_selection(
+pub fn execute_combatant_selection(
     ctx: &mut SelectionCtx<'_>,
     target_lines: &mut TargetLineState,
     screen_order: &[u64],
@@ -297,7 +297,7 @@ pub(crate) fn execute_combatant_selection(
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct CategoryNavigation {
+pub struct CategoryNavigation {
     candidates: Vec<u64>,
     // Original845560/845564 start at -1. None retains that sentinel without
     // treating a forged continuing mode as a previously visited category.
@@ -308,7 +308,7 @@ pub(crate) struct CategoryNavigation {
 impl CategoryNavigation {
     /// Original733160 scans backward and stable-erases one last match. It
     /// changes neither category, selection mode nor the independent map byte.
-    pub(crate) fn pointer_expired(&mut self, id: u64) {
+    pub fn pointer_expired(&mut self, id: u64) {
         if let Some(index) = self
             .candidates
             .iter()
@@ -319,7 +319,7 @@ impl CategoryNavigation {
     }
 
     /// Read-only capture of the authoritative B0FE6C source and last categories.
-    pub(crate) fn navigation_view(&self) -> (&[u64], Option<u8>, Option<u8>) {
+    pub fn navigation_view(&self) -> (&[u64], Option<u8>, Option<u8>) {
         (
             &self.candidates,
             self.health_category,
@@ -372,7 +372,7 @@ impl CategoryNavigation {
 /// state; neither fresh Full_Init nor saved load resets them here. The separate
 /// saved CurrentObjects vector replaces the outgoing selection ledger later.
 /// Body/caller evidence and executed expiry: input_oracle/selection_navigation.
-pub(crate) fn reset_for_world_replacement(input: &mut crate::app::input::state::MatchInputState) {
+pub fn reset_for_world_replacement(input: &mut crate::app::input::state::MatchInputState) {
     input.category_navigation.candidates.clear();
     input.clear_selection_order();
     // The committed ledger named the outgoing world's objects.
@@ -478,7 +478,7 @@ fn category_selection(
 
 /// Whether [`execute_category_navigation`] needs the on-screen tactical
 /// encounter order before entering (fresh press with an empty selection).
-pub(crate) fn needs_screen_order_for_category(
+pub fn needs_screen_order_for_category(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -499,7 +499,7 @@ pub(crate) fn needs_screen_order_for_category(
     .is_empty()
 }
 
-pub(crate) fn execute_category_navigation(
+pub fn execute_category_navigation(
     ctx: &mut SelectionCtx<'_>,
     target_lines: &mut TargetLineState,
     screen_order: &[u64],

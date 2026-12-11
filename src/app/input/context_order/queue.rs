@@ -211,14 +211,14 @@ pub(super) fn berserk_selection_click(
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ContextOrderTarget {
+pub enum ContextOrderTarget {
     ScreenPoint(f32, f32),
     Radar(crate::render::radar::NativeRadarInputTarget),
 }
 
 /// What a click that reached the context order leaves to the selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ContextClick {
+pub enum ContextClick {
     /// The context dispatch consumed the click, including a refused event.
     Consumed,
     /// The selection's click pick takes the click as the held keys make it:
@@ -236,7 +236,7 @@ pub(crate) enum ContextClick {
 /// fall through to the selection so the caller can treat them as selection
 /// clicks instead.
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for context order")]
-pub(crate) fn try_queue_context_order(
+pub fn try_queue_context_order(
     config: &crate::app::config::Config,
     input: &mut MatchInputState,
     painted_anchors: &PaintedAnchors,

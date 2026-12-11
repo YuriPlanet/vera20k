@@ -32,7 +32,7 @@ use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
 /// SetPlaceBeaconMode's argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BeaconModeRequest {
+pub enum BeaconModeRequest {
     /// -1. Native negates RepairMode (`+0x11B0`, read at `0x004AC96B`), not
     /// the beacon byte: the button never turns the mode off.
     Toggle,
@@ -42,10 +42,10 @@ pub(crate) enum BeaconModeRequest {
 
 /// The Display mode bytes SetPlaceBeaconMode reads and writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DisplayModes {
-    pub(crate) repair: bool,
-    pub(crate) sell: bool,
-    pub(crate) beacon: bool,
+pub struct DisplayModes {
+    pub repair: bool,
+    pub sell: bool,
+    pub beacon: bool,
 }
 
 /// `DisplayClass::SetPlaceBeaconMode 0x004AC960`. Nothing changes when the
@@ -53,7 +53,7 @@ pub(crate) struct DisplayModes {
 /// pending (`+0x11A8`). Entry needs a free slot (`CanPlaceBeacon`,
 /// `0x004AC9AD`); otherwise the mode stays off, but Sell and Repair are
 /// still cleared (`0x004AC9C0..0x004AC9D5`). The caller unselects on entry.
-pub(crate) fn place_beacon_mode_transition(
+pub fn place_beacon_mode_transition(
     request: BeaconModeRequest,
     modes: DisplayModes,
     placement_armed: bool,
@@ -77,7 +77,7 @@ pub(crate) fn place_beacon_mode_transition(
 /// the sidebar gadget state's, and entry runs Unselect_All (`0x004AC9EA`).
 /// A change also clears the power byte (`0x004AC9C7`). The cursor rows reset
 /// by vt+0x48/+0x50 follow from the bytes.
-pub(crate) fn set_place_beacon_mode(
+pub fn set_place_beacon_mode(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
@@ -109,7 +109,7 @@ pub(crate) fn set_place_beacon_mode(
 
 /// `BeaconPlacementCommandClass::Execute 0x005370A0`: the key refuses
 /// GameMode 0 and 5.
-pub(crate) fn execute_command(
+pub fn execute_command(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     session_mode: SessionMode,
@@ -122,7 +122,7 @@ pub(crate) fn execute_command(
 
 /// `Enter_Beacon_Placement_Mode 0x00731A30`, the button's whole action:
 /// refused once the local player is out (`[0x00A8B538]`).
-pub(crate) fn enter_placement_mode(
+pub fn enter_placement_mode(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
@@ -138,7 +138,7 @@ pub(crate) fn enter_placement_mode(
 }
 
 /// Whether DetermineAction's no-selection arm answers a beacon action.
-pub(crate) fn mode_active(gadgets: &SidebarGadgetState) -> bool {
+pub fn mode_active(gadgets: &SidebarGadgetState) -> bool {
     gadgets.place_beacon_mode_on
 }
 
@@ -158,7 +158,7 @@ fn cell_coord(sim_runtime: &SimHost, cell: (u16, u16)) -> [i32; 3] {
 }
 
 /// DetermineAction's 0x3D test (`0x00431090` at `0x006927BC`).
-pub(crate) fn beacon_at_cell(
+pub fn beacon_at_cell(
     beacons: &BeaconManager,
     sim_runtime: &SimHost,
     cell: (u16, u16),
@@ -169,7 +169,7 @@ pub(crate) fn beacon_at_cell(
 /// BandBox_LeftUp's action 0x3C: PlaceBeacon for PlayerPtr unless the
 /// player is out, then the mode is left whatever happened. Returns the
 /// minimap effects for the caller to apply.
-pub(crate) fn place_at_cell(
+pub fn place_at_cell(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     session: &mut MatchSession,
@@ -213,7 +213,7 @@ pub(crate) fn place_at_cell(
 }
 
 /// BandBox_LeftUp's action 0x3D: `SelectBeacon 0x00430F70` at the Cell.
-pub(crate) fn select_at_cell(
+pub fn select_at_cell(
     ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
     cell: (u16, u16),
@@ -228,7 +228,7 @@ pub(crate) fn select_at_cell(
 /// `DeleteCommand 0x00731A10`'s beacon arm: with no planning node to delete,
 /// `DeleteBeacon(-1, -1)` (`0x00731A24`). Returns minimap effects for the
 /// caller to apply.
-pub(crate) fn delete_selected(
+pub fn delete_selected(
     beacons: &mut BeaconManager,
     sim_runtime: &SimHost,
     session: &mut MatchSession,

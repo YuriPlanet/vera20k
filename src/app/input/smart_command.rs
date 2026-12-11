@@ -618,7 +618,7 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
 
 /// The Ctrl+D press. Single-player only; resolves one mode from the whole
 /// selection and schedules its orders with the shared unified feedback line.
-pub(crate) fn hotkey_pressed(
+pub fn hotkey_pressed(
     input: &MatchInputState,
     session_mode: SessionMode,
     bus: &mut CommandBus<'_>,

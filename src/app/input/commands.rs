@@ -16,15 +16,15 @@ use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
 /// Read-only picking view over simulation, config, and painted unit anchors (`Layer::Input`).
 #[derive(Clone, Copy)]
-pub(crate) struct PickWorld<'a> {
-    pub(crate) config: &'a crate::app::config::Config,
-    pub(crate) sim_runtime: &'a SimHost,
-    pub(crate) painted_anchors: &'a PaintedAnchors,
-    pub(crate) sandbox_full_visibility: bool,
+pub struct PickWorld<'a> {
+    pub config: &'a crate::app::config::Config,
+    pub sim_runtime: &'a SimHost,
+    pub painted_anchors: &'a PaintedAnchors,
+    pub sandbox_full_visibility: bool,
 }
 
 impl<'a> PickWorld<'a> {
-    pub(crate) fn presented_world(
+    pub fn presented_world(
         &self,
         rules: Option<&'a crate::rules::ruleset::RuleSet>,
         sim: &'a crate::sim::world::Simulation,
@@ -79,7 +79,7 @@ fn per_factory_category(
 /// Each copy is the same deterministic command, so several of them replay and
 /// hash exactly like repeated clicks. All of them carry the current tick, so
 /// they execute in one frame and in issue order.
-pub(crate) fn queue_build_by_type(
+pub fn queue_build_by_type(
     input: &MatchInputState,
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
@@ -116,7 +116,7 @@ pub(crate) fn queue_build_by_type(
 /// VERA `PerFactoryQueues=yes`: one PRODUCE of `type_id` for the factories in
 /// `scope` (empty for ALL). `repeat` marks a build repeat's top-up, which the
 /// simulation refuses without a sound.
-pub(crate) fn queue_build_in_scope(
+pub fn queue_build_in_scope(
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
     type_id: &str,
@@ -138,7 +138,7 @@ pub(crate) fn queue_build_in_scope(
     );
 }
 
-pub(crate) fn suspend_build(
+pub fn suspend_build(
     input: &MatchInputState,
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
@@ -181,7 +181,7 @@ pub(crate) fn suspend_build(
     );
 }
 
-pub(crate) fn cancel_build_by_type(
+pub fn cancel_build_by_type(
     input: &MatchInputState,
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
@@ -258,7 +258,7 @@ fn super_weapon_pointer_target_is_valid(
 
 /// Reuse the ordinary visible-object picker; do not prefer a building behind
 /// the object the pointer actually selects. No target or alliance is retained.
-pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
+pub fn super_weapon_pointer_target_at_cursor_is_valid(
     input: &MatchInputState,
     pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -310,7 +310,7 @@ fn own_building_id(sim_runtime: &SimHost, stable_id: u64) -> Option<u64> {
 /// asks the building's `Can_Repair` (`production::can_repair_building`).
 /// Shared by the repair cursor feedback (`input::cursor`) and the repair
 /// click handler below so the two never disagree about the target.
-pub(crate) fn own_repairable_building_under_point(
+pub fn own_repairable_building_under_point(
     pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
@@ -337,7 +337,7 @@ fn own_repairable_building_id(
 /// The local player's own building under the given world point when the sell
 /// cursor takes it: `DisplayClass::DetermineAction 0x006929F2` asks the
 /// building's `CanSell` (`production::can_sell_building`).
-pub(crate) fn own_sellable_building_under_point(
+pub fn own_sellable_building_under_point(
     pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
@@ -365,7 +365,7 @@ fn own_sellable_building_id(
 /// (10057E70, hook 0x6929FC) answers SellUnit once `DetermineAction
 /// 0x006929F2` found the object's owner the player and its CanBeSold
 /// (`production::foot_can_be_sold`) true, while Ares plays.
-pub(crate) fn own_sellable_unit_under_point(
+pub fn own_sellable_unit_under_point(
     pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
@@ -399,7 +399,7 @@ fn own_sellable_unit_id(
     .then_some(stable_id)
 }
 
-pub(crate) fn sell_wall_under_cursor_is_eligible(
+pub fn sell_wall_under_cursor_is_eligible(
     input: &MatchInputState,
     pick: PickWorld<'_>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -488,7 +488,7 @@ fn sell_wall_command_for_cell(
 /// second click on the sidebar button clears the mode. Returns `true` when a
 /// repair/sell mode was active (the click is consumed by the mode regardless of
 /// whether it landed on a building), `false` when neither mode is on.
-pub(crate) fn try_repair_sell_mode_click(
+pub fn try_repair_sell_mode_click(
     config: &crate::app::config::Config,
     input: &MatchInputState,
     painted_anchors: &PaintedAnchors,
@@ -576,7 +576,7 @@ pub(crate) fn try_repair_sell_mode_click(
 /// clicked `cursor_cell`: the tactical click's Cell, or the radar release's
 /// (`0x00653D58`). Returns `Some(product_id)` when a placement command was
 /// submitted so the caller can clear the sidebar's ready-building badge.
-pub(crate) fn place_ready_building_at_cell(
+pub fn place_ready_building_at_cell(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -703,7 +703,7 @@ pub(crate) fn place_ready_building_at_cell(
 /// the armed type's `Action=` (`SuperWeaponTypeClass::GetAction @
 /// 0x006CEF80`), which [`special_place_type`] maps to the type it names.
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for superweapon launch")]
-pub(crate) fn launch_super_weapon_at_cursor(
+pub fn launch_super_weapon_at_cursor(
     config: &crate::app::config::Config,
     input: &mut MatchInputState,
     painted_anchors: &PaintedAnchors,
@@ -771,7 +771,7 @@ pub(crate) fn launch_super_weapon_at_cursor(
 /// The superweapon action a release hands `BandBox_LeftUp`'s SPECIAL_PLACE
 /// (`0x004AC20C`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PlaceAction<'a> {
+pub enum PlaceAction<'a> {
     /// A stock action, by its ActionType name (`0x007E4C50`).
     Stock(&'a str),
     /// An Ares superweapon action, above `SuperWeaponDisallowed`, which
@@ -791,7 +791,7 @@ pub(crate) enum PlaceAction<'a> {
 /// is superweapon code, so it follows [`RuleSet::ares_form`].
 ///
 /// [`RuleSet::ares_form`]: crate::rules::ruleset::RuleSet::ares_form
-pub(crate) fn special_place_type<'a>(
+pub fn special_place_type<'a>(
     rules: &'a crate::rules::ruleset::RuleSet,
     armed: &'a str,
     action: PlaceAction<'_>,
@@ -813,7 +813,7 @@ pub(crate) fn special_place_type<'a>(
 /// the radar release's (`0x00653D58`), whose action names no pointer target
 /// to admit.
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for superweapon launch")]
-pub(crate) fn launch_super_weapon_at_cell(
+pub fn launch_super_weapon_at_cell(
     input: &mut MatchInputState,
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,
@@ -861,7 +861,7 @@ pub(crate) fn launch_super_weapon_at_cell(
 /// whenever no building was selected or the superweapon uses a single shared
 /// house timer. Paid source/final clicks use explicit extension commands; stock
 /// commands and native capture payloads are unchanged.
-pub(crate) fn queue_super_weapon_click_from_building(
+pub fn queue_super_weapon_click_from_building(
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,
     live_network: Option<&LiveCommandSession>,
@@ -960,7 +960,7 @@ fn super_weapon_click_command(
 /// Every local cursor cancellation/reselection submits a ticketed command,
 /// never a direct Simulation write. Called after input and before the next
 /// ordinary frame so building placement and campaign mode clears participate.
-pub(crate) fn reconcile_paid_super_weapon_cursor(
+pub fn reconcile_paid_super_weapon_cursor(
     input: &MatchInputState,
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,
@@ -1005,7 +1005,7 @@ fn paid_super_weapon_cursor_cancellation(
 /// Queue one attack-move per object for a dev stress army. Every order goes
 /// through the ordinary local gate, so the stress march obeys the same input
 /// lock, owner interning and megamission byte round-trip as a player's click.
-pub(crate) fn schedule_stress_attack_moves(
+pub fn schedule_stress_attack_moves(
     sim: &mut crate::sim::world::Simulation,
     owner: &str,
     entity_ids: &[u64],
@@ -1028,7 +1028,7 @@ pub(crate) fn schedule_stress_attack_moves(
         .count()
 }
 
-pub(crate) fn preferred_local_owner_name(sim_runtime: &SimHost) -> Option<String> {
+pub fn preferred_local_owner_name(sim_runtime: &SimHost) -> Option<String> {
     preferred_local_owner(sim_runtime)
 }
 
@@ -1037,18 +1037,18 @@ pub(crate) fn preferred_local_owner_name(sim_runtime: &SimHost) -> Option<String
 /// `A83D4C`). A world without one has no local player: commands are not
 /// issued and presentation draws no local-owner state. Selection, structure
 /// counts and roster order never stand in for it.
-pub(crate) fn preferred_local_owner(sim_runtime: &SimHost) -> Option<String> {
+pub fn preferred_local_owner(sim_runtime: &SimHost) -> Option<String> {
     sim_runtime.local_player_owner().map(str::to_owned)
 }
 
 /// The issuer's primary House can differ from the represented view House.
-pub(crate) fn preferred_command_owner(sim_runtime: &SimHost) -> Option<String> {
+pub fn preferred_command_owner(sim_runtime: &SimHost) -> Option<String> {
     let sim = &sim_runtime.runtime()?.simulation;
     let owner = sim.control_projection().local_command_house()?;
     Some(sim.interner().resolve(owner).to_owned())
 }
 
-pub(crate) fn schedule_command_in_sim(
+pub fn schedule_command_in_sim(
     sim: &mut crate::sim::world::Simulation,
     owner: &str,
     payload: Command,
@@ -1149,7 +1149,7 @@ pub(crate) fn schedule_command_in_sim(
 /// input/event/true-RET controls: walk_first_path.json `gi_reissue`.
 ///
 /// [`Simulation::cell_click_destination`]: crate::sim::world::Simulation::cell_click_destination
-pub(crate) fn ordinary_cell_move_goal(
+pub fn ordinary_cell_move_goal(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     viewer: InternedId,
@@ -1168,7 +1168,7 @@ pub(crate) fn ordinary_cell_move_goal(
     )
 }
 
-pub(crate) fn ordinary_cell_move_goal_with(
+pub fn ordinary_cell_move_goal_with(
     sim: &crate::sim::world::Simulation,
     control: &crate::sim::world::ControlProjection<'_>,
     rules: &crate::rules::ruleset::RuleSet,
@@ -1188,7 +1188,7 @@ pub(crate) fn ordinary_cell_move_goal_with(
 /// near it ([`Simulation::object_move_click`]).
 ///
 /// [`Simulation::object_move_click`]: crate::sim::world::Simulation::object_move_click
-pub(crate) fn object_move_destination(
+pub fn object_move_destination(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     viewer: InternedId,
@@ -1209,7 +1209,7 @@ pub(crate) fn object_move_destination(
     )
 }
 
-pub(crate) fn object_move_destination_with(
+pub fn object_move_destination_with(
     sim: &crate::sim::world::Simulation,
     control: &crate::sim::world::ControlProjection<'_>,
     rules: &crate::rules::ruleset::RuleSet,
@@ -1245,7 +1245,7 @@ pub(crate) fn object_move_destination_with(
 /// constructs its distinct Event9 before reaching this boundary. Other
 /// semantic commands retain their existing local/ingress ownership. Rules-indexed
 /// production and superweapon records are resolved by try_schedule_command.
-pub(crate) fn encode_ordinary_local_command(
+pub fn encode_ordinary_local_command(
     sim: &crate::sim::world::Simulation,
     envelope: CommandEnvelope,
 ) -> Option<CommandEnvelope> {
@@ -1298,8 +1298,8 @@ pub(crate) fn encode_ordinary_local_command(
 
 /// Component tests can inspect the executable view without running a frame;
 /// production retains the encoded record until the DoList admits it.
-#[cfg(test)]
-pub(crate) fn roundtrip_ordinary_local_megamission(
+#[cfg(any(test, feature = "test-support"))]
+pub fn roundtrip_ordinary_local_megamission(
     sim: &crate::sim::world::Simulation,
     envelope: CommandEnvelope,
 ) -> Option<CommandEnvelope> {
@@ -1314,20 +1314,20 @@ pub(crate) fn roundtrip_ordinary_local_megamission(
 /// Narrow borrowed command-scheduling bus (`Layer::Input`): owns only the
 /// disjoint handles needed to submit commands into `SimHost` and post
 /// backpressure feedback into `MatchMessagesState`.
-pub(crate) struct CommandBus<'a> {
-    pub(crate) sim_runtime: &'a mut SimHost,
-    pub(crate) match_diagnostics: &'a crate::app::match_diagnostics::MatchDiagnosticsState,
-    pub(crate) live_network: Option<&'a crate::net::live_commands::LiveCommandSession>,
-    pub(crate) messages: &'a mut crate::app::input::messages::MatchMessagesState,
-    pub(crate) message_env: crate::app::input::messages::MessageEnv<'a>,
+pub struct CommandBus<'a> {
+    pub sim_runtime: &'a mut SimHost,
+    pub match_diagnostics: &'a crate::app::match_diagnostics::MatchDiagnosticsState,
+    pub live_network: Option<&'a crate::net::live_commands::LiveCommandSession>,
+    pub messages: &'a mut crate::app::input::messages::MatchMessagesState,
+    pub message_env: crate::app::input::messages::MessageEnv<'a>,
 }
 
 impl<'a> CommandBus<'a> {
-    pub(crate) fn rules(&self) -> Option<&crate::rules::ruleset::RuleSet> {
+    pub fn rules(&self) -> Option<&crate::rules::ruleset::RuleSet> {
         self.message_env.active_rules(self.sim_runtime)
     }
 
-    pub(crate) fn overlays(
+    pub fn overlays(
         &self,
     ) -> Option<&crate::rules::overlay_types::OverlayTypeRegistry> {
         crate::app::shell_rules::active_overlays(
@@ -1336,23 +1336,23 @@ impl<'a> CommandBus<'a> {
         )
     }
 
-    pub(crate) fn local_owner(&self) -> Option<String> {
+    pub fn local_owner(&self) -> Option<String> {
         self.sim_runtime.local_player_owner().map(str::to_owned)
     }
 
-    pub(crate) fn command_owner(&self) -> Option<String> {
+    pub fn command_owner(&self) -> Option<String> {
         preferred_command_owner(self.sim_runtime)
     }
 
-    pub(crate) fn executed_by(&self, now: u64) -> u64 {
+    pub fn executed_by(&self, now: u64) -> u64 {
         command_executed_by(self.sim_runtime, self.live_network, now)
     }
 
-    pub(crate) fn message_ctx(&mut self) -> crate::app::input::messages::MessageCtx<'_> {
+    pub fn message_ctx(&mut self) -> crate::app::input::messages::MessageCtx<'_> {
         self.message_env.ctx(self.sim_runtime, self.messages)
     }
 
-    pub(crate) fn try_schedule(&mut self, owner: &str, payload: Command) -> Option<u64> {
+    pub fn try_schedule(&mut self, owner: &str, payload: Command) -> Option<u64> {
         try_schedule_command(
             self.sim_runtime,
             self.match_diagnostics,
@@ -1362,7 +1362,7 @@ impl<'a> CommandBus<'a> {
         )
     }
 
-    pub(crate) fn schedule(&mut self, sounds: &mut UiSounds, owner: &str, payload: Command) {
+    pub fn schedule(&mut self, sounds: &mut UiSounds, owner: &str, payload: Command) {
         if self.try_schedule(owner, payload).is_none()
             && self
                 .sim_runtime
@@ -1374,7 +1374,7 @@ impl<'a> CommandBus<'a> {
         }
     }
 
-    pub(crate) fn has_selection_capacity(&mut self, sounds: &mut UiSounds, count: usize) -> bool {
+    pub fn has_selection_capacity(&mut self, sounds: &mut UiSounds, count: usize) -> bool {
         let blocked = self
             .sim_runtime
             .runtime()
@@ -1392,7 +1392,7 @@ impl<'a> CommandBus<'a> {
 /// Tactical certification records this raw issue ordinal. Offline input does
 /// not pre-delay the envelope; the next ordinary command drain admits it.
 /// Network transfer overwrites the stamp with its negotiated ahead frame.
-pub(crate) fn try_schedule_command(
+pub fn try_schedule_command(
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,
     live_network: Option<&LiveCommandSession>,
@@ -1433,7 +1433,7 @@ pub(crate) fn try_schedule_command(
 }
 
 /// Alias kept for existing narrow-borrow callers.
-pub(crate) fn try_schedule_command_parts(
+pub fn try_schedule_command_parts(
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,
     live_network: Option<&LiveCommandSession>,
@@ -1453,7 +1453,7 @@ const EXECUTE_MARGIN: u64 = 90;
 /// last heard of, which is far ahead while the game catches up; a direct
 /// match's lockstep puts it up to MaxAhead frames past now. A VERA helper
 /// that sends a toggle waits for this before it sends another.
-pub(crate) fn command_executed_by(
+pub fn command_executed_by(
     sim_runtime: &SimHost,
     live_network: Option<&LiveCommandSession>,
     now: u64,
@@ -1468,7 +1468,7 @@ pub(crate) fn command_executed_by(
 }
 
 /// Alias kept for existing narrow-borrow callers.
-pub(crate) fn command_executed_by_parts(
+pub fn command_executed_by_parts(
     sim_runtime: &SimHost,
     live_network: Option<&LiveCommandSession>,
     now: u64,
@@ -1532,7 +1532,7 @@ pub(super) fn schedule_rules_command_in_sim(
 
 /// AllToCheer536C00 ->730F30. The input owner retains only its admission
 /// frame; the ordinary scheduler and native Event2D codec own the command.
-pub(crate) fn queue_house_cheer(input: &mut MatchInputState, sim_runtime: &mut SimHost) {
+pub fn queue_house_cheer(input: &mut MatchInputState, sim_runtime: &mut SimHost) {
     let Some(owner) = preferred_command_owner(sim_runtime) else {
         return;
     };
@@ -1983,10 +1983,6 @@ mod tests {
         assert_eq!(sim.pending_command_snapshot()[0].payload, command);
     }
 }
-
-#[cfg(all(test, tests_app_input_a_c))]
-#[path = "local_owner_tests.rs"]
-mod local_owner_tests;
 
 #[cfg(all(test, tests_app_input_a_c))]
 #[path = "paid_superweapon_tests.rs"]

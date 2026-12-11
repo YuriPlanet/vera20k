@@ -601,7 +601,7 @@ fn replay_category_history(
             )
         })
         .collect();
-    let mut target_lines = crate::app::presentation::target_lines::TargetLineState::default();
+    let mut target_lines = crate::app::match_runtime::tactical_queries::TargetLineState::default();
     target_lines.start_timer(before["action_timer"][0].as_u64().unwrap() as u32);
     let timer_before = target_lines.remaining_frames(sim.session().binary_frame());
     let mut category_steps = 0;

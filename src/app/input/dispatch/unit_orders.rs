@@ -16,7 +16,7 @@ use crate::sim::world::ControlProjection;
 /// (`0x00536B80`) and the command bar. Planning refusal at730EF5 ->6FFE00
 /// ->639FD0 ends the walk with ScoldSound and no StopSound; it is only
 /// reached for a qualifying object.
-pub(crate) fn queue_stop_for_selected(
+pub fn queue_stop_for_selected(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -137,7 +137,7 @@ pub(super) fn queue_stop_orders(
 /// GuardObject536D00 and command-bar slot6 both execute730D60 immediately.
 /// The input ledger already contains pending selection order; never sort it
 /// or require that the selected bits have reached the simulation yet.
-pub(crate) fn queue_guard_for_selected(
+pub fn queue_guard_for_selected(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -190,7 +190,7 @@ pub(crate) fn queue_guard_for_selected(
 
 /// ScatterCommand536D80 ->730FE0 uses the same pending selection-order
 /// owner as Guard. No per-object voice or selection-voice latch is involved.
-pub(crate) fn queue_scatter_for_selected(
+pub fn queue_scatter_for_selected(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -333,7 +333,7 @@ pub(super) fn queue_area_guard_orders(
 }
 
 /// The deploy key over the selection ([`deploy_key_commands`]).
-pub(crate) fn queue_deploy_undeploy_for_selected(
+pub fn queue_deploy_undeploy_for_selected(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,

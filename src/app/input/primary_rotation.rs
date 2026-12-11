@@ -135,14 +135,14 @@ impl RotationGroup {
 
 /// The local player's rotation groups, at most one for each kind.
 #[derive(Debug, Default)]
-pub(crate) struct PrimaryRotationState {
+pub struct PrimaryRotationState {
     groups: Vec<RotationGroup>,
 }
 
 /// The member that takes over from `primary`: the next in order, wrapping
 /// round, or the first when the primary is not one of them. `None` when no
 /// other member can.
-pub(crate) fn next_primary(members: &[u64], primary: Option<u64>) -> Option<u64> {
+pub fn next_primary(members: &[u64], primary: Option<u64>) -> Option<u64> {
     let next = match primary.and_then(|id| members.iter().position(|&member| member == id)) {
         Some(at) => members[(at + 1) % members.len()],
         None => *members.first()?,
@@ -350,7 +350,7 @@ fn send(
 }
 
 /// The Rotate Primary key.
-pub(crate) fn hotkey_pressed(
+pub fn hotkey_pressed(
     input: &mut MatchInputState,
     match_audio: &mut MatchAudioState,
     bus: &mut CommandBus<'_>,
@@ -397,7 +397,7 @@ pub(crate) fn hotkey_pressed(
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames look at the groups
 /// and send their orders.
-pub(crate) fn frame_pass(
+pub fn frame_pass(
     input: &mut MatchInputState,
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,

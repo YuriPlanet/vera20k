@@ -26,10 +26,10 @@ use winit::keyboard::KeyCode;
 
 /// The local house's PLANCOMMIT that leaving Planning Mode issues
 /// (Planning__EndMode ->637A10), stamped for the current tick.
-pub(crate) use crate::app::match_runtime::deferred_effects::plan_commit_command;
+pub use crate::app::match_runtime::deferred_effects::plan_commit_command;
 
 #[derive(Debug, Default)]
-pub(crate) struct PlanningInputState {
+pub struct PlanningInputState {
     active: bool,
     key: Option<KeyCode>,
     /// AC4C08: one refusal message and ScoldSound per PlanMgr637270 pass.
@@ -58,32 +58,32 @@ pub(crate) struct PlanningInputState {
 }
 
 impl PlanningInputState {
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.active
     }
-    pub(crate) fn highlighted_node(&self) -> Option<u64> {
+    pub fn highlighted_node(&self) -> Option<u64> {
         self.highlighted_node
     }
     /// Planning__ExecuteEvent's delete hands the local house's highlight to
     /// the deleted node's first member successor (0x006380EE); the node's
     /// destructor clears a highlight on the node itself.
-    pub(crate) fn node_deleted(&mut self, node_id: u64, next_node: Option<u64>) {
+    pub fn node_deleted(&mut self, node_id: u64, next_node: Option<u64>) {
         if next_node.is_some() {
             self.highlighted_node = next_node;
         } else if self.highlighted_node == Some(node_id) {
             self.highlighted_node = None;
         }
     }
-    pub(crate) fn owns_key(&self, key: KeyCode) -> bool {
+    pub fn owns_key(&self, key: KeyCode) -> bool {
         self.key == Some(key)
     }
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         *self = Self::default();
     }
     /// Install supplied state for local-handler comparison fixtures. Player
     /// load uses reset; it does not restore active YR planning.
-    #[cfg(test)]
-    pub(crate) fn restore_active(&mut self, active: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restore_active(&mut self, active: bool) {
         *self = Self {
             active,
             ..Self::default()
@@ -94,7 +94,7 @@ impl PlanningInputState {
     /// House4FC1EE. Return the native OutList event to the caller's existing
     /// scheduler; a House visit must admit it before this frame's dispatch.
     /// Original gamemd controls: tools/spatial_oracle/planning_local_defeat.
-    pub(crate) fn set_active(
+    pub fn set_active(
         &mut self,
         active: bool,
         sim: Option<ClientWorld<'_>>,
@@ -252,7 +252,7 @@ impl PlanningInputState {
     }
 }
 
-pub(crate) fn key_edge(
+pub fn key_edge(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -283,7 +283,7 @@ pub(crate) fn key_edge(
 
 /// TabClass::Action 0x006D07B4/0x006D07BE passes CL=1 (the command-bar
 /// button); the retail hotkey route is the keyboard's.
-pub(crate) fn toggle(
+pub fn toggle(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -295,7 +295,7 @@ pub(crate) fn toggle(
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum PlanningRefusal {
+pub enum PlanningRefusal {
     Guard,
     Stop,
     Scatter,
@@ -338,7 +338,7 @@ impl PlanningRefusal {
 /// AC4C08, silent730A90 duration1E0, and Rules+700 ScoldSound.
 /// ClickedEvent6FFE00 ->639FD0 shares them too and scolds once more:
 /// [`refuse_clicked_event_with`].
-pub(crate) fn refuse_with(
+pub fn refuse_with(
     planning: &mut PlanningInputState,
     ctx: &mut MessageCtx<'_>,
     rules: Option<&RuleSet>,
@@ -375,7 +375,7 @@ fn refuse_bus(
 /// call. The Stop and Scatter walks end at their first refusal
 /// (`0x00730EF5`, ScatterSelectedObjects `0x00730FE0`), one call; the Deploy
 /// walk goes on (`0x00730D1D`), one call per object it admits.
-pub(crate) fn refuse_clicked_event_with(
+pub fn refuse_clicked_event_with(
     planning: &mut PlanningInputState,
     ctx: &mut MessageCtx<'_>,
     rules: Option<&RuleSet>,
@@ -400,7 +400,7 @@ pub(crate) fn refuse_clicked_event_with(
 
 /// A sim lifecycle output of the append 0x00638120 for `owner`; only the
 /// local house's are shown (event house == PlayerPtr, 0x0063814C).
-pub(crate) fn append_output(
+pub fn append_output(
     input: &mut MatchInputState,
     ctx: &mut MessageCtx<'_>,
     match_audio: &mut MatchAudioState,
@@ -436,7 +436,7 @@ pub(crate) fn append_output(
 /// VERA's shared unselect owner (0x0048DC90) also runs. Trigger: a selected
 /// beacon when a planned terminal order or fifteenth node executes. Effect:
 /// the beacon is deselected too. Frequency: rare.
-pub(crate) fn frame_pass(ctx: &mut SelectionCtx<'_>, strings: &Strings, sounds: &mut UiSounds) {
+pub fn frame_pass(ctx: &mut SelectionCtx<'_>, strings: &Strings, sounds: &mut UiSounds) {
     let empty = selected_planning_actors(ctx.input, ctx.bus.sim_runtime, ctx.bus.rules()).is_empty();
     if let Some(message) = ctx.input.planning.begin_frame_pass(empty) {
         crate::app::input::dispatch::unselect_all(ctx, sounds);
@@ -463,7 +463,7 @@ fn post_help(bus: &mut CommandBus<'_>, strings: &Strings, csf_key: Option<&str>)
 /// Host adaptation: a lost release must not leave the local mode latched.
 /// Commit the streamed plan once before dropping the physical-key owner;
 /// native WM_ACTIVATEAPP planning equivalence is not established here.
-pub(crate) fn release_on_focus_change(
+pub fn release_on_focus_change(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -521,7 +521,7 @@ fn set_active(
 /// Encode resolved missions through the planning producer. Building primary
 /// selection keeps its ordinary Event17 route; unsupported actions are
 /// consumed, never downgraded to immediate orders.
-pub(crate) fn queue_orders(
+pub fn queue_orders(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
@@ -625,7 +625,7 @@ fn selected_planning_actors(
 /// selection may connect to. While a right press holds AC4CB0 it keeps the
 /// node it had at the press (0x00638E60's early return).
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning hover query")]
-pub(crate) fn hover_node(
+pub fn hover_node(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -715,7 +715,7 @@ fn find_hover_node(
 /// Planning__UpdateNodeHoverCursor 0x0063AB60 answers the planning cursor
 /// over the hover node, and nothing while AC4CB0 is set (0x0063AB76).
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning cursor query")]
-pub(crate) fn node_at_cursor(
+pub fn node_at_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -745,7 +745,7 @@ pub(crate) fn node_at_cursor(
 /// latch keeps its message and ScoldSound back, so the press arms nothing
 /// and its release finds no capture (0x00693232).
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning press refusal")]
-pub(crate) fn refuse_press_at_cursor(
+pub fn refuse_press_at_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -785,7 +785,7 @@ pub(crate) fn refuse_press_at_cursor(
 }
 
 /// The drawing projection and input hit test share the native tactical point.
-pub(crate) fn hover_native_screen(
+pub fn hover_native_screen(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -839,7 +839,7 @@ fn input_native_screen(input: &crate::app::input::state::MatchInputState) -> [i3
 /// held. Effect: the connect or highlight lands on the release's node.
 /// Frequency: rare.
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning connect")]
-pub(crate) fn connect_at_cursor(
+pub fn connect_at_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -906,7 +906,7 @@ pub(crate) fn connect_at_cursor(
 /// highlight (FUN_0063AC60) queue its node delete event
 /// (Planning__QueueNodeDeleteEvent 0x00637D00); false without one, where
 /// Delete turns to the selected beacon (0x00731A24).
-pub(crate) fn delete_highlighted(input: &MatchInputState, sim_runtime: &mut SimHost) -> bool {
+pub fn delete_highlighted(input: &MatchInputState, sim_runtime: &mut SimHost) -> bool {
     let Some(node) = input.planning.highlighted_node else {
         return false;
     };
@@ -939,7 +939,7 @@ fn tactical_point(input: &MatchInputState) -> [i32; 2] {
 /// FUN_0063AAC0, called on every tactical right press (0x006932D0) before
 /// the capture test.
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning right press")]
-pub(crate) fn right_press(
+pub fn right_press(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -966,7 +966,7 @@ pub(crate) fn right_press(
 
 /// 0x0063AB00, called on every tactical right release (0x0069338A) before
 /// the capture test.
-pub(crate) fn right_release(
+pub fn right_release(
     input: &mut MatchInputState,
     sim_runtime: &SimHost,
     rules: Option<&RuleSet>,

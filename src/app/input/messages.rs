@@ -20,18 +20,18 @@ use crate::ui::game_screen::GameScreen;
 /// Shared read-only environment for constructing a [`MessageCtx`] once the
 /// caller finishes borrowing `&mut SimHost` (`Layer::Messages`).
 #[derive(Clone, Copy)]
-pub(crate) struct MessageEnv<'a> {
-    pub(crate) bit_font: &'a crate::render::bit_font::BitFont,
-    pub(crate) rules_source: crate::app::shell_rules::RulesSource,
-    pub(crate) shell_rules: &'a crate::app::shell_rules::ShellRules,
-    pub(crate) house_colors: &'a crate::map::houses::HouseColorMap,
-    pub(crate) now_ms: u64,
-    pub(crate) lane: crate::app::presentation::sidebar_surface::MessageLaneView,
-    pub(crate) detailed_eva_text: bool,
+pub struct MessageEnv<'a> {
+    pub bit_font: &'a crate::render::bit_font::BitFont,
+    pub rules_source: crate::app::shell_rules::RulesSource,
+    pub shell_rules: &'a crate::app::shell_rules::ShellRules,
+    pub house_colors: &'a crate::map::houses::HouseColorMap,
+    pub now_ms: u64,
+    pub lane: crate::app::presentation::sidebar_surface::MessageLaneView,
+    pub detailed_eva_text: bool,
 }
 
 impl<'a> MessageEnv<'a> {
-    pub(crate) fn from_parts(
+    pub fn from_parts(
         platform: &PlatformState,
         renderer: &'a RendererState,
         diag: &DiagnosticsState,
@@ -63,7 +63,7 @@ impl<'a> MessageEnv<'a> {
         }
     }
 
-    pub(crate) fn active_rules<'b>(
+    pub fn active_rules<'b>(
         &self,
         sim_runtime: &'b crate::app::match_runtime::sim_host::SimHost,
     ) -> Option<&'b crate::rules::ruleset::RuleSet>
@@ -77,7 +77,7 @@ impl<'a> MessageEnv<'a> {
         )
     }
 
-    pub(crate) fn ctx<'b>(
+    pub fn ctx<'b>(
         self,
         sim_runtime: &'b crate::app::match_runtime::sim_host::SimHost,
         messages: &'b mut MatchMessagesState,
@@ -99,19 +99,19 @@ impl<'a> MessageEnv<'a> {
 }
 
 /// Borrowed context for posting and updating in-match messages (`Layer::Messages`).
-pub(crate) struct MessageCtx<'a> {
-    pub(crate) messages: &'a mut MatchMessagesState,
-    pub(crate) bit_font: &'a crate::render::bit_font::BitFont,
-    pub(crate) sim_runtime: &'a crate::app::match_runtime::sim_host::SimHost,
-    pub(crate) rules: Option<&'a crate::rules::ruleset::RuleSet>,
-    pub(crate) house_colors: &'a crate::map::houses::HouseColorMap,
-    pub(crate) now_ms: u64,
-    pub(crate) lane: crate::app::presentation::sidebar_surface::MessageLaneView,
-    pub(crate) detailed_eva_text: bool,
+pub struct MessageCtx<'a> {
+    pub messages: &'a mut MatchMessagesState,
+    pub bit_font: &'a crate::render::bit_font::BitFont,
+    pub sim_runtime: &'a crate::app::match_runtime::sim_host::SimHost,
+    pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    pub house_colors: &'a crate::map::houses::HouseColorMap,
+    pub now_ms: u64,
+    pub lane: crate::app::presentation::sidebar_surface::MessageLaneView,
+    pub detailed_eva_text: bool,
 }
 
 impl<'a> MessageCtx<'a> {
-    pub(crate) fn from_parts(
+    pub fn from_parts(
         platform: &PlatformState,
         renderer: &'a RendererState,
         diag: &DiagnosticsState,
@@ -144,7 +144,7 @@ impl<'a> MessageCtx<'a> {
         }
     }
 
-    pub(crate) fn sync_view(&mut self) {
+    pub fn sync_view(&mut self) {
         self.messages.list.set_typing(self.lane.typing);
         self.messages
             .list
@@ -154,7 +154,7 @@ impl<'a> MessageCtx<'a> {
 
 /// Closed owner for in-match messages, chat state, and Android touch-chat
 /// timers (`Layer::Messages`).
-pub(crate) struct MatchMessagesState {
+pub struct MatchMessagesState {
     list: crate::ui::messages::MessageList,
     chat: crate::app::input::chat::ChatState,
     #[cfg(target_os = "android")]
@@ -180,36 +180,36 @@ impl Default for MatchMessagesState {
 }
 
 impl MatchMessagesState {
-    pub(crate) fn list(&self) -> &crate::ui::messages::MessageList {
+    pub fn list(&self) -> &crate::ui::messages::MessageList {
         &self.list
     }
 
-    pub(crate) fn list_mut(&mut self) -> &mut crate::ui::messages::MessageList {
+    pub fn list_mut(&mut self) -> &mut crate::ui::messages::MessageList {
         &mut self.list
     }
 
-    pub(crate) fn replace_list(&mut self, list: crate::ui::messages::MessageList) {
+    pub fn replace_list(&mut self, list: crate::ui::messages::MessageList) {
         self.list = list;
     }
 
-    pub(crate) fn reset_for_restore(&mut self, width: i32) {
+    pub fn reset_for_restore(&mut self, width: i32) {
         self.list = crate::ui::messages::MessageList::scenario();
         self.list.set_width(width);
     }
 
-    pub(crate) fn chat(&self) -> &crate::app::input::chat::ChatState {
+    pub fn chat(&self) -> &crate::app::input::chat::ChatState {
         &self.chat
     }
 
-    pub(crate) fn chat_mut(&mut self) -> &mut crate::app::input::chat::ChatState {
+    pub fn chat_mut(&mut self) -> &mut crate::app::input::chat::ChatState {
         &mut self.chat
     }
 
-    pub(crate) fn reset_chat(&mut self) {
+    pub fn reset_chat(&mut self) {
         self.chat = Default::default();
     }
 
-    pub(crate) fn list_and_chat_mut(
+    pub fn list_and_chat_mut(
         &mut self,
     ) -> (
         &mut crate::ui::messages::MessageList,
@@ -218,35 +218,35 @@ impl MatchMessagesState {
         (&mut self.list, &mut self.chat)
     }
 
-    pub(crate) fn editing(&self) -> bool {
+    pub fn editing(&self) -> bool {
         self.list.editing()
     }
 
-    pub(crate) fn revealing(&self) -> bool {
+    pub fn revealing(&self) -> bool {
         self.list.revealing()
     }
 
-    pub(crate) fn messages(&self) -> &[crate::ui::messages::Message] {
+    pub fn messages(&self) -> &[crate::ui::messages::Message] {
         self.list.messages()
     }
 
-    pub(crate) fn x(&self) -> i32 {
+    pub fn x(&self) -> i32 {
         self.list.x()
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn touch_opened_recently(&self) -> bool {
+    pub fn touch_opened_recently(&self) -> bool {
         self.touch_opened_at
             .is_some_and(|at| at.elapsed() < crate::util::time::Duration::from_millis(400))
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn mark_touch_opened(&mut self) {
+    pub fn mark_touch_opened(&mut self) {
         self.touch_opened_at = Some(crate::util::time::Instant::now());
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn poll_chat_hint_due(&mut self, now: crate::util::time::Instant) -> bool {
+    pub fn poll_chat_hint_due(&mut self, now: crate::util::time::Instant) -> bool {
         use crate::util::time::Duration;
         let Some(due) = self.chat_hint_due else {
             self.chat_hint_due = Some(now + Duration::from_secs(5));
@@ -278,7 +278,7 @@ const TYPE_SELECT_FALLBACK_SCHEME_ENTRY: crate::rules::house_colors::HouseColorI
 /// Original TAction11 6DE0B0..6DE122 resolves its CSF label, selects the
 /// scenario-side priority through69A310 and adds a non-silent4046 row.
 /// MessageDelay's ftol result is in WallClock16ms buckets, not sim frames.
-pub(crate) fn post_trigger_message(
+pub fn post_trigger_message(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -305,7 +305,7 @@ pub(crate) fn post_trigger_message(
 /// `text` names, or else `text` itself (the rule of the node `Label`,
 /// appendix 7.10), as a trigger message row; `rgb` replaces the trigger
 /// message's colour.
-pub(crate) fn post_module_message(
+pub fn post_module_message(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -412,7 +412,7 @@ fn trigger_message_rgb(
 }
 
 /// Post the localized, silent HUD result of one executed TypeSelect tap.
-pub(crate) fn post_type_select_feedback(
+pub fn post_type_select_feedback(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     csf_key: &str,
@@ -423,7 +423,7 @@ pub(crate) fn post_type_select_feedback(
 /// PlanMgr's refusals (63A0D0/639FD0/639130/638120/637270) and help
 /// (63A120/63A1B0) use the same silent730A90 HUD owner with duration1E0.
 /// A refusal's separate ScoldSound belongs to the planning input owner.
-pub(crate) fn post_planning_message(
+pub fn post_planning_message(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     csf_key: &str,
@@ -510,7 +510,7 @@ fn add_localized_message(
 
 /// HealthNav uses the same silent, house-colored 0xF0-bucket message add as
 /// TypeSelect, after formatting MSG:UnitsWorth/NoUnitsSel/NavEmpty (733569).
-pub(crate) fn post_selection_navigation_text(ctx: &mut MessageCtx<'_>, text: &str) {
+pub fn post_selection_navigation_text(ctx: &mut MessageCtx<'_>, text: &str) {
     ctx.sync_view();
     let rgb = house_message_rgb(
         ctx.sim_runtime.local_player_owner(),
@@ -532,7 +532,7 @@ pub(crate) fn post_selection_navigation_text(ctx: &mut MessageCtx<'_>, text: &st
 }
 
 /// Local message facts share one ordered projection with the Supers' lines.
-pub(crate) use crate::app::match_runtime::hud_message::HudMessage;
+pub use crate::app::match_runtime::hud_message::HudMessage;
 
 fn hud_message_csf_key(message: HudMessage) -> Option<&'static str> {
     Some(match message {
@@ -651,7 +651,7 @@ fn ares_message_post<'a>(
 
 /// A cameo press refusal's line, with the local player as the firer: the
 /// select hook 10034DA0 prints only the funds and CannotFire labels.
-pub(crate) fn post_ares_superweapon_refusal(
+pub fn post_ares_superweapon_refusal(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -671,7 +671,7 @@ pub(crate) fn post_ares_superweapon_refusal(
 
 /// SWTypeExt::PrintMessage10033BD0 of one label of `section`, for `firer`
 /// (the House whose colour Message.FirerColor picks; None prints Gold).
-pub(crate) fn post_ares_superweapon_message(
+pub fn post_ares_superweapon_message(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -713,7 +713,7 @@ pub(crate) fn post_ares_superweapon_message(
 /// localization and IncomingMessage owners; no warning timer/guard lives here.
 /// The callers' text flags still share the existing bitmap-text lane; this
 /// transport does not establish native glyph/style raster equivalence.
-pub(crate) fn post_hud_message(
+pub fn post_hud_message(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -879,7 +879,7 @@ fn eva_text_name(
 /// get a row: hold/resume arms speak the same line and name the resumed type,
 /// while on-hold, unable-to-comply and select-target arms speak other lines.
 /// The cancel line has its own row; see [`post_eva_cancel`].
-pub(crate) fn post_eva_production_start(
+pub fn post_eva_production_start(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -897,7 +897,7 @@ pub(crate) fn post_eva_production_start(
 /// `EVA_Canceled` (`SelectClass::Action @ 0x006AAD00`, `0x006AAE39`) names
 /// nothing either, and a single `ABANDON` removed exactly the clicked cameo's
 /// type. `structure` comes from the strip that owns the click.
-pub(crate) fn post_eva_cancel(
+pub fn post_eva_cancel(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -938,7 +938,7 @@ fn post_eva_type_line(
 /// Detailed EVA text for a newly unlocked construction option. The voice is
 /// app-local (sidebar cameo insert), so its text is posted beside that voice
 /// rather than through the sim sound-events bridge.
-pub(crate) fn post_eva_new_construction(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds) {
+pub fn post_eva_new_construction(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds) {
     post_eva_plain_text(ctx, sounds, "VERA:EvaNewConstruction");
 }
 
@@ -1022,7 +1022,7 @@ fn auto_loaded_line(count: usize) -> Option<String> {
 /// VERA's smart-command result line: the number of orders Ctrl+D issued.
 /// Shares the detailed-EVA text lane and every one of its gates; the count is
 /// the number of orders the hotkey actually scheduled, never a guess.
-pub(crate) fn post_eva_auto_loaded(
+pub fn post_eva_auto_loaded(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     count: usize,
@@ -1061,7 +1061,7 @@ pub(crate) fn post_eva_auto_loaded(
 
 /// The colour of a House-named line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HouseLineColor {
+pub enum HouseLineColor {
     /// The player's colour scheme: MPlayer_Defeated (House+0x16054 remote,
     /// Session+0x15C local, which VERA reads as the House's own scheme).
     Player,
@@ -1074,7 +1074,7 @@ pub(crate) enum HouseLineColor {
 /// MessageDelay*900 buckets, silent 0. DestroyConnection5DA750 posts
 /// TXT_LEFT_GAME/TXT_CONNECTION_LOST (name read at 5DA772); MPlayer_Defeated
 /// posts TXT_PLAYER_DEFEATED (4FC271..4FC2DB local, 4FC34F..4FC3AD remote).
-pub(crate) fn post_house_line(
+pub fn post_house_line(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1087,7 +1087,7 @@ pub(crate) fn post_house_line(
 
 /// [`post_house_line`] naming player `name` instead of the House: VERA
 /// shared control names which of a shared House's players left.
-pub(crate) fn post_player_house_line(
+pub fn post_player_house_line(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1190,7 +1190,7 @@ fn post_named_house_line(
 
 /// MapPlayerColorToScheme `0x0069A310` of a player's Session colour: VERA
 /// reads it as the House's own scheme, as MPlayer_Defeated's lines do.
-pub(crate) fn player_line_rgb(
+pub fn player_line_rgb(
     sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
     house_colors: &crate::map::houses::HouseColorMap,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -1208,7 +1208,7 @@ pub(crate) fn player_line_rgb(
 
 /// Network packet colour is a Session priority, converted by69A310 before
 /// TextLabel72A4A0. Keep this in the same message-colour owner as local echoes.
-pub(crate) fn packet_player_line_rgb(
+pub fn packet_player_line_rgb(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     priority: i32,
 ) -> [f32; 3] {
@@ -1224,7 +1224,7 @@ pub(crate) fn packet_player_line_rgb(
 /// A chat line: Add_Message with the sender's name as prefix, style 4046,
 /// MessageDelay*900 buckets and silent 0, so IncomingMessage plays once
 /// (`0x0055F0A8..0x0055F104` echo, `0x0048D93A..0x0048D98D` receive).
-pub(crate) fn post_chat_line(
+pub fn post_chat_line(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     name: &str,
@@ -1254,7 +1254,7 @@ pub(crate) fn post_chat_line(
 
 /// Radar subtitle callback `0x005BF360`: literal text, scheme 0 and native
 /// MessageList duration buckets; cue Position/RGB belong to full-screen movies.
-pub(crate) fn post_movie_subtitle(
+pub fn post_movie_subtitle(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     text: &str,
@@ -1294,7 +1294,7 @@ fn movie_subtitle_post(
 /// The observer gate's silent `TXT_OBSERVER_CANT_SEND` row in the "Grey"
 /// scheme (`0x004E12D0` with `0x00822728`), flags 0x16, MessageDelay*900
 /// (`0x0055EED0..0x0055EF2C`).
-pub(crate) fn post_observer_refusal(
+pub fn post_observer_refusal(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1305,14 +1305,14 @@ pub(crate) fn post_observer_refusal(
 /// The message row for a WOL page, locate or send result during a match
 /// (0x007A92F9, 0x007AA5D5, 0x007A9800). VERA omits the retail pager's
 /// reply hint because that dialog is only available outside the match.
-pub(crate) fn post_wol_row(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
+pub fn post_wol_row(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
     post_grey_row(ctx, None, sounds, text, false);
 }
 
 /// The WOL NetStatus sink's lost connection in a match (`0x007AA7C0..`):
 /// one `TXT_WOL_CONNLOST` row in the same scheme, flags and timeout, with
 /// its sound.
-pub(crate) fn post_wol_connection_lost(
+pub fn post_wol_connection_lost(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1323,7 +1323,7 @@ pub(crate) fn post_wol_connection_lost(
 /// Cooperative `+0xA0`'s save result (`0x005C37B7..0x005C381F`):
 /// `TXT_COOP_SAVE_SUCCESS` or `TXT_COOP_SAVE_FAILED`, a Grey row with its
 /// sound.
-pub(crate) fn post_cooperative_save_result(
+pub fn post_cooperative_save_result(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1384,13 +1384,13 @@ fn post_grey_row(
 /// A change to the relay's shared timeline (`network_match`): a speed
 /// change, or another player's shared pause or resume. gamemd has no such
 /// lines, so `text` is VERA's own, not a CSF key.
-pub(crate) fn post_relay_notice(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
+pub fn post_relay_notice(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
     post_grey_row(ctx, None, sounds, text, false);
 }
 
 /// VERA: the answer to a `/pause` or `/resume` chat line
 /// (`pause_menu::chat_command`); `text` is VERA's own, not a CSF key.
-pub(crate) fn post_chat_command_answer(
+pub fn post_chat_command_answer(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     text: &str,
@@ -1404,7 +1404,7 @@ pub(crate) fn post_chat_command_answer(
 /// them up to date, also while a pause holds Main_Tick and the rows' expiry.
 /// A replay's hint expires as any row does; the other notices stay while
 /// their state lasts. gamemd has none of these, so the texts are VERA's own.
-pub(crate) fn show_status_notices(
+pub fn show_status_notices(
     ctx: &mut MessageCtx<'_>,
     screen: &GameScreen,
     live_network: Option<&crate::net::live_commands::LiveCommandSession>,
@@ -1460,7 +1460,7 @@ pub(crate) fn show_status_notices(
 
 /// VERA: a match whose `veraui.ini` had lines the game could not use says so
 /// once, naming the first; the log lists them all.
-pub(crate) fn post_layout_problem(
+pub fn post_layout_problem(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     problems: &[crate::ui::match_layout::LayoutProblem],
@@ -1483,7 +1483,7 @@ const ART_PROBLEM_ROWS: usize = 3;
 /// the match has loaded: the first few problems, then how many more the log
 /// lists. The lines name sections, keys and files, so they stay in English.
 /// Art that declares neither key reports nothing, and nothing is shown.
-pub(crate) fn post_art_problems(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds) {
+pub fn post_art_problems(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds) {
     let problems = crate::rules::art_problems::take();
     // One incoming-message sound for the lot.
     for (row, line) in problems.iter().take(ART_PROBLEM_ROWS).enumerate() {
@@ -1503,7 +1503,7 @@ pub(crate) fn post_art_problems(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds)
 
 /// What the layout edit mode tells the player (`input::layout_edit`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LayoutEditLine {
+pub enum LayoutEditLine {
     /// It is on, and how to use it.
     On,
     /// Save ended it, and what they moved is kept.
@@ -1514,7 +1514,7 @@ pub(crate) enum LayoutEditLine {
 
 /// Tell the player the layout edit mode is on and how to use it, or that it
 /// is off and whether what they moved is kept.
-pub(crate) fn post_layout_edit(
+pub fn post_layout_edit(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     line: LayoutEditLine,
@@ -1530,7 +1530,7 @@ pub(crate) fn post_layout_edit(
 /// VERA formation lock (`context_order::toggle_formation_lock`): say that
 /// the selection's units were locked, and how many, or unlocked. gamemd has
 /// no such line, so the text is VERA's own.
-pub(crate) fn post_formation_lock(
+pub fn post_formation_lock(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     locked: bool,
@@ -1547,7 +1547,7 @@ pub(crate) fn post_formation_lock(
 /// VERA primary rotation (`input::primary_rotation`): say how many factories
 /// now take turns, or that the selected ones stopped. gamemd has no such
 /// line, so the text is VERA's own.
-pub(crate) fn post_primary_rotation(
+pub fn post_primary_rotation(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
     factories: usize,
@@ -1562,7 +1562,7 @@ pub(crate) fn post_primary_rotation(
 
 /// VERA's HD art key (`render::hd_switch`): say that HD art is now on or off, or,
 /// for None, that it needs an HD art pack mod. gamemd has no such line.
-pub(crate) fn post_hd_art(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, on: Option<bool>) {
+pub fn post_hd_art(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, on: Option<bool>) {
     let text = crate::i18n::tr(match on {
         Some(true) => "VERA:HdArtOnLine",
         Some(false) => "VERA:HdArtOffLine",
@@ -1681,7 +1681,7 @@ fn house_message_rgb(
 
 /// Main_Tick55DDA5 polls Manage only when its offline menu/Scenario holds
 /// permit it. On the first resumed pass, deadlines include the entire hold.
-pub(crate) fn update(
+pub fn update(
     ctx: &mut MessageCtx<'_>,
     screen: &GameScreen,
     main_tick_frozen: bool,
@@ -1704,7 +1704,7 @@ fn poll_is_admitted(main_tick_admitted: bool, currently_frozen: bool) -> bool {
 /// Android: whether a window-space point lies in the message lane, where a
 /// long press opens the chat instead of the right-click cancel.
 #[cfg(target_os = "android")]
-pub(crate) fn lane_contains_window_px(
+pub fn lane_contains_window_px(
     renderer: &RendererState,
     screen: &GameScreen,
     messages: &MatchMessagesState,
@@ -1730,7 +1730,7 @@ pub(crate) fn lane_contains_window_px(
 
 /// Android: the open chat edit's text and caret, for seeding the input method.
 #[cfg(target_os = "android")]
-pub(crate) fn ime_edit_state(messages: &MatchMessagesState) -> Option<(String, usize)> {
+pub fn ime_edit_state(messages: &MatchMessagesState) -> Option<(String, usize)> {
     messages.list.edit_ime_state()
 }
 
@@ -1739,7 +1739,7 @@ pub(crate) fn ime_edit_state(messages: &MatchMessagesState) -> Option<(String, u
 /// with Touch Controls has its own Chat button, and its long press shows what
 /// is under the finger instead, so it neither posts the line nor spends it.
 #[cfg(target_os = "android")]
-pub(crate) fn maybe_post_chat_hint(
+pub fn maybe_post_chat_hint(
     ctx: &mut MessageCtx<'_>,
     session_mode: crate::app::match_runtime::session::SessionMode,
     settings_dir: Option<&std::path::Path>,
@@ -1786,7 +1786,7 @@ fn post_chat_hint(ctx: &mut MessageCtx<'_>) {
 /// nonsilent TextLabel72A4A0 advances its raw-wall reveal and requests the
 /// typing sound once per successful paint. It steps whether or not a layout
 /// shows the messages.
-pub(crate) fn advance_messages(
+pub fn advance_messages(
     messages: &mut MatchMessagesState,
     screen: &GameScreen,
     wall_ms: u32,
@@ -1805,7 +1805,7 @@ pub(crate) fn advance_messages(
 
 /// The open edit line in window pixels, where the input method shows its
 /// candidates; `None` while no edit is open.
-pub(crate) fn ime_edit_rect(
+pub fn ime_edit_rect(
     renderer: &RendererState,
     screen: &GameScreen,
     messages: &MatchMessagesState,
@@ -1835,12 +1835,12 @@ pub(crate) fn ime_edit_rect(
 /// One message row as it draws: where its text starts, the text, its row,
 /// its colour in whole 255ths and how many of its units the label reveals.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MessageRow {
-    pub(crate) x: f32,
-    pub(crate) text: String,
-    pub(crate) y: i32,
-    pub(crate) rgb: [u8; 3],
-    pub(crate) reveal: u32,
+pub struct MessageRow {
+    pub x: f32,
+    pub text: String,
+    pub y: i32,
+    pub rgb: [u8; 3],
+    pub reveal: u32,
 }
 
 /// The rows Draw `0x005D49A0` paints, in order: the open edit line, whole
@@ -1848,7 +1848,7 @@ pub(crate) struct MessageRow {
 /// caret), the input method's composition after its typed text, then the
 /// messages. A hidden edit (the beacon label's) draws nothing, nor its
 /// composition.
-pub(crate) fn message_rows(
+pub fn message_rows(
     font: &crate::render::bit_font::BitFont,
     list: &crate::ui::messages::MessageList,
     composition: Option<&[u16]>,

@@ -552,7 +552,7 @@ enum ArmedMode {
 
 /// Visual ring category rendered on the ground pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GuardRingKind {
+pub enum GuardRingKind {
     Ground,
     Air,
     Support,
@@ -589,7 +589,7 @@ impl GuardCandidate {
 /// The local player's active guard zones, factory guard bindings, support
 /// building bindings, and armed click state (`Ctrl+G` Guard or `G` Support).
 #[derive(Debug, Default)]
-pub(crate) struct GuardZoneState {
+pub struct GuardZoneState {
     /// Armed click mode: `Some(ArmedMode::Guard)` from `Ctrl+G`, or
     /// `Some(ArmedMode::Support)` from `G` on support building(s).
     armed: Option<ArmedMode>,
@@ -606,18 +606,18 @@ pub(crate) struct GuardZoneState {
 }
 
 impl GuardZoneState {
-    pub(crate) fn armed(&self) -> bool {
+    pub fn armed(&self) -> bool {
         self.armed.is_some()
     }
 
     /// Drop the armed click; returns whether it had been armed.
-    pub(crate) fn disarm(&mut self) -> bool {
+    pub fn disarm(&mut self) -> bool {
         self.armed.take().is_some()
     }
 
     /// End guard assignments, factory bindings, and support bindings for the
     /// given entities (e.g. on Stop, manual player order, or SellBuilding).
-    pub(crate) fn end_for(&mut self, entities: &[u64]) {
+    pub fn end_for(&mut self, entities: &[u64]) {
         if entities.is_empty() {
             return;
         }
@@ -1364,7 +1364,7 @@ fn find_selected_guard_candidates(
 /// The Guard Zone key (`Ctrl+G`): arm the guard-area click for armed combat
 /// units and production buildings (`FactoryGuard`); a second press disarms it.
 /// Does NOT bind building support superweapons (those use `G`).
-pub(crate) fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost) {
+pub fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost) {
     if input.guard_zone.armed == Some(ArmedMode::Guard) {
         input.guard_zone.disarm();
         return;
@@ -1385,7 +1385,7 @@ pub(crate) fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost)
 /// arm Support Deploy Zone mode (`ArmedMode::Support`) instead of doing nothing.
 /// Returns `true` if `G` was consumed by support-zone mode, `false` to let
 /// retail Guard run untouched.
-pub(crate) fn try_support_hotkey_pressed(
+pub fn try_support_hotkey_pressed(
     input: &mut MatchInputState,
     sim_runtime: &SimHost,
 ) -> bool {
@@ -1426,7 +1426,7 @@ pub(crate) fn try_support_hotkey_pressed(
 /// armed mode (`ArmedMode::Guard` -> units & production factories;
 /// `ArmedMode::Support` -> building support/superweapon deploy zones).
 /// Returns whether the click was consumed.
-pub(crate) fn zone_click(
+pub fn zone_click(
     input: &mut MatchInputState,
     sim_runtime: &mut SimHost,
     match_audio: &mut MatchAudioState,
@@ -1580,7 +1580,7 @@ pub(crate) fn zone_click(
 /// Cancel guard assignments, factory bindings, and support bindings for the
 /// given entities (Stop, Guard, Scatter, Deploy), and disarm any pending
 /// click mode.
-pub(crate) fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
+pub fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
     input.guard_zone.disarm();
     input.guard_zone.end_for(selected);
 }
@@ -1588,7 +1588,7 @@ pub(crate) fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
 /// Cancel guard/factory/support bindings superseded by accepted manual context
 /// commands. `Command::SetRally` clears only production-factory bindings so an
 /// independent support deployment zone on the same building stays intact.
-pub(crate) fn cancel_for_commands(input: &mut MatchInputState, commands: &[CommandEnvelope]) {
+pub fn cancel_for_commands(input: &mut MatchInputState, commands: &[CommandEnvelope]) {
     let mut full_cancel = Vec::new();
     let mut factory_only = Vec::new();
     for env in commands {
@@ -1624,7 +1624,7 @@ pub(crate) fn cancel_for_commands(input: &mut MatchInputState, commands: &[Comma
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames evaluate active guard
 /// assignments, factory bindings, and support bindings, emitting ordinary
 /// synchronized orders.
-pub(crate) fn frame_pass(
+pub fn frame_pass(
     input: &mut MatchInputState,
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,
@@ -1744,14 +1744,14 @@ fn find_armed_preview(
 
 /// Whether the armed Guard Zone click would be accepted under the cursor;
 /// `None` while not armed.
-pub(crate) fn armed_click_accepted(input: &MatchInputState, sim_runtime: &SimHost) -> Option<bool> {
+pub fn armed_click_accepted(input: &MatchInputState, sim_runtime: &SimHost) -> Option<bool> {
     armed_preview(input, sim_runtime).map(|(_, _, accepted)| accepted)
 }
 
 /// One circle of the guard zone's ground marks: 64 corners in leptons at ground
 /// height under its center.
 #[derive(Debug, Clone)]
-pub(crate) struct GuardZoneRing {
+pub struct GuardZoneRing {
     pub points: Vec<DriveCoord>,
     /// Visual ring style: ground (green), air (sky blue), or support (amber).
     pub kind: GuardRingKind,
@@ -1762,7 +1762,7 @@ pub(crate) struct GuardZoneRing {
 /// Guard zone circles to draw: one for each distinct guarded area of currently
 /// selected guarding units, production buildings, or support buildings, plus
 /// the preview ring under the cursor when armed.
-pub(crate) fn marks(
+pub fn marks(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     is_selected: impl Fn(u64) -> bool,

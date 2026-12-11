@@ -61,7 +61,7 @@ pub(crate) mod commander_feedback;
 pub(crate) use vera20k_app_leaf::app::config;
 mod cooperative_round;
 #[cfg(feature = "debug-tools")]
-pub(crate) mod debug_tools;
+pub(crate) use vera20k_app_input::app::debug_tools;
 mod device_loss;
 pub(crate) mod diagnostics;
 /// Which screen the game opens on: the Display list's own translation between

@@ -21,7 +21,7 @@ const GROUP_DOUBLE_TAP_MS: u128 = 800;
 
 /// What a digit press resolves to before any state is touched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GroupPressAction {
+pub enum GroupPressAction {
     /// Ctrl+digit — replace the slot's membership with the current selection.
     Assign,
     /// Shift+digit — add the slot's members to the current selection.
@@ -45,7 +45,7 @@ pub(crate) enum GroupPressAction {
 /// plain recall that condition holds, which is why the familiar double-tap
 /// works; shift-clicking one extra unit between the taps makes the second tap
 /// recall instead of centre. Only a plain recall stamps the timer.
-pub(super) fn control_group_press_action(
+pub fn control_group_press_action(
     modifiers: KeyModifiers,
     slot: usize,
     group: &[u64],
@@ -83,7 +83,7 @@ pub(super) fn control_group_press_action(
 /// `Team__AllMembersSelected @ 0x00730990` centres (`0x007313A0`) and anything
 /// less recalls (`0x007311C0`). Both predicates skip what the team walks skip,
 /// so `group` and `selected` arrive already filtered by `team_walk_members`.
-pub(super) fn command_bar_team_press_action(group: &[u64], selected: &[u64]) -> GroupPressAction {
+pub fn command_bar_team_press_action(group: &[u64], selected: &[u64]) -> GroupPressAction {
     if group.is_empty() {
         GroupPressAction::Assign
     } else if group.iter().all(|id| selected.contains(id)) {
@@ -96,13 +96,13 @@ pub(super) fn command_bar_team_press_action(group: &[u64], selected: &[u64]) -> 
 /// Who pressed a control group: a key binding, a command-bar Team button,
 /// or a binding with one fixed action.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum GroupPress {
+pub enum GroupPress {
     Key,
     CommandBar,
     Fixed(GroupPressAction),
 }
 
-pub(super) fn control_group_action_for_input(
+pub fn control_group_action_for_input(
     modifiers: KeyModifiers,
     slot: usize,
     group: &[u64],
@@ -126,7 +126,7 @@ pub(super) fn control_group_action_for_input(
 /// selected fields. The simulation owns both effects on Techno+214, or in a
 /// network game on the local player's slot (`GameEntity::control_group`). Registered
 /// digit0 is parameter10, hence raw group9; digits1..9 map to raw0..8.
-pub(super) fn schedule_control_group_assignment(
+pub fn schedule_control_group_assignment(
     sim: &mut crate::sim::world::Simulation,
     owner: &str,
     slot: usize,
@@ -145,7 +145,7 @@ pub(super) fn schedule_control_group_assignment(
     )
 }
 
-pub(crate) fn queue_control_group_assignment(
+pub fn queue_control_group_assignment(
     sim_runtime: &mut SimHost,
     slot: usize,
     entity_ids: Vec<u64>,
@@ -178,15 +178,15 @@ fn center_team_deselects(
 
 /// A team key's change to the selection.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct TeamSelection {
-    pub(super) clear: bool,
-    pub(super) select: Vec<u64>,
+pub struct TeamSelection {
+    pub clear: bool,
+    pub select: Vec<u64>,
 }
 
 /// What CenterCamera `0x007313A0`, AddTeam `0x007314C0` or Recall
 /// `0x007311C0` does to the selection. `None` when the key clears nothing
 /// and finds no unselected member to Select, so nothing is queued.
-pub(super) fn team_selection(
+pub fn team_selection(
     sim: Option<&crate::sim::world::Simulation>,
     action: GroupPressAction,
     group: &[u64],
@@ -215,7 +215,7 @@ pub(super) fn team_selection(
 /// Select; members already selected (`+0x83`) are skipped by the ledger.
 /// Each Select runs the ledger's gate and Unselect_All, so a lone selected
 /// enemy is drained by the first member.
-pub(super) fn team_walk_members(
+pub fn team_walk_members(
     sim: Option<&crate::sim::world::Simulation>,
     group: &[u64],
 ) -> Vec<u64> {
@@ -258,7 +258,7 @@ pub(super) fn live_group_members(
 
 /// Returns `true` when the press resolved to [`GroupPressAction::Center`] so
 /// the caller centres the camera on the resulting selection.
-pub(crate) fn handle_control_group_command(
+pub fn handle_control_group_command(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     target_lines: &mut TargetLineState,

@@ -15,12 +15,12 @@ use std::collections::{HashSet, VecDeque};
 
 /// Narrow borrowed owners needed to apply a local selection mutation and
 /// schedule its `Command::Select` (`Layer::Input`).
-pub(crate) struct SelectionCtx<'a> {
-    pub(crate) input: &'a mut MatchInputState,
-    pub(crate) bus: CommandBus<'a>,
-    pub(crate) match_audio: &'a mut MatchAudioState,
-    pub(crate) beacons: &'a mut BeaconManager,
-    pub(crate) show_flash_on_selecting: bool,
+pub struct SelectionCtx<'a> {
+    pub input: &'a mut MatchInputState,
+    pub bus: CommandBus<'a>,
+    pub match_audio: &'a mut MatchAudioState,
+    pub beacons: &'a mut BeaconManager,
+    pub show_flash_on_selecting: bool,
 }
 
 /// The modifier bits a hotkey press carries.
@@ -33,15 +33,15 @@ pub(crate) struct SelectionCtx<'a> {
 /// looks for a binding of the full chord instead. That is why holding Ctrl to
 /// force-fire and tapping a letter does nothing in retail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct KeyModifiers {
-    pub(crate) shift: bool,
-    pub(crate) ctrl: bool,
-    pub(crate) alt: bool,
+pub struct KeyModifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
 }
 
 impl KeyModifiers {
     #[cfg(feature = "dev-overlays")]
-    pub(crate) fn from_modifiers_state(modifiers: winit::keyboard::ModifiersState) -> Self {
+    pub fn from_modifiers_state(modifiers: winit::keyboard::ModifiersState) -> Self {
         Self {
             shift: modifiers.shift_key(),
             ctrl: modifiers.control_key(),
@@ -50,39 +50,39 @@ impl KeyModifiers {
     }
 
     /// No modifier held — the only state in which a bare-key binding fires.
-    pub(crate) fn none(self) -> bool {
+    pub fn none(self) -> bool {
         !self.shift && !self.ctrl && !self.alt
     }
 
-    pub(crate) fn any(self) -> bool {
+    pub fn any(self) -> bool {
         !self.none()
     }
 
-    pub(crate) fn only_shift(self) -> bool {
+    pub fn only_shift(self) -> bool {
         self.shift && !self.ctrl && !self.alt
     }
 
-    pub(crate) fn only_ctrl(self) -> bool {
+    pub fn only_ctrl(self) -> bool {
         self.ctrl && !self.shift && !self.alt
     }
 
-    pub(crate) fn only_alt(self) -> bool {
+    pub fn only_alt(self) -> bool {
         self.alt && !self.shift && !self.ctrl
     }
 
     /// The VERA-internal dev chord. Stock binds nothing to Ctrl+Shift, so it
     /// collides with no retail hotkey.
     #[cfg(any(feature = "dev-overlays", test))]
-    pub(crate) fn dev_chord(self) -> bool {
+    pub fn dev_chord(self) -> bool {
         self.ctrl && self.shift && !self.alt
     }
 }
 
-pub(crate) fn is_shift_held(input: &MatchInputState) -> bool {
+pub fn is_shift_held(input: &MatchInputState) -> bool {
     input.hotkey_modifiers().shift_key()
 }
 
-pub(crate) fn is_ctrl_held(input: &MatchInputState) -> bool {
+pub fn is_ctrl_held(input: &MatchInputState) -> bool {
     // The browser touch HUD's force-fire button holds it for one order.
     input.hotkey_modifiers().control_key() || input.touch_force_fire()
 }
@@ -91,7 +91,7 @@ pub(crate) fn is_ctrl_held(input: &MatchInputState) -> bool {
 ///
 /// Used in order resolution to detect Alt+Ctrl = attack-move (NOT force-fire),
 /// matching gamemd's `What_Action_OnCell` Alt-overrides-Ctrl rule.
-pub(crate) fn is_alt_held(input: &MatchInputState) -> bool {
+pub fn is_alt_held(input: &MatchInputState) -> bool {
     input.hotkey_modifiers().alt_key()
 }
 
@@ -99,7 +99,7 @@ pub(crate) fn is_alt_held(input: &MatchInputState) -> bool {
 /// every object, so a draw reads this once and hands it to its consumers, and
 /// while the ledger stands as the frame's reconciliation left it
 /// ([`CommittedSelection`]) the ledger is the answer and nothing is walked.
-pub(crate) fn selected_in_order(
+pub fn selected_in_order(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -134,7 +134,7 @@ pub(crate) fn selected_in_order(
 /// change only inside a frame, which moves the revision, so while both hold
 /// and the ledger is still this one, it lists exactly the selected objects.
 #[derive(Debug)]
-pub(crate) struct CommittedSelection {
+pub struct CommittedSelection {
     rules: Option<u64>,
     revision: u64,
     order: Vec<u64>,
@@ -169,7 +169,7 @@ impl CommittedSelection {
 /// command is queued the ledger is already the newest local state; after the
 /// sim tick, reconciliation trusts the committed selected bits and admits any
 /// lifecycle-transferred selection that was not issued by input.
-pub(crate) fn selected_stable_ids_in_order(
+pub fn selected_stable_ids_in_order(
     sim: Option<&crate::sim::world::Simulation>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     selection_order: &[u64],
@@ -287,7 +287,7 @@ pub(super) fn selection_membership_committed(
 /// Synchronize the app ledger after the due selection commands and lifecycle
 /// removals have committed for this frame. `outputs` are the frame's
 /// lifecycle facts, whose logic Selects enter in call order.
-pub(crate) fn reconcile_selection_order_after_sim(
+pub fn reconcile_selection_order_after_sim(
     input: &mut MatchInputState,
     sim_runtime: &mut SimHost,
     show_flash_on_selecting: bool,
@@ -349,7 +349,7 @@ pub(super) fn reconcile_selection_order_for_sim(
 /// observing a save boundary neither drains nor applies queued commands.
 /// `logic_selects` are the just-finished frame's logic Selects; a save
 /// boundary, between frames, has none.
-pub(crate) fn selection_order_for_world(
+pub fn selection_order_for_world(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     order: &[u64],
@@ -403,7 +403,7 @@ pub(crate) fn selection_order_for_world(
     (reconciled, false)
 }
 
-pub(crate) fn apply_selection_mutation(
+pub fn apply_selection_mutation(
     ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
     mutation: SelectionMutation,
@@ -692,7 +692,7 @@ pub(super) fn selection_voice_recipients(
     }
 }
 
-pub(crate) fn queue_selection_snapshot_command(
+pub fn queue_selection_snapshot_command(
     ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
     selected_ids: Vec<u64>,
@@ -710,7 +710,7 @@ pub(crate) fn queue_selection_snapshot_command(
     );
 }
 
-pub(crate) fn unselect_all(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds) {
+pub fn unselect_all(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds) {
     queue_selection_snapshot_command(ctx, sounds, Vec::new(), false);
 }
 
@@ -720,7 +720,7 @@ pub(crate) fn unselect_all(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds) {
 /// engine's start-timer helper unconditionally, so the freshly selected units
 /// flash their current orders for the 25-frame window. TypeSelect tap preserves
 /// the prior timer instead.
-pub(crate) fn apply_selection_action_line_policy(
+pub fn apply_selection_action_line_policy(
     sim_runtime: &SimHost,
     target_lines: &mut crate::app::match_runtime::tactical_queries::TargetLineState,
     policy: SelectionActionLinePolicy,
