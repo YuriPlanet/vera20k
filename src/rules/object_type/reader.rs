@@ -583,6 +583,14 @@ impl ObjectType {
             phobos_falling_down_allow_emp: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("FallingDownDamage.AllowEMP", None)
             }),
+            phobos_explodes_kill_passengers: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Explodes.KillPassengers", None)
+            }),
+            phobos_explodes_during_buildup: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("Explodes.DuringBuildup", None))
+            } else {
+                None
+            },
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),

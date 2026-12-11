@@ -115,6 +115,7 @@ Supported extensions:
 - [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` output boosts, `PowerPlant.DamageFactor` and placement range rings)
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` per warhead and globally, and the airborne `DamageSelf` fix)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in a `[Projectiles]` entry)
+- [Custom explosion behaviour](phobos-explodes-customization.md) (`Explodes.KillPassengers` and `Explodes.DuringBuildup`, globally and per type)
 - [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)
@@ -220,10 +221,10 @@ the merged pull requests that carried each chain:
   unlimited skirmish colours, the superweapon sidebar, prone speed, type
   select for buildings, timer blink colour, missing cameo, power plant
   enhancers, semantic locomotor aliases, selection flash,
-  `AllowDamageOnSelf`, `DecloakDamagedTargets`, projectile gravity, the
-  airstrike flare colours, AttachEffect with the critical-hit chain, the
-  building-provided self-heal chain, the team-member considered-as chain, the
-  target scan/guard range chain, the
+  `AllowDamageOnSelf`, `DecloakDamagedTargets`, projectile gravity, custom
+  explosion behaviour, the airstrike flare colours, AttachEffect with the
+  critical-hit chain, the building-provided self-heal chain, the team-member
+  considered-as chain, the target scan/guard range chain, the
   `DisableOveroptimizationInTargeting` switch, and the `$Include`/`$Inherits`
   native hooks.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
