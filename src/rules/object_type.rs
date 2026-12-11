@@ -795,6 +795,11 @@ pub struct ObjectType {
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.
     pub speed: i32,
+    /// Phobos `UnitTypeExt::DamagedSpeed` (`Nullable<double>`): the Drive/Ship
+    /// multiplier while this type is at or below
+    /// `[AudioVisual] ConditionYellow`. `None` inherits
+    /// `[General] DamagedSpeed` (stock `0.75`).
+    pub(crate) damaged_speed: Option<NativeF64Bits>,
     /// `WalkRate=` — signed native-frame divisor for Foot body animation.
     /// TechnoTypeClass owns this value; art.ini owns only the frame layout.
     pub walk_rate: i32,
@@ -1010,6 +1015,12 @@ pub struct ObjectType {
     pub phobos_falling_down_damage_water: Option<f64>,
     /// Phobos `FallingDownDamage.AllowEMP`; `None` inherits the global.
     pub phobos_falling_down_allow_emp: Option<bool>,
+    /// Phobos `TechnoTypeExt::Explodes_KillPassengers` (`Nullable<bool>`);
+    /// `None` inherits `[General] Explodes.KillPassengers`, default true.
+    pub phobos_explodes_kill_passengers: Option<bool>,
+    /// Phobos `BuildingTypeExt::Explodes_DuringBuildup` (`Nullable<bool>`);
+    /// `None` inherits `[General] Explodes.DuringBuildup`, default true.
+    pub phobos_explodes_during_buildup: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
@@ -1769,6 +1780,12 @@ pub struct ObjectType {
     /// Native `AircraftTypeClass` construction defaults this true; other
     /// categories inherit the false `TechnoTypeClass` default.
     pub considered_aircraft: bool,
+    /// Phobos `TeamMember.ConsideredAs=`: the TechnoTypes this type may be
+    /// counted as while recruiting or when a team asks for its missing
+    /// members. The list is kept in INI order; a candidate still has to be of
+    /// the searched class, because native recruitment walks only the class
+    /// array of the TaskForce entry's type.
+    pub team_member_considered_as: Vec<String>,
     /// Foot draw coefficients: TechnoType constructor 0x710AF0 (+0xDC0..0xDCC)
     /// and ReadINI 0x71541C onward. Absent keys retain 10/5/10/0; these are
     /// combined by signed maximum, not added (Foot 0x4DAFF0).

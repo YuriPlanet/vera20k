@@ -272,11 +272,6 @@ impl TerrainObjectState {
     }
 
     #[inline]
-    fn veinhole_mut(&mut self) -> Option<&mut crate::sim::veinhole::VeinholeRuntime> {
-        self.veinhole.as_mut()
-    }
-
-    #[inline]
     pub(crate) fn set_veinhole(&mut self, runtime: crate::sim::veinhole::VeinholeRuntime) {
         self.veinhole = Some(runtime);
     }
@@ -1346,7 +1341,7 @@ impl TerrainObjectStore {
         let remaining = terrain.health.wrapping_sub(*raw_damage);
         if remaining > 0 {
             terrain.health = remaining;
-            if is_veinhole_monster && let Some(runtime) = terrain.veinhole_mut() {
+            if is_veinhole_monster && let Some(runtime) = terrain.veinhole.as_mut() {
                 // `VeinholeMonsterClass::Take_Damage`'s surviving arm:
                 // `DesiredState = ATTACKING; LogicTimer = 8 * TICKS_PER_SECOND`.
                 runtime
@@ -1359,7 +1354,7 @@ impl TerrainObjectStore {
             // dead and lets its own AI shrink the body; it does not UnInit in
             // the damage call.
             terrain.health = 0;
-            if let Some(runtime) = terrain.veinhole_mut() {
+            if let Some(runtime) = terrain.veinhole.as_mut() {
                 runtime.begin_death();
             }
             return TerrainAreaReceiveResult::Damaged { remaining: 0 };

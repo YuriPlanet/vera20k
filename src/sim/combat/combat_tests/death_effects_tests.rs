@@ -592,3 +592,178 @@ fn gsi_05_14_a_type_without_maxdebris_takes_no_draw() {
         "no MaxDebris= means no debris at all: {names:?}"
     );
 }
+
+/// Phobos `Explodes.KillPassengers=false` (hook `0x702603`) skips only the
+/// inlined KillPassengers loop, so the transport's passengers escape instead
+/// of dying with it. The unset key and an explicit `yes` keep the stock death.
+fn passenger_survives_transport_death(kill_passengers: Option<bool>) -> bool {
+    use crate::sim::passenger::{PassengerCargo, PassengerRole};
+
+    let key = match kill_passengers {
+        Some(value) => format!(
+            "Explodes.KillPassengers={}\n",
+            if value { "yes" } else { "no" }
+        ),
+        None => String::new(),
+    };
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[VehicleTypes]\n0=TRAN\n1=SOURCE\n\
+         [InfantryTypes]\n0=E1\n\
+         [BuildingTypes]\n\
+         [Warheads]\n0=WH\n\
+         [TRAN]\nStrength=100\nArmor=heavy\nPassengers=1\nSizeLimit=1\nExplodes=yes\n{key}\
+         [SOURCE]\nStrength=100\nArmor=heavy\n\
+         [E1]\nStrength=100\nArmor=none\nSpeed=4\n\
+         Locomotor={{4A582744-9839-11D1-B709-00A024DDAFD1}}\nMovementZone=Infantry\nSpeedType=Foot\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    ));
+    let rules = RuleSet::from_ini(&ini).expect("passenger fixture parses");
+    let mut sim = crate::sim::world::Simulation::new();
+    let _path_grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+
+    let source = sim
+        .spawn_object("SOURCE", "Owner", 9, 10, 0, &rules)
+        .expect("source spawns");
+    let transport = sim
+        .spawn_object("TRAN", "Owner", 10, 10, 0, &rules)
+        .expect("transport spawns");
+    let passenger = sim
+        .spawn_object("E1", "Owner", 11, 10, 0, &rules)
+        .expect("passenger spawns");
+    let owner = sim.substrate.entities.get(transport).unwrap().owner();
+    register_computer_houses(&mut sim.houses, &[owner]);
+
+    assert_eq!(
+        sim.techno_limbo_with_rules(passenger, &rules),
+        crate::sim::world::ConcealOutcome::Concealed
+    );
+    sim.substrate
+        .entities
+        .get_mut(passenger)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::boarded_for_test(transport, false));
+    let mut cargo = PassengerCargo::new(1, 1.0);
+    cargo.board_forced_chain(&[(passenger, 1.0)]);
+    sim.substrate
+        .entities
+        .get_mut(transport)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+
+    let warhead = sim.interner.intern("WH");
+    sim.commit_noncombat_aoe_hits(
+        &rules,
+        None,
+        &[EntityDamageEvent::area(
+            transport, 1000, 0, source, None, warhead,
+        )],
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    sim.substrate
+        .entities
+        .get(passenger)
+        .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
+}
+
+#[test]
+fn phobos_explodes_kill_passengers_keeps_the_cargo_alive() {
+    assert!(
+        !passenger_survives_transport_death(None),
+        "stock Explodes=yes kills the passengers"
+    );
+    assert!(
+        !passenger_survives_transport_death(Some(true)),
+        "an explicit yes keeps the stock death"
+    );
+    assert!(
+        passenger_survives_transport_death(Some(false)),
+        "Explodes.KillPassengers=no lets the passengers escape"
+    );
+}
+
+/// Phobos `Explodes.DuringBuildup=false` (hook `0x702603`) makes a building
+/// being built or sold skip its passenger loop and death weapon, like
+/// `Explodes=no`. The nearby victim is in the death weapon's blast.
+fn building_death_weapon_hits_victim(during_buildup: Option<bool>, mission: MissionType) -> bool {
+    let key = match during_buildup {
+        Some(value) => format!(
+            "Explodes.DuringBuildup={}\n",
+            if value { "yes" } else { "no" }
+        ),
+        None => String::new(),
+    };
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[BuildingTypes]\n0=BUILD\n\
+         [VehicleTypes]\n0=TANK\n1=SOURCE\n\
+         [AircraftTypes]\n\
+         [Weapons]\n0=BOOM\n\
+         [Warheads]\n0=WH\n\
+         [BUILD]\nStrength=1000\nArmor=concrete\nExplodes=yes\nDeathWeapon=BOOM\n{key}\
+         [TANK]\nStrength=1000\nArmor=heavy\n\
+         [SOURCE]\nStrength=1000\nArmor=heavy\n\
+         [BOOM]\nDamage=1000\nRange=2\nWarhead=WH\n\
+         [WH]\nCellSpread=1\nPercentAtMax=1\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    ));
+    let rules = RuleSet::from_ini(&ini).expect("buildup fixture parses");
+    let mut sim = crate::sim::world::Simulation::new();
+    let _path_grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+
+    let building = sim
+        .spawn_object("BUILD", "Owner", 10, 10, 0, &rules)
+        .expect("building spawns");
+    let victim = sim
+        .spawn_object("TANK", "Victim", 11, 10, 0, &rules)
+        .expect("victim spawns");
+    let source = sim
+        .spawn_object("SOURCE", "Owner", 9, 10, 0, &rules)
+        .expect("source spawns");
+    let building_owner = sim.substrate.entities.get(building).unwrap().owner();
+    let victim_owner = sim.substrate.entities.get(victim).unwrap().owner();
+    register_computer_houses(&mut sim.houses, &[building_owner, victim_owner]);
+    set_mission(
+        sim.substrate.entities.get_mut(building).unwrap(),
+        mission,
+        MissionId::from_known(mission),
+    );
+
+    let warhead = sim.interner.intern("WH");
+    sim.commit_noncombat_aoe_hits(
+        &rules,
+        None,
+        &[EntityDamageEvent::area(
+            building, 5000, 0, source, None, warhead,
+        )],
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    sim.substrate
+        .entities
+        .get(victim)
+        .is_none_or(|entity| entity.health.current() <= 0)
+}
+
+#[test]
+fn phobos_explodes_during_buildup_skips_the_death_weapon() {
+    assert!(
+        building_death_weapon_hits_victim(None, MissionType::Construction),
+        "stock explodes while the building is being built"
+    );
+    assert!(
+        building_death_weapon_hits_victim(Some(true), MissionType::Construction),
+        "an explicit yes keeps the stock death weapon"
+    );
+    assert!(
+        !building_death_weapon_hits_victim(Some(false), MissionType::Construction),
+        "Explodes.DuringBuildup=no suppresses the death weapon while building"
+    );
+    assert!(
+        !building_death_weapon_hits_victim(Some(false), MissionType::Selling),
+        "Explodes.DuringBuildup=no suppresses the death weapon while selling"
+    );
+    assert!(
+        building_death_weapon_hits_victim(Some(false), MissionType::Guard),
+        "the key only covers construction and selling"
+    );
+}

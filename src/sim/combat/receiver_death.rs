@@ -303,9 +303,14 @@ pub(crate) fn handle_death(
                 // inlined, credited to the killing hit's source) before its
                 // death weapon. A unit that does not explode lets them escape
                 // after this arm (`finish_concrete_death`). The plan holds
-                // the gate (`death_arm_explodes`, read at the arm's entry).
+                // the gate (`death_arm_explodes`, read at the arm's entry);
+                // Phobos `Explodes.KillPassengers=false` (hook `0x702603`)
+                // skips only this loop, leaving the death weapon to run.
                 let explodes = plan.explode;
-                if explodes && callbacks_enabled(&world.receiver_fixture) {
+                if explodes
+                    && obj.explodes_kill_passengers(rules)
+                    && callbacks_enabled(&world.receiver_fixture)
+                {
                     let attacker =
                         killing_attacker(&world.substrate.entities, damage_events, dead_id);
                     crate::sim::world::kill_passengers(

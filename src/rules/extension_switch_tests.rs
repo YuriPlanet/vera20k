@@ -86,6 +86,21 @@ fn missing_cameo_is_a_phobos_key_with_the_stock_default() {
     assert_eq!(empty.missing_cameo(), "XXICON.SHP");
 }
 
+/// A TechnoType's `TeamMember.ConsideredAs=` is Phobos' own key: it selects
+/// the extension by itself and keeps the list in the processed rules.
+#[test]
+fn team_member_considered_as_is_a_phobos_key() {
+    let ini = "[InfantryTypes]\n0=E1\n1=E3\n\
+               [E1]\nStrength=100\n\
+               [E3]\nStrength=100\nTeamMember.ConsideredAs=E1\n";
+    let rules = rules_with(ini);
+    assert!(rules.phobos(), "TeamMember.ConsideredAs turns Phobos on");
+    assert_eq!(
+        rules.object("E3").unwrap().team_member_considered_as,
+        ["E1"]
+    );
+}
+
 /// The launch setting is the outer answer: an Off setting keeps Phobos off
 /// even when the mod sets `MissingCameo`, so the renderer draws the stock
 /// placeholder rather than the configured file.
@@ -403,6 +418,48 @@ fn the_phobos_switch_keeps_art_image_swap_from_leaking_through() {
         on.object("SAPCX").unwrap().voxel_image_load(),
         Some("SAPC"),
         "On still plays the image swap"
+    );
+}
+
+/// `DamagedSpeed` is read during the rules pass, before the projection that
+/// decides `RuleSet::phobos`. An Off setting or `[General] Phobos=no` must keep
+/// its per-type and global values out of the movement chain.
+#[test]
+fn the_phobos_switch_keeps_damaged_speed_from_leaking_through() {
+    fn rules(source: &str, setting: PhobosSetting) -> RuleSet {
+        let processed = RulesLayerStack::new(IniFile::from_str(source))
+            .with_phobos_setting(setting)
+            .process_with_fixed_art(&IniFile::from_str(""))
+            .unwrap();
+        RuleSet::from_processed_rules(&processed).unwrap()
+    }
+
+    let source = |master: &str| {
+        format!(
+            "[General]\n{master}DamagedSpeed=0.4\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nName=Medium Tank\nStrength=100\nSpeed=6\nDamagedSpeed=0.3\n"
+        )
+    };
+    for (source, setting) in [
+        (source("Phobos=no\n"), PhobosSetting::Auto),
+        (source(""), PhobosSetting::Off),
+    ] {
+        let rules = rules(&source, setting);
+        assert!(!rules.phobos());
+        assert_eq!(
+            rules.damaged_speed_for(rules.object("MTNK").unwrap()),
+            crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED,
+            "a key without the switch must not change the damaged multiplier"
+        );
+    }
+
+    let on = rules(&source(""), PhobosSetting::On);
+    assert!(on.phobos());
+    assert_eq!(
+        on.damaged_speed_for(on.object("MTNK").unwrap()).bits(),
+        f64::from(0.3_f32).to_bits(),
+        "On still applies the type's value"
     );
 }
 

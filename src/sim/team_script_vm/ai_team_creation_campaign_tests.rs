@@ -1,5 +1,4 @@
 //! Campaign House team selection through its production recruitment and script owners.
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
@@ -8,6 +7,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -348,6 +348,66 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
 /// both under `BuildLimit=1`, so the barracks no longer admits it and the
 /// entry falls to the campaign recruit scan, which finds no E1. The
 /// difficulty's `AllowBypassBuildLimit` admits it at the factory again.
+/// Phobos `TeamMember.ConsideredAs=`: the campaign's no-factory path admits a
+/// TaskForce entry for E1 through an owned E3 that is considered as E1.
+#[test]
+fn phobos_considered_member_admits_a_campaign_team_without_a_factory() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [Countries]\n0=C0\n[C0]\nSide=GDI\n\
+         [InfantryTypes]\n0=E1\n1=E3\n\
+         [E1]\nStrength=100\nSpeed=4\nTechLevel=1\nOwner=C0\n\
+         [E3]\nStrength=100\nSpeed=4\nTechLevel=1\nOwner=C0\n\
+         TeamMember.ConsideredAs=E1\n",
+    ))
+    .unwrap();
+    assert!(rules.phobos());
+    let fixed = IniFile::from_str(
+        "[TeamTypes]\n0=TT\n[TT]\nScript=S\nTaskForce=F\n\
+         [ScriptTypes]\n0=S\n[S]\n0=5,1\n\
+         [TaskForces]\n0=F\n[F]\n0=1,E1\n",
+    );
+    let registry = TeamAiIniRegistry::from_sources(
+        &fixed,
+        &IniFile::from_str(""),
+        RulePolicy::stock_campaign(),
+    );
+    let mut sim = Simulation::with_seed(0x6EF57F);
+    crate::sim::team_script_vm::attach(&mut sim);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+    sim.resolve_type_handles(&rules);
+    sim.install_team_ai_registry(&registry, &rules);
+    let owner = sim.interner_mut_for_test().intern("Computer");
+    let country = sim.interner_mut_for_test().intern("C0");
+    sim.houses_mut_for_test()
+        .register(HouseState::new(owner, 0, Some(country), false, 0, 10));
+    sim.spawn_object("E3", "Computer", 10, 10, 0, &rules)
+        .unwrap();
+    let team_type = sim.interner().get("TT").unwrap();
+    let team_type = sim
+        .team_script_vm()
+        .vm()
+        .team_type_definition(team_type)
+        .unwrap();
+    assert!(factories_admit(
+        sim.entities(),
+        sim.interner(),
+        sim.type_tech_levels(),
+        sim.production(),
+        sim.session(),
+        sim.debug_tools(),
+        sim.team_script_vm().vm(),
+        sim.houses(),
+        sim.trigger_runtime(),
+        sim.ext_modules(),
+        &rules,
+        team_type,
+        owner,
+        true,
+    ));
+}
+
 #[test]
 fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);

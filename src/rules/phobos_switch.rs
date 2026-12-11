@@ -20,7 +20,9 @@
 //! with the native TechnoType `Power` values), the AI's spare power (`[AI]
 //! EnablePowerSurplus`, `PowerSurplus.ScaleToDrainAmount`), the target zone
 //! scan (a TechnoType's `TargetZoneScanType`), the target scan/guard range (a
-//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the fly wobble switch
+//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the team-member
+//! considered-as list (a TechnoType's `TeamMember.ConsideredAs`), the fly
+//! wobble switch
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
 //! image swap (`[General] ArtImageSwap`), the airstrike flare colours
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
@@ -64,7 +66,10 @@
 //! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the per-projectile gravity (a
-//! `[Projectiles]` entry's `Gravity=`), and the power plant enhancers (a
+//! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
+//! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
+//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), and
+//! the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,

@@ -206,6 +206,20 @@ fn native_death_plan(
 ) -> Option<DeathPlan> {
     let entity = entities.get(dead_id)?;
     let object = interner.object_type(entity.type_ref(), rules);
+    // Phobos `TechnoClass_ReceiveDamage_Explodes` (hook `0x702603`): a
+    // building whose `Explodes.DuringBuildup=false` and that is being built or
+    // sold jumps to `0x702672`, past KillPassengers and Fire_Death_Weapon, as
+    // if its `Explodes=` were false. Debris is above the hook and unchanged.
+    let building_buildup_suppressed = entity.category()
+        == crate::map::entities::EntityCategory::Structure
+        && object.is_some_and(|object| !object.explodes_during_buildup(rules))
+        && matches!(
+            entity.mission.current().known(),
+            Some(
+                crate::sim::mission::MissionType::Construction
+                    | crate::sim::mission::MissionType::Selling
+            )
+        );
     // Techno702232..70227B: a low dropped bomb over water skips the debris,
     // KillPassengers and the death weapon.
     let low_water_bomb =
@@ -216,6 +230,7 @@ fn native_death_plan(
     // self-destructed while `Explodes=no` suppressed its death weapon.
     let fired_suicide = rules.npatch_fixes() && killing.is_some_and(|event| event.suicide_self);
     let explode = !low_water_bomb
+        && !building_buildup_suppressed
         && object.is_some_and(|object| {
             let numbered_weapon = super::combat_weapon::get_weapon(
                 entity,

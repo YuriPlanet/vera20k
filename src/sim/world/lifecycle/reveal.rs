@@ -519,8 +519,28 @@ impl Simulation {
             })
             .map(crate::sim::occupancy::entity_occupancy_cells)
             .unwrap_or_default();
-        for cell in trigger_cells {
-            crate::sim::veinhole::trigger_veins_at(self, context.rules(), cell);
+        if !trigger_cells.is_empty() {
+            let mut vein_world = crate::sim::veinhole::VeinWorld {
+                placement_scope_depth: self.object_placement_scope.depth(),
+                substrate: &mut self.substrate,
+                interner: &mut self.interner,
+                terrain_objects: &mut self.terrain_objects,
+                ore_growth_config: &self.ore_growth_config,
+                ore_growth_state: &mut self.ore_growth_state,
+                session: &self.session,
+                scenario_rng: &mut self.scenario_rng,
+                native_unique_ids: &mut self.native_unique_ids,
+                lifecycle_test_events: &mut self.lifecycle_test_events,
+                sound_events: &mut self.sound_events,
+                projectiles: &mut self.projectiles,
+                waves: &mut self.waves,
+                map: &mut self.map,
+                dirty_cells: &mut self.dirty_cells,
+                alpha_shapes: &mut self.alpha_shapes,
+            };
+            for cell in trigger_cells {
+                crate::sim::veinhole::trigger_veins_at(&mut vein_world, context.rules(), cell);
+            }
         }
         // Techno6F6D04/D0C tests +90 once before the synchronous sight
         // receiver. Original6F6D27..6EDE does not recheck it after callbacks;

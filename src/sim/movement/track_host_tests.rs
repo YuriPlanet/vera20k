@@ -1316,6 +1316,7 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
             &crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
             (20, 10),
             false,
+            crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED,
         );
         advance_speed(&mut sim);
         assert_crush_history_state(

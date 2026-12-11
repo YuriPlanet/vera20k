@@ -360,6 +360,12 @@ pub struct TeamDefinitions {
     pub(super) team_type_ini: Definitions<TeamTypeIniMetadata>,
     pub(super) ai_triggers: BTreeMap<InternedId, TeamAiTriggerDefinition>,
     pub(super) ai_trigger_order: Vec<InternedId>,
+    /// Phobos `TeamMember.ConsideredAs=`, by the candidate's own identity.
+    /// Each vector keeps the INI order. `Can_Add_Member`/`Liberate_Member`
+    /// scan TaskForce entries in order and accept the exact type or a listed
+    /// one; missing-member removal tries the exact type first, then the list
+    /// (`0x006EA6BE`, `0x006EA8E7`, `0x006EAD73`, `0x006EF57F`).
+    pub(super) member_considered_as: BTreeMap<TeamMemberTypeIdentity, Vec<TeamMemberTypeIdentity>>,
 }
 
 impl TeamDefinitions {
@@ -381,6 +387,68 @@ impl TeamDefinitions {
         self.team_type_ini
             .get_or_insert_with(definition.id, TeamTypeIniMetadata::default);
         self.team_types.insert(definition.id, definition);
+    }
+
+    /// The TechnoTypes `actual` may be counted as, in `TeamMember.ConsideredAs=`
+    /// order. Empty for a type without the key or with Phobos off.
+    pub fn considered_as(&self, actual: TeamMemberTypeIdentity) -> &[TeamMemberTypeIdentity] {
+        self.member_considered_as
+            .get(&actual)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether a candidate of type `actual` satisfies TaskForce entry type
+    /// `target`: the native exact test, then the Phobos list.
+    pub fn accepts(&self, actual: TeamMemberTypeIdentity, target: TeamMemberTypeIdentity) -> bool {
+        actual == target || self.considered_as(actual).contains(&target)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_considered_as_for_test(
+        &mut self,
+        actual: TeamMemberTypeIdentity,
+        targets: Vec<TeamMemberTypeIdentity>,
+    ) {
+        if targets.is_empty() {
+            self.member_considered_as.remove(&actual);
+        } else {
+            self.member_considered_as.insert(actual, targets);
+        }
+    }
+
+    /// The first TaskForce entry `TeamClass::Can_Add_Member @ 0x006EA6BE`
+    /// and `Liberate_Member @ 0x006EA8E7` take candidate `actual` for: an
+    /// entry whose type is the exact type or is in `actual`'s list, in entry
+    /// order.
+    pub fn entry_slot(
+        &self,
+        entries: &[TeamTaskForceEntry],
+        actual: TeamMemberTypeIdentity,
+    ) -> Option<usize> {
+        entries
+            .iter()
+            .position(|entry| self.accepts(actual, entry.member_type))
+    }
+
+    /// Removes candidate `actual`'s first matching type from `needed`, as
+    /// `TeamClass::GetTaskForceMissingMemberTypes @ 0x006EF57F`: the exact
+    /// type wins wherever it appears; otherwise the considered list is tried
+    /// in order and the first one still present is removed.
+    pub fn remove_needed(
+        &self,
+        needed: &mut Vec<TeamMemberTypeIdentity>,
+        actual: TeamMemberTypeIdentity,
+    ) {
+        if let Some(position) = needed.iter().position(|&needed| needed == actual) {
+            needed.remove(position);
+            return;
+        }
+        for target in self.considered_as(actual) {
+            if let Some(position) = needed.iter().position(|needed| needed == target) {
+                needed.remove(position);
+                return;
+            }
+        }
     }
 
     /// Adds or replaces the AITriggerType. Its running weight and counts are
