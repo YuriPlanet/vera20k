@@ -318,7 +318,7 @@ mod tests {
         let owner = sim.intern("Americans");
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(owner));
-        let mut host = SimHost::new();
+        let mut host = SimHost::new(vera20k_core::sim_drivers());
         let mut cache = PresentationFrameCache::default();
         host.install(Some(SimRuntime::from_simulation(sim)));
 
