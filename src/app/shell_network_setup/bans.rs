@@ -10,7 +10,7 @@ use crate::skirmish_launch::{LaunchCountry, SkirmishLocalSlot};
 
 /// Every `[Countries]` entry `bans` takes from the players. None in
 /// Cooperative, whose campaign decides the countries.
-pub(crate) fn banned_countries(
+pub fn banned_countries(
     session: &MatchSession,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     bans: RoomBans,

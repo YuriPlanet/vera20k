@@ -4,7 +4,6 @@ use std::net::SocketAddrV4;
 
 use anyhow::{Result, anyhow, ensure};
 
-use crate::app::App;
 use crate::app::AppState;
 use crate::app::lan_service::options::{
     ExtendedOptions, ReceivedOptions, TaggedOptionsBody, accepts_guest_setup, admit_host_room,

@@ -34,17 +34,17 @@ use crate::ui::wol_persona::{LOCALE_COUNT, locale_rows};
 use crate::util::config::GameConfig;
 
 /// What the card shows, for the painter.
-pub(crate) struct PlayerCardView {
-    pub(crate) layout: WolPlayerCardLayout,
+pub struct PlayerCardView {
+    pub layout: WolPlayerCardLayout,
     /// The player list's badge for the player, beside the name.
-    pub(crate) badge: Option<&'static str>,
+    pub badge: Option<&'static str>,
     /// Each shown row's caption and value; the first holds the name.
-    pub(crate) rows: Vec<(String, String)>,
+    pub rows: Vec<(String, String)>,
     /// Each shown button's id and caption; the lobby's tree holds the
     /// rest ([`sync`]).
-    pub(crate) buttons: Vec<(u16, String)>,
+    pub buttons: Vec<(u16, String)>,
     /// The open country list.
-    pub(crate) countries: Option<vera20k_gui::ComboDropDown>,
+    pub countries: Option<vera20k_gui::ComboDropDown>,
 }
 
 /// The lobby's widgets while its card is open; a lobby popup over it takes
@@ -77,7 +77,7 @@ fn close(
     window.request_redraw();
 }
 
-pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolPlayerCardLayout {
+pub fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolPlayerCardLayout {
     wol_player_card_layout_on(
         gpu.config().width as i32,
         gpu.config().height as i32,
@@ -507,7 +507,7 @@ fn rows(
 }
 
 /// The open card's rows and buttons.
-pub(crate) fn view(
+pub fn view(
     wol: Option<&WolVisit>,
     account: &WolAccountOwner,
     buddies: &WolBuddies,

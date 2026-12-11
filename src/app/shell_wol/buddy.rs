@@ -40,13 +40,13 @@ const REFRESH_HOLD: Duration = Duration::from_millis(3000);
 
 /// `0x116` while it runs: its children and its two timers.
 #[derive(Debug, Clone)]
-pub(crate) struct BuddyDialog {
-    pub(crate) ui: WolBuddyPage,
+pub struct BuddyDialog {
+    pub ui: WolBuddyPage,
     timer_at: Instant,
     refresh_at: Option<Instant>,
 }
 
-pub(crate) fn page(wol: Option<&WolVisit>) -> Option<&BuddyDialog> {
+pub fn page(wol: Option<&WolVisit>) -> Option<&BuddyDialog> {
     match &wol?.page {
         WolPage::Buddy(dialog) => Some(dialog),
         _ => None,
@@ -64,12 +64,12 @@ pub(super) fn page_open(wol: Option<&WolVisit>) -> bool {
     page(wol).is_some()
 }
 
-pub(crate) fn layout(gpu: &GpuContext) -> WolBuddyLayout {
+pub fn layout(gpu: &GpuContext) -> WolBuddyLayout {
     shell_layout::on(gpu, WolBuddyLayout::new)
 }
 
 /// Builds and places `0x116`'s widgets; the root.
-pub(crate) fn sync(
+pub fn sync(
     wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
@@ -202,7 +202,7 @@ pub(super) fn dialog_ended(
 /// Join and C2/C9 Back: back to the dialog loop.
 /// RESIDUAL: Create's stop path shows a set `[0xB77AD0]` in a box first;
 /// no path here leaves one set.
-pub(crate) fn stopped(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<'_>) {
+pub fn stopped(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<'_>) {
     if owners.chrome.shell_route() == ShellRoute::NetworkSetup {
         crate::app::shell_network_setup::abandon_for_wol_runner(
             rt.shell_art,
@@ -270,7 +270,7 @@ fn returned(
 }
 
 /// `0x116`'s teardown has run with the button that ended it.
-pub(crate) fn commit_close(
+pub fn commit_close(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,

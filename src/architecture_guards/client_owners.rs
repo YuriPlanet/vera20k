@@ -56,7 +56,7 @@ use super::{
 /// those of the crates split from it (`vera20k-i18n`, `vera20k-ui`,
 /// `vera20k-audio`, `vera20k-render`, `vera20k-app-leaf`, `vera20k-app-match`,
 /// `vera20k-app-services`, `vera20k-app-input`, `vera20k-app-presentation`,
-/// `vera20k-app-menus`, `vera20k-app-frontend`, `vera20k-asset-tools`), which keep its layering.
+/// `vera20k-app-menus`, `vera20k-app-frontend`, `vera20k-app-online`, `vera20k-asset-tools`), which keep its layering.
 const CLIENT: &[&str] = &[
     "app/",
     "asset_tools/",
@@ -87,6 +87,7 @@ const OTHER_SOURCES: &[&str] = &[
     "app_leaf_build.rs",
     "app_match_build.rs",
     "app_menus_build.rs",
+    "app_online_build.rs",
     "app_presentation_build.rs",
     "app_services_build.rs",
     "architecture_guards",

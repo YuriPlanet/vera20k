@@ -284,7 +284,7 @@ pub(super) fn open_auto_login_query(
 
 /// `0x112`'s teardown has run: Yes stores the nickname as AutoLogin, No the
 /// Ask flag; `0x0072BCF0` frees the art and the flow returns 1.
-pub(crate) fn commit_auto_login(
+pub fn commit_auto_login(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -339,12 +339,12 @@ pub(super) fn open_add_buddy_query(
 
 /// `0x122` while it exists: the opponent its question names.
 #[derive(Debug, Clone)]
-pub(crate) struct AddBuddyQuery {
-    pub(crate) opponent: String,
+pub struct AddBuddyQuery {
+    pub opponent: String,
 }
 
 /// `0x122`'s question.
-pub(crate) fn add_buddy_text(wol: Option<&WolVisit>, strings: &Strings) -> Option<String> {
+pub fn add_buddy_text(wol: Option<&WolVisit>, strings: &Strings) -> Option<String> {
     let WolPage::AddBuddyQuery(page) = &wol?.page else {
         return None;
     };
@@ -355,7 +355,7 @@ pub(crate) fn add_buddy_text(wol: Option<&WolVisit>, strings: &Strings) -> Optio
 }
 
 /// `0x122`'s teardown has run with Yes or No.
-pub(crate) fn commit_add_buddy(
+pub fn commit_add_buddy(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -369,7 +369,7 @@ pub(crate) fn commit_add_buddy(
 }
 
 /// `0xFE`'s teardown has run with its result.
-pub(crate) fn commit_locale(
+pub fn commit_locale(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -382,7 +382,7 @@ pub(crate) fn commit_locale(
 }
 
 /// The open page's dialog.
-pub(crate) fn dialog(
+pub fn dialog(
     wol: Option<&WolVisit>,
 ) -> Option<crate::ui::shell::descriptor::DialogResourceId> {
     match wol?.page {
@@ -393,7 +393,7 @@ pub(crate) fn dialog(
     }
 }
 
-pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> Option<WolPersonaLayout> {
+pub fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> Option<WolPersonaLayout> {
     let dialog = dialog(wol)?;
     Some(shell_layout::on(gpu, |w, h, scale| {
         WolPersonaLayout::new(dialog, w, h, scale)
@@ -401,7 +401,7 @@ pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> Option<WolPers
 }
 
 /// Builds and places the open page's widgets; the root.
-pub(crate) fn sync(
+pub fn sync(
     wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
@@ -419,7 +419,7 @@ pub(crate) fn sync(
 }
 
 /// `0xFE`'s list as it shows: its geometry and top row.
-pub(crate) fn list_view(controller: &DialogController) -> Option<(ShellListGeometry, usize)> {
+pub fn list_view(controller: &DialogController) -> Option<(ShellListGeometry, usize)> {
     let gui = controller.gui();
     let list = gui.find_id(leaf::root(controller, LOCALE_DIALOG)?, LOCALE_LIST.into())?;
     Some((gui.list_geometry(list)?, gui.list_view(list)?.top))
@@ -491,7 +491,7 @@ pub(super) fn mouse(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests {
     use super::*;
 

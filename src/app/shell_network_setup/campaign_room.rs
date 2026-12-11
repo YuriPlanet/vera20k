@@ -12,7 +12,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::lan_service::LanService;
 use crate::app::match_bootstrap::PreparedCampaignStart;
-pub(crate) use crate::app::match_protocol::campaign_room::{
+pub use crate::app::match_protocol::campaign_room::{
     CampaignRoom, PlayingSource, stage_player_limit,
 };
 use crate::app::match_runtime::session::{MatchSession, SessionMode};
@@ -138,7 +138,7 @@ fn checked_manifest(
     Ok((path, manifest))
 }
 
-pub(crate) fn load_manifest(
+pub fn load_manifest(
     game_config: Option<&GameConfig>,
     room: &CampaignRoom,
 ) -> Result<CampaignManifest> {
@@ -234,7 +234,7 @@ fn verified_map(
     Ok((manifest, index, map))
 }
 
-pub(crate) fn verify_current(
+pub fn verify_current(
     game_config: Option<&GameConfig>,
     process_assets: &ProcessAssets,
     room: &CampaignRoom,
@@ -242,7 +242,7 @@ pub(crate) fn verify_current(
     verified_map(game_config, process_assets, room).map(|_| ())
 }
 
-pub(crate) fn prepare_current(
+pub fn prepare_current(
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -282,7 +282,7 @@ pub(crate) fn prepare_current(
     })
 }
 
-pub(crate) fn prepared_start(
+pub fn prepared_start(
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -348,7 +348,7 @@ fn selected_room(
     Ok(room)
 }
 
-pub(crate) fn prepare_stage(
+pub fn prepare_stage(
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -369,7 +369,7 @@ pub(crate) fn prepare_stage(
 
 /// Publication rebinds names against the current admitted participants after
 /// joins or leaves. Source IDs are assigned from this canonical projection.
-pub(crate) fn publication(
+pub fn publication(
     game_config: Option<&GameConfig>,
     session: &MatchSession,
 ) -> Result<Option<CampaignRoom>> {
@@ -387,7 +387,7 @@ pub(crate) fn publication(
     Ok(Some(room))
 }
 
-pub(crate) fn report_local_files(
+pub fn report_local_files(
     renderer: &RendererState,
     route: ShellRoute,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -430,7 +430,7 @@ pub(crate) fn report_local_files(
     Ok(())
 }
 
-pub(crate) fn online_map_metadata(
+pub fn online_map_metadata(
     game_config: Option<&GameConfig>,
     process_assets: &ProcessAssets,
     room: &CampaignRoom,
@@ -538,7 +538,7 @@ pub(super) fn set_difficulty(
     Ok(())
 }
 
-pub(crate) fn resume_after_wol_result<'a>(
+pub fn resume_after_wol_result<'a>(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -938,7 +938,7 @@ pub(super) fn select(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use crate::skirmish_launch::SkirmishLaunchSession;

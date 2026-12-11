@@ -17,7 +17,7 @@ use crate::app::strings::Strings;
 
 /// The status help of what the pointer is over: the table's key, or a
 /// list's `0x4E9` answer (`0x00780E30` for a game, `0x00781090` for a user).
-pub(crate) fn status_help(
+pub fn status_help(
     wol: Option<&WolVisit>,
     lobby_globals: &WolLobbyGlobals,
     buddies: &WolBuddies,
@@ -160,7 +160,7 @@ fn modern_user_help(
 
 /// VERA: the badge `name`'s high-score record gives, which the modern player
 /// list, the player card and VERA's online room show.
-pub(crate) fn player_badge(lobby_globals: &WolLobbyGlobals, name: &str) -> Option<&'static str> {
+pub fn player_badge(lobby_globals: &WolLobbyGlobals, name: &str) -> Option<&'static str> {
     lobby_globals
         .high_scores
         .get(&name.to_ascii_lowercase())
@@ -170,7 +170,7 @@ pub(crate) fn player_badge(lobby_globals: &WolLobbyGlobals, name: &str) -> Optio
 /// VERA's help for a player with the `badge` PCX, in the modern player list
 /// and VERA's online room: the name, then the badge's name and the season's
 /// rank and OS as the player card shows them, or Unranked.
-pub(crate) fn badge_help(
+pub fn badge_help(
     lobby_globals: &WolLobbyGlobals,
     strings: &Strings,
     name: &str,

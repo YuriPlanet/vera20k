@@ -38,31 +38,31 @@ use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 use winit::keyboard::KeyCode;
 
 /// Narrow mutable targets for appending a lobby, room, or Quick Match chat line.
-pub(crate) struct ChatTargets<'a> {
-    pub(crate) route: ShellRoute,
-    pub(crate) lan: Option<&'a mut Option<LanShellRuntime>>,
-    pub(crate) multiplayer_setup: &'a mut MultiplayerSetupOwner,
-    pub(crate) wol: &'a mut Option<WolVisit>,
+pub struct ChatTargets<'a> {
+    pub route: ShellRoute,
+    pub lan: Option<&'a mut Option<LanShellRuntime>>,
+    pub multiplayer_setup: &'a mut MultiplayerSetupOwner,
+    pub wol: &'a mut Option<WolVisit>,
 }
 
 /// Plain-data transition requested by the LAN lobby (`Layer::Pages`) for
 /// `online_driver::lan` (`Layer::Entry`) to apply.
 #[must_use = "a LAN lobby step runs only when online_driver::lan applies it"]
-pub(crate) enum LanLobbyStep {
+pub enum LanLobbyStep {
     Back,
     Create { observe: bool },
     JoinAccepted(LanJoinAcceptance),
 }
 
-pub(crate) const MODAL: DialogResourceId = DialogResourceId(0xCE);
-pub(crate) const OK: u16 = 1;
-pub(crate) const CANCEL: u16 = 2;
+pub const MODAL: DialogResourceId = DialogResourceId(0xCE);
+pub const OK: u16 = 1;
+pub const CANCEL: u16 = 2;
 /// VERA's Create Game box's Max players and Allow spectators (its own
 /// controls, no resource's).
-pub(crate) const ROOM_PLAYERS: u16 = 0x7F20;
-pub(crate) const ROOM_SPECTATORS: u16 = 0x7F21;
+pub const ROOM_PLAYERS: u16 = 0x7F20;
+pub const ROOM_SPECTATORS: u16 = 0x7F21;
 /// The Max players caption beside it.
-pub(crate) const ROOM_PLAYERS_CAPTION: u16 = 0x7F22;
+pub const ROOM_PLAYERS_CAPTION: u16 = 0x7F22;
 // Native CDTimerClass uses timeGetTime()/16, including the 600-bucket join
 // timer AC0230/AC0238 armed by005DF410. It is independent of simulation ticks.
 const JOIN_TIMEOUT: Duration = Duration::from_millis(600 * 16);
@@ -97,9 +97,9 @@ enum RejoinEnd {
     NameRefused(&'static str),
 }
 
-pub(crate) use crate::app::match_protocol::lan::{LanServiceEvent, LanServiceRequest};
+pub use crate::app::match_protocol::lan::{LanServiceEvent, LanServiceRequest};
 
-pub(crate) use crate::app::services_protocol::LanJoinAcceptance;
+pub use crate::app::services_protocol::LanJoinAcceptance;
 
 #[derive(Debug, Clone)]
 struct PendingJoin {
@@ -109,7 +109,7 @@ struct PendingJoin {
     canceling: bool,
 }
 
-pub(crate) struct LanShellRuntime {
+pub struct LanShellRuntime {
     lobby: LanLobbyState,
     /// The single-OK box's label, a CSF or `VERA:` one ([`crate::i18n::label`]).
     modal: Option<&'static str>,
@@ -125,19 +125,19 @@ pub(crate) struct LanShellRuntime {
 }
 
 impl LanShellRuntime {
-    pub(crate) fn lobby(&self) -> &LanLobbyState {
+    pub fn lobby(&self) -> &LanLobbyState {
         &self.lobby
     }
 
-    pub(crate) fn modal(&self) -> Option<&'static str> {
+    pub fn modal(&self) -> Option<&'static str> {
         self.modal
     }
 
-    pub(crate) fn modal_body(&self) -> Option<&str> {
+    pub fn modal_body(&self) -> Option<&str> {
         self.modal_body.as_deref()
     }
 
-    pub(crate) fn creating(&self) -> bool {
+    pub fn creating(&self) -> bool {
         self.creating
     }
     fn new(name: &str) -> Self {
@@ -151,7 +151,7 @@ impl LanShellRuntime {
         }
     }
 
-    pub(crate) fn take_service_requests(&mut self) -> Vec<LanServiceRequest> {
+    pub fn take_service_requests(&mut self) -> Vec<LanServiceRequest> {
         std::mem::take(&mut self.requests)
     }
 
@@ -192,7 +192,7 @@ impl LanShellRuntime {
         None
     }
 
-    pub(crate) fn pending_game(&self) -> Option<u64> {
+    pub fn pending_game(&self) -> Option<u64> {
         self.pending_join.as_ref().map(|request| request.game_id)
     }
 
@@ -216,7 +216,7 @@ impl LanShellRuntime {
 
 /// BB for painting and for the pointer alike. `wide` is
 /// [`ShellLayout::wide`].
-pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> LanLobbyLayout {
+pub fn layout(gpu: &GpuContext, wide: bool) -> LanLobbyLayout {
     shell_layout::on(gpu, |width, height, scale| {
         wide.then(|| LanLobbyLayout::wide(width, height))
             .flatten()
@@ -224,13 +224,13 @@ pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> LanLobbyLayout {
     })
 }
 
-pub(crate) fn create_box_layout(gpu: &GpuContext) -> crate::ui::shell::modal::LanCreateGameLayout {
+pub fn create_box_layout(gpu: &GpuContext) -> crate::ui::shell::modal::LanCreateGameLayout {
     shell_layout::on(gpu, crate::ui::shell::modal::lan_create_game_layout_on)
 }
 
 /// MainMenu52E418 and setup-return5DC624/5DC964 construct a fresh BB.
 /// The retained preference owner supplies the edit; admission stays empty.
-pub(crate) fn open_lan_lobby(
+pub fn open_lan_lobby(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -327,7 +327,7 @@ pub(crate) fn open_lan_lobby(
 }
 
 /// Called only after BB's ordinary teardown slide finishes.
-pub(crate) fn commit_lan_back(
+pub fn commit_lan_back(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -350,7 +350,7 @@ pub(crate) fn commit_lan_back(
 }
 
 /// Open the LAN visit's physical sockets and report any failure in the LAN lobby UI.
-pub(crate) fn open_lan_service(
+pub fn open_lan_service(
     platform: &PlatformState,
     renderer: &RendererState,
     targets: &mut ChatTargets<'_>,
@@ -403,7 +403,7 @@ pub(crate) fn open_lan_service(
     }
 }
 
-pub(crate) fn local_lobby_row(name: &str) -> LanPlayerRow {
+pub fn local_lobby_row(name: &str) -> LanPlayerRow {
     LanPlayerRow {
         name: name.to_owned(),
         color: None,
@@ -566,7 +566,7 @@ fn push_box(
 
 /// Select the active LAN dialog's transcript; the shared chat owner retains
 /// all wrapping, row retention and scroll behavior for BB, BC and BD.
-pub(crate) fn append_chat(
+pub fn append_chat(
     renderer: &RendererState,
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,
@@ -589,7 +589,7 @@ pub(crate) fn append_chat(
 
 /// [`append_chat`] for a line the WOL service sent at `sent_at` (Unix
 /// seconds): VERA20K Online's chat lobby shows that time, not the current one.
-pub(crate) fn append_chat_sent_at(
+pub fn append_chat_sent_at(
     renderer: &RendererState,
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,
@@ -630,7 +630,7 @@ pub(crate) fn append_chat_sent_at(
 /// [`append_chat`] for a line of the game room's: VERA keeps a lobby
 /// visitor's room going hidden (docs/en/lobby-protocol.md "Visiting the lobby"),
 /// and the line goes to its transcript, not to the lobby page on screen.
-pub(crate) fn append_room_chat(
+pub fn append_room_chat(
     renderer: &RendererState,
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,
@@ -652,7 +652,7 @@ pub(crate) fn append_room_chat(
 }
 
 /// [`append_room_chat`] for a line the WOL service sent at `sent_at`.
-pub(crate) fn append_room_chat_sent_at(
+pub fn append_room_chat_sent_at(
     renderer: &RendererState,
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,
@@ -692,7 +692,7 @@ pub(crate) fn append_room_chat_sent_at(
 /// The WOL lobby `0x113`'s transcript even while C2/C9 cover it: native
 /// keeps it in the shell stack, hidden, and its sinks still write to it.
 /// `sent_at` as for [`append_chat_sent_at`].
-pub(crate) fn append_wol_lobby_chat(
+pub fn append_wol_lobby_chat(
     renderer: &RendererState,
     wol: &mut Option<WolVisit>,
     mut line: LanChatLine,
@@ -793,7 +793,7 @@ fn append_chat_to(
 /// Append the line `key` (a CSF or `VERA:` label, [`crate::i18n::label`]) to
 /// the active lobby's or room's chat ([`append_chat`]), with the system error
 /// sound.
-pub(crate) fn report_error(
+pub fn report_error(
     renderer: &RendererState,
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,
@@ -824,7 +824,7 @@ pub(crate) fn report_error(
 /// What the lobby does for `action`. Create (stock BB) and Back return their
 /// leave as the step.
 #[must_use]
-pub(crate) fn dispatch(
+pub fn dispatch(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1025,7 +1025,7 @@ pub(crate) fn dispatch(
 
 /// Only declared service events mutate discovery/request state. None of them
 /// leaves the lobby; an accepted join does ([`join_accepted`]).
-pub(crate) fn service_event(
+pub fn service_event(
     renderer: &RendererState,
     screen: &GameScreen,
     targets: &mut ChatTargets<'_>,
@@ -1174,7 +1174,7 @@ pub(crate) fn service_event(
 /// MatchSession, never cached as a second participant table. Stale replies
 /// cannot accept a different pending game.
 #[must_use]
-pub(crate) fn join_accepted(
+pub fn join_accepted(
     route: ShellRoute,
     lan: &mut Option<LanShellRuntime>,
     accepted: LanJoinAcceptance,
@@ -1342,7 +1342,7 @@ fn create(
 /// The Create Game box's OK keeps its limits for the room and creates it,
 /// returning [`create`]'s step; Cancel returns to the lobby.
 #[must_use]
-pub(crate) fn close_create_box(
+pub fn close_create_box(
     renderer: &RendererState,
     screen: &GameScreen,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
@@ -1377,7 +1377,7 @@ pub(crate) fn close_create_box(
     None
 }
 
-pub(crate) fn acknowledge(lan: &mut Option<LanShellRuntime>, dialogs: &mut DialogController) {
+pub fn acknowledge(lan: &mut Option<LanShellRuntime>, dialogs: &mut DialogController) {
     if let Some(runtime) = lan.as_mut() {
         runtime.modal = None;
         runtime.modal_body = None;
@@ -1386,18 +1386,18 @@ pub(crate) fn acknowledge(lan: &mut Option<LanShellRuntime>, dialogs: &mut Dialo
 }
 
 /// VERA's Esc menu (`app::shell_menu`): the create box and notices keep Esc.
-pub(crate) fn leaves_escape(lan: Option<&LanShellRuntime>) -> bool {
+pub fn leaves_escape(lan: Option<&LanShellRuntime>) -> bool {
     lan.is_some_and(|runtime| !runtime.creating && runtime.modal.is_none())
 }
 
 /// Whether the Create Game box or a LAN lobby notice modal is currently up.
-pub(crate) fn modal_or_creating(lan: Option<&LanShellRuntime>) -> bool {
+pub fn modal_or_creating(lan: Option<&LanShellRuntime>) -> bool {
     lan.is_some_and(|runtime| runtime.creating || runtime.modal.is_some())
 }
 
 /// Process a keyboard press inside BB's edit widgets and return the resulting
 /// lobby actions.
-pub(crate) fn key_actions(
+pub fn key_actions(
     lan: &mut Option<LanShellRuntime>,
     dialogs: &mut DialogController,
     code: Option<KeyCode>,
@@ -1410,7 +1410,7 @@ pub(crate) fn key_actions(
 }
 
 /// Select a row in the games list (and optionally activate Join on double click).
-pub(crate) fn select_games_row(
+pub fn select_games_row(
     lan: &mut Option<LanShellRuntime>,
     row: usize,
     double_click: bool,
@@ -1427,7 +1427,7 @@ pub(crate) fn select_games_row(
 }
 
 /// Select a row in the players list; returns whether the selection changed.
-pub(crate) fn select_players_row(lan: &mut Option<LanShellRuntime>, row: usize) -> bool {
+pub fn select_players_row(lan: &mut Option<LanShellRuntime>, row: usize) -> bool {
     lan.as_mut()
         .is_some_and(|runtime| runtime.lobby.select_player(row))
 }
@@ -1436,7 +1436,7 @@ pub(crate) fn select_players_row(lan: &mut Option<LanShellRuntime>, row: usize) 
 /// (`app::input::ime`). The name edit takes byte text only, so it keeps
 /// plain key text. Android routes every GUI edit through `ImeTarget::Gui`.
 #[cfg(not(target_os = "android"))]
-pub(crate) fn ime_chat_rect(
+pub fn ime_chat_rect(
     gpu: &GpuContext,
     screen: &GameScreen,
     route: ShellRoute,
@@ -1461,7 +1461,7 @@ pub(crate) fn ime_chat_rect(
 /// rows, selections and tops (the chat log's follows new lines), the edits'
 /// view of their caret, the observer box and whether the page takes input;
 /// and the box over it, if any, on its layout.
-pub(crate) fn sync_gui(
+pub fn sync_gui(
     renderer: &RendererState,
     screen: &GameScreen,
     observer: bool,
@@ -1556,7 +1556,7 @@ pub(crate) fn sync_gui(
 }
 
 /// The limits VERA's Create Game box shows.
-pub(crate) fn room_limits(
+pub fn room_limits(
     room_prefs: &OnlineRoomPrefsOwner,
     dialogs: &DialogController,
 ) -> RoomLimits {
@@ -1569,7 +1569,7 @@ pub(crate) fn room_limits(
 }
 
 /// List `id`'s top row as its widget holds it.
-pub(crate) fn list_top(controller: &DialogController, id: u16) -> usize {
+pub fn list_top(controller: &DialogController, id: u16) -> usize {
     let top = controller
         .root_in(PAGE.dialog)
         .and_then(|root| page::int(controller.gui(), root, id, Prop::Top));
@@ -1577,13 +1577,13 @@ pub(crate) fn list_top(controller: &DialogController, id: u16) -> usize {
 }
 
 /// Whether BB itself takes the pointer: no box covers it.
-pub(crate) fn on_top(controller: &DialogController) -> bool {
+pub fn on_top(controller: &DialogController) -> bool {
     controller.top_id() == Some(PAGE.dialog)
 }
 
 /// What the lobby makes of control `id`'s activation; its step is returned.
 #[must_use]
-pub(crate) fn lobby_command(
+pub fn lobby_command(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1624,7 +1624,7 @@ pub(crate) fn lobby_command(
 }
 
 /// Check the pending join timeout and return the next join expiry deadline, if any.
-pub(crate) fn poll_pending_join(
+pub fn poll_pending_join(
     renderer: &RendererState,
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,
@@ -1684,7 +1684,7 @@ pub(crate) fn poll_pending_join(
         .map(|request| request.expires)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use crate::app::match_runtime::session::NetworkRoomReturn;

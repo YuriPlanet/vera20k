@@ -14,29 +14,29 @@ use crate::ui::shell::modal::ShellBox;
 use super::session::{CampaignResult, MatchSession, NetworkReturnContext, StageHandoff, StageProgress};
 use super::sim_host::SimHost;
 
-pub(crate) enum StageOpenOutcome {
+pub enum StageOpenOutcome {
     WatchReturn,
     Prepared { initial: usize },
     Failed { notice: &'static str },
 }
 
-pub(crate) enum StageAnswerAction {
+pub enum StageAnswerAction {
     None,
     Abort { notice: Option<&'static str> },
 }
 
-pub(crate) enum StagePollAction {
+pub enum StagePollAction {
     None,
     Commit,
     Abort { notice: &'static str },
 }
 
-pub(crate) enum StageCommitOutcome {
+pub enum StageCommitOutcome {
     Handoff(StageHandoff),
     Failed { notice: &'static str },
 }
 
-pub(crate) fn prepare_open(
+pub fn prepare_open(
     game_config: Option<&crate::util::config::GameConfig>,
     session: &mut MatchSession,
     sim_runtime: &SimHost,
@@ -87,7 +87,7 @@ fn capture(
     )
 }
 
-pub(crate) fn present(
+pub fn present(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     shell_art: &mut ShellArt,
@@ -134,7 +134,7 @@ pub(crate) fn present(
 
 /// The stage box's answer: 0 its choice, 2 the other route, 1 (Leave, Enter
 /// or Escape) leaves the campaign; the waiting box's only button leaves too.
-pub(crate) fn answer(
+pub fn answer(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     shell_art: &mut ShellArt,
@@ -194,7 +194,7 @@ pub(crate) fn answer(
     }
 }
 
-pub(crate) fn receive(
+pub fn receive(
     lan_service: Option<&LanService>,
     live_network: Option<&LiveCommandSession>,
     session: &mut MatchSession,
@@ -233,7 +233,7 @@ fn relay_retry_delta(
     }
 }
 
-pub(crate) fn poll(
+pub fn poll(
     game_config: Option<&crate::util::config::GameConfig>,
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
@@ -318,7 +318,7 @@ fn recipients(lan_service: Option<&LanService>, session: &MatchSession, local: u
     }
 }
 
-pub(crate) fn send_abort(
+pub fn send_abort(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,
@@ -335,7 +335,7 @@ pub(crate) fn send_abort(
     }
 }
 
-pub(crate) fn prepare_commit(
+pub fn prepare_commit(
     lan_service: Option<&mut LanService>,
     live_network: &mut Option<LiveCommandSession>,
     session: &mut MatchSession,
@@ -365,7 +365,7 @@ pub(crate) fn prepare_commit(
     }
 }
 
-#[cfg(all(test, tests_app_match_host))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use crate::net::live_commands::{LiveCommandMode, StartupAgreement};

@@ -365,7 +365,7 @@ pub(super) enum JoinErrorReply {
 /// VERA's lobby refused a join because the host kicked this player within
 /// five minutes: 0x80040072 with the HRESULT customer bit, so it shows the
 /// join ban's text without the channel ban's exit from the lobby.
-pub(crate) use crate::app::services_protocol::{
+pub use crate::app::services_protocol::{
     KEPT_OUT_JOIN_ERROR, ROOM_NAME_TAKEN, WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
 };
 const ROOM_NAME_TAKEN_TEXT: &str = "VERA:RoomNameTaken";

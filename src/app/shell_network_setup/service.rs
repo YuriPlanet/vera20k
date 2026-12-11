@@ -28,15 +28,15 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 
-pub(crate) use crate::app::match_protocol::network_setup::{HostOptions, NetworkSetupEvent};
+pub use crate::app::match_protocol::network_setup::{HostOptions, NetworkSetupEvent};
 
 /// A LAN guest's room closed because its host left or stopped answering.
-pub(crate) const HOST_LEFT_LABEL: &str = "VERA:HostLeftRoomClosed";
+pub const HOST_LEFT_LABEL: &str = "VERA:HostLeftRoomClosed";
 
 /// Plain-data transition requested by [`service_event`] for `online_driver::setup`
 /// (`Layer::Entry`) to apply after flushing UI sounds.
 #[must_use = "a setup service outcome runs only when online_driver::setup applies it"]
-pub(crate) enum SetupServiceOutcome {
+pub enum SetupServiceOutcome {
     None,
     FailExternalLaunch(&'static str),
     FailExternalLaunchAndErr {
@@ -64,7 +64,7 @@ pub(crate) enum SetupServiceOutcome {
     WolStartAborted,
 }
 
-pub(crate) fn service_event(
+pub fn service_event(
     platform: &mut PlatformState,
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -1237,7 +1237,7 @@ fn tell_joined(
 /// Verify through the existing map owner before the transport queues Type13.
 /// A missing or mismatched map is not a successful local handoff. Returns
 /// `Err((error, true))` when an external direct launch must also fail.
-pub(crate) fn prepare_lan_guest_handoff(
+pub fn prepare_lan_guest_handoff(
     game_config: Option<&GameConfig>,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -1278,7 +1278,7 @@ pub(crate) fn prepare_lan_guest_handoff(
 
 /// Record a GO handoff failure and open its notice modal, returning `true`
 /// when an external direct launch must terminate instead.
-pub(crate) fn fail_go_handoff_with_notice(
+pub fn fail_go_handoff_with_notice(
     multiplayer_setup: &mut MultiplayerSetupOwner,
     protocol: &mut Option<NetworkSetupProtocol>,
     dialogs: &mut DialogController,
@@ -1468,7 +1468,7 @@ fn apply_local_map_admission(
 
 /// Verified map prefetch uses the editable lobby's existing progress owner
 /// before either LAN GO or WOL negotiation starts.
-pub(crate) fn set_network_map_progress(
+pub fn set_network_map_progress(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &MatchSession,
     progress: Option<(u32, u32)>,
@@ -1481,7 +1481,7 @@ pub(crate) fn set_network_map_progress(
     }
 }
 
-pub(crate) fn accept_network_map_source(
+pub fn accept_network_map_source(
     renderer: &RendererState,
     route: ShellRoute,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -1561,7 +1561,7 @@ fn finish_go(
 
 /// Apply an authoritative revision through the same admission/protocol owners as
 /// native unacceptance. Existing map-transfer eligibility remains decisive.
-pub(crate) fn invalidate_network_agreement(
+pub fn invalidate_network_agreement(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
 ) -> anyhow::Result<()> {
@@ -1642,7 +1642,7 @@ fn choices_material(a: &SkirmishLocalSlot, b: &SkirmishLocalSlot) -> bool {
         || a.team != b.team
 }
 
-pub(crate) fn poll(
+pub fn poll(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     route: ShellRoute,
@@ -1884,7 +1884,7 @@ fn point_out_briefing(
 /// The service could not take the local acceptance. It stays withdrawn
 /// until the room changes (a new revision or a verified map makes Accept
 /// eligible again), so the automatic Accept never repeats a refused request.
-pub(crate) fn refuse_local_acceptance(
+pub fn refuse_local_acceptance(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
 ) -> anyhow::Result<()> {
@@ -1919,7 +1919,7 @@ fn poll_go(protocol: Option<&NetworkSetupProtocol>) -> Option<Instant> {
 
 /// Verified RandMap.img keeps the existing preview surface owner. Its local
 /// path is retained separately from the shared logical scenario name.
-pub(crate) fn accept_network_random_map_preview(
+pub fn accept_network_random_map_preview(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
     seed_digest: &str,

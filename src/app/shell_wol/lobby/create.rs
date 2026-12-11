@@ -18,7 +18,7 @@ use super::{
 };
 
 /// Create's slide has run: `UI__BeginDialog(0xC2)` over a hidden `0x113`.
-pub(crate) fn commit_create(
+pub fn commit_create(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -247,7 +247,7 @@ pub(super) fn republished_limit(
 /// RESIDUAL: API+0xFC's count (the limit plus the AI rows,
 /// `0x0078F1D9..0x0078F1E5`) has no field in VERA's channel record, so a
 /// native room's list adds its AI to the count but not to the capacity.
-pub(crate) fn republish_channel(
+pub fn republish_channel(
     wol: Option<&mut WolVisit>,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
     maps: &Maps,

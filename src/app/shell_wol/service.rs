@@ -21,12 +21,12 @@ use crate::ui::shell::modal::ShellBox;
 use crate::ui::wol_shell::{WolMode, WolWaitBox};
 use crate::util::config::GameConfig;
 
-pub(crate) use crate::app::match_protocol::wol::{
+pub use crate::app::match_protocol::wol::{
     NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
     WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList,
 };
 
-pub(crate) use crate::app::services_protocol::{Awaiting, WolServiceEvent, WolServiceRequest};
+pub use crate::app::services_protocol::{Awaiting, WolServiceEvent, WolServiceRequest};
 
 /// The connect and locale waits' silent limit (`MOV EDI,0x7530`).
 const WAIT_LIMIT: Duration = Duration::from_millis(30_000);
@@ -394,7 +394,7 @@ pub(super) fn begin_my_information(
 }
 
 /// Queue a request for the visit's service.
-pub(crate) fn request(wol: Option<&mut WolVisit>, request: WolServiceRequest) {
+pub fn request(wol: Option<&mut WolVisit>, request: WolServiceRequest) {
     if let Some(visit) = wol {
         visit.requests.push(request);
     }
@@ -677,7 +677,7 @@ pub(super) fn begin_connect(
 
 /// Deliver one service event to the visit. Only declared events move the
 /// flow; a stale one changes nothing.
-pub(crate) fn service_event(
+pub fn service_event(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -923,7 +923,7 @@ pub(super) fn message_box(strings: &Strings, body: String, yes_no: bool) -> Shel
 
 /// A VERA-specific box over the current WOL page, whose OK returns to the
 /// welcome (the online visit's sign-in). False outside WOL.
-pub(crate) fn show_text_box(
+pub fn show_text_box(
     route: ShellRoute,
     wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
@@ -950,7 +950,7 @@ pub(crate) fn show_text_box(
 
 /// A live-service refusal whose reason no CSF label carries: the box its
 /// failure opened shows `body` instead. False when no box is open.
-pub(crate) fn replace_open_box_body(
+pub fn replace_open_box_body(
     wol: Option<&mut WolVisit>,
     window: &crate::app::state::PlatformWindow,
     body: &str,
@@ -1434,7 +1434,7 @@ pub(super) fn poll_wait(
     [limit, reveal].into_iter().flatten().min()
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests {
     use super::*;
 

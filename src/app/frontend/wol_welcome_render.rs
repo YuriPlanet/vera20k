@@ -64,7 +64,7 @@ const BOX_DEPTHS: shell_paint::ModalDepths = shell_paint::ModalDepths {
 };
 
 /// `0xCF` or `0x11E` over whatever the page shows, and where it sits.
-pub(crate) fn page_dialogs_paint(
+pub fn page_dialogs_paint(
     ime: &ImeState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -352,7 +352,7 @@ fn painted(
 }
 
 /// Paint the visit's page. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_wol_page(
+pub fn render_wol_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,

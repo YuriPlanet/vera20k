@@ -34,15 +34,15 @@ use vera20k_gui::{Gui, NodeId};
 /// The open `0x2BC`, and `0xD6` while it runs over the hidden `0x2BC`. Their
 /// widgets hold what they show; these are what each builds from.
 #[derive(Debug, Clone)]
-pub(crate) struct WolOptionsPage {
+pub struct WolOptionsPage {
     /// What `0x2BC` shows when built: the live values (init `0x497`), or
     /// what it showed when it hid for Sound Options.
-    pub(crate) shown: (WolPreferences, ChatTranslation),
+    pub shown: (WolPreferences, ChatTranslation),
     /// `0xD6`'s slider positions and whether they take a press.
-    pub(crate) sound: Option<([u8; 3], bool)>,
+    pub sound: Option<([u8; 3], bool)>,
 }
 
-pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolOptionsLayout {
+pub fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolOptionsLayout {
     if modern(wol) {
         let (w, h) = shell_layout::shell_screen_size(gpu);
         let (w, h) = (w as i32, h as i32);
@@ -61,7 +61,7 @@ fn modern(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.modern_ui())
 }
 
-pub(crate) fn menu_spec(
+pub fn menu_spec(
     wol: Option<&WolVisit>,
 ) -> &'static crate::ui::shell::menu_page::MenuPageSpec {
     if modern(wol) {
@@ -71,7 +71,7 @@ pub(crate) fn menu_spec(
     }
 }
 
-pub(crate) fn sound_layout(gpu: &GpuContext) -> ShellSoundLayout {
+pub fn sound_layout(gpu: &GpuContext) -> ShellSoundLayout {
     shell_layout::on(gpu, ShellSoundLayout::new)
 }
 
@@ -84,7 +84,7 @@ fn page_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolOptionsPage> {
 
 /// `0x113` has slid out (`0x006071E0`) over the empty backdrop: the art,
 /// then `UI__BeginDialog(0x2BC)` and its init `0x497`.
-pub(crate) fn commit_open(
+pub fn commit_open(
     mut wol: Option<&mut WolVisit>,
     wol_art: &mut WolArtOwner,
     wol_preferences: &WolPreferencesOwner,
@@ -128,7 +128,7 @@ pub(crate) fn commit_open(
 /// chat edit (`0x0078BF1F`). OK commits the staged values and writes them
 /// with ObserverMode (`0x0077DFD0`); both results then apply (`0x0077E110`).
 /// Changed translation settings are saved too.
-pub(crate) fn commit_close(
+pub fn commit_close(
     mut wol: Option<&mut WolVisit>,
     wol_art: &mut WolArtOwner,
     wol_preferences: &mut WolPreferencesOwner,
@@ -171,7 +171,7 @@ pub(crate) fn commit_close(
 
 /// `0x2BC` has slid out for Sound Options: the art, then `0x6B6230` runs
 /// `0xD6` because the handler cleared `g_GameActive` (`0x0078EEAD`).
-pub(crate) fn commit_open_sound(
+pub fn commit_open_sound(
     mut wol: Option<&mut WolVisit>,
     wol_art: &mut WolArtOwner,
     dialogs: &mut DialogController,
@@ -209,7 +209,7 @@ pub(crate) fn commit_open_sound(
 
 /// `0xD6`'s teardown has run: `ShowWindow(0x2BC, 5)` (it slides in again)
 /// and `0x0072B930` frees the Sound Options art.
-pub(crate) fn commit_sound_back(
+pub fn commit_sound_back(
     mut wol: Option<&mut WolVisit>,
     wol_art: &mut WolArtOwner,
     dialogs: &mut DialogController,
@@ -308,7 +308,7 @@ fn read<'a, T>(
 }
 
 /// What the shown `0x2BC`'s boxes and list hold.
-pub(crate) fn shown(
+pub fn shown(
     wol: Option<&WolVisit>,
     dialogs: &DialogController,
 ) -> Option<(WolPreferences, ChatTranslation)> {
@@ -316,7 +316,7 @@ pub(crate) fn shown(
 }
 
 /// The visible volume controls' positions.
-pub(crate) fn sound_positions(
+pub fn sound_positions(
     wol: Option<&WolVisit>,
     dialogs: &DialogController,
 ) -> Option<[u8; 3]> {
@@ -325,7 +325,7 @@ pub(crate) fn sound_positions(
 
 /// Builds the shown page's widgets (`0x2BC`'s or `0xD6`'s) under its dialog
 /// once, and puts them on the current layout.
-pub(crate) fn sync_gui(
+pub fn sync_gui(
     wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     strings: &Strings,
@@ -560,7 +560,7 @@ pub(super) fn key_press(
 }
 
 /// The open translation list, where it hits.
-pub(crate) fn translate_popup(
+pub fn translate_popup(
     wol: Option<&WolVisit>,
     dialogs: &DialogController,
 ) -> Option<ComboPopup> {
@@ -574,14 +574,14 @@ pub(crate) fn translate_popup(
 
 /// The status help under the pointer: the hovered `0x2BC` control's
 /// `0x006040B0` row; `0xD6` has none.
-pub(crate) fn status_key<'a>(
+pub fn status_key<'a>(
     wol: Option<&WolVisit>,
     dialogs: &'a DialogController,
 ) -> Option<&'a str> {
     read(wol, dialogs, false, |gui, _| page::hovered_key(gui))?
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests {
     use super::*;
 

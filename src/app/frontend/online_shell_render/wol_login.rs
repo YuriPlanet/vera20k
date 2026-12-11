@@ -28,7 +28,7 @@ use crate::ui::wol_login::{
 
 /// `0x10F`'s widgets and the statics whose text the page keeps; gamemd's
 /// page adds the combo's NewEdit, VERA online's has its form in its place.
-pub(crate) fn paint_wol_login_children(
+pub fn paint_wol_login_children(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -148,7 +148,7 @@ pub(crate) fn paint_wol_login_children(
 
 /// VERA online's popups on Red Alert 2's box art, as the online Create Game
 /// box: a caption and edit per field, OK and Cancel, and the status line.
-pub(crate) fn paint_wol_account_form(
+pub fn paint_wol_account_form(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,

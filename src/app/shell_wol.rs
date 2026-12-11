@@ -17,34 +17,34 @@
 //! UDP relay through [`WolProvider::Online`]. The unavailable and controlled
 //! providers preserve the original missing-component path and test boundaries.
 
-pub(crate) mod buddies;
-pub(crate) mod buddy;
-pub(crate) mod leaf;
-pub(crate) use vera20k_app_services::app::shell_wol::live_service;
-pub(crate) use live_service::LauncherSignIn;
+pub mod buddies;
+pub mod buddy;
+pub mod leaf;
+pub use vera20k_app_services::app::shell_wol::live_service;
+pub use live_service::LauncherSignIn;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::UiSounds;
-pub(crate) use live_service::lobby_get;
-pub(crate) mod lobby;
-pub(crate) use vera20k_app_services::app::shell_wol::lobby_phrases;
-pub(crate) mod login;
-pub(crate) mod login_info;
-pub(crate) mod my_info;
-pub(crate) mod options;
-pub(crate) mod page;
-pub(crate) mod persona;
-pub(crate) mod player_card;
-pub(crate) mod quick_match;
-pub(crate) mod service;
-pub(crate) mod translation;
+pub use live_service::lobby_get;
+pub mod lobby;
+pub use vera20k_app_services::app::shell_wol::lobby_phrases;
+pub mod login;
+pub mod login_info;
+pub mod my_info;
+pub mod options;
+pub mod page;
+pub mod persona;
+pub mod player_card;
+pub mod quick_match;
+pub mod service;
+pub mod translation;
 
-pub(crate) use live_service::OnlineCleanup;
-pub(crate) use live_service::{
+pub use live_service::OnlineCleanup;
+pub use live_service::{
     DecodedRelayGrant, decode_external_relay_grant, decode_external_watch_grant,
     relay_ticket_is_watch,
 };
-pub(crate) use login::{account_form_layout, login_layout, status_key as login_status_key};
-pub(crate) use service::{
+pub use login::{account_form_layout, login_layout, status_key as login_status_key};
+pub use service::{
     NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
     WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList, WolServiceEvent,
     WolServiceRequest,
@@ -53,7 +53,7 @@ pub(crate) use service::{
 /// A shell-dialog teardown slide requested by a WOL page, together with what
 /// commits when the slide ends.
 #[derive(Debug, Clone)]
-pub(crate) enum WolSlide {
+pub enum WolSlide {
     WelcomeToMainMenu,
     WelcomeMode(WolMode),
     LoginClose(u16),
@@ -80,41 +80,41 @@ pub(crate) enum WolSlide {
 /// Entry-layer side effects accumulated by WOL page and service handlers for
 /// `online_driver::wol` to apply at the Entry boundary.
 #[derive(Default)]
-pub(crate) struct WolEffects {
-    pub(crate) sounds: UiSounds,
-    pub(crate) in_match_rows: Vec<String>,
-    pub(crate) in_match_connection_lost: bool,
-    pub(crate) return_from_wol: bool,
-    pub(crate) slide: Option<WolSlide>,
-    pub(crate) leave_setup: Option<crate::ui::multiplayer_setup::SetupDialog>,
+pub struct WolEffects {
+    pub sounds: UiSounds,
+    pub in_match_rows: Vec<String>,
+    pub in_match_connection_lost: bool,
+    pub return_from_wol: bool,
+    pub slide: Option<WolSlide>,
+    pub leave_setup: Option<crate::ui::multiplayer_setup::SetupDialog>,
 }
 
 /// Disjoint mutable borrows of the WOL/online shell sub-owners used by
 /// multi-page WOL session flows.
-pub(crate) struct WolShellOwners<'a> {
-    pub(crate) chrome: &'a mut crate::app::frontend::shell_chrome::ShellChromeOwner,
-    pub(crate) main_menu: &'a mut crate::app::frontend::frontend_owners::MainMenuOwner,
-    pub(crate) skirmish_shell_state: &'a mut crate::ui::skirmish_shell::SkirmishShellState,
-    pub(crate) skirmish_aux: &'a mut crate::app::frontend::frontend_owners::SkirmishAuxOwner,
-    pub(crate) multiplayer_shell_runtime:
+pub struct WolShellOwners<'a> {
+    pub chrome: &'a mut crate::app::frontend::shell_chrome::ShellChromeOwner,
+    pub main_menu: &'a mut crate::app::frontend::frontend_owners::MainMenuOwner,
+    pub skirmish_shell_state: &'a mut crate::ui::skirmish_shell::SkirmishShellState,
+    pub skirmish_aux: &'a mut crate::app::frontend::frontend_owners::SkirmishAuxOwner,
+    pub multiplayer_shell_runtime:
         &'a mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
-    pub(crate) wol: &'a mut Option<WolVisit>,
-    pub(crate) launcher_sign_in: &'a LauncherSignIn,
-    pub(crate) wol_account: &'a mut crate::app::frontend::online_owners::WolAccountOwner,
-    pub(crate) lan: &'a mut Option<crate::app::shell_lan::LanShellRuntime>,
-    pub(crate) network_setup_protocol: &'a mut Option<NetworkSetupProtocol>,
-    pub(crate) multiplayer_setup: &'a mut crate::app::frontend::online_owners::MultiplayerSetupOwner,
-    pub(crate) room_prefs: &'a mut crate::app::frontend::online_owners::OnlineRoomPrefsOwner,
-    pub(crate) wol_art: &'a mut crate::app::frontend::online_owners::WolArtOwner,
-    pub(crate) wol_buddies: &'a mut buddies::WolBuddies,
-    pub(crate) wol_lobby_globals: &'a mut lobby::WolLobbyGlobals,
-    pub(crate) wol_preferences: &'a mut crate::app::frontend::online_owners::WolPreferencesOwner,
-    pub(crate) login_info: &'a mut login_info::LoginInfo,
-    pub(crate) mods: &'a crate::app::mods::Mods,
+    pub wol: &'a mut Option<WolVisit>,
+    pub launcher_sign_in: &'a LauncherSignIn,
+    pub wol_account: &'a mut crate::app::frontend::online_owners::WolAccountOwner,
+    pub lan: &'a mut Option<crate::app::shell_lan::LanShellRuntime>,
+    pub network_setup_protocol: &'a mut Option<NetworkSetupProtocol>,
+    pub multiplayer_setup: &'a mut crate::app::frontend::online_owners::MultiplayerSetupOwner,
+    pub room_prefs: &'a mut crate::app::frontend::online_owners::OnlineRoomPrefsOwner,
+    pub wol_art: &'a mut crate::app::frontend::online_owners::WolArtOwner,
+    pub wol_buddies: &'a mut buddies::WolBuddies,
+    pub wol_lobby_globals: &'a mut lobby::WolLobbyGlobals,
+    pub wol_preferences: &'a mut crate::app::frontend::online_owners::WolPreferencesOwner,
+    pub login_info: &'a mut login_info::LoginInfo,
+    pub mods: &'a crate::app::mods::Mods,
 }
 
 impl WolShellOwners<'_> {
-    pub(crate) fn chat_targets(&mut self) -> crate::app::shell_lan::ChatTargets<'_> {
+    pub fn chat_targets(&mut self) -> crate::app::shell_lan::ChatTargets<'_> {
         crate::app::shell_lan::ChatTargets {
             route: self.chrome.shell_route(),
             lan: Some(self.lan),
@@ -125,30 +125,30 @@ impl WolShellOwners<'_> {
 }
 
 /// Process and match-setup runtime owners lent to WOL session flows.
-pub(crate) struct WolRuntime<'a> {
-    pub(crate) platform: &'a mut crate::app::state::PlatformState,
-    pub(crate) config: &'a crate::app::config::Config,
-    pub(crate) renderer: &'a RendererState,
-    pub(crate) shell_art: &'a mut ShellArt,
-    pub(crate) dialogs: &'a mut DialogController,
-    pub(crate) shell_layout: &'a ShellLayout,
-    pub(crate) maps: &'a crate::app::maps::Maps,
-    pub(crate) session: &'a mut crate::app::match_runtime::session::MatchSession,
-    pub(crate) session_mode: crate::app::match_runtime::session::SessionMode,
-    pub(crate) sim_runtime: &'a mut crate::app::match_runtime::sim_host::SimHost,
-    pub(crate) lan_service: &'a mut Option<crate::app::lan_service::LanService>,
-    pub(crate) shell_rules: &'a mut crate::app::shell_rules::ShellRules,
-    pub(crate) process_assets: &'a mut ProcessAssets,
-    pub(crate) strings: &'a Strings,
-    pub(crate) settings: &'a mut RetailOptionsProfile,
-    pub(crate) audio: &'a mut AppAudioRuntime,
-    pub(crate) random: &'a mut crate::app::process_random::ProcessRandom,
-    pub(crate) cursor_px: (i32, i32),
+pub struct WolRuntime<'a> {
+    pub platform: &'a mut crate::app::state::PlatformState,
+    pub config: &'a crate::app::config::Config,
+    pub renderer: &'a RendererState,
+    pub shell_art: &'a mut ShellArt,
+    pub dialogs: &'a mut DialogController,
+    pub shell_layout: &'a ShellLayout,
+    pub maps: &'a crate::app::maps::Maps,
+    pub session: &'a mut crate::app::match_runtime::session::MatchSession,
+    pub session_mode: crate::app::match_runtime::session::SessionMode,
+    pub sim_runtime: &'a mut crate::app::match_runtime::sim_host::SimHost,
+    pub lan_service: &'a mut Option<crate::app::lan_service::LanService>,
+    pub shell_rules: &'a mut crate::app::shell_rules::ShellRules,
+    pub process_assets: &'a mut ProcessAssets,
+    pub strings: &'a Strings,
+    pub settings: &'a mut RetailOptionsProfile,
+    pub audio: &'a mut AppAudioRuntime,
+    pub random: &'a mut crate::app::process_random::ProcessRandom,
+    pub cursor_px: (i32, i32),
 }
 
 /// The wait box's reveal timer and the login drop list's scroll repeats;
 /// the caller schedules the earliest deadline with the other shell timers.
-pub(crate) fn poll_ui(
+pub fn poll_ui(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -215,7 +215,7 @@ fn leaf_lists_open(wol: Option<&WolVisit>, dialogs: &DialogController) -> bool {
 /// nine `[WOnline]` values from VERA.INI, then `[MultiPlayer] ObserverMode`
 /// (`0x005EE190`). The profile holds what VERA.INI says, so the chat
 /// filter toggles of the last visit revert here.
-pub(crate) fn read_wol_settings(
+pub fn read_wol_settings(
     wol_preferences: &mut crate::app::frontend::online_owners::WolPreferencesOwner,
     multiplayer_shell_runtime: &mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
     options_profile: &RetailOptionsProfile,
@@ -229,7 +229,7 @@ pub(crate) fn read_wol_settings(
 /// and after WOL Options closes. `0x005EE350(0)` re-applies the observer
 /// toggle to the open `0x116`/`0x113`/`0xBB`; at these points none is open
 /// (a returning `0x113` is rebuilt from the toggle), so it is not run.
-pub(crate) fn apply_wol_preferences(
+pub fn apply_wol_preferences(
     wol: Option<&mut WolVisit>,
     wol_preferences: &crate::app::frontend::online_owners::WolPreferencesOwner,
     audio: &mut AppAudioRuntime,
@@ -281,11 +281,11 @@ use crate::ui::wol_shell::{
 };
 
 /// The custom lobby `0x113`'s controller identity.
-pub(crate) const WOL_LOBBY_DIALOG: DialogResourceId = DialogResourceId(0x0113);
+pub const WOL_LOBBY_DIALOG: DialogResourceId = DialogResourceId(0x0113);
 
 /// What one WOL page is showing.
 #[derive(Debug, Clone)]
-pub(crate) enum WolPage {
+pub enum WolPage {
     /// The welcome `0x10E`.
     Welcome,
     /// A dialog has closed and the flow runs over the empty shell backdrop
@@ -322,7 +322,7 @@ pub(crate) enum WolPage {
 
 /// What follows a WOL message box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WolBoxThen {
+pub enum WolBoxThen {
     /// `WOL_Main` returns this result (-2 or -1) and leaves WOL.
     Leave(i32),
     /// The login flow returned 0: the welcome runs again.
@@ -334,7 +334,7 @@ pub(crate) enum WolBoxThen {
 
 /// One visit to Westwood Online, from Internet until `WOL_Main` returns.
 #[derive(Debug)]
-pub(crate) struct WolVisit {
+pub struct WolVisit {
     /// The shuffle flag `WOL_Main` saved on entry (`0x0077B30C`); restored
     /// only when the visit ends.
     saved_shuffle: bool,
@@ -433,7 +433,7 @@ pub(crate) struct WolVisit {
 }
 
 /// [`WolVisit::wide_pages`] of the visit, if there is one.
-pub(crate) fn wide_pages(wol: Option<&WolVisit>) -> bool {
+pub fn wide_pages(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(WolVisit::wide_pages)
 }
 
@@ -485,59 +485,59 @@ impl WolVisit {
     }
 
     /// Whether the visit's pages go wide: the normal online visit's.
-    pub(crate) fn wide_pages(&self) -> bool {
+    pub fn wide_pages(&self) -> bool {
         self.wide_menus && self.modern_ui()
     }
 
-    pub(crate) fn set_wide_menus(&mut self, wide: bool) {
+    pub fn set_wide_menus(&mut self, wide: bool) {
         self.wide_menus = wide;
     }
 
-    pub(crate) fn page(&self) -> &WolPage {
+    pub fn page(&self) -> &WolPage {
         &self.page
     }
 
-    pub(crate) fn page_mut(&mut self) -> &mut WolPage {
+    pub fn page_mut(&mut self) -> &mut WolPage {
         &mut self.page
     }
 
-    pub(crate) fn modern_ui(&self) -> bool {
+    pub fn modern_ui(&self) -> bool {
         !self.legacy_ui
     }
 
     /// Diagnostics select their presentation independently of the service.
-    pub(crate) fn set_legacy_ui(&mut self, legacy: bool) -> bool {
+    pub fn set_legacy_ui(&mut self, legacy: bool) -> bool {
         let changed = self.legacy_ui != legacy;
         self.legacy_ui = legacy;
         changed
     }
 
-    pub(crate) fn take_service_requests(&mut self) -> Vec<WolServiceRequest> {
+    pub fn take_service_requests(&mut self) -> Vec<WolServiceRequest> {
         std::mem::take(&mut self.requests)
     }
 
     /// Pending shell requests only; diagnostics never inspect credentials or payloads.
-    pub(crate) fn pending_service_request_count(&self) -> usize {
+    pub fn pending_service_request_count(&self) -> usize {
         self.requests.len()
     }
 
-    pub(crate) fn mode(&self) -> Option<WolMode> {
+    pub fn mode(&self) -> Option<WolMode> {
         self.mode
     }
 
-    pub(crate) fn authenticated(&self) -> bool {
+    pub fn authenticated(&self) -> bool {
         self.authenticated
     }
 
-    pub(crate) fn motd(&self) -> Option<&str> {
+    pub fn motd(&self) -> Option<&str> {
         self.motd.as_deref()
     }
 
-    pub(crate) fn return_mode(&self) -> Option<WolMode> {
+    pub fn return_mode(&self) -> Option<WolMode> {
         self.return_mode
     }
 
-    pub(crate) fn wait_box(&self) -> Option<&WolWaitBox> {
+    pub fn wait_box(&self) -> Option<&WolWaitBox> {
         match &self.page {
             WolPage::Backdrop { wait } => wait.as_ref(),
             WolPage::Lobby | WolPage::QuickMatch(_) => self.lobby.as_ref()?.wait.as_ref(),
@@ -545,7 +545,7 @@ impl WolVisit {
         }
     }
 
-    pub(crate) fn message(&self) -> Option<&crate::ui::shell::modal::ShellBox> {
+    pub fn message(&self) -> Option<&crate::ui::shell::modal::ShellBox> {
         match &self.page {
             WolPage::Message { message, .. } => Some(message),
             WolPage::Lobby | WolPage::QuickMatch(_) => self.lobby.as_ref()?.message(),
@@ -554,11 +554,11 @@ impl WolVisit {
     }
 
     /// The custom lobby runner while the visit has one.
-    pub(crate) fn lobby(&self) -> Option<&lobby::WolLobby> {
+    pub fn lobby(&self) -> Option<&lobby::WolLobby> {
         self.lobby.as_deref()
     }
 
-    pub(crate) fn lobby_mut(&mut self) -> Option<&mut lobby::WolLobby> {
+    pub fn lobby_mut(&mut self) -> Option<&mut lobby::WolLobby> {
         self.lobby.as_deref_mut()
     }
 
@@ -572,14 +572,14 @@ impl WolVisit {
         }
     }
 
-    pub(crate) fn login(&self) -> Option<&WolLoginState> {
+    pub fn login(&self) -> Option<&WolLoginState> {
         match &self.page {
             WolPage::Login(login) => Some(login),
             _ => None,
         }
     }
 
-    pub(crate) fn open_spawned_online() -> Self {
+    pub fn open_spawned_online() -> Self {
         let mut visit = Self::open(false);
         visit.provider = WolProvider::Online;
         visit.page = WolPage::Backdrop { wait: None };
@@ -587,75 +587,75 @@ impl WolVisit {
         visit
     }
 
-    pub(crate) fn provider(&self) -> WolProvider {
+    pub fn provider(&self) -> WolProvider {
         self.provider
     }
 
-    pub(crate) fn live_service(&self) -> Option<&live_service::LiveService> {
+    pub fn live_service(&self) -> Option<&live_service::LiveService> {
         self.live_service.as_ref()
     }
 
-    pub(crate) fn take_live_service(&mut self) -> Option<live_service::LiveService> {
+    pub fn take_live_service(&mut self) -> Option<live_service::LiveService> {
         self.live_service.take()
     }
 
-    pub(crate) fn set_live_service(&mut self, service: live_service::LiveService) {
+    pub fn set_live_service(&mut self, service: live_service::LiveService) {
         self.live_service = Some(service);
     }
 
-    pub(crate) fn spawned(&self) -> Option<&live_service::SpawnedVisit> {
+    pub fn spawned(&self) -> Option<&live_service::SpawnedVisit> {
         self.spawned.as_ref()
     }
 
-    pub(crate) fn spawned_mut(&mut self) -> Option<&mut live_service::SpawnedVisit> {
+    pub fn spawned_mut(&mut self) -> Option<&mut live_service::SpawnedVisit> {
         self.spawned.as_mut()
     }
 
-    pub(crate) fn awaiting(&self) -> &service::Awaiting {
+    pub fn awaiting(&self) -> &service::Awaiting {
         &self.awaiting
     }
 
-    pub(crate) fn account_attempt(&self) -> u64 {
+    pub fn account_attempt(&self) -> u64 {
         self.account_attempt
     }
 
-    pub(crate) fn connected(&self) -> bool {
+    pub fn connected(&self) -> bool {
         self.connected
     }
 
-    pub(crate) fn set_authenticated(&mut self, value: bool) {
+    pub fn set_authenticated(&mut self, value: bool) {
         self.authenticated = value;
     }
 
-    pub(crate) fn set_connected(&mut self, value: bool) {
+    pub fn set_connected(&mut self, value: bool) {
         self.connected = value;
     }
 
-    pub(crate) fn requests_mut(&mut self) -> &mut Vec<WolServiceRequest> {
+    pub fn requests_mut(&mut self) -> &mut Vec<WolServiceRequest> {
         &mut self.requests
     }
 
-    pub(crate) fn locales(&self) -> &std::collections::HashMap<String, i32> {
+    pub fn locales(&self) -> &std::collections::HashMap<String, i32> {
         &self.locales
     }
 
-    pub(crate) fn replace_lobby_watches(&mut self, watches: bool) -> Option<bool> {
+    pub fn replace_lobby_watches(&mut self, watches: bool) -> Option<bool> {
         self.lobby_watches.replace(watches)
     }
 
-    pub(crate) fn set_lobby_campaign_rooms(&mut self, value: bool) {
+    pub fn set_lobby_campaign_rooms(&mut self, value: bool) {
         self.lobby_campaign_rooms = value;
     }
 
-    pub(crate) fn take_problem_line(&mut self) -> Option<String> {
+    pub fn take_problem_line(&mut self) -> Option<String> {
         self.problem_line.take()
     }
 
-    pub(crate) fn saved_shuffle(&self) -> bool {
+    pub fn saved_shuffle(&self) -> bool {
         self.saved_shuffle
     }
 
-    pub(crate) fn match_returned(
+    pub fn match_returned(
         &mut self,
         report: live_service::MatchReport,
         now: crate::util::time::Instant,
@@ -679,7 +679,7 @@ impl WolVisit {
     /// match: the match finishes with `report`, the result the game recorded
     /// for the player who left, and asks for no room back.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn match_left_for_exit(
+    pub fn match_left_for_exit(
         &mut self,
         report: live_service::MatchReport,
         now: crate::util::time::Instant,
@@ -689,19 +689,19 @@ impl WolVisit {
 }
 
 /// The authenticated match identity retained by the existing live service.
-pub(crate) fn online_match_id(wol: Option<&WolVisit>) -> Option<&str> {
+pub fn online_match_id(wol: Option<&WolVisit>) -> Option<&str> {
     wol?.live_service.as_ref()?.match_id()
 }
 
 /// This game's relay pass lapsed by `now_ms` (frame_pacer::wall_clock_ms).
-pub(crate) fn relay_pass_lapsed(wol: Option<&WolVisit>, now_ms: u32) -> bool {
+pub fn relay_pass_lapsed(wol: Option<&WolVisit>, now_ms: u32) -> bool {
     wol.and_then(|visit| visit.live_service.as_ref())
         .is_some_and(|service| service.relay_pass_lapsed(now_ms))
 }
 
 /// The report of the online match whose transport just returned, for that
 /// match's `finish` (docs/en/lobby-protocol.md).
-pub(crate) fn keep_network_report(
+pub fn keep_network_report(
     wol: Option<&mut WolVisit>,
     report: &crate::app::match_runtime::network_quality::NetworkQualityReport,
 ) {
@@ -714,7 +714,7 @@ pub(crate) fn keep_network_report(
 
 /// The external launch's match returned or failed: report it, then quit.
 /// False when this launch has no spawned online visit.
-pub(crate) fn end_spawned_match(wol: Option<&mut WolVisit>) -> bool {
+pub fn end_spawned_match(wol: Option<&mut WolVisit>) -> bool {
     let Some(spawned) = wol.and_then(|visit| visit.spawned.as_mut()) else {
         return false;
     };
@@ -724,7 +724,7 @@ pub(crate) fn end_spawned_match(wol: Option<&mut WolVisit>) -> bool {
 
 /// The live guest can accept once the room inputs are verified and the host's
 /// published options echo its local choices.
-pub(crate) fn local_options_ready(
+pub fn local_options_ready(
     wol: Option<&WolVisit>,
     session: &crate::app::match_runtime::session::MatchSession,
 ) -> bool {
@@ -738,7 +738,7 @@ pub(crate) fn local_options_ready(
         .is_some_and(|service| service.local_options_ready(session, current_room.as_deref()))
 }
 
-pub(crate) fn match_returned(
+pub fn match_returned(
     wol: Option<&mut WolVisit>,
     external_launch: &crate::app::external_launch::ExternalLaunch,
     session: &crate::app::match_runtime::session::MatchSession,
@@ -751,13 +751,13 @@ pub(crate) fn match_returned(
 }
 
 /// `[0xB77E30]`, the `/reply` target of every WOL chat edit.
-pub(crate) fn last_pager(wol: Option<&WolVisit>) -> Option<&str> {
+pub fn last_pager(wol: Option<&WolVisit>) -> Option<&str> {
     wol?.last_pager.as_deref()
 }
 
 /// A WOL chat edit sent `line`: a locate (`0x0078A470`) keeps its name in
 /// `[0xB76E28]` for the find sink.
-pub(crate) fn chat_sent(wol: Option<&mut WolVisit>, line: &crate::ui::wol_chat::WolChatLine) {
+pub fn chat_sent(wol: Option<&mut WolVisit>, line: &crate::ui::wol_chat::WolChatLine) {
     if let crate::ui::wol_chat::WolChatLine::Locate { name } = line
         && let Some(visit) = wol
     {
@@ -767,11 +767,11 @@ pub(crate) fn chat_sent(wol: Option<&mut WolVisit>, line: &crate::ui::wol_chat::
 
 /// The online visit is an external launch's relay match: its shell takes no
 /// input, and its end reports the result instead of re-entering the lobby.
-pub(crate) fn spawned_visit(wol: Option<&WolVisit>) -> bool {
+pub fn spawned_visit(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.spawned.is_some())
 }
 
-pub(crate) fn host_start_rules_ready(
+pub fn host_start_rules_ready(
     wol: Option<&WolVisit>,
     session: &crate::app::match_runtime::session::MatchSession,
     assets: &crate::app::process_assets::ProcessAssets,
@@ -784,7 +784,7 @@ pub(crate) fn host_start_rules_ready(
 }
 
 /// `[0xB77DC1]`: a WOL match runs.
-pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
+pub fn in_match(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.in_game)
 }
 
@@ -792,24 +792,24 @@ pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
 /// them last answered (docs/en/lobby-protocol.md "Watching"); `None` before the
 /// first answer.
 impl WolVisit {
-    pub(crate) fn lobby_watches(&self) -> Option<bool> {
+    pub fn lobby_watches(&self) -> Option<bool> {
         self.lobby_watches
     }
 }
 
 /// VERA: whether the online lobby takes Multiplayer Campaign rooms.
-pub(crate) fn lobby_campaign_rooms(wol: Option<&WolVisit>) -> bool {
+pub fn lobby_campaign_rooms(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.lobby_campaign_rooms)
 }
 
 /// VERA: whether the online lobby lets a room's players visit the public
 /// lobby, as its sign-in answered; a lobby from before it does not.
-pub(crate) fn lobby_visits(wol: Option<&WolVisit>) -> bool {
+pub fn lobby_visits(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.lobby_visits)
 }
 
 /// A WOL box (`0x005E2CD0` style 0) with a CSF body.
-pub(crate) fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::modal::ShellBox {
+pub fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::modal::ShellBox {
     service::message_box(strings, strings.text(key), false)
 }
 
@@ -820,7 +820,7 @@ pub(crate) fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::mod
 /// category change logs out before the welcome.
 /// RESIDUAL: the Buddy List runner's handling of event 6 is not traced; it
 /// ends the same way here.
-pub(crate) fn start_aborted(
+pub fn start_aborted(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -857,7 +857,7 @@ fn logout(visit: &mut WolVisit) {
 }
 
 /// VERA: show `text` in the chat this online visit next lands in.
-pub(crate) fn hold_problem_line(wol: Option<&mut WolVisit>, text: String) {
+pub fn hold_problem_line(wol: Option<&mut WolVisit>, text: String) {
     if let Some(visit) = wol
         && visit.provider == WolProvider::Online
     {
@@ -867,7 +867,7 @@ pub(crate) fn hold_problem_line(wol: Option<&mut WolVisit>, text: String) {
 
 /// VERA: add `text` to the line waiting for the chat this online visit next
 /// lands in, or let it wait alone.
-pub(crate) fn add_problem_line(wol: Option<&mut WolVisit>, text: String) {
+pub fn add_problem_line(wol: Option<&mut WolVisit>, text: String) {
     if let Some(visit) = wol
         && visit.provider == WolProvider::Online
     {
@@ -879,7 +879,7 @@ pub(crate) fn add_problem_line(wol: Option<&mut WolVisit>, text: String) {
 }
 
 /// The runner handed over to a WOL match (`[0xB77DC1]` set).
-pub(crate) fn match_started(
+pub fn match_started(
     wol: Option<&mut WolVisit>,
     wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
 ) {
@@ -896,7 +896,7 @@ pub(crate) fn match_started(
 /// mode 5 the Buddy List runner `0x0079F140`, for mode 1 the Quick Match
 /// runner `0x0079FC40`, or after its match `0x007A2970` (`0x0077B439`).
 /// Setup Back under the Buddy List runner is its stop path back to `0x116`.
-pub(crate) fn open_lobby(
+pub fn open_lobby(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -946,7 +946,7 @@ pub(super) fn reopen_lobby(
 /// mode-loop apply (`0x0077B402`) and the lobby runner with postmatch set
 /// (`0x0077B44B`) follow. PrepareSession's INTRO (`0x0052D9BF`) comes
 /// before that entry, so the lobby rule replaces INTRO, not the score theme.
-pub(crate) fn reenter_after_match(
+pub fn reenter_after_match(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1002,7 +1002,7 @@ pub(crate) fn reenter_after_match(
 
 /// Builds `0x10E`'s widgets once (`filled`: the persona texts its init
 /// writes, `0x007989AA`) and puts them on the layout; the root.
-pub(crate) fn wol_welcome_sync(
+pub fn wol_welcome_sync(
     controller: &mut DialogController,
     renderer: &RendererState,
     filled: &[(u16, String)],
@@ -1020,14 +1020,14 @@ pub(crate) fn wol_welcome_sync(
 }
 
 /// `0x10E`'s persona texts as its statics show them, by control id.
-pub(crate) fn wol_welcome_texts(controller: &DialogController) -> Vec<(u16, String)> {
+pub fn wol_welcome_texts(controller: &DialogController) -> Vec<(u16, String)> {
     let ids = [0x06EF, 0x06F4, 0x06F5, 0x06F0, 0x06F1, 0x0701, 0x0797];
     ids.map(|id| (id, leaf::text(controller, WOL_WELCOME_DIALOG, id)))
         .into()
 }
 
 /// The control the top dialog's pointer holds (`SetCapture`), by id.
-pub(crate) fn wol_held(controller: &DialogController) -> Option<u16> {
+pub fn wol_held(controller: &DialogController) -> Option<u16> {
     let node = controller.pressed_node_in(controller.top_id()?)?;
     controller
         .gui()
@@ -1035,24 +1035,24 @@ pub(crate) fn wol_held(controller: &DialogController) -> Option<u16> {
         .and_then(|id| u16::try_from(id).ok())
 }
 
-pub(crate) fn wol_page_is_lobby(wol: Option<&WolVisit>) -> bool {
+pub fn wol_page_is_lobby(wol: Option<&WolVisit>) -> bool {
     matches!(wol.map(|visit| &visit.page), Some(WolPage::Lobby))
 }
 
 /// A box or the wait box (shown or still hidden) owns the input.
-pub(crate) fn wol_box_owns_input(wol: Option<&WolVisit>) -> bool {
+pub fn wol_box_owns_input(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.message().is_some() || visit.waiting())
 }
 
 /// Start Game Now's `0x130` over Quick Match's backdrop takes the input.
-pub(crate) fn wol_quick_match_verify(protocol: Option<&NetworkSetupProtocol>) -> bool {
+pub fn wol_quick_match_verify(protocol: Option<&NetworkSetupProtocol>) -> bool {
     crate::app::shell_network_setup::quick_match(protocol)
         && crate::app::shell_network_setup::verify(protocol).is_some()
 }
 
 /// VERA's Esc menu (`app::shell_menu`): the boxes, popups and player card
 /// over a page keep Esc.
-pub(crate) fn wol_leaves_escape(
+pub fn wol_leaves_escape(
     wol: Option<&WolVisit>,
     protocol: Option<&NetworkSetupProtocol>,
 ) -> bool {
@@ -1078,7 +1078,7 @@ pub(crate) fn wol_leaves_escape(
 /// State 2 (`0x0052DD57`) then `WOL_Main`: the lobby music takes over
 /// (`0x0077B2D7..0x0077B31D`) and `0x10E` is created after the empty
 /// backdrop (`0x00798DE0`); the normal online visit signs in instead.
-pub(crate) fn open_wol_welcome_page(
+pub fn open_wol_welcome_page(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1250,7 +1250,7 @@ fn wol_box_or_welcome_pointer(
 
 /// The pointer on `0x130`, a page dialog, the page under it, or else on
 /// a box or the welcome. Quick Match and the lobby take none under a box.
-pub(crate) fn wol_pointer(
+pub fn wol_pointer(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1479,7 +1479,7 @@ pub(crate) fn wol_pointer(
 /// their backs do, the chat view returns to the games, and the games leave
 /// to the welcome page.
 #[cfg(target_os = "android")]
-pub(crate) fn back_pressed(
+pub fn back_pressed(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1544,7 +1544,7 @@ fn clear_back_help(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<'_>) {
 /// Keys while a WOL page shows. `0x10E` ignores IDOK/IDCANCEL
 /// (`0x007988C0`); the boxes' loop (`0x007759E0`) and the hidden or shown
 /// `0xC4` take none. `0x10F`'s and `0x113`'s NewEdits read keys.
-pub(crate) fn wol_key(
+pub fn wol_key(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1632,7 +1632,7 @@ pub(crate) fn wol_key(
 
 /// `0x10E`'s teardown has run for a WOL action: the mode is written
 /// (`0x007988C0`) and the flow continues over the empty backdrop.
-pub(crate) fn commit_wol_action(
+pub fn commit_wol_action(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1657,7 +1657,7 @@ pub(crate) fn commit_wol_action(
 /// The login flow returned 0 (Back, or a failed connect after its box):
 /// mode 0 (`0x0077B3F6`), and the loop runs a fresh `0x10E` with its
 /// entry slide, or the online sign-in again.
-pub(crate) fn reopen_wol_welcome(
+pub fn reopen_wol_welcome(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1683,7 +1683,7 @@ pub(crate) fn reopen_wol_welcome(
     open_wol_home(owners, rt, effects);
 }
 
-pub(crate) fn commit_wol_login_close(
+pub fn commit_wol_login_close(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,

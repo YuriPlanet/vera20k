@@ -27,19 +27,19 @@ use vera20k_gui::shell::trackbar::TrackbarRange;
 /// Read-only narrow sub-owner projection for building [`SetupView`] and its
 /// room listing without borrowing `FrontendState` or `MatchState`.
 #[derive(Clone, Copy)]
-pub(crate) struct SetupViewContext<'a> {
-    pub(crate) wol: Option<&'a WolVisit>,
-    pub(crate) wol_lobby_globals: &'a WolLobbyGlobals,
-    pub(crate) protocol: Option<&'a NetworkSetupProtocol>,
-    pub(crate) multiplayer_setup: Option<&'a MultiplayerSetupState>,
-    pub(crate) multiplayer_shell_runtime: &'a MultiplayerShellRuntime,
-    pub(crate) skirmish_shell_state: &'a SkirmishShellState,
-    pub(crate) session: &'a MatchSession,
-    pub(crate) session_mode: SessionMode,
+pub struct SetupViewContext<'a> {
+    pub wol: Option<&'a WolVisit>,
+    pub wol_lobby_globals: &'a WolLobbyGlobals,
+    pub protocol: Option<&'a NetworkSetupProtocol>,
+    pub multiplayer_setup: Option<&'a MultiplayerSetupState>,
+    pub multiplayer_shell_runtime: &'a MultiplayerShellRuntime,
+    pub skirmish_shell_state: &'a SkirmishShellState,
+    pub session: &'a MatchSession,
+    pub session_mode: SessionMode,
 }
 
 impl SetupViewContext<'_> {
-    pub(crate) fn dialog(&self, shell_layout: &ShellLayout) -> SetupDialog {
+    pub fn dialog(&self, shell_layout: &ShellLayout) -> SetupDialog {
         super::dialog(self.wol, shell_layout, self.session, self.session_mode)
     }
 }
@@ -47,7 +47,7 @@ impl SetupViewContext<'_> {
 fn label(strings: &Strings, key: &str) -> String {
     strings.label(key, key)
 }
-pub(crate) fn choice(
+pub fn choice(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     item: SkirmishComboItem,
@@ -106,7 +106,7 @@ const TEAM_BOX_ROWS: usize = 5;
 /// VERA's online room: the help under the pointer on the name or badge of
 /// a player with a badge, as the lobby's player list gives it
 /// ([`crate::app::shell_wol::lobby::badge_help`]).
-pub(crate) fn player_help(
+pub fn player_help(
     lobby_globals: &WolLobbyGlobals,
     session: &MatchSession,
     strings: &Strings,
@@ -161,13 +161,13 @@ pub(super) fn local_map_index(
 
 /// The room's rows and the page of them showing: what [`view`] fills in
 /// and [`crate::app::input::multiplayer_setup::layout`] places.
-pub(crate) struct RoomListing {
+pub struct RoomListing {
     capacity: usize,
     observer_row: Option<usize>,
     visible_limit: usize,
     several: bool,
     add_slot: Option<u8>,
-    pub(crate) grouped: bool,
+    pub grouped: bool,
     listed: Vec<Listed>,
     row_count: usize,
     /// The first row of each page.
@@ -176,7 +176,7 @@ pub(crate) struct RoomListing {
     /// The rows (headers too) on the page showing.
     page_len: usize,
     /// In VERA's room, where each of them stands ([`roster_page`]).
-    pub(crate) places: Vec<RosterPlace>,
+    pub places: Vec<RosterPlace>,
     /// In VERA's room, how many places it scrolls through and the last.
     roster_scroll: (usize, usize),
 }
@@ -202,7 +202,7 @@ impl RoomListing {
 /// Whether the host of a VERA room has the team bar's Room size: its Max
 /// players, people who play and watch together. Quick Match's matchbot game
 /// has none.
-pub(crate) fn room_size_shown(
+pub fn room_size_shown(
     protocol: Option<&NetworkSetupProtocol>,
     session: &MatchSession,
 ) -> bool {
@@ -216,7 +216,7 @@ fn visible_rows(session: &MatchSession) -> usize {
     usize::from(session.network_player_row_limit())
 }
 
-pub(crate) fn room_listing(
+pub fn room_listing(
     gpu: &GpuContext,
     ctx: &SetupViewContext<'_>,
     dialogs: &DialogController,
@@ -321,7 +321,7 @@ pub(crate) fn room_listing(
     Some(listing)
 }
 
-pub(crate) fn view(
+pub fn view(
     renderer: &RendererState,
     ctx: &SetupViewContext<'_>,
     dialogs: &DialogController,
@@ -1205,7 +1205,7 @@ fn listed_rows(
     listed
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

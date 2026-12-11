@@ -54,7 +54,7 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
 
-pub(crate) fn render_multiplayer_setup(
+pub fn render_multiplayer_setup(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
@@ -1206,7 +1206,7 @@ fn option_ids(view: &SetupView, layout: &MultiplayerSetupLayout) -> Vec<u16> {
     ids
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use crate::map::preview::PreviewStartPoint;

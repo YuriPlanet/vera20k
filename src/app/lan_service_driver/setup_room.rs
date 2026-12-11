@@ -10,7 +10,6 @@ use crate::app::lan_service::{
     self, LanService, active_game_name, chat_packet, closed_visit, direct, remote_sources,
     setup_liveness_active, short_options,
 };
-use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;

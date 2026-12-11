@@ -18,7 +18,7 @@ use super::{WolLobby, dispatch, layout, lobby, lobby_mut, modern_lobby};
 /// Puts `0x113`'s children and the open popup's on their layouts, the
 /// lists in range and the edits' carets in view (text widths in the box's
 /// authored pixels).
-pub(crate) fn sync(
+pub fn sync(
     shell_art: &ShellArt,
     mut wol: Option<&mut crate::app::shell_wol::WolVisit>,
     account: &crate::app::frontend::online_owners::WolAccountOwner,
@@ -68,7 +68,7 @@ pub(crate) fn sync(
 /// over it, so its edits are the ones the input method edits
 /// (`app::input::ime`).
 #[cfg(target_os = "android")]
-pub(crate) fn ime_gui(wol: Option<&WolVisit>) -> Option<&vera20k_gui::Gui> {
+pub fn ime_gui(wol: Option<&WolVisit>) -> Option<&vera20k_gui::Gui> {
     lobby(wol)
         .filter(|lobby| lobby.interactive())
         .map(|lobby| lobby.ui.gui())
@@ -79,7 +79,7 @@ pub(crate) fn ime_gui(wol: Option<&WolVisit>) -> Option<&vera20k_gui::Gui> {
 /// dialog and no popup. It is the chat edit while the chat shows, else VERA's
 /// room search. Android routes every GUI edit through `ImeTarget::Gui`.
 #[cfg(not(target_os = "android"))]
-pub(crate) fn ime_edit_rect(
+pub fn ime_edit_rect(
     wol: Option<&WolVisit>,
     protocol: Option<&NetworkSetupProtocol>,
     wol_page_takes_input: bool,
@@ -157,7 +157,7 @@ fn apply(
     owners.chrome.status_line_mut().repaint();
 }
 
-pub(crate) fn key_press(
+pub fn key_press(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -209,7 +209,7 @@ pub(crate) fn key_press(
 
 /// The popups follow the lobby page's shell mapping, so they grow with it,
 /// but stay centred where the page is wide.
-pub(crate) fn popup_scale(wol: Option<&WolVisit>, gpu: &GpuContext) -> ShellScale {
+pub fn popup_scale(wol: Option<&WolVisit>, gpu: &GpuContext) -> ShellScale {
     layout(wol, gpu).page.scale.centred()
 }
 
@@ -217,7 +217,7 @@ fn popup_screen(gpu: &GpuContext) -> (i32, i32) {
     (gpu.config().width as i32, gpu.config().height as i32)
 }
 
-pub(crate) fn create_layout(
+pub fn create_layout(
     wol: Option<&WolVisit>,
     gpu: &GpuContext,
 ) -> crate::ui::shell::modal::WolCreateGameLayout {
@@ -230,7 +230,7 @@ pub(crate) fn create_layout(
     )
 }
 
-pub(crate) fn password_layout(
+pub fn password_layout(
     wol: Option<&WolVisit>,
     gpu: &GpuContext,
 ) -> crate::ui::shell::modal::WolPageLayout {

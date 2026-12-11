@@ -7,7 +7,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::maps::Maps;
-pub(crate) use crate::app::match_protocol::maps::{
+pub use crate::app::match_protocol::maps::{
     GeneratedMapManifest, checked_staging, generated_selection, host_generated_manifest,
     staging_digest, validate_room_map_name,
 };
@@ -23,7 +23,7 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 use anyhow::{Result, anyhow, ensure};
 
-pub(crate) fn local_transfer_source(
+pub fn local_transfer_source(
     game_config: Option<&GameConfig>,
     protocol: &mut Option<NetworkSetupProtocol>,
     maps: &Maps,
@@ -69,7 +69,7 @@ pub(crate) fn local_transfer_source(
     Ok(loaded.map(|loaded| loaded.source))
 }
 
-pub(crate) fn accept_transfer_asset(
+pub fn accept_transfer_asset(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -240,7 +240,7 @@ fn keep_for_choose_map(
 /// preview, without adding a chooser record. Header metadata uses its existing
 /// reader; maps without a Header reuse the loading compositor's sole cell and
 /// playfield projection over the admitted MapFile.
-pub(crate) fn install_authored_preview(
+pub fn install_authored_preview(
     protocol: &mut Option<NetworkSetupProtocol>,
     loaded: &LoadedMapIni,
 ) -> Result<()> {
@@ -293,7 +293,7 @@ fn authored_preview_bounds(
     }))
 }
 
-pub(crate) fn republish_changed_map(
+pub fn republish_changed_map(
     effective: String,
     session: &mut MatchSession,
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -316,7 +316,7 @@ pub(crate) fn republish_changed_map(
     Ok(true)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     #[test]

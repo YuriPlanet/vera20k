@@ -22,7 +22,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// Co-op score layout, for painting and for the pointer alike; `wide` is
 /// [`ShellLayout::wide`].
-pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> CoopScoreLayout {
+pub fn layout(gpu: &GpuContext, wide: bool) -> CoopScoreLayout {
     let (w, h) = shell_layout::shell_screen_size(gpu);
     let (w, h) = (w as i32, h as i32);
     wide.then(|| CoopScoreLayout::wide(w, h))
@@ -31,7 +31,7 @@ pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> CoopScoreLayout {
 }
 
 /// The cooperative score dialog owns the result screen while its page is open.
-pub(crate) fn active(chrome: &ShellChromeOwner, scores: &ScorePagesOwner) -> bool {
+pub fn active(chrome: &ShellChromeOwner, scores: &ScorePagesOwner) -> bool {
     matches!(chrome.screen(), GameScreen::MissionResult { .. })
         && scores.coop_score_page().is_some()
 }
@@ -159,7 +159,7 @@ fn sync_values(
     }
 }
 
-pub(crate) fn update_geometry(
+pub fn update_geometry(
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     scores: &ScorePagesOwner,
@@ -225,7 +225,7 @@ fn enabled_in(
     }
 }
 
-pub(crate) fn key_action(
+pub fn key_action(
     renderer: &RendererState,
     scores: &ScorePagesOwner,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
@@ -260,7 +260,7 @@ pub(crate) fn key_action(
     )
 }
 
-pub(crate) fn key_press_action(
+pub fn key_press_action(
     renderer: &RendererState,
     scores: &ScorePagesOwner,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
@@ -326,7 +326,7 @@ fn pointer(
     })
 }
 
-pub(crate) fn cursor_moved(
+pub fn cursor_moved(
     renderer: &RendererState,
     scores: &ScorePagesOwner,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
@@ -356,7 +356,7 @@ pub(crate) fn cursor_moved(
     );
 }
 
-pub(crate) fn mouse_action(
+pub fn mouse_action(
     renderer: &RendererState,
     scores: &ScorePagesOwner,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
@@ -424,7 +424,7 @@ pub(crate) fn mouse_action(
 }
 
 /// The chat list's scrollbar repeat timer.
-pub(crate) fn poll(
+pub fn poll(
     window: &crate::app::state::PlatformWindow,
     controller: &mut DialogController,
 ) -> Option<Instant> {

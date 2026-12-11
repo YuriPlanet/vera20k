@@ -28,7 +28,7 @@ use super::{
 /// VERA: the room's Lobby (docs/en/lobby-protocol.md "Visiting the lobby"):
 /// this player also joins the public lobby to look round it. Their room
 /// goes on hidden, its events still reaching it, until Back to Room.
-pub(crate) fn visit_lobby(
+pub fn visit_lobby(
     route: crate::app::shell_route::ShellRoute,
     protocol: Option<&crate::app::shell_network_setup::NetworkSetupProtocol>,
     mut wol: Option<&mut WolVisit>,
@@ -48,7 +48,7 @@ pub(crate) fn visit_lobby(
 
 /// Whether this player looks round the public lobby while their game room
 /// goes on hidden ([`visit_lobby`]).
-pub(crate) fn visiting(wol: Option<&WolVisit>) -> bool {
+pub fn visiting(wol: Option<&WolVisit>) -> bool {
     lobby(wol).is_some_and(|lobby| lobby.visit.is_some())
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn visiting(wol: Option<&WolVisit>) -> bool {
 /// the public lobby this player visits lists it (case-insensitive, `true`),
 /// else as the current channel does. A roommate in both visits too and sees
 /// the lobby page. `None` when neither lists it, and in a match.
-pub(crate) fn page_target<'a>(
+pub fn page_target<'a>(
     visit: &'a super::WolVisit,
     name: &str,
 ) -> Option<(&'a str, bool)> {
@@ -197,7 +197,7 @@ pub(super) fn back_to_room(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<
 
 /// Ends a visit here, for Back to Room or the room's start (the lobby ends
 /// it for a start itself): the room shows again. False without a visit.
-pub(crate) fn visit_ends(
+pub fn visit_ends(
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
     skirmish_shell_state: &mut crate::ui::skirmish_shell::SkirmishShellState,

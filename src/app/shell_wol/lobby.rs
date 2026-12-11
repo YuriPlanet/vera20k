@@ -65,7 +65,7 @@ use crate::ui::shell::controller::DialogController;
 use create::republished_limit;
 #[cfg(test)]
 use create::slot_ex_info;
-pub(crate) use create::{commit_create, republish_channel};
+pub use create::{commit_create, republish_channel};
 use create::{
     create_confirmed, create_ended, created_channel, ex_info, leave_then_create, send_create,
 };
@@ -75,25 +75,25 @@ pub(super) use events::{
     page_result, service_event,
 };
 pub(super) use help::locale_name;
-pub(crate) use help::{badge_help, player_badge, status_help};
+pub use help::{badge_help, player_badge, status_help};
 #[cfg(not(target_os = "android"))]
-pub(crate) use input::ime_edit_rect;
+pub use input::ime_edit_rect;
 #[cfg(target_os = "android")]
-pub(crate) use input::ime_gui;
-pub(crate) use input::{create_layout, key_press, popup_scale, sync};
+pub use input::ime_gui;
+pub use input::{create_layout, key_press, popup_scale, sync};
 pub(super) use input::{cursor_moved, mouse};
 #[cfg(test)]
 use join::JoinErrorReply;
 #[cfg(test)]
 use join::join_error_reply;
-pub(crate) use join::{
+pub use join::{
     WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
 };
 use join::{
     QUEUED_LIST_TAG, RUNNING_LIST_TAG, RUNNING_NOT_WATCHABLE, WATCH_LIST_TAG, created,
     enter_game_as_guest, join_failed_tail, joined, request_games,
 };
-pub(crate) use runners::host_setup_left;
+pub use runners::host_setup_left;
 use runners::new_runner;
 pub(super) use runners::{
     buddy_dialog_opens, buddy_find_game, buddy_join, buddy_runner_resumes, open_runner,
@@ -104,13 +104,13 @@ use visit::{
     back_to_room, selected_admits, take_visit, visit_failed, visit_joined, visit_room_left,
     visit_settles, visit_user_joined, visit_user_left,
 };
-pub(crate) use visit::{page_target, visit_ends};
-pub(crate) use visit::{visit_lobby, visiting};
+pub use visit::{page_target, visit_ends};
+pub use visit::{visit_lobby, visiting};
 
 /// The list wait `0x0077F120` gives up after 30 s.
 const LIST_WAIT: Duration = Duration::from_millis(30_000);
 // The initial VERA public lobby; native diagnostic catalogs keep their rooms.
-pub(crate) const PUBLIC_LOBBY_NAME: &str = "Lob_41_2";
+pub const PUBLIC_LOBBY_NAME: &str = "Lob_41_2";
 /// The modern UI's name for `PUBLIC_LOBBY_NAME` in place of its base name
 /// `TXT_LOB_3` (index `2 % 8`, retail "German Bunker"); the legacy UI keeps
 /// the retail names.
@@ -140,7 +140,7 @@ const BAD_CHANNEL_KEY: u32 = 0x8004_01F8;
 /// Globals the lobby keeps for the process (BSS 0 at start; the WOL reset
 /// `0x00780110` leaves them alone).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolLobbyGlobals {
+pub struct WolLobbyGlobals {
     /// `[0xB77DD4]`: the chat lobby number the picker rejoins.
     lobby_number: i32,
     /// `[0xB77E44]` and `[0xB77E48]`.
@@ -167,31 +167,31 @@ pub(crate) struct WolLobbyGlobals {
 }
 
 impl WolLobbyGlobals {
-    pub(crate) fn lobby_number(&self) -> i32 {
+    pub fn lobby_number(&self) -> i32 {
         self.lobby_number
     }
 
-    pub(crate) fn set_lobby_number(&mut self, number: i32) {
+    pub fn set_lobby_number(&mut self, number: i32) {
         self.lobby_number = number;
     }
 
-    pub(crate) fn game_sort(&self) -> GameSort {
+    pub fn game_sort(&self) -> GameSort {
         self.game_sort
     }
 
-    pub(crate) fn player_sort(&self) -> PlayerSort {
+    pub fn player_sort(&self) -> PlayerSort {
         self.player_sort
     }
 
-    pub(crate) fn page_last_control_mut(&mut self) -> &mut u16 {
+    pub fn page_last_control_mut(&mut self) -> &mut u16 {
         &mut self.page_last_control
     }
 
-    pub(crate) fn ladder(&self) -> &std::collections::HashMap<String, service::WolLadderRecord> {
+    pub fn ladder(&self) -> &std::collections::HashMap<String, service::WolLadderRecord> {
         &self.ladder
     }
 
-    pub(crate) fn ladder_mut(
+    pub fn ladder_mut(
         &mut self,
     ) -> &mut std::collections::HashMap<String, service::WolLadderRecord> {
         &mut self.ladder
@@ -201,7 +201,7 @@ impl WolLobbyGlobals {
     /// none runs). A season other than the one the tables were filled in
     /// empties both, so the season before's ranks and badges go; true then,
     /// for the listed players to be asked again (docs/en/lobby-protocol.md).
-    pub(crate) fn ladder_season(&mut self, season: Option<u32>) -> bool {
+    pub fn ladder_season(&mut self, season: Option<u32>) -> bool {
         let changed = self.ladder_season.is_some_and(|held| held != season);
         self.ladder_season = Some(season);
         if changed {
@@ -219,7 +219,7 @@ const LADDER_BATCH_LIMIT: usize = 20;
 const LADDER_LISTED_USERS: usize = 100;
 
 /// The decoded result of a joined channel: its record and its users.
-pub(crate) use crate::app::services_protocol::WolJoined;
+pub use crate::app::services_protocol::WolJoined;
 
 #[derive(Debug, Clone)]
 enum Step {
@@ -339,16 +339,16 @@ impl Step {
 }
 
 /// Bind the transport request to the existing join/create step before sending.
-pub(crate) fn bind_online_request(wol: Option<&mut WolVisit>, id: u64) -> bool {
+pub fn bind_online_request(wol: Option<&mut WolVisit>, id: u64) -> bool {
     lobby_mut(wol).is_some_and(|lobby| lobby.step.bind_online_request(id, Instant::now()))
 }
 
 /// Whether a response still belongs to the current lobby admission.
-pub(crate) fn online_request_pending(wol: Option<&WolVisit>, id: u64) -> bool {
+pub fn online_request_pending(wol: Option<&WolVisit>, id: u64) -> bool {
     lobby(wol).is_some_and(|lobby| lobby.step.accepts_online_result(id))
 }
 
-pub(crate) fn switching_room(wol: Option<&WolVisit>) -> bool {
+pub fn switching_room(wol: Option<&WolVisit>) -> bool {
     lobby(wol).is_some_and(|lobby| matches!(lobby.step, Step::SwitchingRoom { .. }))
 }
 
@@ -356,7 +356,7 @@ pub(crate) fn switching_room(wol: Option<&WolVisit>) -> bool {
 /// that event is returned for the caller to route through `service_event`.
 /// Stale failures cannot close a different attempt, even for the same room.
 #[must_use]
-pub(crate) fn online_request_failed(
+pub fn online_request_failed(
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -441,7 +441,7 @@ pub(super) enum QuickMatchBoxThen {
 
 /// Which runner owns the records and the Create/Join steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Runner {
+pub enum Runner {
     /// The custom lobby runner `0x00787770` with `0x113`.
     Lobby,
     /// The Buddy List runner `0x0079F140`: `0x113` never exists.
@@ -451,7 +451,7 @@ pub(crate) enum Runner {
 }
 
 /// Result of an ordinary refresh of the public lobby's watch list.
-pub(crate) enum WatchListRefresh {
+pub enum WatchListRefresh {
     Failed,
     Listed,
     Unsupported,
@@ -459,20 +459,20 @@ pub(crate) enum WatchListRefresh {
 
 /// One runner of the custom lobby.
 #[derive(Debug)]
-pub(crate) struct WolLobby {
-    pub(crate) runner: Runner,
-    pub(crate) ui: WolLobbyState,
+pub struct WolLobby {
+    pub runner: Runner,
+    pub ui: WolLobbyState,
     games: Vec<WolChannel>,
     lobbies: Vec<WolChannel>,
     members: Vec<WolMember>,
     current: Option<WolChannel>,
     pending: Option<WolChannel>,
     /// `0x113` shows (it is created hidden).
-    pub(crate) shown: bool,
+    pub shown: bool,
     /// `Shell__DrawEmptyBackdrop` painted over the dialog for a popup or a
     /// Create/Join wait.
-    pub(crate) covered: bool,
-    pub(crate) wait: Option<WolWaitBox>,
+    pub covered: bool,
+    pub wait: Option<WolWaitBox>,
     message: Option<(ShellBox, BoxThen)>,
     step: Step,
     postmatch: bool,
@@ -608,7 +608,7 @@ impl WolLobby {
 
     /// The grant answered the watch command. The map transfer and relay
     /// admission now own their deadlines while the lobby keeps the wait box.
-    pub(crate) fn watch_granted(&mut self, granted: &str) {
+    pub fn watch_granted(&mut self, granted: &str) {
         if let Step::Watching { match_id, request } = &mut self.step
             && match_id == granted
         {
@@ -616,12 +616,12 @@ impl WolLobby {
         }
     }
 
-    pub(crate) fn message(&self) -> Option<&ShellBox> {
+    pub fn message(&self) -> Option<&ShellBox> {
         self.message.as_ref().map(|(message, _)| message)
     }
 
     /// The dialog or its popup takes input: no box, no wait.
-    pub(crate) fn interactive(&self) -> bool {
+    pub fn interactive(&self) -> bool {
         (self.shown || self.ui.popup.is_some()) && self.message.is_none() && self.wait.is_none()
     }
 
@@ -634,7 +634,7 @@ impl WolLobby {
     }
 }
 
-pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout {
+pub fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout {
     shell_layout::on_wide(
         gpu,
         super::wide_pages(wol),
@@ -648,7 +648,7 @@ pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout
 
 /// [`layout`] as the online page's chat view lays it out, whichever view
 /// shows: the log the lobby's chat wraps its messages to.
-pub(crate) fn chat_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout {
+pub fn chat_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout {
     shell_layout::on_wide(
         gpu,
         super::wide_pages(wol),
@@ -676,7 +676,7 @@ fn buddy_runner(wol: Option<&WolVisit>) -> bool {
 }
 
 /// The Quick Match runner holds the records.
-pub(crate) fn quick_match_runner(wol: Option<&WolVisit>) -> bool {
+pub fn quick_match_runner(wol: Option<&WolVisit>) -> bool {
     lobby(wol).is_some_and(|lobby| lobby.runner == Runner::QuickMatch)
 }
 
@@ -686,12 +686,12 @@ pub(super) fn members(wol: Option<&WolVisit>) -> &[WolMember] {
 }
 
 /// The current channel's user names, in list order (`[0xB77900]` of them).
-pub(crate) fn member_names(wol: Option<&WolVisit>) -> impl DoubleEndedIterator<Item = &str> {
+pub fn member_names(wol: Option<&WolVisit>) -> impl DoubleEndedIterator<Item = &str> {
     members(wol).iter().map(|member| member.name.as_str())
 }
 
 /// How many users the current channel has (`[0xB77900]`).
-pub(crate) fn member_count(wol: Option<&WolVisit>) -> usize {
+pub fn member_count(wol: Option<&WolVisit>) -> usize {
     members(wol).len()
 }
 
@@ -716,23 +716,23 @@ pub(super) fn lobbies(wol: Option<&WolVisit>) -> &[WolChannel] {
 
 /// VERA: the running matches the modern list shows; a match row's
 /// `record` indexes them.
-pub(crate) fn watch_matches(wol: Option<&WolVisit>) -> &[service::WolMatch] {
+pub fn watch_matches(wol: Option<&WolVisit>) -> &[service::WolMatch] {
     lobby(wol).map_or(&[], |lobby| &lobby.matches)
 }
 
 /// This user is in a channel (`[0xB77DD0]`): a leave will see its OnPart.
-pub(crate) fn in_channel(wol: Option<&WolVisit>) -> bool {
+pub fn in_channel(wol: Option<&WolVisit>) -> bool {
     lobby(wol).is_some_and(|lobby| lobby.current.is_some())
 }
 
-pub(crate) fn current_channel(wol: Option<&WolVisit>) -> Option<WolChannel> {
+pub fn current_channel(wol: Option<&WolVisit>) -> Option<WolChannel> {
     lobby(wol)?.current.clone()
 }
 
 /// A leave is out (`WOL:LeavingChannel`): VERA keeps its channel current
 /// until the leave lands, where native's wait (`0x00792BE0`) runs nothing
 /// else first.
-pub(crate) fn leaving(wol: Option<&WolVisit>) -> bool {
+pub fn leaving(wol: Option<&WolVisit>) -> bool {
     lobby(wol).is_some_and(|lobby| matches!(lobby.step, Step::Leaving { .. }))
 }
 
@@ -742,7 +742,7 @@ fn lobby_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolLobby> {
 
 /// The request can finish after the player entered a room. The retained public
 /// transcript owns its notice even while the room covers it.
-pub(crate) fn watch_list_refresh(
+pub fn watch_list_refresh(
     renderer: &RendererState,
     wol: &mut Option<WolVisit>,
     refresh: WatchListRefresh,
@@ -858,7 +858,7 @@ fn admission_context(wol: Option<&WolVisit>, process_assets: &ProcessAssets) -> 
 }
 
 /// `[0xB77E04] ^ [0xB77E08] ^ [0xB77E00]`.
-pub(crate) fn local_ini_hash(process_assets: &ProcessAssets) -> Option<i32> {
+pub fn local_ini_hash(process_assets: &ProcessAssets) -> Option<i32> {
     process_assets
         .native_ini_hashes()
         .map(|hashes| hashes.combined())
@@ -867,7 +867,7 @@ pub(crate) fn local_ini_hash(process_assets: &ProcessAssets) -> Option<i32> {
 /// The current channel's kind for the room tests `0x0077D940`/`0x0077D970`:
 /// tournament `+0x14` and the clan bit of `+0x20` (`[0xB76B24]`,
 /// `[0xB76B30]`), copied from the server's record on create and join.
-pub(crate) fn room(wol: Option<&WolVisit>) -> crate::app::match_runtime::session::NetworkRoom {
+pub fn room(wol: Option<&WolVisit>) -> crate::app::match_runtime::session::NetworkRoom {
     let current = wol
         .and_then(|visit| visit.lobby.as_deref())
         .and_then(|lobby| lobby.current.as_ref());
@@ -887,7 +887,7 @@ pub(crate) fn room(wol: Option<&WolVisit>) -> crate::app::match_runtime::session
 /// Now (`0x007800EC`), after OnGameStart; VERA takes them at the matched
 /// OnGameStart, so a user parting in between stays listed. The WDT builder
 /// for `[0xA8B244]` 3 (`0x0079546E..0x00795574`) is dormant for custom games.
-pub(crate) fn start_terms(
+pub fn start_terms(
     wol: Option<&WolVisit>,
 ) -> crate::app::match_runtime::session::WolStartTerms {
     let mut terms = lobby(wol)
@@ -925,7 +925,7 @@ fn start_terms_for(
 }
 
 /// C2's clan start test (`0x0079096A..0x00790B18`) over the channel users.
-pub(crate) fn clan_teams_even(wol: Option<&WolVisit>, observer: Option<&str>) -> bool {
+pub fn clan_teams_even(wol: Option<&WolVisit>, observer: Option<&str>) -> bool {
     lobby(wol).is_some_and(|lobby| clan_split_even(&lobby.members, observer))
 }
 
@@ -957,7 +957,7 @@ fn clan_split_even(members: &[WolMember], observer: Option<&str>) -> bool {
 }
 
 /// `[0xB77DE4]`: the user's squad id.
-pub(crate) fn squad_id(wol: Option<&WolVisit>) -> i32 {
+pub fn squad_id(wol: Option<&WolVisit>) -> i32 {
     wol.map_or(0, |visit| visit.squad_id)
 }
 
@@ -1212,7 +1212,7 @@ pub(super) fn options_screen(
 }
 
 /// The `Lob_41_<n>` base names `TXT_LOB_1..8` as this visit shows them.
-pub(crate) fn base_names(wol: Option<&WolVisit>, strings: &Strings) -> [String; 8] {
+pub fn base_names(wol: Option<&WolVisit>, strings: &Strings) -> [String; 8] {
     let modern = wol.is_some_and(|visit| visit.modern_ui());
     lobby_base_names(modern, |key| strings.text(key))
 }
@@ -1273,7 +1273,7 @@ fn show_box(
 }
 
 /// Replace the open lobby box's text, for a VERA-specific reason.
-pub(crate) fn replace_box_body(wol: Option<&mut WolVisit>, body: &str) -> bool {
+pub fn replace_box_body(wol: Option<&mut WolVisit>, body: &str) -> bool {
     let Some((message, _)) = lobby_mut(wol).and_then(|lobby| lobby.message.as_mut()) else {
         return false;
     };
@@ -1300,7 +1300,7 @@ fn put_box(
 /// after a match (true). A hidden lobby kept while C2/C9 ran is shown again
 /// instead: setup Back left its game channel and set `[0xB77DD8]`, so the
 /// runner rejoins its chat lobby.
-pub(crate) fn open(
+pub fn open(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1486,7 +1486,7 @@ fn await_room(mut wol: Option<&mut WolVisit>, dialogs: &mut DialogController, st
 
 /// VERA: the lobby refused to keep the room (one from before rooms came
 /// back), so a runner waiting for it goes on to the chat lobby.
-pub(crate) fn room_refused(
+pub fn room_refused(
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -1509,7 +1509,7 @@ pub(crate) fn room_refused(
     }
 }
 
-pub(crate) fn awaiting_room(session: &MatchSession) -> bool {
+pub fn awaiting_room(session: &MatchSession) -> bool {
     session.awaiting_wol_room_return()
 }
 
@@ -2408,7 +2408,7 @@ fn joined_game_line(users: &[(String, bool)], room: &str) -> Option<String> {
 const HOST_ROOM_LINE: &str = "VERA:HostRoomHint";
 
 /// VERA's own online lobby, not gamemd's.
-pub(crate) fn modern_lobby(wol: Option<&WolVisit>) -> bool {
+pub fn modern_lobby(wol: Option<&WolVisit>) -> bool {
     lobby(wol).is_some_and(|lobby| lobby.ui.is_modern())
 }
 
@@ -2576,7 +2576,7 @@ pub(super) fn start_aborted(
 
 /// Back's teardown has run: event 6 leaves the channel (API+0x24) and the
 /// runner returns 0.
-pub(crate) fn commit_back(
+pub fn commit_back(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -2591,7 +2591,7 @@ pub(crate) fn commit_back(
 /// once (`0x0077B482`).
 /// VERA: the online page's Quick Match ends the runner the same way with
 /// mode 1, so the Quick Match runner `0x0079FC40` follows with the login kept.
-pub(crate) fn commit_runner_switch(
+pub fn commit_runner_switch(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -2618,7 +2618,7 @@ pub(super) fn drop_runner(wol: Option<&mut WolVisit>) {
 /// The Join slide has run: the empty backdrop shows under the wait, and
 /// `0x0078C2A0` enables the command column again. A join result that came
 /// during the slide is delivered now (the native slide pumps no messages).
-pub(crate) fn commit_hide(
+pub fn commit_hide(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -2852,7 +2852,7 @@ fn begin_watch(
 }
 
 /// VERA: whether the lobby page waits for a watch's grant.
-pub(crate) fn awaits_watch(wol: Option<&WolVisit>, match_id: &str) -> bool {
+pub fn awaits_watch(wol: Option<&WolVisit>, match_id: &str) -> bool {
     lobby(wol).is_some_and(|lobby| matches!(&lobby.step, Step::Watching { match_id: awaited, .. } if awaited == match_id))
 }
 
@@ -2860,7 +2860,7 @@ pub(crate) fn awaits_watch(wol: Option<&WolVisit>, match_id: &str) -> bool {
 /// the wait closes as a joined game's does, and the match loads. A watch
 /// keeps no room, so the lobby comes back after it as after any match.
 /// False when no watch was waiting.
-pub(crate) fn watch_admitted(
+pub fn watch_admitted(
     mut wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     session: &mut MatchSession,
@@ -2879,7 +2879,7 @@ pub(crate) fn watch_admitted(
 
 /// VERA: a granted watch could not start (its map, version or relay): the
 /// wait closes, when it is still up, and a box says why.
-pub(crate) fn watch_failed(
+pub fn watch_failed(
     mut wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     strings: &Strings,
@@ -3011,7 +3011,7 @@ fn answer_resolution(
 /// Android: BACK on a lobby popup, which is its Cancel: the Create Game box
 /// returns to the lobby and a password prompt abandons the join.
 #[cfg(target_os = "android")]
-pub(crate) fn cancel_popup(
+pub fn cancel_popup(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -3763,5 +3763,5 @@ pub(super) fn poll(
     deadlines.into_iter().min()
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests;

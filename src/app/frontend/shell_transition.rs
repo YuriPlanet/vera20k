@@ -33,23 +33,23 @@ use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::{Duration, Instant};
-pub(crate) use crate::app::frontend::shell_chrome::ShellSlideKind;
-pub(crate) use crate::ui::shell::slide::{ColumnDraw, PanelArt, ShellFrameWave, WaveDirection};
+pub use crate::app::frontend::shell_chrome::ShellSlideKind;
+pub use crate::ui::shell::slide::{ColumnDraw, PanelArt, ShellFrameWave, WaveDirection};
 
 /// Read-only view of the frontend owners that determine which shell dialog is
 /// currently showing and whether shell transitions block input.
-pub(crate) struct ShellSlideContext<'a> {
-    pub(crate) chrome: &'a ShellChromeOwner,
-    pub(crate) main_menu: &'a MainMenuOwner,
-    pub(crate) skirmish_shell_state: &'a SkirmishShellState,
-    pub(crate) scores: &'a ScorePagesOwner,
-    pub(crate) campaign_shell: &'a CampaignShellOwner,
-    pub(crate) replays: &'a ReplayPage,
-    pub(crate) updater_holds_main_menu: bool,
-    pub(crate) quit_cascade: Option<&'a QuitCascade>,
-    pub(crate) wol: Option<&'a WolVisit>,
-    pub(crate) network_setup_protocol: Option<&'a NetworkSetupProtocol>,
-    pub(crate) shell_exit_active: bool,
+pub struct ShellSlideContext<'a> {
+    pub chrome: &'a ShellChromeOwner,
+    pub main_menu: &'a MainMenuOwner,
+    pub skirmish_shell_state: &'a SkirmishShellState,
+    pub scores: &'a ScorePagesOwner,
+    pub campaign_shell: &'a CampaignShellOwner,
+    pub replays: &'a ReplayPage,
+    pub updater_holds_main_menu: bool,
+    pub quit_cascade: Option<&'a QuitCascade>,
+    pub wol: Option<&'a WolVisit>,
+    pub network_setup_protocol: Option<&'a NetworkSetupProtocol>,
+    pub shell_exit_active: bool,
 }
 
 /// A new wave of `kind` in `direction`, on the right-panel tile rows of the
@@ -118,7 +118,7 @@ fn new_wave(
 /// A shown family dialog's teardown slide: the buttons ramp out on the entry
 /// schedule while input is blocked, then the dialog is destroyed and `then`
 /// runs.
-pub(crate) struct ShellExit<T> {
+pub struct ShellExit<T> {
     wave: ShellFrameWave,
     /// The dialog whose result this is.
     kind: ShellSlideKind,
@@ -144,7 +144,7 @@ impl<T> std::fmt::Debug for ShellExit<T> {
 const CAMPAIGN_VOICE_WAIT: Duration = Duration::from_millis(3000);
 
 /// How a request to leave a family dialog starts.
-pub(crate) enum ShellExitStart<T> {
+pub enum ShellExitStart<T> {
     /// The teardown slide runs; the result follows when it ends.
     Sliding,
     /// The dialog is not showing steady, so return without a slide and run
@@ -157,7 +157,7 @@ pub(crate) enum ShellExitStart<T> {
 /// Begin the teardown slide of dialog `kind`, which produced `then`. Only the
 /// steadily shown dialog slides out: one still sliding in, or one that is not
 /// the showing dialog, returns its result at once.
-pub(crate) fn begin_shell_exit<R, T>(
+pub fn begin_shell_exit<R, T>(
     gpu: &GpuContext,
     shell_art: &ShellArt,
     ctx: &ShellSlideContext<'_>,
@@ -215,7 +215,7 @@ impl<T> ShellExit<T> {
 /// has been shown. A dialog that stopped showing while it slid out (another
 /// route replaced it, such as a game loaded from an overlay panel) takes its
 /// result with it.
-pub(crate) fn advance_shell_exit<R, T>(
+pub fn advance_shell_exit<R, T>(
     shell_art: &ShellArt,
     ctx: &ShellSlideContext<'_>,
     shell_exit: &mut Option<ShellExit<T>>,
@@ -259,7 +259,7 @@ pub(crate) fn advance_shell_exit<R, T>(
 }
 
 /// The active teardown slide's dialog id and wave, if any dialog is sliding out.
-pub(crate) fn shell_exit_dialog_wave<T>(
+pub fn shell_exit_dialog_wave<T>(
     shell_exit: &Option<ShellExit<T>>,
 ) -> Option<(crate::ui::shell::descriptor::DialogResourceId, &ShellFrameWave)> {
     shell_exit
@@ -268,7 +268,7 @@ pub(crate) fn shell_exit_dialog_wave<T>(
 }
 
 /// The teardown slide of `kind` while it runs.
-pub(crate) fn shell_exit_wave<T>(
+pub fn shell_exit_wave<T>(
     shell_exit: &Option<ShellExit<T>>,
     kind: ShellSlideKind,
 ) -> Option<&ShellFrameWave> {
@@ -279,7 +279,7 @@ pub(crate) fn shell_exit_wave<T>(
 }
 
 /// Shell capture only: keep the running teardown slide at its current tick.
-pub(crate) fn hold_shell_exit_for_capture<T>(shell_exit: &mut Option<ShellExit<T>>) {
+pub fn hold_shell_exit_for_capture<T>(shell_exit: &mut Option<ShellExit<T>>) {
     if let Some(exit) = shell_exit.as_mut() {
         exit.wave.hold_for_capture();
     }
@@ -288,7 +288,7 @@ pub(crate) fn hold_shell_exit_for_capture<T>(shell_exit: &mut Option<ShellExit<T
 /// Either slide of the showing family dialog runs: the slide engine draws
 /// only the button frames (no captions), the monitor shows no movie and
 /// no static timer is delivered.
-pub(crate) fn shell_slide_running<T>(
+pub fn shell_slide_running<T>(
     chrome: &ShellChromeOwner,
     shell_exit: &Option<ShellExit<T>>,
 ) -> bool {
@@ -300,7 +300,7 @@ pub(crate) fn shell_slide_running<T>(
 /// advances one 30 ms tick when due; once every tick has been shown the
 /// dialog's SHOW completion runs, so this frame already paints the steady
 /// dialog. Returns the dialog whose slide-in completed.
-pub(crate) fn drive_shell_entry<R>(
+pub fn drive_shell_entry<R>(
     gpu: &GpuContext,
     shell_art: &ShellArt,
     chrome: &mut ShellChromeOwner,
@@ -513,7 +513,7 @@ fn show_completion(
     chrome.status_line_mut().start(now);
 }
 
-pub(crate) fn blocks_shell_input(
+pub fn blocks_shell_input(
     ctx: &ShellSlideContext<'_>,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> bool {
@@ -530,7 +530,7 @@ pub(crate) fn blocks_shell_input(
 /// VERA: the main menu's first entry waits for the startup update check
 /// over the empty backdrop and taking no shell input, so a newer release is
 /// offered before the menu slides in.
-pub(crate) fn update_check_holds_main_menu(
+pub fn update_check_holds_main_menu(
     chrome: &ShellChromeOwner,
     updater_holds_main_menu: bool,
 ) -> bool {
@@ -539,7 +539,7 @@ pub(crate) fn update_check_holds_main_menu(
         && chrome.shell_route() == crate::app::shell_route::ShellRoute::MainMenu
 }
 
-pub(crate) use crate::app::frontend::shell_chrome::ExternalMenuWait;
+pub use crate::app::frontend::shell_chrome::ExternalMenuWait;
 
 /// An external network launch is at the main menu ([`ExternalMenuWait`]).
 fn external_waits_at_main_menu(
@@ -552,7 +552,7 @@ fn external_waits_at_main_menu(
             || crate::app::shell_network_setup::external(network_setup_protocol))
 }
 
-pub(crate) fn external_menu_wait(
+pub fn external_menu_wait(
     chrome: &ShellChromeOwner,
     wol: Option<&WolVisit>,
     network_setup_protocol: Option<&NetworkSetupProtocol>,
@@ -572,7 +572,7 @@ pub(crate) fn external_menu_wait(
 /// Utility-card / skirmish-setup paths are not native shell dialogs and do not
 /// slide. Returns the score dialog on the result screen and `None` off the
 /// shell screens.
-pub(crate) fn current_shell_slide_target<R>(
+pub fn current_shell_slide_target<R>(
     shell_art: &ShellArt,
     ctx: &ShellSlideContext<'_>,
     movie_player: &MoviePlayer<R>,
@@ -680,7 +680,7 @@ pub(crate) fn current_shell_slide_target<R>(
 
 /// The shown dialog of the Skirmish stack. `0x105` stays shown under the
 /// seed browser, so closing the browser uncovers it without an entry slide.
-pub(crate) fn skirmish_slide_target(
+pub fn skirmish_slide_target(
     shell: &crate::ui::skirmish_shell::SkirmishShellState,
 ) -> Option<ShellSlideKind> {
     use crate::ui::skirmish_shell::SkirmishShellDialog;
@@ -694,7 +694,7 @@ pub(crate) fn skirmish_slide_target(
     })
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use crate::ui::shell::descriptor::DialogResourceId;

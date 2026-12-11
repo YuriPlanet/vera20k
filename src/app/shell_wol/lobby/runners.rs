@@ -250,7 +250,7 @@ pub(in crate::app::shell_wol) fn buddy_runner_resumes(wol: Option<&mut WolVisit>
 }
 
 /// C2 Back's own leave (API+0x24 at `0x007900B8`), after the dialog closed.
-pub(crate) fn host_setup_left(mut wol: Option<&mut WolVisit>) {
+pub fn host_setup_left(mut wol: Option<&mut WolVisit>) {
     if current_channel(wol.as_deref()).is_some_and(|current| current.kind == GAME_CHANNEL) {
         request(wol.as_deref_mut(), WolServiceRequest::LeaveChannel);
     }

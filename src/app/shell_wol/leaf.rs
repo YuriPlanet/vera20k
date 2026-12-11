@@ -18,7 +18,6 @@ use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::render::bit_font::BitFont;
-use crate::render::main_menu_shell_chrome::WolPageArt;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale};
@@ -82,7 +81,7 @@ fn art_files(
 }
 
 /// Loads `dialog`'s art once (its loader above); whether it is loaded.
-pub(crate) fn open_art(
+pub fn open_art(
     wol_art: &mut WolArtOwner,
     shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
@@ -117,7 +116,7 @@ pub(crate) fn open_art(
 }
 
 /// `dialog`'s loaded art.
-pub(crate) fn art(
+pub fn art(
     wol_art: &crate::app::frontend::online_owners::WolArtOwner,
     dialog: DialogResourceId,
 ) -> Option<&crate::render::main_menu_shell_chrome::WolPageArt> {
@@ -125,7 +124,7 @@ pub(crate) fn art(
 }
 
 /// Frees `dialog`'s art (its page's teardown).
-pub(crate) fn free_art(
+pub fn free_art(
     wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
     dialog: DialogResourceId,
 ) {
@@ -133,7 +132,7 @@ pub(crate) fn free_art(
 }
 
 /// `dialog`'s root while it takes the input: the screen's top dialog, or the top overlay over it.
-pub(crate) fn root(controller: &DialogController, dialog: DialogResourceId) -> Option<NodeId> {
+pub fn root(controller: &DialogController, dialog: DialogResourceId) -> Option<NodeId> {
     let takes = |top: Option<DialogResourceId>| top == Some(dialog);
     controller
         .root_in(dialog)
@@ -182,17 +181,17 @@ pub(super) fn scroll_edit(controller: &mut DialogController, font: &BitFont, nod
 }
 
 /// Control `id`'s text under `dialog`'s root ("" when it has none).
-pub(crate) fn text(controller: &DialogController, dialog: DialogResourceId, id: u16) -> String {
+pub fn text(controller: &DialogController, dialog: DialogResourceId, id: u16) -> String {
     controller.text(dialog, id)
 }
 
 /// Whether control `id` under `dialog`'s root is there and enabled.
-pub(crate) fn enabled(controller: &DialogController, dialog: DialogResourceId, id: u16) -> bool {
+pub fn enabled(controller: &DialogController, dialog: DialogResourceId, id: u16) -> bool {
     controller.control(dialog, id).is_some() && controller.flag(dialog, id, Prop::Enabled, true)
 }
 
 /// The edit holding the top dialog's keyboard focus, by control id.
-pub(crate) fn focused(controller: &DialogController) -> Option<u16> {
+pub fn focused(controller: &DialogController) -> Option<u16> {
     let gui = controller.gui();
     gui.id_of(gui.focus()?)
         .and_then(|id| u16::try_from(id).ok())
@@ -204,7 +203,7 @@ pub(super) fn focus(controller: &mut DialogController, dialog: DialogResourceId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Pointer {
+pub enum Pointer {
     Move,
     Down,
     Up,
@@ -263,12 +262,12 @@ pub(super) fn poll(
 }
 
 /// The hovered control's status help on `dialog`, under a box too.
-pub(crate) fn status_key(controller: &DialogController, dialog: DialogResourceId) -> Option<&str> {
+pub fn status_key(controller: &DialogController, dialog: DialogResourceId) -> Option<&str> {
     page::hovered_key_in(controller.gui(), controller.root_in(dialog)?)
 }
 
 /// The widgets under `dialog`'s root through the generic painter.
-pub(crate) fn paint(
+pub fn paint(
     shell_art: &ShellArt,
     dialogs: &DialogController,
     ime: &ImeState,

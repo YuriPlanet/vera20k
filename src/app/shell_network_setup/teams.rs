@@ -34,7 +34,7 @@ pub(super) fn set_teams(
 }
 
 /// Only a lobby known to predate watching may need a room rule omitted.
-pub(crate) fn lobby_refused_option(
+pub fn lobby_refused_option(
     wol: Option<&WolVisit>,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -58,7 +58,7 @@ pub(crate) fn lobby_refused_option(
 /// options that carry them, whether or not it lists matches: the host turns
 /// the newest it sends off, in that order, and sends its options again.
 /// `None` when the refused options carried none, so the refusal stands.
-pub(crate) fn lobby_refused_newest_option(
+pub fn lobby_refused_newest_option(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
 ) -> Option<&'static str> {
@@ -451,7 +451,7 @@ fn fit_picks(
     }
 }
 
-pub(crate) use crate::app::match_protocol::network_setup::starts_needed;
+pub use crate::app::match_protocol::network_setup::starts_needed;
 
 /// The rows that play, in row order, with their teams and starts: the
 /// seated people and the AI.
@@ -515,7 +515,7 @@ pub(super) fn team_colors(
     Ok(true)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

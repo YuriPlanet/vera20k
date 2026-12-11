@@ -190,7 +190,7 @@ fn paint_surrender_box(
 }
 
 /// `0xCF`: no title; the name, text, transcript, status and two buttons.
-pub(crate) fn paint_wol_page_dialog(
+pub fn paint_wol_page_dialog(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -220,7 +220,7 @@ pub(crate) fn paint_wol_page_dialog(
 
 /// `0x11E`: the centred title, the selectable transcript, the reply edit,
 /// "Send to:" with the pager and two buttons.
-pub(crate) fn paint_wol_page_received(
+pub fn paint_wol_page_received(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -251,7 +251,7 @@ pub(crate) fn paint_wol_page_received(
 /// Add Buddy `0x115` over `0x116`: the centred caption, the name edit and
 /// two buttons (Add created disabled). Its status line `0x695` has no help
 /// to show.
-pub(crate) fn paint_wol_add_buddy(
+pub fn paint_wol_add_buddy(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -281,7 +281,7 @@ pub(crate) fn paint_wol_add_buddy(
 /// owner-draw checkbox (`0x006213A0`) per node captioned with its name. The
 /// mismatch box `0xD0` has the same centred 451x326 rect and covers it
 /// whole, so only the box paints while it is up.
-pub(crate) fn paint_wol_verify(
+pub fn paint_wol_verify(
     ime: &ImeState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -387,7 +387,7 @@ pub(crate) fn paint_wol_verify(
 /// pass draws it over the battlefield after the tooltips and before the cursor.
 /// RESIDUAL: in a match `0x00622B50` skips `OwnerDraw__LoadNotInGameResources`;
 /// the buttons here keep the shell's control art.
-pub(crate) struct SurrenderDraw {
+pub struct SurrenderDraw {
     controls: Option<(wgpu::Buffer, u32)>,
     texts: Vec<(
         crate::render::shell_text::ScissorRect,
@@ -399,7 +399,7 @@ pub(crate) struct SurrenderDraw {
 /// zoom (`window_ui`), laid out in the frame as ever: that text comes back
 /// beside the draw, for `WindowUi::set_surrender_texts`, and is empty without a
 /// zoom.
-pub(crate) fn surrender_draw(
+pub fn surrender_draw(
     ime: &ImeState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -475,7 +475,7 @@ pub(crate) fn surrender_draw(
 }
 
 impl SurrenderDraw {
-    pub(crate) fn draw<'a>(
+    pub fn draw<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         renderer: &'a RendererState,

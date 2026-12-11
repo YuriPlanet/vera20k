@@ -192,7 +192,7 @@ pub(super) fn locale_count(
     });
 }
 
-pub(crate) fn page(wol: Option<&WolVisit>) -> Option<&WolMyInfoPage> {
+pub fn page(wol: Option<&WolVisit>) -> Option<&WolMyInfoPage> {
     match &wol?.page {
         WolPage::MyInformation(page) => Some(page),
         _ => None,
@@ -214,7 +214,7 @@ fn with_page<R>(
 }
 
 /// The page's widgets, for a reader of their state.
-pub(crate) fn root(controller: &DialogController) -> Option<NodeId> {
+pub fn root(controller: &DialogController) -> Option<NodeId> {
     leaf::root(controller, DIALOG)
 }
 
@@ -222,12 +222,12 @@ pub(super) fn page_open(wol: Option<&WolVisit>) -> bool {
     page(wol).is_some()
 }
 
-pub(crate) fn layout(gpu: &GpuContext) -> WolMyInfoLayout {
+pub fn layout(gpu: &GpuContext) -> WolMyInfoLayout {
     shell_layout::on(gpu, WolMyInfoLayout::new)
 }
 
 /// Builds and places `0x114`'s widgets; the root.
-pub(crate) fn sync(controller: &mut DialogController, renderer: &RendererState) -> Option<NodeId> {
+pub fn sync(controller: &mut DialogController, renderer: &RendererState) -> Option<NodeId> {
     let layout = layout(&renderer.gpu);
     leaf::sync(
         controller,
@@ -240,7 +240,7 @@ pub(crate) fn sync(controller: &mut DialogController, renderer: &RendererState) 
 }
 
 /// Combo `control`'s open drop list.
-pub(crate) fn drop_down(
+pub fn drop_down(
     controller: &DialogController,
     control: u16,
 ) -> Option<vera20k_gui::ComboDropDown> {
@@ -362,7 +362,7 @@ fn apply(
 /// 0 and the welcome runs again. Play Buddy (`0x0079916B`) wrote mode 5
 /// with return mode 6: mode 5's login category is 1, so `WOL_Main` runs the
 /// login flow first (`0x0077B3AA`), then the Buddy List runner.
-pub(crate) fn commit_close(
+pub fn commit_close(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,

@@ -38,7 +38,7 @@ use crate::ui::shell::geom::RectPx;
 /// SCRBK's place on the 800x600 page.
 const WIDE_SCORE_PLACE: RectPx = RectPx::new(0, 0, 632, 568);
 
-pub(crate) fn render_coop_score(
+pub fn render_coop_score(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,

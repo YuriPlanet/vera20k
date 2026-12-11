@@ -27,15 +27,15 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::wol_lobby::{GAME_CHANNEL, WolChannel};
 
 /// The statuses the find sink stores (`0xB76990`); 6 has no writer.
-pub(crate) const FIND_DISABLED: i32 = 1;
-pub(crate) const OFFLINE: i32 = 2;
-pub(crate) const ONLINE: i32 = 3;
-pub(crate) const IN_CHAT: i32 = 4;
-pub(crate) const IN_GAME: i32 = 5;
+pub const FIND_DISABLED: i32 = 1;
+pub const OFFLINE: i32 = 2;
+pub const ONLINE: i32 = 3;
+pub const IN_CHAT: i32 = 4;
+pub const IN_GAME: i32 = 5;
 /// `0x84A21C` `Lob_40_` and `0x84A224` `Lob_35_` (Quick Match lobbies),
 /// or a listed game's flags `0x800`/`0x1000` while `GameMode` is 4.
-pub(crate) const QUICK_MATCH: i32 = 7;
-pub(crate) const QUICK_MATCH_COOP: i32 = 8;
+pub const QUICK_MATCH: i32 = 7;
+pub const QUICK_MATCH_COOP: i32 = 8;
 
 /// A pending locate younger than this (`time()` seconds) is waited for.
 const LOCATE_HOLD: Duration = Duration::from_secs(5);
@@ -47,7 +47,7 @@ const LADDER_BATCH: usize = 10;
 
 /// The mirror and its queues.
 #[derive(Debug, Default)]
-pub(crate) struct WolBuddies {
+pub struct WolBuddies {
     names: Vec<String>,
     queue: VecDeque<String>,
     locating: Option<(String, Instant)>,
@@ -61,31 +61,31 @@ pub(crate) struct WolBuddies {
 }
 
 impl WolBuddies {
-    pub(crate) fn selected(&self) -> &str {
+    pub fn selected(&self) -> &str {
         &self.selected
     }
 
-    pub(crate) fn set_selected(&mut self, name: String) {
+    pub fn set_selected(&mut self, name: String) {
         self.selected = name;
     }
 
-    pub(crate) fn clear_selected(&mut self) {
+    pub fn clear_selected(&mut self) {
         self.selected.clear();
     }
-    pub(crate) fn names(&self) -> &[String] {
+    pub fn names(&self) -> &[String] {
         &self.names
     }
 
-    pub(crate) fn status(&self, name: &str) -> Option<i32> {
+    pub fn status(&self, name: &str) -> Option<i32> {
         self.statuses.get(name).copied()
     }
 
-    pub(crate) fn channel(&self, name: &str) -> Option<&WolChannel> {
+    pub fn channel(&self, name: &str) -> Option<&WolChannel> {
         self.channels.get(name)
     }
 
     /// `0x0079C520`: a name that may become a buddy.
-    pub(crate) fn valid_new(&self, name: &str, local: &str) -> bool {
+    pub fn valid_new(&self, name: &str, local: &str) -> bool {
         valid_new_buddy(&self.names, name, local)
     }
 
@@ -193,7 +193,7 @@ impl WolBuddies {
 /// `0x0079C520` over `names`: not empty, not this user (`[0xB73E40]`,
 /// case-insensitive), none of `" ,;"` (`0x0084BA18`) and not already a
 /// buddy (case-insensitive).
-pub(crate) fn valid_new_buddy(names: &[String], name: &str, local: &str) -> bool {
+pub fn valid_new_buddy(names: &[String], name: &str, local: &str) -> bool {
     !name.is_empty()
         && !name.eq_ignore_ascii_case(local)
         && !name.contains([' ', ',', ';'])
@@ -413,7 +413,7 @@ pub(super) fn ladder_received(
     );
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests {
     use super::*;
 

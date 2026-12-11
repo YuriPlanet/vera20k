@@ -5,16 +5,16 @@
 //! `wol`; every shared helper branches on GameMode like the native ones.
 
 mod actions;
-pub(crate) use vera20k_app_match::app::shell_network_setup::agreement;
-pub(crate) mod bans;
-pub(crate) mod campaign_room;
+pub use vera20k_app_match::app::shell_network_setup::agreement;
+pub mod bans;
+pub mod campaign_room;
 mod cooperative;
-pub(crate) use cooperative::resume as resume_cooperative;
-pub(crate) mod maps;
-#[cfg(all(test, tests_app))]
+pub use cooperative::resume as resume_cooperative;
+pub mod maps;
+#[cfg(all(test, tests_app_online))]
 mod network_build;
 mod service;
-pub(crate) use service::{
+pub use service::{
     HOST_LEFT_LABEL, HostOptions, NetworkSetupEvent, SetupServiceOutcome,
     accept_network_map_source, accept_network_random_map_preview, fail_go_handoff_with_notice,
     invalidate_network_agreement, poll, prepare_lan_guest_handoff, refuse_local_acceptance,
@@ -22,15 +22,15 @@ pub(crate) use service::{
 };
 mod team_menus;
 mod teams;
-pub(crate) use teams::{lobby_refused_newest_option, lobby_refused_option};
-pub(crate) mod view;
+pub use teams::{lobby_refused_newest_option, lobby_refused_option};
+pub mod view;
 mod wol;
-pub(crate) use actions::{
+pub use actions::{
     SetupActionOutcome, apply_action, begin_external_lan_go, commit_map_selection, open_choose_map,
     prepare_commit_start,
 };
-pub(crate) use view::{SetupViewContext, view};
-pub(crate) use wol::{
+pub use view::{SetupViewContext, view};
+pub use wol::{
     WolStartUser, balance_teams, guest_users_listed, kicked_key, local_left, map_status,
     open_wol_joined_setup, player_choices, player_ready, resident_seed, send_first_choices,
     user_joined, user_kicked, user_left, verify, verify_layout, verify_mismatch_parts,
@@ -70,11 +70,11 @@ use crate::util::time::Instant;
 /// `NetworkSetupProtocol::quiet_joins_until`.
 const QUIET_JOINS: std::time::Duration = std::time::Duration::from_secs(3);
 
-pub(crate) use crate::app::match_protocol::network_setup::{
+pub use crate::app::match_protocol::network_setup::{
     LanGoReceiveMode, NetworkSetupRequest, StartPhase,
 };
 
-pub(crate) struct NetworkSetupProtocol {
+pub struct NetworkSetupProtocol {
     campaign_catalog: Vec<campaign_room::CampaignSeries>,
     locked: bool,
     /// WOL Quick Match (`[0xA8B244]` 1): the game channel's nodes and start
@@ -227,14 +227,14 @@ impl LanGoWait {
 }
 
 /// Called before every global dequeue, including after a GO reply changed phase.
-pub(crate) fn lan_go_receive_mode(protocol: Option<&NetworkSetupProtocol>) -> LanGoReceiveMode {
+pub fn lan_go_receive_mode(protocol: Option<&NetworkSetupProtocol>) -> LanGoReceiveMode {
     protocol
         .and_then(|protocol| protocol.lan_go.as_ref())
         .map_or(LanGoReceiveMode::Normal, LanGoWait::receive_mode)
 }
 
 /// Call only after the complete GO broadcast or the guest's Type13 was admitted.
-pub(crate) fn mark_lan_go_packets_queued(
+pub fn mark_lan_go_packets_queued(
     protocol: &mut Option<NetworkSetupProtocol>,
     now: u32,
 ) -> anyhow::Result<()> {
@@ -258,7 +258,7 @@ pub(crate) fn mark_lan_go_packets_queued(
 
 /// The transport supplies observations, while this owner decides progression.
 /// A true result requires current guest timing followed by GoCompleted.
-pub(crate) fn observe_lan_go_transport(
+pub fn observe_lan_go_transport(
     protocol: &mut Option<NetworkSetupProtocol>,
     now: u32,
     queued: usize,
@@ -348,11 +348,11 @@ impl NetworkSetupProtocol {
     }
 
     /// No join is told for a moment: see `quiet_joins_until`.
-    pub(crate) fn quiet_joins(&mut self) {
+    pub fn quiet_joins(&mut self) {
         self.quiet_joins_until = Some(Instant::now() + QUIET_JOINS);
     }
 
-    pub(crate) fn set_start_phase(&mut self, phase: StartPhase) {
+    pub fn set_start_phase(&mut self, phase: StartPhase) {
         self.start_phase = phase;
     }
 
@@ -368,7 +368,7 @@ impl NetworkSetupProtocol {
         true
     }
 
-    pub(crate) fn lan_go_send_pending(&self) -> bool {
+    pub fn lan_go_send_pending(&self) -> bool {
         matches!(
             self.lan_go,
             Some(
@@ -377,18 +377,18 @@ impl NetworkSetupProtocol {
         )
     }
 
-    pub(crate) fn finish_campaign_rules(&mut self, map_verified: bool, watching: bool) {
+    pub fn finish_campaign_rules(&mut self, map_verified: bool, watching: bool) {
         self.transfer_progress = None;
         self.accept_eligible = map_verified;
         if !watching { self.report_map_status(u8::from(map_verified)); }
     }
 
-    pub(crate) fn report_map_status(&mut self, status: u8) {
+    pub fn report_map_status(&mut self, status: u8) {
         self.requests.retain(|request| !matches!(request, NetworkSetupRequest::MapStatus(_)));
         self.requests.push(NetworkSetupRequest::MapStatus(status));
     }
 
-    pub(crate) fn take_service_requests(&mut self) -> Vec<NetworkSetupRequest> {
+    pub fn take_service_requests(&mut self) -> Vec<NetworkSetupRequest> {
         std::mem::take(&mut self.requests)
     }
 
@@ -400,12 +400,12 @@ impl NetworkSetupProtocol {
         }
     }
 
-    pub(crate) fn editable(&self) -> bool {
+    pub fn editable(&self) -> bool {
         !self.locked
     }
 
     /// Publish the current accepted choices followed by their display rows.
-    pub(crate) fn republish_setup(&mut self) {
+    pub fn republish_setup(&mut self) {
         self.requests.extend([
             NetworkSetupRequest::PublishOptions,
             NetworkSetupRequest::PublishRoster,
@@ -417,7 +417,7 @@ impl NetworkSetupProtocol {
     /// the lobby reads as off. `lobby_watches` is what the online lobby's
     /// list of matches to watch answered: a lobby from before watching
     /// (`Some(false)`) is never sent it.
-    pub(crate) fn published_watching(&self, lobby_watches: Option<bool>) -> Option<&'static str> {
+    pub fn published_watching(&self, lobby_watches: Option<bool>) -> Option<&'static str> {
         if lobby_watches == Some(false) {
             return None;
         }
@@ -429,7 +429,7 @@ impl NetworkSetupProtocol {
     }
 
     /// A lobby confirmed to lack the match list cannot share Watching.
-    pub(crate) fn stop_legacy_watching(&mut self) -> bool {
+    pub fn stop_legacy_watching(&mut self) -> bool {
         if self.watching == RoomWatching::Off {
             return false;
         }
@@ -440,13 +440,13 @@ impl NetworkSetupProtocol {
 
     /// Presentation of the active service operation, never map ownership or
     /// transfer transport. Completion is a separate admitted service result.
-    pub(crate) fn transfer_progress(&self) -> Option<(u32, u32)> {
+    pub fn transfer_progress(&self) -> Option<(u32, u32)> {
         self.transfer_progress
     }
 
     /// The guest's preview when its map did not verify: the host's, with its
     /// arrival number.
-    pub(crate) fn received_preview(&self) -> Option<(u32, &crate::map::preview::DecodedPreview)> {
+    pub fn received_preview(&self) -> Option<(u32, &crate::map::preview::DecodedPreview)> {
         self.received_preview
             .as_ref()
             .map(|(count, preview)| (*count, preview))
@@ -454,7 +454,7 @@ impl NetworkSetupProtocol {
 
     /// The guest's `[0xAC1154]` comes from its own copy of the map
     /// (`0x005E74E0`).
-    pub(crate) fn local_preview(&self) -> bool {
+    pub fn local_preview(&self) -> bool {
         self.local_map_verified && !self.local_map_loose
     }
 
@@ -469,7 +469,7 @@ impl NetworkSetupProtocol {
         self.local_map_verified = true;
     }
 
-    pub(crate) fn received_preview_bounds(
+    pub fn received_preview_bounds(
         &self,
     ) -> Option<&crate::map::preview::PreviewSourceBounds> {
         self.received_preview_bounds.as_ref()
@@ -493,43 +493,43 @@ impl NetworkSetupProtocol {
 
 impl NetworkSetupProtocol {
     /// A player can retry a map transfer from a visible setup dialog.
-    pub(crate) fn offers_map_retry(&self) -> bool {
+    pub fn offers_map_retry(&self) -> bool {
         !self.quick_match && !self.external
     }
 }
 
 /// The admitted setup is a WOL Quick Match game channel's, with no dialog.
-pub(crate) fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
+pub fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.quick_match)
 }
 
 /// A network setup dialog is open (Quick Match setups have no dialog).
-pub(crate) fn setup_dialog_open(protocol: Option<&NetworkSetupProtocol>) -> bool {
+pub fn setup_dialog_open(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| !protocol.quick_match)
 }
 
 /// Android: Start Game's verify dialog `0x130` is up.
 #[cfg(target_os = "android")]
-pub(crate) fn verify_up(protocol: Option<&NetworkSetupProtocol>) -> bool {
+pub fn verify_up(protocol: Option<&NetworkSetupProtocol>) -> bool {
     wol::verify(protocol).is_some()
 }
 
 /// The admitted setup's start; Idle without a setup.
-pub(crate) fn start_phase(protocol: Option<&NetworkSetupProtocol>) -> StartPhase {
+pub fn start_phase(protocol: Option<&NetworkSetupProtocol>) -> StartPhase {
     protocol.map_or(StartPhase::Idle, |protocol| protocol.start_phase)
 }
 
 /// A launcher or watch supplied the admitted setup, with no dialog.
-pub(crate) fn external(protocol: Option<&NetworkSetupProtocol>) -> bool {
+pub fn external(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.external)
 }
 
-pub(crate) use crate::app::match_protocol::network_setup::accept_external_session;
+pub use crate::app::match_protocol::network_setup::accept_external_session;
 
 /// Install an external launch's setup without a dialog
 /// (`NetworkSetupProtocol::dialogless`): the launcher already agreed the
 /// room. `room_map` is the map's name in an online room (`[Relay] Room`).
-pub(crate) fn install_external_setup(
+pub fn install_external_setup(
     game_config: Option<&GameConfig>,
     wol: Option<&WolVisit>,
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -589,7 +589,7 @@ pub(crate) fn install_external_setup(
 /// the player `options.launch.local_player_index` names. It has no dialog,
 /// changes none of this player's own preferences, and its map arrives as a
 /// guest's does ([`accept_network_map_source`]).
-pub(crate) fn install_watch_setup(
+pub fn install_watch_setup(
     wol: Option<&WolVisit>,
     protocol: &mut Option<NetworkSetupProtocol>,
     shell_layout: &ShellLayout,
@@ -658,7 +658,7 @@ fn chat_notice(
     );
 }
 
-pub(crate) fn room_notice(
+pub fn room_notice(
     renderer: &RendererState,
     route: ShellRoute,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -690,7 +690,7 @@ pub(crate) fn room_notice(
 }
 
 /// The setup dialog the admitted session shows: GameMode4 is WOL C2/C9.
-pub(crate) fn dialog(
+pub fn dialog(
     wol: Option<&WolVisit>,
     shell_layout: &ShellLayout,
     session: &MatchSession,
@@ -706,7 +706,7 @@ pub(crate) fn dialog(
 
 /// The setup dialog this process presents. Only native diagnostics keep the
 /// guest's Accept and the WOL Page buttons (`SetupDialog::modern`).
-pub(crate) fn setup_dialog(
+pub fn setup_dialog(
     wol: Option<&WolVisit>,
     shell_layout: &ShellLayout,
     host: bool,
@@ -741,7 +741,7 @@ fn profile(dialog: SetupDialog) -> SetupProfile {
 /// must reopen the service lobby. VERA: map archives are optional, so a
 /// catalog can have no eligible map; a WOL host then leaves the channel it
 /// just created.
-pub(crate) fn open_host_setup(
+pub fn open_host_setup(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     shell_art: &mut ShellArt,
@@ -852,7 +852,7 @@ pub(crate) fn open_host_setup(
     let agreed_seed = if dialog.wol() {
         wol::resident_seed(random.startup_seed(), sim_runtime)
     } else {
-        let main = crate::app::state::process_main_draws(random.main());
+        let main = crate::app::process_random::process_main_draws(random.main());
         initialize_host_seed(&main, random.crt_mut())
     };
     session
@@ -875,7 +875,7 @@ pub(crate) fn open_host_setup(
 /// Returns `Ok(())` when opened, `Err(Some(dialog))` when admission failed
 /// and the caller must reopen the service lobby, or `Err(None)` when no
 /// game modes exist.
-pub(crate) fn open_joined_setup(
+pub fn open_joined_setup(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     shell_art: &mut ShellArt,
@@ -1106,7 +1106,7 @@ pub(super) fn note_scenario(
     multiplayer_shell_runtime.set_scenario_index(index);
 }
 
-pub(crate) fn show_statics(
+pub fn show_statics(
     renderer: &RendererState,
     wol: Option<&WolVisit>,
     wol_lobby_globals: &WolLobbyGlobals,
@@ -1155,7 +1155,7 @@ pub(crate) fn show_statics(
     }
 }
 
-pub(crate) fn remember_setup(
+pub fn remember_setup(
     wol: Option<&WolVisit>,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
     shell_layout: &ShellLayout,
@@ -1202,9 +1202,9 @@ fn persist_setup_preferences(
 }
 
 /// The network setup's scenario description, preferring host metadata over the local catalog.
-pub(crate) use crate::app::match_runtime::session::map_display_name;
+pub use crate::app::match_runtime::session::map_display_name;
 
-pub(crate) fn local_map_metadata(
+pub fn local_map_metadata(
     game_config: Option<&GameConfig>,
     scenario_catalog: &ScenarioCatalog,
     process_assets: &ProcessAssets,
@@ -1221,7 +1221,7 @@ pub(crate) fn local_map_metadata(
 
 /// Finish the old network visit before loading an offline replay from its
 /// result page. The lobby still receives the match result and relay departure.
-pub(crate) fn leave_match_for_replay(
+pub fn leave_match_for_replay(
     shell_art: &mut ShellArt,
     wol: Option<&WolVisit>,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -1261,7 +1261,7 @@ pub(crate) fn leave_match_for_replay(
 /// VERA: the room goes on unshown while its player looks round the public
 /// lobby (docs/en/lobby-protocol.md "Visiting the lobby"); [`show_room`] shows
 /// it again and [`abandon_for_wol_runner`] ends it.
-pub(crate) fn hide_room(
+pub fn hide_room(
     chrome: &mut ShellChromeOwner,
     skirmish_shell_state: &mut SkirmishShellState,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -1281,7 +1281,7 @@ pub(crate) fn hide_room(
 }
 
 /// The hidden room is back on screen as it is now.
-pub(crate) fn show_room(
+pub fn show_room(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1356,7 +1356,7 @@ fn show_dialog(
 
 /// Type8's synchronous native departure drain blocks further setup input.
 /// The LAN service resumes the existing Kicked transition when it finishes.
-pub(crate) fn lock_lan_departure(protocol: &mut Option<NetworkSetupProtocol>) {
+pub fn lock_lan_departure(protocol: &mut Option<NetworkSetupProtocol>) {
     if let Some(protocol) = protocol.as_mut() {
         protocol.locked = true;
     }
@@ -1364,7 +1364,7 @@ pub(crate) fn lock_lan_departure(protocol: &mut Option<NetworkSetupProtocol>) {
 
 /// The WOL runner closes every dialog (`LAB_00787F98`) while C2/C9 runs:
 /// the setup is dropped through its owner without reopening a lobby.
-pub(crate) fn abandon_for_wol_runner(
+pub fn abandon_for_wol_runner(
     shell_art: &mut ShellArt,
     wol: Option<&WolVisit>,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -1392,7 +1392,7 @@ pub(crate) fn abandon_for_wol_runner(
     );
 }
 
-pub(crate) fn leave_setup(
+pub fn leave_setup(
     shell_art: &mut ShellArt,
     wol: Option<&WolVisit>,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -1447,7 +1447,7 @@ pub(crate) fn leave_setup(
 
 /// VERA asks first: a guest's online room offers its map before the
 /// transfer downloads it (`shell_wol::live_service::maps`).
-pub(crate) fn offer_missing_map(
+pub fn offer_missing_map(
     window: &crate::app::state::PlatformWindow,
     wol: Option<&WolVisit>,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -1475,7 +1475,7 @@ pub(crate) fn offer_missing_map(
 }
 
 /// The offer's map arrived, changed, or its transfer ended.
-pub(crate) fn close_missing_map_offer(
+pub fn close_missing_map_offer(
     window: &crate::app::state::PlatformWindow,
     multiplayer_setup: &mut crate::app::frontend::online_owners::MultiplayerSetupOwner,
 ) {
@@ -1487,7 +1487,7 @@ pub(crate) fn close_missing_map_offer(
 }
 
 /// Whether the player pressed Download; the offer then shows the download.
-pub(crate) fn missing_map_download_agreed(
+pub fn missing_map_download_agreed(
     multiplayer_setup: Option<&MultiplayerSetupState>,
 ) -> bool {
     multiplayer_setup
@@ -1497,7 +1497,7 @@ pub(crate) fn missing_map_download_agreed(
 
 /// The shared CE owner admitted its OK/default key. Returns `Some(dialog)`
 /// when the caller must leave the setup dialog back to its service lobby.
-pub(crate) fn acknowledge_notice(
+pub fn acknowledge_notice(
     window: &crate::app::state::PlatformWindow,
     wol: Option<&WolVisit>,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -1519,7 +1519,7 @@ pub(crate) fn acknowledge_notice(
     leave
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

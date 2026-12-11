@@ -27,7 +27,7 @@ use crate::ui::wol_login::*;
 use crate::util::config::GameConfig;
 use winit::keyboard::{KeyCode, ModifiersState};
 
-pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLoginLayout {
+pub fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLoginLayout {
     let policy = wol
         .and_then(WolVisit::login)
         .map_or(LoginPolicy::Legacy, |login| login.policy);
@@ -40,7 +40,7 @@ pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLogin
 }
 
 /// The open popup's rects on the login page's shell mapping.
-pub(crate) fn account_form_layout(
+pub fn account_form_layout(
     wol: Option<&WolVisit>,
     gpu: &GpuContext,
 ) -> Option<WolAccountFormLayout> {
@@ -184,7 +184,7 @@ fn field_autofill_spec(
 }
 
 /// Publish the open account form's fields to Android's virtual Autofill host.
-pub(crate) fn sync_autofill(
+pub fn sync_autofill(
     wol: Option<&WolVisit>,
     dialogs: &DialogController,
     renderer: &RendererState,
@@ -277,7 +277,7 @@ pub(crate) fn sync_autofill(
 }
 
 /// The system filled one virtual Autofill field.
-pub(crate) fn autofill_text(
+pub fn autofill_text(
     wol: Option<&mut WolVisit>,
     wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
@@ -314,7 +314,7 @@ fn filter_autofill_batch(batch: Vec<(i32, String)>) -> Vec<(i32, String)> {
         .collect()
 }
 
-pub(crate) fn poll_autofill(
+pub fn poll_autofill(
     mut wol: Option<&mut WolVisit>,
     wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
@@ -339,7 +339,7 @@ pub(crate) fn poll_autofill(
 }
 
 /// Fill the open sign-in form from a system credential result.
-pub(crate) fn saved_credential(
+pub fn saved_credential(
     wol: Option<&mut WolVisit>,
     wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
@@ -361,7 +361,7 @@ pub(crate) fn saved_credential(
 }
 
 /// Drain answers from Android's credential provider.
-pub(crate) fn poll_saved_credentials(
+pub fn poll_saved_credentials(
     mut wol: Option<&mut WolVisit>,
     wol_account: &mut WolAccountOwner,
     dialogs: &mut DialogController,
@@ -617,7 +617,7 @@ pub(super) fn mouse(
 /// The status help under the pointer (`0x006040B0`). Over the nickname
 /// combo's open list it stays the help of the control under the list: the
 /// page's hit test takes no notice of the list.
-pub(crate) fn status_key<'a>(
+pub fn status_key<'a>(
     controller: &'a DialogController,
     input: &MatchInputState,
 ) -> Option<&'a str> {
@@ -636,7 +636,7 @@ pub(crate) fn status_key<'a>(
     tooltip_key(if id == NICKNAME_DROP { NICKNAME } else { id })
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests {
     use super::*;
 

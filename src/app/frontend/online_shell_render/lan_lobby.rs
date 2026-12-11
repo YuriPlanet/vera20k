@@ -106,7 +106,7 @@ fn lan_notice(
     Some(crate::ui::shell::modal::ShellBox::new(MODAL, body).button(OK, ok))
 }
 
-pub(crate) fn render_lan_lobby(
+pub fn render_lan_lobby(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,

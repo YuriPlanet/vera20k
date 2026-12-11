@@ -48,7 +48,7 @@ use crate::ui::shell::controller::DialogController;
 
 /// A network Cooperative match: the router runs cooperative progress before
 /// exiting the scenario.
-pub(crate) fn applies(
+pub fn applies(
     session: &MatchSession,
     session_mode: SessionMode,
     sim_runtime: &SimHost,
@@ -75,7 +75,7 @@ fn runs_cooperative_progress(
 /// Cooperative mission-end recording at the terminal edge. Returns
 /// `Some(saved)` when a win recorded cooperative progress so the caller can
 /// post the save message to the battlefield message list.
-pub(crate) fn mission_ended(
+pub fn mission_ended(
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
     maps: &Maps,
     session: &MatchSession,
@@ -180,19 +180,19 @@ fn shared_house_partner(
 
 /// Data captured while the finished simulation world is still resident, before
 /// retiring the scenario and entering the cooperative result screen.
-pub(crate) struct PreparedCoopResult {
-    pub(crate) model: CoopScoreModel,
-    pub(crate) saved_carry_over: Option<crate::sim::campaign_carry_over::CampaignCarryOver>,
-    pub(crate) next_scenario: usize,
-    pub(crate) next_map: Option<String>,
-    pub(crate) can_continue: bool,
-    pub(crate) campaign_end: Option<CampaignEndModel>,
+pub struct PreparedCoopResult {
+    pub model: CoopScoreModel,
+    pub saved_carry_over: Option<crate::sim::campaign_carry_over::CampaignCarryOver>,
+    pub next_scenario: usize,
+    pub next_map: Option<String>,
+    pub can_continue: bool,
+    pub campaign_end: Option<CampaignEndModel>,
 }
 
 /// Capture the cooperative result dialog's model and carry-over record while
 /// the finished scenario is still loaded; returns `None` when no cooperative
 /// progress record is active or no world is resident.
-pub(crate) fn prepare_result(
+pub fn prepare_result(
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
     maps: &Maps,
     session: &MatchSession,
@@ -253,7 +253,7 @@ pub(crate) fn prepare_result(
 
 /// Complete entering the cooperative result screen after the finished scenario
 /// has been retired.
-pub(crate) fn finish_open_result(
+pub fn finish_open_result(
     renderer: &RendererState,
     chrome: &mut ShellChromeOwner,
     scores: &mut ScorePagesOwner,
@@ -500,29 +500,29 @@ fn build_campaign_end(
 
 /// One human row of BC6 (`0x0046F600`, `0x0046F6D0`, `0x0046F8F0`,
 /// `0x0046FAC0`, `0x0046FA20`).
-pub(crate) struct CoopSlotView {
-    pub(crate) name: String,
-    pub(crate) country: crate::ui::multiplayer_setup::SetupChoice,
-    pub(crate) flag: Option<String>,
-    pub(crate) color: crate::ui::multiplayer_setup::SetupChoice,
-    pub(crate) start: crate::ui::multiplayer_setup::SetupChoice,
+pub struct CoopSlotView {
+    pub name: String,
+    pub country: crate::ui::multiplayer_setup::SetupChoice,
+    pub flag: Option<String>,
+    pub color: crate::ui::multiplayer_setup::SetupChoice,
+    pub start: crate::ui::multiplayer_setup::SetupChoice,
     /// `0x89E000[slot]`.
-    pub(crate) ready: bool,
+    pub ready: bool,
     /// `0x0046DCC0`/`0x0046DD70`: only the local row, and only while it is
     /// not ready.
-    pub(crate) enabled: bool,
+    pub enabled: bool,
 }
 
 /// The round as BC6 shows it this frame.
-pub(crate) struct CoopScoreView {
-    pub(crate) host: bool,
-    pub(crate) slots: [Option<CoopSlotView>; 2],
-    pub(crate) continue_enabled: bool,
-    pub(crate) quit_enabled: bool,
-    pub(crate) difficulty: i32,
+pub struct CoopScoreView {
+    pub host: bool,
+    pub slots: [Option<CoopSlotView>; 2],
+    pub continue_enabled: bool,
+    pub quit_enabled: bool,
+    pub difficulty: i32,
 }
 
-pub(crate) fn view(
+pub fn view(
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
     session: &MatchSession,
     sim_runtime: &SimHost,
@@ -602,14 +602,14 @@ pub(crate) fn view(
 /// Entry-level transition requested by a cooperative round action, event, or
 /// start-deadline poll.
 #[must_use]
-pub(crate) enum CoopRoundOutcome {
+pub enum CoopRoundOutcome {
     None,
     BeginNextMission,
     Finish { timeout_notice: bool },
 }
 
 /// Apply one cooperative result dialog control action.
-pub(crate) fn apply_action(
+pub fn apply_action(
     renderer: &RendererState,
     scores: &mut ScorePagesOwner,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -652,7 +652,7 @@ pub(crate) fn apply_action(
 }
 
 /// Apply one decoded cooperative result packet from a peer.
-pub(crate) fn service_event(
+pub fn service_event(
     renderer: &RendererState,
     scores: &mut ScorePagesOwner,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -680,7 +680,7 @@ pub(crate) fn service_event(
     ))
 }
 
-pub(crate) fn poll_start_deadline(
+pub fn poll_start_deadline(
     renderer: &RendererState,
     scores: &mut ScorePagesOwner,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -830,7 +830,7 @@ fn assign(
 }
 
 /// Freeze the cooperative continuation round for loading the next mission.
-pub(crate) fn prepare_next_mission(
+pub fn prepare_next_mission(
     scores: &mut ScorePagesOwner,
     session: &mut MatchSession,
 ) -> anyhow::Result<LoadingStartup> {
@@ -908,7 +908,7 @@ fn append_line(
     );
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use crate::app::match_runtime::session::NetworkReturnContext;

@@ -31,13 +31,13 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 use anyhow::Context;
-pub(crate) use start::begin_external_lan_go;
+pub use start::begin_external_lan_go;
 pub(super) use start::request_campaign_start;
 
 /// Plain-data transition requested by [`apply_action`] for `online_driver::setup`
 /// (`Layer::Entry`) to perform.
 #[must_use = "a setup action outcome runs only when online_driver::setup applies it"]
-pub(crate) enum SetupActionOutcome {
+pub enum SetupActionOutcome {
     None,
     LeaveBack(SetupDialog),
     ChooseMap(SetupDialog),
@@ -45,10 +45,10 @@ pub(crate) enum SetupActionOutcome {
 }
 
 /// Frozen network match start payload ready for `loading::pump::begin_loading`.
-pub(crate) struct PreparedNetworkStart {
-    pub(crate) startup: crate::app::match_bootstrap::LoadingStartup,
-    pub(crate) accepted_random_map: Option<crate::app::shell_random_map::AcceptedRandomMapLaunch>,
-    pub(crate) guest_staging: Option<crate::app::shell_random_map::AcceptedRmgStartStaging>,
+pub struct PreparedNetworkStart {
+    pub startup: crate::app::match_bootstrap::LoadingStartup,
+    pub accepted_random_map: Option<crate::app::shell_random_map::AcceptedRandomMapLaunch>,
+    pub guest_staging: Option<crate::app::shell_random_map::AcceptedRmgStartStaging>,
 }
 
 /// While C2's StartGame request is pending (`00B77E28`), its proc skips
@@ -173,7 +173,7 @@ fn back_action(
     SetupActionOutcome::None
 }
 
-pub(crate) fn apply_action(
+pub fn apply_action(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1459,7 +1459,7 @@ fn validate_commit_countries(
 /// The lobby's watch admission and playable starts freeze the same world.
 /// Each caller owns the return from a refusal and passing the prepared start
 /// to `loading::pump::begin_loading`.
-pub(crate) fn prepare_commit_start(
+pub fn prepare_commit_start(
     game_config: Option<&GameConfig>,
     shell_art: &mut ShellArt,
     skirmish_shell_state: &mut SkirmishShellState,
@@ -1580,7 +1580,7 @@ pub(crate) fn prepare_commit_start(
     })
 }
 
-pub(crate) fn open_choose_map(
+pub fn open_choose_map(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1628,7 +1628,7 @@ pub(crate) fn open_choose_map(
 
 /// Use Map commits the shared chooser transaction into the admitted session.
 /// Cancel never calls this path and leaves every accepted choice untouched.
-pub(crate) fn commit_map_selection(
+pub fn commit_map_selection(
     game_config: Option<&GameConfig>,
     shell_art: &mut ShellArt,
     wol: Option<&WolVisit>,
@@ -1723,7 +1723,7 @@ pub(crate) fn commit_map_selection(
     Ok(())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

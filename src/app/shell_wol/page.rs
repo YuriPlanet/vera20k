@@ -47,32 +47,32 @@ pub(super) enum PageLineOutcome {
 /// `[0x7EEF2C]`: `0x11E`'s own echo.
 const REPLY_COLOR: u32 = 0xF0F0;
 
-pub(crate) fn page_layout(renderer: &RendererState) -> WolPageLayout {
+pub fn page_layout(renderer: &RendererState) -> WolPageLayout {
     let config = renderer.gpu.config();
     wol_page_layout(config.width as i32, config.height as i32)
 }
 
-pub(crate) fn received_layout(renderer: &RendererState) -> WolPageReceivedLayout {
+pub fn received_layout(renderer: &RendererState) -> WolPageReceivedLayout {
     let config = renderer.gpu.config();
     wol_page_received_layout(config.width as i32, config.height as i32)
 }
 
-pub(crate) fn page_dialog(wol: Option<&WolVisit>) -> Option<&WolPageDialog> {
+pub fn page_dialog(wol: Option<&WolVisit>) -> Option<&WolPageDialog> {
     wol?.page_dialog.as_deref()
 }
 
-pub(crate) fn page_received(wol: Option<&WolVisit>) -> Option<&WolPageReceived> {
+pub fn page_received(wol: Option<&WolVisit>) -> Option<&WolPageReceived> {
     wol?.page_received.as_deref()
 }
 
 /// `0xCF` or `0x11E` takes the input.
-pub(crate) fn open(wol: Option<&WolVisit>) -> bool {
+pub fn open(wol: Option<&WolVisit>) -> bool {
     top(wol).is_some()
 }
 
 /// Android: the dialog whose edits take keys, for `app::input::ime::gui_armed`.
 #[cfg(target_os = "android")]
-pub(crate) fn armed_dialog(wol: Option<&WolVisit>) -> Option<u16> {
+pub fn armed_dialog(wol: Option<&WolVisit>) -> Option<u16> {
     top(wol).map(|dialog| dialog.0)
 }
 
@@ -161,7 +161,7 @@ fn push_fresh(
 
 /// Closes the overlays of dialogs the visit no longer has (a logout drops
 /// `0x11E`, leaving WOL drops both).
-pub(crate) fn close_stale(wol: Option<&WolVisit>, dialogs: &mut DialogController) {
+pub fn close_stale(wol: Option<&WolVisit>, dialogs: &mut DialogController) {
     let (page, received) = (page_dialog(wol).is_none(), page_received(wol).is_none());
     let controller = dialogs;
     for (gone, dialog) in [(page, PAGE_DIALOG), (received, RECEIVED_DIALOG)] {
@@ -173,7 +173,7 @@ pub(crate) fn close_stale(wol: Option<&WolVisit>, dialogs: &mut DialogController
 
 /// Open the lobby or room pager (0x0078BA3E, 0x00790C8D and 0x0079235F).
 /// The player card opens it already addressed to the selected player.
-pub(crate) fn open_page_dialog(
+pub fn open_page_dialog(
     mut wol: Option<&mut WolVisit>,
     account: &WolAccountOwner,
     lobby_globals: &mut WolLobbyGlobals,
@@ -210,7 +210,7 @@ pub(crate) fn open_page_dialog(
 }
 
 /// Close the shell pager before returning to the lobby or entering a match.
-pub(crate) fn close_page_dialog(wol: Option<&mut WolVisit>, dialogs: &mut DialogController) {
+pub fn close_page_dialog(wol: Option<&mut WolVisit>, dialogs: &mut DialogController) {
     let wol_ref = match wol {
         Some(visit) => {
             visit.page_dialog = None;
@@ -282,7 +282,7 @@ fn append_line(
 
 /// `0x005E2790` with `0xCF` current: the line goes to its list `0x5B5`.
 /// Returns whether `0xCF` took it.
-pub(crate) fn append_page_line(
+pub fn append_page_line(
     wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
@@ -374,7 +374,7 @@ pub(super) fn page_received_line(
 /// `0x116`'s Page (`0x0079EA23..0x0079EA75`): `0x11E` created over the
 /// Buddy List and run modally (`0x007759E0` with the pump `0x0077F900`).
 /// Its list is empty, so its reply-to is the selected buddy.
-pub(crate) fn open_received_modal(
+pub fn open_received_modal(
     mut wol: Option<&mut WolVisit>,
     buddies: &WolBuddies,
     dialogs: &mut DialogController,
@@ -618,7 +618,7 @@ fn with_received<R>(
     Some(f(received, dialogs))
 }
 
-pub(crate) fn cursor_moved(
+pub fn cursor_moved(
     mut wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
@@ -637,7 +637,7 @@ pub(crate) fn cursor_moved(
 /// A press on an edit takes the focus with its notifications; a press on
 /// `0xCF`'s transcript row hands it back; a released button acts. A row of
 /// `0x11E`'s selectable owner-draw list clicks like the lobby's.
-pub(crate) fn mouse(
+pub fn mouse(
     mut wol: Option<&mut WolVisit>,
     account: &WolAccountOwner,
     lobby_globals: &mut WolLobbyGlobals,
@@ -723,7 +723,7 @@ pub(crate) fn mouse(
     }
 }
 
-pub(crate) fn key_press(
+pub fn key_press(
     mut wol: Option<&mut WolVisit>,
     account: &WolAccountOwner,
     lobby_globals: &mut WolLobbyGlobals,

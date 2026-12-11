@@ -632,7 +632,7 @@ fn queue_lan_go(
 /// validated the roster, teams and map, so only BC's tail runs: LAN start
 /// timing, then GO to every admitted guest. GO's replies, drain and
 /// completion are the ordinary LAN owners'.
-pub(crate) fn begin_external_lan_go(
+pub fn begin_external_lan_go(
     wol: Option<&WolVisit>,
     protocol: &mut Option<NetworkSetupProtocol>,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
@@ -796,7 +796,7 @@ fn mode_start(
     Ok(true)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

@@ -34,13 +34,13 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::ui::wol_chat;
 use crate::util::config::GameConfig;
 
-pub(crate) use crate::app::match_protocol::network_setup::WolStartUser;
+pub use crate::app::match_protocol::network_setup::WolStartUser;
 
 /// The WOL host publishes whatever `g_RngSeed` (`0xA8ED94`) holds: no WOL
 /// writer exists (C2 draws nothing, `0x797276` is unreferenced debug code).
 /// That is the seed of the last `Init_Random_Number_System` (`0052FC20`):
 /// the resident match's seed, else the process start seed.
-pub(crate) fn resident_seed(startup_rng_seed: u32, sim_runtime: &SimHost) -> u32 {
+pub fn resident_seed(startup_rng_seed: u32, sim_runtime: &SimHost) -> u32 {
     sim_runtime.runtime().map_or(startup_rng_seed, |runtime| {
         runtime.simulation.session().seed() as u32
     })
@@ -50,7 +50,7 @@ pub(crate) fn resident_seed(startup_rng_seed: u32, sim_runtime: &SimHost) -> u32
 /// game channel with the local node's choices unset. Like
 /// BD, the host's options arrive later; unlike BD, C9 never disables
 /// Accept and the sink's `005E9850` enables it.
-pub(crate) fn open_wol_joined_setup(
+pub fn open_wol_joined_setup(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     shell_art: &mut ShellArt,
@@ -101,7 +101,7 @@ pub(crate) fn open_wol_joined_setup(
 /// A node's choices before the host's options: country, color, start and
 /// team all -2 (Random), as the join sink `0x7A5890` builds the local node
 /// and the user-list sink `0x7A7558..0x7A7786` every other one.
-pub(crate) fn unset_choices() -> crate::skirmish_launch::SkirmishLocalSlot {
+pub fn unset_choices() -> crate::skirmish_launch::SkirmishLocalSlot {
     crate::skirmish_launch::SkirmishLocalSlot {
         country: crate::skirmish_launch::LaunchCountry::from_country_index(0),
         country_random: true,
@@ -120,7 +120,7 @@ pub(crate) fn unset_choices() -> crate::skirmish_launch::SkirmishLocalSlot {
 /// `[0xA8D610]` (`0x7A7627..0x7A763D`). Without an operator in the list
 /// this returns false and the caller runs the local leave
 /// (`0x7A782A..0x7A788D`); otherwise `0x5E9850` clears the acceptances.
-pub(crate) fn guest_users_listed(
+pub fn guest_users_listed(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
     users: &[(String, bool)],
@@ -155,7 +155,7 @@ pub(crate) fn guest_users_listed(
 /// (`0x7A7981..0x7A7AFD`): the MultiPlayer Country and Color the persona
 /// just set, start and team -2; the observer preference sends the
 /// observer's.
-pub(crate) fn send_first_choices(
+pub fn send_first_choices(
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &MatchSession,
@@ -193,7 +193,7 @@ pub(crate) fn send_first_choices(
 /// Teams set lets the newcomer watch first (`MatchSession::network_join_row`).
 /// RESIDUAL: the host's node takes the mode's default country (mode
 /// vt+0x28) natively; it is unset here.
-pub(crate) fn user_joined(
+pub fn user_joined(
     platform: &mut PlatformState,
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -293,7 +293,7 @@ pub(crate) fn user_joined(
 /// channel (`0x78F000`). The WOL adapter's one options snapshot includes the
 /// complete launch roster, so it carries both native payloads without a
 /// duplicate relay update.
-pub(crate) fn user_left(
+pub fn user_left(
     platform: &mut PlatformState,
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -444,7 +444,7 @@ fn departed(
 /// receives it. VERA's online host takes it while its guests accept the
 /// final settings: the lobby has un-readied the sender, so the change
 /// republishes and cancels that start.
-pub(crate) fn player_choices(
+pub fn player_choices(
     platform: &mut PlatformState,
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -518,7 +518,7 @@ pub(crate) fn player_choices(
 /// `player_choices`' gates but waits, as the host's own edits do, from its
 /// Start click, and acts only in a mode that lets players ally outside a clan
 /// room, where the team combos show.
-pub(crate) fn balance_teams(
+pub fn balance_teams(
     platform: &mut PlatformState,
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -617,7 +617,7 @@ fn team_moves(
 /// parse drops it while a WOL match runs or a start is requested
 /// (`0x5E3E73..0x5E3E90`); the user's node takes the value, and its
 /// accept icon shows only for 1 (`0x5EA3E0`).
-pub(crate) fn player_ready(
+pub fn player_ready(
     platform: &mut PlatformState,
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -809,7 +809,7 @@ fn ready_arm(
 /// `0x005E3D10`'s `K` arm, for a channel user's map status while C2 or C9
 /// is open. Like `A`, it is dropped while a match runs or a start is
 /// requested (`0x005E3E73..0x005E3E90`).
-pub(crate) fn map_status(
+pub fn map_status(
     platform: &mut PlatformState,
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -938,7 +938,7 @@ fn participant_in(launch: &SkirmishLaunchSession, name: &str) -> Option<usize> {
 /// `TXT_USER_KICKED` line in C2/C9 unless `0x5E9510` finds no Open player
 /// row (`0x7AB860..0x7AB8AD`), then its leave. VERA's room tells the leave
 /// only where that line was skipped.
-pub(crate) fn user_kicked(
+pub fn user_kicked(
     platform: &mut PlatformState,
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -1016,7 +1016,7 @@ pub(crate) fn user_kicked(
 
 /// The kick sink for this user: `TXT_CHANNEL_FULL` when the session is
 /// over-full (`0x5E95E0`), else `TXT_YOURE_KICKED`.
-pub(crate) fn kicked_key(session: &MatchSession) -> &'static str {
+pub fn kicked_key(session: &MatchSession) -> &'static str {
     if session.network_over_capacity() {
         "TXT_CHANNEL_FULL"
     } else {
@@ -1028,7 +1028,7 @@ pub(crate) fn kicked_key(session: &MatchSession) -> &'static str {
 /// PlayerLeft (`0x785764`), then the dialog closes (`CloseAndPop`) and the
 /// lobby rejoins (`0x788A30`). No box. Returns `Some(dialog)` when the
 /// caller must leave the visible setup dialog back to the lobby.
-pub(crate) fn local_left(
+pub fn local_left(
     shell_art: &mut ShellArt,
     wol: Option<&WolVisit>,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -1164,7 +1164,7 @@ fn launch_names(session: &MatchSession) -> Vec<String> {
 }
 
 /// Start Game Now's verify `0x130`, while it is up.
-pub(crate) fn verify(
+pub fn verify(
     protocol: Option<&NetworkSetupProtocol>,
 ) -> Option<&crate::ui::wol_verify::WolVerifyDialog> {
     protocol?.wol_verify.as_ref()
@@ -1260,7 +1260,7 @@ pub(super) fn negotiated(
 
 /// Whether the mismatch box's OK was acknowledged (`0x007759E0`): the caller
 /// runs the abort (`shell_wol::start_aborted`) when `true`.
-pub(crate) fn mismatch_ok(protocol: Option<&NetworkSetupProtocol>) -> bool {
+pub fn mismatch_ok(protocol: Option<&NetworkSetupProtocol>) -> bool {
     verify(protocol).is_some_and(|verify| verify.mismatch.is_some())
 }
 
@@ -1269,7 +1269,7 @@ fn screen(gpu: &GpuContext) -> (i32, i32) {
 }
 
 /// `0x130`'s layout on the live screen.
-pub(crate) fn verify_layout(
+pub fn verify_layout(
     gpu: &GpuContext,
     wol: Option<&WolVisit>,
     protocol: Option<&NetworkSetupProtocol>,
@@ -1296,7 +1296,7 @@ pub(crate) fn verify_layout(
 }
 
 /// The 0xD0 mismatch is a separate retail message box; do not resize it here.
-pub(crate) fn verify_mismatch_parts(
+pub fn verify_mismatch_parts(
     gpu: &GpuContext,
     message: &crate::ui::shell::modal::ShellBox,
 ) -> crate::ui::shell::modal::BoxParts {
@@ -1308,7 +1308,7 @@ pub(crate) fn verify_mismatch_parts(
 /// box's OK takes it when the box is open; otherwise a box's 18x18 icon
 /// (`0x006163A0` toggles on the press) or the extended roster's scrollbar.
 /// Returns `true` when the mismatch OK was activated and the caller must abort.
-pub(crate) fn verify_pointer(
+pub fn verify_pointer(
     gpu: &GpuContext,
     wol: Option<&WolVisit>,
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -1336,7 +1336,7 @@ pub(crate) fn verify_pointer(
 
 /// `0x130`'s widgets on its layout before they paint (input syncs them only
 /// on a pointer message).
-pub(crate) fn verify_sync(
+pub fn verify_sync(
     gpu: &GpuContext,
     wol: Option<&WolVisit>,
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -1361,7 +1361,7 @@ pub(crate) fn verify_sync(
     }
 }
 
-pub(crate) fn verify_poll_scroll(protocol: &mut Option<NetworkSetupProtocol>) -> Option<Instant> {
+pub fn verify_poll_scroll(protocol: &mut Option<NetworkSetupProtocol>) -> Option<Instant> {
     verify_mut(protocol).ok()?.poll_scroll().1
 }
 
@@ -1519,7 +1519,7 @@ fn local_nickname(session: &MatchSession) -> String {
     session.local_player_name().unwrap_or_default().to_owned()
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

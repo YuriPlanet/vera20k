@@ -44,9 +44,9 @@ use crate::ui::wol_shell::WolMode;
 use vera20k_gui::{NodeId, Prop, Value};
 
 /// `0x0084A21C`: the Quick Match lobbies' prefix.
-pub(crate) const QUICK_MATCH_PREFIX: &str = "Lob_40_";
+pub const QUICK_MATCH_PREFIX: &str = "Lob_40_";
 /// `0x0084A22C`: the Quick Co-op lobbies' prefix (mode 2, `0x0079FD9E`).
-pub(crate) const QUICK_COOP_PREFIX: &str = "Lob_39_";
+pub const QUICK_COOP_PREFIX: &str = "Lob_39_";
 /// `0x0084B698`: the key `0x00788800` joins a Quick Match lobby with (the
 /// same text as the custom lobbies' key).
 const QUICK_MATCH_KEY: &str = crate::ui::wol_lobby::LOBBY_KEY;
@@ -65,23 +65,23 @@ const ERROR_COLOR: u32 = 0x20_C0FF;
 const FOUND_COLOR: u32 = 0xC0_FFFF;
 
 /// The runner's stages `[0xB73A20]`.
-pub(crate) mod stage {
+pub mod stage {
     /// Failed; event 5 shows the failure box.
-    pub(crate) const FAILED: u8 = 0;
-    pub(crate) const IDLE: u8 = 1;
+    pub const FAILED: u8 = 0;
+    pub const IDLE: u8 = 1;
     /// Joining the Quick Match lobby.
-    pub(crate) const JOIN_LOBBY: u8 = 2;
+    pub const JOIN_LOBBY: u8 = 2;
     /// In the lobby: the request goes out.
-    pub(crate) const IN_LOBBY: u8 = 3;
-    pub(crate) const REQUESTED: u8 = 4;
+    pub const IN_LOBBY: u8 = 3;
+    pub const REQUESTED: u8 = 4;
     /// The matchbot said `Working`.
-    pub(crate) const WORKING: u8 = 5;
-    pub(crate) const CREATING: u8 = 6;
-    pub(crate) const SEARCHING: u8 = 7;
+    pub const WORKING: u8 = 5;
+    pub const CREATING: u8 = 6;
+    pub const SEARCHING: u8 = 7;
     /// In the game channel, waiting for the game to start.
-    pub(crate) const WAITING: u8 = 9;
+    pub const WAITING: u8 = 9;
     /// Start Game Now has run (`0x00794BA0`).
-    pub(crate) const STARTED: u8 = 11;
+    pub const STARTED: u8 = 11;
 }
 
 /// `[0xB77E14]`: why the runner failed; the box event 5 shows.
@@ -91,9 +91,9 @@ const FAILURE_TIMEOUT: u32 = 2;
 /// The runner's WOL globals. They outlive the runner: the opponent
 /// `[0xB76AC4]` feeds the postmatch query after the match.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct QuickMatchGlobals {
+pub struct QuickMatchGlobals {
     /// `[0xB73A20]`.
-    pub(crate) stage: u8,
+    pub stage: u8,
     /// `[0xB77D70]` in seconds, `None` for -1.
     timeout: Option<u64>,
     /// `[0xB77A88]`: `time()` at the last stage write.
@@ -101,7 +101,7 @@ pub(crate) struct QuickMatchGlobals {
     /// `[0xB77E14]`.
     failure: u32,
     /// `[0xB76AC4]`: the matched opponent, written only by `Start`.
-    pub(crate) opponent: Option<String>,
+    pub opponent: Option<String>,
     /// `0xB76230` while `[0xB77E40]` is set: pages are answered with
     /// `TXT_AWAY_QUICKMATCH`.
     away: Option<Vec<u16>>,
@@ -125,8 +125,8 @@ struct GameSearch {
 
 /// `0x117` while it exists.
 #[derive(Debug, Clone)]
-pub(crate) struct QuickMatchDialog {
-    pub(crate) ui: WolQuickMatchPage,
+pub struct QuickMatchDialog {
+    pub ui: WolQuickMatchPage,
     dot_at: Instant,
     /// The status help of the control last hovered on the page itself: a
     /// box over it takes the pointer and leaves the help as it was.
@@ -188,12 +188,12 @@ impl QuickMatchGlobals {
 /// The visit runs the Quick Match runner: Quick Match (mode 1) or Quick
 /// Co-op (mode 2), which every runner path treats alike except the lobby
 /// prefix, the game channel's tournament and the load's start points.
-pub(crate) fn mode_active(wol: Option<&WolVisit>) -> bool {
+pub fn mode_active(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| matches!(visit.mode, Some(WolMode::QuickMatch | WolMode::QuickCoop)))
 }
 
 /// `[0xA8B244] == 2`: Quick Co-op.
-pub(crate) fn quick_coop(wol: Option<&WolVisit>) -> bool {
+pub fn quick_coop(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.mode == Some(WolMode::QuickCoop))
 }
 
@@ -206,7 +206,7 @@ fn globals_mut(wol: Option<&mut WolVisit>) -> Option<&mut QuickMatchGlobals> {
 }
 
 /// The runner's stage (`[0xB73A20]`).
-pub(crate) fn stage(wol: Option<&WolVisit>) -> u8 {
+pub fn stage(wol: Option<&WolVisit>) -> u8 {
     globals(wol).map_or(stage::IDLE, |globals| globals.stage)
 }
 
@@ -217,13 +217,13 @@ fn set_stage(wol: Option<&mut WolVisit>, stage: u8, timeout: Option<u64>) {
 }
 
 /// The matchbot's options for the host (`[0xB73714]`).
-pub(crate) fn start_options(
+pub fn start_options(
     wol: Option<&WolVisit>,
 ) -> Option<crate::app::shell_network_setup::HostOptions> {
     globals(wol)?.start.as_deref().cloned()
 }
 
-pub(crate) fn dialog(wol: Option<&WolVisit>) -> Option<&QuickMatchDialog> {
+pub fn dialog(wol: Option<&WolVisit>) -> Option<&QuickMatchDialog> {
     match &wol?.page {
         WolPage::QuickMatch(dialog) => Some(dialog),
         _ => None,
@@ -237,7 +237,7 @@ fn dialog_mut(wol: Option<&mut WolVisit>) -> Option<&mut QuickMatchDialog> {
     }
 }
 
-pub(crate) fn page_open(wol: Option<&WolVisit>) -> bool {
+pub fn page_open(wol: Option<&WolVisit>) -> bool {
     dialog(wol).is_some()
 }
 
@@ -278,7 +278,7 @@ fn with_transcript(
 }
 
 /// A line for `0x117`'s transcript (`0x005E2700` with `0x117` on top).
-pub(crate) fn append_line(
+pub fn append_line(
     wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
@@ -287,7 +287,7 @@ pub(crate) fn append_line(
     with_transcript(wol, dialogs, renderer, |ui, add| add(ui, line));
 }
 
-pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolQuickMatchLayout {
+pub fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolQuickMatchLayout {
     shell_layout::on_wide(
         gpu,
         super::wide_pages(wol),
@@ -297,12 +297,12 @@ pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolQuickMatchL
 }
 
 /// The status help under the pointer (`0x006040B0`).
-pub(crate) fn status_key(wol: Option<&WolVisit>) -> Option<&str> {
+pub fn status_key(wol: Option<&WolVisit>) -> Option<&str> {
     dialog(wol)?.help.as_deref()
 }
 
 /// Builds and places `0x117`'s widgets; under a box they take no pointer.
-pub(crate) fn sync(
+pub fn sync(
     wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
@@ -606,7 +606,7 @@ pub(super) fn lobby_join_failed(
     );
 }
 
-pub(crate) use crate::app::services_protocol::{MatchRequest, MatchTransport};
+pub use crate::app::services_protocol::{MatchRequest, MatchTransport};
 
 /// `0x007A0690`: fewer than two channel users, or no operator, fail
 /// (`[0xB77E14] = 1`, stage 0, false); otherwise `WOL:RequestingMatch` and
@@ -868,25 +868,25 @@ fn start(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<'_>, payload: &str
 /// One player of a matchbot's pairing: the name and the request's `COU`
 /// and `COL`, My Information's item data (-2 Random).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct MatchPlayer {
-    pub(crate) name: String,
-    pub(crate) country: i32,
-    pub(crate) color: i32,
+pub struct MatchPlayer {
+    pub name: String,
+    pub country: i32,
+    pub color: i32,
 }
 
 /// The pairing VERA20K Online's matchbot sends beside its private `Start`
 /// (`quick_match`, docs/en/lobby-protocol.md): a fresh seed, the host (the
 /// earlier waiter) and the guest.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct MatchStart {
-    pub(crate) seed: u32,
-    pub(crate) host: MatchPlayer,
-    pub(crate) guest: MatchPlayer,
+pub struct MatchStart {
+    pub seed: u32,
+    pub host: MatchPlayer,
+    pub guest: MatchPlayer,
 }
 
 /// The scenario of a pairing's options.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum MatchMap<'a> {
+pub enum MatchMap<'a> {
     /// A named scenario (the stand-in matchbot's Quick Co-op).
     Named(&'a str),
     /// The first scenario the mode admits for two (the stand-in's Quick
@@ -898,7 +898,7 @@ pub(crate) enum MatchMap<'a> {
 
 /// The pairing this game hosts: a private `Start` whose host
 /// [`start_role`] finds to be the local player. The guest builds nothing.
-pub(crate) fn hosted_pairing(
+pub fn hosted_pairing(
     local: &str,
     text: &str,
     private: bool,
@@ -913,7 +913,7 @@ pub(crate) fn hosted_pairing(
 /// The host's options for the VERA20K Online pairing it hosts
 /// ([`hosted_pairing`]), which the `Start` message carries (`[0xB73714]`);
 /// `None` for a pairing that cannot be built (logged).
-pub(crate) fn online_start_options(
+pub fn online_start_options(
     wol: &mut Option<WolVisit>,
     skirmish_shell_state: &crate::ui::skirmish_shell::SkirmishShellState,
     maps: &Maps,
@@ -943,7 +943,7 @@ pub(crate) fn online_start_options(
     }
 }
 
-pub(crate) fn complete_online_pairing(
+pub fn complete_online_pairing(
     session: &MatchSession,
     network_setup_protocol: Option<&crate::app::shell_network_setup::NetworkSetupProtocol>,
     wol: &mut Option<WolVisit>,
@@ -1012,7 +1012,7 @@ impl QuickMatchGlobals {
     }
 }
 
-pub(crate) fn awaiting_online_picks(wol: Option<&WolVisit>) -> bool {
+pub fn awaiting_online_picks(wol: Option<&WolVisit>) -> bool {
     globals(wol).is_some_and(|g| g.pending_online_picks.is_some())
 }
 
@@ -1022,7 +1022,7 @@ pub(crate) fn awaiting_online_picks(wol: Option<&WolVisit>) -> bool {
 /// guest on row 1 with their countries and colours on automatic starts
 /// (Random ones drawn by [`draw_random_picks`]), and the pairing's seed. The test service's stand-in matchbot and VERA20K
 /// Online's both build them here.
-pub(crate) fn host_options(
+pub fn host_options(
     wol: Option<&WolVisit>,
     skirmish_shell_state: &crate::ui::skirmish_shell::SkirmishShellState,
     maps: &Maps,
@@ -1410,12 +1410,12 @@ fn refusal_line(reason: Option<&'static str>) -> Option<&'static str> {
 
 /// `0x0077E900`'s Quick Match tail on the host: stage 9 (90 s) as
 /// StartGame goes out.
-pub(crate) fn start_requested(wol: Option<&mut WolVisit>) {
+pub fn start_requested(wol: Option<&mut WolVisit>) {
     set_stage(wol, stage::WAITING, Some(90));
 }
 
 /// OnGameStart (`0x007A7CC3..0x007A7CE9`): `0x117` closes.
-pub(crate) fn game_started(
+pub fn game_started(
     wol: Option<&mut WolVisit>,
     wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
 ) {
@@ -1443,7 +1443,7 @@ fn close_dialog(
 /// `Start_Scenario`'s `0x0078ABF0` (`0x00683D45`) rewrites the away text,
 /// so the Quick Match one is gone once the match runs.
 /// RESIDUAL: the in-match away text (`0x0052E606`) is not ported.
-pub(crate) fn match_starts(
+pub fn match_starts(
     mut wol: Option<&mut WolVisit>,
     wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
 ) {
@@ -1469,7 +1469,7 @@ pub(super) fn runner_closed(wol: Option<&mut WolVisit>) {
 
 /// Start Game Now's own leave of the game channel (API+0x24 at
 /// `0x007955F1`): the setup that would carry it ends with the start.
-pub(crate) fn start_leave(wol: Option<&mut WolVisit>) {
+pub fn start_leave(wol: Option<&mut WolVisit>) {
     service::request(wol, WolServiceRequest::LeaveChannel);
 }
 
@@ -1508,7 +1508,7 @@ pub(super) fn box_closed(
 
 /// Start Game Now's abort in modes 1-3 (`0x00794D69`, `0x00794E35`): stage
 /// 11 and the away text set again; event 6 then ends the runner with 0.
-pub(crate) fn start_aborted(
+pub fn start_aborted(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1717,7 +1717,7 @@ pub(super) fn poll(
 }
 
 /// Diagnostics: the current stage's timeout has passed.
-pub(crate) fn expire_stage(wol: Option<&mut WolVisit>) {
+pub fn expire_stage(wol: Option<&mut WolVisit>) {
     if let Some(globals) = globals_mut(wol)
         && let Some(timeout) = globals.timeout
     {
@@ -1840,7 +1840,7 @@ pub(super) fn return_to_lobby(
 /// `[Ask] AddMatchBuddies` from Don't Ask; Yes adds the opponent while it
 /// may still become a buddy (API+0xE0, the mirror, the locate and ladder
 /// queues). Then mode 0 and the welcome, or the online lobby.
-pub(crate) fn add_buddy_answered(
+pub fn add_buddy_answered(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
@@ -1860,7 +1860,7 @@ pub(crate) fn add_buddy_answered(
     welcome(owners, rt, effects);
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests {
     use super::*;
 

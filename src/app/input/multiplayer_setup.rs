@@ -24,7 +24,7 @@ use crate::util::time::Instant;
 
 /// Plain-data event produced by [`handle_page_event`] for `online_driver::setup`
 /// (`Layer::Entry`) to dispatch onto session/setup actions and sounds.
-pub(crate) enum SetupUiEvent {
+pub enum SetupUiEvent {
     AcknowledgeNotice,
     DropRow { row: u8, group: SetupGroup },
     Action(SetupAction),
@@ -32,14 +32,14 @@ pub(crate) enum SetupUiEvent {
 
 /// Plain-data outcome of routing a left mouse press/release to the room itself
 /// (`online_driver::setup` handles modal overlays and post-event dispatch).
-pub(crate) enum SetupMouseOutcome {
+pub enum SetupMouseOutcome {
     None,
     SubmitChat,
     DispatchEvents,
 }
 
 /// The room's page in the window, before VERA's roster is placed in it.
-pub(crate) fn page_layout(gpu: &GpuContext, dialog: SetupDialog) -> MultiplayerSetupLayout {
+pub fn page_layout(gpu: &GpuContext, dialog: SetupDialog) -> MultiplayerSetupLayout {
     let (w, h) = shell_layout::shell_screen_size(gpu);
     MultiplayerSetupLayout::new(dialog, w as i32, h as i32, shell_layout::fills_window(gpu))
 }
@@ -47,7 +47,7 @@ pub(crate) fn page_layout(gpu: &GpuContext, dialog: SetupDialog) -> MultiplayerS
 /// Where VERA's roster's entries fit in this window: over the team bar,
 /// which holds the Teams count in a room with teams and the host's Room
 /// size, and two groups abreast on a wide one.
-pub(crate) fn roster_frame(
+pub fn roster_frame(
     gpu: &GpuContext,
     dialog: SetupDialog,
     teams: bool,
@@ -58,7 +58,7 @@ pub(crate) fn roster_frame(
     layout.roster_frame()
 }
 
-pub(crate) fn layout(
+pub fn layout(
     renderer: &RendererState,
     ctx: &SetupViewContext<'_>,
     dialogs: &DialogController,
@@ -86,7 +86,7 @@ pub(crate) fn layout(
 /// The room's layout for `view`: VERA's roster placed with its team bar,
 /// or the rows of a native roster of several pages moved up for Previous
 /// and Next.
-pub(crate) fn layout_of(gpu: &GpuContext, view: &SetupView) -> MultiplayerSetupLayout {
+pub fn layout_of(gpu: &GpuContext, view: &SetupView) -> MultiplayerSetupLayout {
     let mut layout = page_layout(gpu, view.dialog);
     if view.dialog.modern {
         layout.arrange_roster(&view.places);
@@ -98,7 +98,7 @@ pub(crate) fn layout_of(gpu: &GpuContext, view: &SetupView) -> MultiplayerSetupL
     layout
 }
 
-pub(crate) fn update_geometry(
+pub fn update_geometry(
     renderer: &RendererState,
     shell_art: &ShellArt,
     wol: Option<&WolVisit>,
@@ -176,7 +176,7 @@ pub(crate) fn update_geometry(
 
 /// The room hides behind the lobby and its dialog goes: its chat draft and
 /// log view park on the room's state ([`unpark_chat`]).
-pub(crate) fn park_chat(
+pub fn park_chat(
     dialog: SetupDialog,
     multiplayer_setup: &mut MultiplayerSetupOwner,
     dialogs: &DialogController,
@@ -209,7 +209,7 @@ pub(crate) fn park_chat(
 
 /// The room shows again: its rebuilt chat edit and log take the parked
 /// draft and view back, as the room left them, and VERA's roster its place.
-pub(crate) fn unpark_chat(
+pub fn unpark_chat(
     renderer: &RendererState,
     shell_art: &ShellArt,
     wol: Option<&WolVisit>,
@@ -296,7 +296,7 @@ pub(crate) fn unpark_chat(
 }
 
 /// The room's chat edit `0x540`'s text, as its widget holds it.
-pub(crate) fn chat_text(dialog: SetupDialog, dialogs: &DialogController) -> String {
+pub fn chat_text(dialog: SetupDialog, dialogs: &DialogController) -> String {
     dialogs.text(dialog.page().dialog, CHAT)
 }
 
@@ -314,13 +314,13 @@ fn preview_box_shows(
         && open_list(view.dialog, dialogs).is_none()
 }
 
-pub(crate) fn notice_active(multiplayer_setup: Option<&MultiplayerSetupState>) -> bool {
+pub fn notice_active(multiplayer_setup: Option<&MultiplayerSetupState>) -> bool {
     multiplayer_setup.is_some_and(|ui| ui.notice.is_some())
 }
 
 /// Whether a modal message box, Game Options box, or missing-map offer takes
 /// keys ahead of the room's chat edit.
-pub(crate) fn boxed_active(multiplayer_setup: Option<&MultiplayerSetupState>) -> bool {
+pub fn boxed_active(multiplayer_setup: Option<&MultiplayerSetupState>) -> bool {
     multiplayer_setup.is_some_and(|ui| {
         ui.notice.is_some() || ui.game_options || ui.map_offer.is_some()
     })
@@ -356,7 +356,7 @@ fn room_takes_keys(
 
 /// VERA's Esc menu (`app::shell_menu`): the boxes and popups over the room
 /// keep Esc, and a locked room is about to launch.
-pub(crate) fn leaves_escape(
+pub fn leaves_escape(
     renderer: &RendererState,
     ctx: &SetupViewContext<'_>,
     dialogs: &DialogController,
@@ -396,7 +396,7 @@ pub(crate) fn leaves_escape(
 /// verify box, page dialog, notice or ChooseMap over the dialog. Android
 /// routes every GUI edit through `ImeTarget::Gui`.
 #[cfg(not(target_os = "android"))]
-pub(crate) fn ime_chat_rect(
+pub fn ime_chat_rect(
     renderer: &RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     route: crate::app::shell_route::ShellRoute,
@@ -434,7 +434,7 @@ pub(crate) fn ime_chat_rect(
 
 /// The room's view and layout, its widgets synced to them; with
 /// `activate`, input routed to the room makes its page the active dialog.
-pub(crate) fn synced(
+pub fn synced(
     renderer: &RendererState,
     shell_art: &ShellArt,
     ctx: &SetupViewContext<'_>,
@@ -472,7 +472,7 @@ pub(crate) fn synced(
 }
 
 /// The open list over the room: its combo and the list as it paints.
-pub(crate) fn open_list(
+pub fn open_list(
     dialog: SetupDialog,
     dialogs: &DialogController,
 ) -> Option<(u16, vera20k_gui::ComboDropDown)> {
@@ -483,13 +483,13 @@ pub(crate) fn open_list(
 }
 
 /// Whether a trackbar of the room holds the pointer.
-pub(crate) fn slider_held(controller: &DialogController) -> bool {
+pub fn slider_held(controller: &DialogController) -> bool {
     crate::ui::skirmish_shell::page::slider_held(controller.gui())
 }
 
 /// What the room paints of its widgets at the pointer: VERA's roster
 /// lights the control a press works, the original rooms the one under it.
-pub(crate) fn room_look(
+pub fn room_look(
     multiplayer_setup: Option<&MultiplayerSetupState>,
     dialogs: &DialogController,
     input: &MatchInputState,
@@ -526,7 +526,7 @@ fn pointer_target(
 /// The room loses the pointer: a box over it, a page of its roster or the
 /// missing-map offer takes it, or the window loses the focus. Its open list
 /// closes too, but for the focus.
-pub(crate) fn drop_pointer(
+pub fn drop_pointer(
     dialog: SetupDialog,
     dialogs: &mut DialogController,
     close_list: bool,
@@ -543,7 +543,7 @@ pub(crate) fn drop_pointer(
 
 /// Handle one widget page event on the room's widgets, returning the session
 /// action (if any) for `online_driver::setup` to dispatch.
-pub(crate) fn handle_page_event(
+pub fn handle_page_event(
     multiplayer_setup: &mut MultiplayerSetupOwner,
     dialogs: &mut DialogController,
     view: &SetupView,
@@ -659,7 +659,7 @@ fn hovered_help(
 
 /// Update room pointer position and hovered status help; returns `false` if
 /// no setup UI is active to receive post-pointer events.
-pub(crate) fn cursor_moved_room(
+pub fn cursor_moved_room(
     shell_art: &ShellArt,
     wol_lobby_globals: &WolLobbyGlobals,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -704,7 +704,7 @@ pub(crate) fn cursor_moved_room(
 }
 
 /// Deliver a left-button press or release to the synced room widgets.
-pub(crate) fn mouse_room(
+pub fn mouse_room(
     shell_art: &ShellArt,
     skirmish_aux: &mut SkirmishAuxOwner,
     multiplayer_setup: &mut MultiplayerSetupOwner,
@@ -752,7 +752,7 @@ pub(crate) fn mouse_room(
 }
 
 /// Poll scrollbar timers when the room or one of its boxes is on top.
-pub(crate) fn poll_room(
+pub fn poll_room(
     dialogs: &mut DialogController,
     view: &SetupView,
 ) -> Option<Option<Instant>> {
@@ -767,7 +767,7 @@ pub(crate) fn poll_room(
 }
 
 /// Route wheel input to VERA's room when it owns the pointer.
-pub(crate) fn wheel_room(
+pub fn wheel_room(
     multiplayer_setup: &mut MultiplayerSetupOwner,
     dialogs: &mut DialogController,
     input: &MatchInputState,

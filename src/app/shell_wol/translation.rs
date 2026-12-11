@@ -16,21 +16,21 @@ use crate::ui::lan_shell::LanChatLine;
 use crate::ui::shell::controller::DialogController;
 
 /// In-match chat translation ready for the Entry driver to post into the HUD.
-pub(crate) struct TranslatedMatchLine {
-    pub(crate) name: String,
-    pub(crate) text: String,
-    pub(crate) color: i32,
+pub struct TranslatedMatchLine {
+    pub name: String,
+    pub text: String,
+    pub color: i32,
 }
 
 /// Where a translation is shown: under a WOL transcript line, with that
 /// line's prefix and colour, or as a match message row from its sender.
-pub(crate) use crate::app::services_protocol::TranslatedLine;
+pub use crate::app::services_protocol::TranslatedLine;
 
 /// A line another player wrote reached the screen; `localized` says it is
 /// the lobby's own line, shown from its phrases in the interface language.
 /// If the chosen language needs it translated, and it was not said in a
 /// match while Translate in Matches is off, ask the online service.
-pub(crate) fn received(
+pub fn received(
     mut wol: Option<&mut WolVisit>,
     options_profile: &RetailOptionsProfile,
     text: &[u16],
@@ -65,7 +65,7 @@ pub(crate) fn received(
 /// in one; a translation that outlived its screen is dropped, and so is one
 /// that arrives after the chosen language changed or that the translator
 /// says was already in it.
-pub(crate) fn show(
+pub fn show(
     renderer: &RendererState,
     targets: &mut ChatTargets<'_>,
     dialogs: &mut DialogController,

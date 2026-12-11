@@ -93,7 +93,7 @@ fn is_cooperative(modes: &[SkirmishGameMode], mode_id: i32) -> bool {
 }
 
 /// The current mode (`[0xA8B23C]`) is Cooperative.
-pub(crate) fn current(session: &MatchSession) -> bool {
+pub fn current(session: &MatchSession) -> bool {
     session
         .network_setup()
         .is_some_and(|launch| launch.mode.class == MpModeClass::Cooperative)
@@ -239,7 +239,7 @@ pub(super) fn host_opened(
 /// C2's opening publish, still queued, carries them, and the partner's
 /// join (`+0x94`) names both players again. That join skips `+0x94`'s
 /// saved-campaign tail ([`guest_joined`]): `+0xAC` seats both without one.
-pub(crate) fn resume(
+pub fn resume(
     game_config: Option<&GameConfig>,
     skirmish_aux: &mut SkirmishAuxOwner,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
