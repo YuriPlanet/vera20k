@@ -261,10 +261,13 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupActionOutcome::OpenPageDialog => {
             crate::app::shell_wol::page::open_page_dialog(
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_account,
+                &mut state.frontend.wol_lobby_globals,
                 &mut state.dialogs,
-                &mut state.platform,
-                &mut state.match_state,
+                &state.platform.window,
+                &state.match_state.session,
+                &state.match_state.sim_runtime,
                 &state.strings,
                 &state.renderer,
                 None,
@@ -748,10 +751,13 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     // The page dialog 0xCF runs its own modal loop over C2/C9.
     if crate::app::shell_wol::page::open(state.frontend.wol.as_ref()) {
         crate::app::shell_wol::page::key_press(
-            &mut state.frontend,
+            state.frontend.wol.as_mut(),
+            &state.frontend.wol_account,
+            &mut state.frontend.wol_lobby_globals,
             &mut state.dialogs,
-            &mut state.platform,
-            &mut state.match_state,
+            &state.platform,
+            &state.match_state.session,
+            &state.match_state.sim_runtime,
             &state.strings,
             &state.renderer,
             code,
@@ -792,10 +798,10 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
     if crate::app::shell_wol::page::open(state.frontend.wol.as_ref()) {
         let mut sounds = UiSounds::default();
         crate::app::shell_wol::page::cursor_moved(
-            &mut state.frontend,
+            state.frontend.wol.as_mut(),
             &mut state.dialogs,
             &state.platform.window,
-            &state.match_state,
+            state.match_state.input.cursor_px(),
             &state.renderer,
             &mut sounds,
         );
@@ -835,10 +841,14 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     if crate::app::shell_wol::page::open(state.frontend.wol.as_ref()) {
         let mut sounds = UiSounds::default();
         crate::app::shell_wol::page::mouse(
-            &mut state.frontend,
+            state.frontend.wol.as_mut(),
+            &state.frontend.wol_account,
+            &mut state.frontend.wol_lobby_globals,
             &mut state.dialogs,
-            &mut state.platform,
-            &mut state.match_state,
+            &state.platform.window,
+            state.match_state.input.cursor_px(),
+            &state.match_state.session,
+            &state.match_state.sim_runtime,
             &state.strings,
             &state.renderer,
             &mut sounds,

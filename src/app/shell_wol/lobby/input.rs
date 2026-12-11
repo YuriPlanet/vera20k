@@ -24,18 +24,21 @@ use crate::render::gpu::GpuContext;
 /// authored pixels).
 pub(crate) fn sync(
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut crate::app::shell_wol::WolVisit>,
+    account: &crate::app::frontend::online_owners::WolAccountOwner,
+    buddies: &crate::app::shell_wol::buddies::WolBuddies,
+    lobby_globals: &super::WolLobbyGlobals,
+    wol_art: &crate::app::frontend::online_owners::WolArtOwner,
     strings: &Strings,
     renderer: &RendererState,
 ) {
-    let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
-    let create = create_layout(frontend.wol.as_ref(), &renderer.gpu);
-    let password = password_layout(frontend.wol.as_ref(), &renderer.gpu);
-    let filter = frontend.wol_lobby_globals.room_filter;
+    let layout = layout(wol.as_deref(), &renderer.gpu);
+    let create = create_layout(wol.as_deref(), &renderer.gpu);
+    let password = password_layout(wol.as_deref(), &renderer.gpu);
+    let filter = lobby_globals.room_filter;
     let font = &renderer.bit_font;
-    let Some(lobby) = frontend
-        .wol
-        .as_mut()
+    let Some(lobby) = wol
+        .as_deref_mut()
         .and_then(|visit| visit.lobby.as_deref_mut())
     else {
         return;
@@ -52,7 +55,16 @@ pub(crate) fn sync(
         false => password.rect_of(id),
     });
     ui.scroll_edits(&|text| font.text_width(text));
-    super::player_card::sync(shell_art, frontend, strings, &renderer.gpu);
+    super::player_card::sync(
+        shell_art,
+        wol,
+        account,
+        buddies,
+        lobby_globals,
+        wol_art,
+        strings,
+        &renderer.gpu,
+    );
 }
 
 /// The lobby's own dialog tree (`0x113` and its popups), while the lobby page
@@ -101,9 +113,9 @@ pub(super) fn takes_input(
     crate::app::input::precedence::route_page(frontend, saved_games, movies)
         == crate::app::input::precedence::ScreenPage::Wol
         && !shell_transition::blocks_shell_input(&frontend.slide_context(), exit)
-        && !App::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
+        && !crate::app::shell_wol::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
         && !super::page::open(frontend.wol.as_ref())
-        && App::wol_page_is_lobby(frontend.wol.as_ref())
+        && crate::app::shell_wol::wol_page_is_lobby(frontend.wol.as_ref())
         && lobby(frontend.wol.as_ref()).is_some_and(|lobby| {
             lobby.interactive() && lobby.ui.popup.is_none() && lobby.ui.card.is_none()
         })
@@ -133,23 +145,31 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
                 &name,
             ),
             WolLobbyEffect::CardButton(id) => super::player_card::button(
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_account,
+                &mut state.frontend.wol_buddies,
+                &mut state.frontend.wol_lobby_globals,
+                state.frontend.chrome.status_line_mut(),
                 &mut state.dialogs,
-                &mut state.platform,
-                &mut state.match_state,
+                &state.platform.window,
+                &state.match_state.session,
+                &state.match_state.sim_runtime,
                 &state.strings,
                 &state.renderer,
                 id,
             ),
             WolLobbyEffect::CardCountry(row) => super::player_card::country_picked(
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_account,
                 state.config.game_config(),
                 &mut state.settings,
                 row,
             ),
-            WolLobbyEffect::CardDismissed => {
-                super::player_card::dismissed(&mut state.frontend, &state.platform.window)
-            }
+            WolLobbyEffect::CardDismissed => super::player_card::dismissed(
+                state.frontend.wol.as_mut(),
+                state.frontend.chrome.status_line_mut(),
+                &state.platform.window,
+            ),
             WolLobbyEffect::Action(action) => {
                 if let Some(step) = dispatch(state, action) {
                     App::apply_step(state, step);
@@ -180,7 +200,11 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     };
     sync(
         &state.shell_art,
-        &mut state.frontend,
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_account,
+        &state.frontend.wol_buddies,
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.wol_art,
         &state.strings,
         &state.renderer,
     );
@@ -190,7 +214,11 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
         .key(key, text.as_deref());
     sync(
         &state.shell_art,
-        &mut state.frontend,
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_account,
+        &state.frontend.wol_buddies,
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.wol_art,
         &state.strings,
         &state.renderer,
     );
@@ -233,7 +261,11 @@ pub(crate) fn password_layout(
 fn pointer(state: &mut AppState, press: Option<bool>) {
     sync(
         &state.shell_art,
-        &mut state.frontend,
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_account,
+        &state.frontend.wol_buddies,
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.wol_art,
         &state.strings,
         &state.renderer,
     );

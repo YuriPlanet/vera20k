@@ -109,7 +109,7 @@ pub(crate) fn commit_open(
     }
     visit.page = WolPage::Options(Box::new(WolOptionsPage { shown, sound: None }));
     super::leaf::open_art(
-        frontend,
+        &mut frontend.wol_art,
         shell_layout,
         process_assets,
         renderer,
@@ -117,7 +117,7 @@ pub(crate) fn commit_open(
     );
     dialogs.reset_to(DIALOG);
     sync_gui(
-        frontend,
+        frontend.wol.as_ref(),
         dialogs,
         strings,
         &renderer.gpu,
@@ -189,7 +189,7 @@ pub(crate) fn commit_open_sound(
     // GameActive 0 skips the track list init (0x006B6485).
     page.sound = Some((positions, sliders_enabled));
     super::leaf::open_art(
-        frontend,
+        &mut frontend.wol_art,
         shell_layout,
         process_assets,
         renderer,
@@ -197,7 +197,7 @@ pub(crate) fn commit_open_sound(
     );
     dialogs.reset_to(SHELL_SOUND_PAGE.dialog);
     sync_gui(
-        frontend,
+        frontend.wol.as_ref(),
         dialogs,
         strings,
         &renderer.gpu,
@@ -221,7 +221,14 @@ pub(crate) fn commit_sound_back(
         page.sound = None;
     }
     dialogs.reset_to(DIALOG);
-    sync_gui(frontend, dialogs, strings, gpu, options_profile, audio);
+    sync_gui(
+        frontend.wol.as_ref(),
+        dialogs,
+        strings,
+        gpu,
+        options_profile,
+        audio,
+    );
 }
 
 /// A control's action; a close or Sound Options' slide is the returned
@@ -268,7 +275,7 @@ fn dispatch(
         }
         WolOptionsAction::SoundOptions => {
             // 0x2BC only hides under 0xD6: it shows the same states again.
-            if let Some(shown) = shown(frontend, dialogs)
+            if let Some(shown) = shown(frontend.wol.as_ref(), dialogs)
                 && let Some(page) = page_mut(frontend.wol.as_mut())
             {
                 page.shown = shown;
@@ -319,8 +326,8 @@ fn apply_lobby_music(audio: &mut AppAudioRuntime, enabled: bool) {
 }
 
 /// The shown page's dialog root, and whether it is `0xD6`'s.
-fn shown_root(frontend: &FrontendState, dialogs: &DialogController) -> Option<(NodeId, bool)> {
-    let WolPage::Options(page) = &frontend.wol.as_ref()?.page else {
+fn shown_root(wol: Option<&WolVisit>, dialogs: &DialogController) -> Option<(NodeId, bool)> {
+    let WolPage::Options(page) = &wol?.page else {
         return None;
     };
     let dialog = match page.sound {
@@ -334,62 +341,57 @@ fn shown_root(frontend: &FrontendState, dialogs: &DialogController) -> Option<(N
 
 /// `read` of the shown page's tree, when that is `0xD6` (`sound`) or `0x2BC`.
 fn read<'a, T>(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &'a DialogController,
     sound: bool,
     read: impl FnOnce(&'a Gui, NodeId) -> T,
 ) -> Option<T> {
-    let (root, on_sound) = shown_root(frontend, dialogs)?;
+    let (root, on_sound) = shown_root(wol, dialogs)?;
     (on_sound == sound).then(|| read(dialogs.gui(), root))
 }
 
 /// What the shown `0x2BC`'s boxes and list hold.
 pub(crate) fn shown(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &DialogController,
 ) -> Option<(WolPreferences, ChatTranslation)> {
-    read(frontend, dialogs, false, wol_options::shown)
+    read(wol, dialogs, false, wol_options::shown)
 }
 
 /// The visible volume controls' positions.
 pub(crate) fn sound_positions(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &DialogController,
 ) -> Option<[u8; 3]> {
-    read(
-        frontend,
-        dialogs,
-        !modern(frontend.wol.as_ref()),
-        sound::shell_sound_positions,
-    )
+    read(wol, dialogs, !modern(wol), sound::shell_sound_positions)
 }
 
 /// Builds the shown page's widgets (`0x2BC`'s or `0xD6`'s) under its dialog
 /// once, and puts them on the current layout.
 pub(crate) fn sync_gui(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
-    let options = layout(frontend.wol.as_ref(), gpu);
+    let options = layout(wol, gpu);
     let sound = sound_layout(gpu);
     let off = strings.table().map_or_else(
         || TRANSLATE_OFF_KEY.to_owned(),
         |csf| csf.text(TRANSLATE_OFF_KEY).into_owned(),
     );
-    let Some((root, _)) = shown_root(frontend, dialogs) else {
+    let Some((root, _)) = shown_root(wol, dialogs) else {
         return;
     };
-    let audio = modern(frontend.wol.as_ref()).then(|| {
+    let audio = modern(wol).then(|| {
         (
             crate::app::input::sound::volume_positions(options_profile),
             audio.launcher_audio_available(),
         )
     });
-    let Some(WolPage::Options(page)) = frontend.wol.as_ref().map(|visit| &visit.page) else {
+    let Some(WolPage::Options(page)) = wol.map(|visit| &visit.page) else {
         return;
     };
     let controller = dialogs;
@@ -427,7 +429,7 @@ fn transform_lobby_volumes(input: &[u8], profile: &RetailOptionsProfile) -> Vec<
 /// (`0x006B6382`/`0x006B63EA`/`0x006B6444`).
 fn handle_events(state: &mut AppState) {
     let raw = state.dialogs.drain_events();
-    let Some((root, on_sound)) = shown_root(&state.frontend, &state.dialogs) else {
+    let Some((root, on_sound)) = shown_root(state.frontend.wol.as_ref(), &state.dialogs) else {
         return;
     };
     let modern = modern(state.frontend.wol.as_ref());
@@ -558,7 +560,7 @@ fn handle_events(state: &mut AppState) {
 pub(super) fn cursor_moved(state: &mut AppState) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
-        &state.frontend,
+        state.frontend.wol.as_ref(),
         &mut state.dialogs,
         &state.strings,
         &state.renderer.gpu,
@@ -573,7 +575,7 @@ pub(super) fn cursor_moved(state: &mut AppState) {
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
-        &state.frontend,
+        state.frontend.wol.as_ref(),
         &mut state.dialogs,
         &state.strings,
         &state.renderer.gpu,
@@ -596,7 +598,7 @@ pub(super) fn key_press(
     _: Option<&str>,
 ) {
     if code == Some(winit::keyboard::KeyCode::Escape)
-        && translate_popup(&state.frontend, &state.dialogs).is_some()
+        && translate_popup(state.frontend.wol.as_ref(), &state.dialogs).is_some()
     {
         let event = vera20k_gui::InputEvent::Key(vera20k_gui::Key::Escape);
         state.dialogs.on_input(event);
@@ -608,10 +610,10 @@ pub(super) fn key_press(
 
 /// The open translation list, where it hits.
 pub(crate) fn translate_popup(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &DialogController,
 ) -> Option<ComboPopup> {
-    read(frontend, dialogs, false, |gui, root| {
+    read(wol, dialogs, false, |gui, root| {
         Some(
             gui.combo_drop_down(gui.find_id(root, TRANSLATE.into())?)?
                 .popup,
@@ -622,10 +624,10 @@ pub(crate) fn translate_popup(
 /// The status help under the pointer: the hovered `0x2BC` control's
 /// `0x006040B0` row; `0xD6` has none.
 pub(crate) fn status_key<'a>(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &'a DialogController,
 ) -> Option<&'a str> {
-    read(frontend, dialogs, false, |gui, _| page::hovered_key(gui))?
+    read(wol, dialogs, false, |gui, _| page::hovered_key(gui))?
 }
 
 #[cfg(all(test, tests_app))]

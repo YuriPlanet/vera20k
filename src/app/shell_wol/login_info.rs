@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use anyhow::Result;
 
-use crate::app::frontend::state::FrontendState;
+use super::WolVisit;
 use crate::util::time::{Duration, Instant};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
@@ -55,13 +55,10 @@ pub(super) fn refresh(login_info: &mut LoginInfo) {
 }
 
 /// Starts the read the page asked for and takes its answer.
-pub(crate) fn poll(frontend: &mut FrontendState) -> Option<Instant> {
-    let online_login = frontend
-        .wol
-        .as_ref()
+pub(crate) fn poll(wol: Option<&WolVisit>, info: &mut LoginInfo) -> Option<Instant> {
+    let online_login = wol
         .and_then(|visit| visit.login())
         .is_some_and(|login| login.policy == crate::ui::wol_login::LoginPolicy::Account);
-    let info = &mut frontend.login_info;
     let now = Instant::now();
     let due = online_login && info.refresh_at.is_some_and(|deadline| now >= deadline);
     if (std::mem::take(&mut info.wanted) || due) && info.read.is_none() {

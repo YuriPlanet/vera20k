@@ -258,6 +258,15 @@ pub(crate) fn advance_shell_exit<R, T>(
     shell_exit.take().map(|exit| exit.then)
 }
 
+/// The active teardown slide's dialog id and wave, if any dialog is sliding out.
+pub(crate) fn shell_exit_dialog_wave<T>(
+    shell_exit: &Option<ShellExit<T>>,
+) -> Option<(crate::ui::shell::descriptor::DialogResourceId, &ShellFrameWave)> {
+    shell_exit
+        .as_ref()
+        .map(|exit| (exit.kind.dialog_id(), &exit.wave))
+}
+
 /// The teardown slide of `kind` while it runs.
 pub(crate) fn shell_exit_wave<T>(
     shell_exit: &Option<ShellExit<T>>,

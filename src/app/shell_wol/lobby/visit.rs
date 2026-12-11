@@ -101,17 +101,21 @@ pub(super) fn visit_joined(
         runner.pending = None;
     }
     let listed = joined.members.clone();
-    sort_lobby(frontend, |lobby, sort, rank| {
-        let mut members = Vec::new();
-        for member in joined.members {
-            insert_member(&mut members, member, sort, rank);
-        }
-        lobby.visit = Some(LobbyVisit {
-            channel: joined.channel,
-            members,
-        });
-        lobby.ui.set_visiting(true);
-    });
+    sort_lobby(
+        frontend.wol.as_mut(),
+        &frontend.wol_lobby_globals,
+        |lobby, sort, rank| {
+            let mut members = Vec::new();
+            for member in joined.members {
+                insert_member(&mut members, member, sort, rank);
+            }
+            lobby.visit = Some(LobbyVisit {
+                channel: joined.channel,
+                members,
+            });
+            lobby.ui.set_visiting(true);
+        },
+    );
     request_listed(frontend, &listed);
     show_visit(
         frontend,
@@ -197,7 +201,11 @@ fn show_visit(
         lobby.covered = false;
         lobby.ui.set_commands(true, join, false);
     }
-    refill_players(frontend);
+    refill_players(
+        frontend.wol.as_mut(),
+        &frontend.wol_lobby_globals,
+        &frontend.multiplayer_shell_runtime,
+    );
     request_games(frontend.wol.as_mut());
 }
 
@@ -309,7 +317,11 @@ pub(crate) fn visit_ends(
     }
     runner.shown = false;
     runner.covered = false;
-    refill_players(frontend);
+    refill_players(
+        frontend.wol.as_mut(),
+        &frontend.wol_lobby_globals,
+        &frontend.multiplayer_shell_runtime,
+    );
     crate::app::shell_network_setup::show_room(
         window,
         renderer,
@@ -479,7 +491,11 @@ pub(super) fn visit_settles(
         lobby.members = visit.members;
         lobby.ui.set_commands(true, join, false);
     }
-    refill_players(frontend);
+    refill_players(
+        frontend.wol.as_mut(),
+        &frontend.wol_lobby_globals,
+        &frontend.multiplayer_shell_runtime,
+    );
     message_line(
         frontend,
         dialogs,
@@ -509,12 +525,20 @@ pub(super) fn visit_user_joined(frontend: &mut FrontendState, member: WolMember)
         frontend.wol.as_mut(),
         WolServiceRequest::HighScores(vec![key]),
     );
-    sort_lobby(frontend, |lobby, sort, rank| {
-        if let Some(visit) = lobby.visit.as_mut() {
-            insert_member(&mut visit.members, member, sort, rank);
-        }
-    });
-    refill_players(frontend);
+    sort_lobby(
+        frontend.wol.as_mut(),
+        &frontend.wol_lobby_globals,
+        |lobby, sort, rank| {
+            if let Some(visit) = lobby.visit.as_mut() {
+                insert_member(&mut visit.members, member, sort, rank);
+            }
+        },
+    );
+    refill_players(
+        frontend.wol.as_mut(),
+        &frontend.wol_lobby_globals,
+        &frontend.multiplayer_shell_runtime,
+    );
 }
 
 /// Another user left the lobby this player visits.
@@ -522,5 +546,9 @@ pub(super) fn visit_user_left(frontend: &mut FrontendState, name: String) {
     if let Some(visit) = lobby_mut(frontend.wol.as_mut()).and_then(|lobby| lobby.visit.as_mut()) {
         visit.members.retain(|member| member.name != name);
     }
-    refill_players(frontend);
+    refill_players(
+        frontend.wol.as_mut(),
+        &frontend.wol_lobby_globals,
+        &frontend.multiplayer_shell_runtime,
+    );
 }

@@ -80,7 +80,7 @@ pub(crate) fn poll_ui(state: &mut AppState) -> Option<crate::util::time::Instant
             &state.renderer,
         ),
         page::poll_scroll_repeat(
-            &state.frontend,
+            state.frontend.wol.as_ref(),
             &mut state.dialogs,
             &state.platform.window,
         ),
@@ -127,7 +127,7 @@ fn leaf_lists_open(frontend: &FrontendState, dialogs: &DialogController) -> bool
                 | WolPage::AddBuddyQuery(_)
                 | WolPage::MyInformation(_)
         )
-    ) || options::translate_popup(frontend, dialogs).is_some()
+    ) || options::translate_popup(frontend.wol.as_ref(), dialogs).is_some()
 }
 
 /// `0x0077DED0`, called only at `WOL_Main` entry (`0x0077B307`): the
@@ -920,6 +920,81 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
     open_lobby(state, true);
 }
 
+/// Builds `0x10E`'s widgets once (`filled`: the persona texts its init
+/// writes, `0x007989AA`) and puts them on the layout; the root.
+pub(crate) fn wol_welcome_sync(
+    controller: &mut DialogController,
+    renderer: &RendererState,
+    filled: &[(u16, String)],
+) -> Option<vera20k_gui::NodeId> {
+    let layout = crate::app::frontend::shell_layout::wol_welcome_layout(&renderer.gpu);
+    let spec = || crate::ui::wol_shell::spec(filled);
+    leaf::sync(
+        controller,
+        &renderer.bit_font,
+        WOL_WELCOME_DIALOG,
+        layout.page.scale,
+        spec,
+        |id| layout.rect_of(id),
+    )
+}
+
+/// `0x10E`'s persona texts as its statics show them, by control id.
+pub(crate) fn wol_welcome_texts(controller: &DialogController) -> Vec<(u16, String)> {
+    let ids = [0x06EF, 0x06F4, 0x06F5, 0x06F0, 0x06F1, 0x0701, 0x0797];
+    ids.map(|id| (id, leaf::text(controller, WOL_WELCOME_DIALOG, id)))
+        .into()
+}
+
+/// The control the top dialog's pointer holds (`SetCapture`), by id.
+pub(crate) fn wol_held(controller: &DialogController) -> Option<u16> {
+    let node = controller.pressed_node_in(controller.top_id()?)?;
+    controller
+        .gui()
+        .id_of(node)
+        .and_then(|id| u16::try_from(id).ok())
+}
+
+pub(crate) fn wol_page_is_lobby(wol: Option<&WolVisit>) -> bool {
+    matches!(wol.map(|visit| &visit.page), Some(WolPage::Lobby))
+}
+
+/// A box or the wait box (shown or still hidden) owns the input.
+pub(crate) fn wol_box_owns_input(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.message().is_some() || visit.waiting())
+}
+
+/// Start Game Now's `0x130` over Quick Match's backdrop takes the input.
+pub(crate) fn wol_quick_match_verify(protocol: Option<&NetworkSetupProtocol>) -> bool {
+    crate::app::shell_network_setup::quick_match(protocol)
+        && crate::app::shell_network_setup::verify(protocol).is_some()
+}
+
+/// VERA's Esc menu (`app::shell_menu`): the boxes, popups and player card
+/// over a page keep Esc.
+pub(crate) fn wol_leaves_escape(
+    wol: Option<&WolVisit>,
+    protocol: Option<&NetworkSetupProtocol>,
+) -> bool {
+    if wol_quick_match_verify(protocol) || page::open(wol) {
+        return false;
+    }
+    let Some(visit) = wol else {
+        return false;
+    };
+    !visit.waiting()
+        && match &visit.page {
+            WolPage::Login(login) => {
+                login.policy == crate::ui::wol_login::LoginPolicy::Legacy && login.account.is_none()
+            }
+            WolPage::Lobby => visit.lobby().is_some_and(|lobby| {
+                lobby.interactive() && lobby.ui.popup.is_none() && lobby.ui.card.is_none()
+            }),
+            WolPage::Buddy(dialog) => dialog.ui.add.is_none(),
+            _ => true,
+        }
+}
+
 impl App {
     /// State 2 (`0x0052DD57`) then `WOL_Main`: the lobby music takes over
     /// (`0x0077B2D7..0x0077B31D`) and `0x10E` is created after the empty
@@ -979,7 +1054,7 @@ impl App {
         }
         visit.page = WolPage::Welcome;
         leaf::open_art(
-            &mut state.frontend,
+            &mut state.frontend.wol_art,
             &state.shell_layout,
             &state.process_assets,
             &state.renderer,
@@ -988,42 +1063,7 @@ impl App {
         state.dialogs.reset_to(WOL_WELCOME_DIALOG);
         let filled =
             persona::welcome_texts(&state.frontend, state.config.game_config(), &state.strings);
-        Self::wol_welcome_sync(&mut state.dialogs, &state.renderer, &filled);
-    }
-
-    /// Builds `0x10E`'s widgets once (`filled`: the persona texts its init
-    /// writes, `0x007989AA`) and puts them on the layout; the root.
-    pub(crate) fn wol_welcome_sync(
-        controller: &mut DialogController,
-        renderer: &RendererState,
-        filled: &[(u16, String)],
-    ) -> Option<vera20k_gui::NodeId> {
-        let layout = crate::app::frontend::shell_layout::wol_welcome_layout(&renderer.gpu);
-        let spec = || crate::ui::wol_shell::spec(filled);
-        leaf::sync(
-            controller,
-            &renderer.bit_font,
-            WOL_WELCOME_DIALOG,
-            layout.page.scale,
-            spec,
-            |id| layout.rect_of(id),
-        )
-    }
-
-    /// `0x10E`'s persona texts as its statics show them, by control id.
-    pub(crate) fn wol_welcome_texts(controller: &DialogController) -> Vec<(u16, String)> {
-        let ids = [0x06EF, 0x06F4, 0x06F5, 0x06F0, 0x06F1, 0x0701, 0x0797];
-        ids.map(|id| (id, leaf::text(controller, WOL_WELCOME_DIALOG, id)))
-            .into()
-    }
-
-    /// The control the top dialog's pointer holds (`SetCapture`), by id.
-    pub(crate) fn wol_held(controller: &DialogController) -> Option<u16> {
-        let node = controller.pressed_node_in(controller.top_id()?)?;
-        controller
-            .gui()
-            .id_of(node)
-            .and_then(|id| u16::try_from(id).ok())
+        wol_welcome_sync(&mut state.dialogs, &state.renderer, &filled);
     }
 
     /// The pointer on the box over the page, else on the welcome. Owner-draw
@@ -1082,7 +1122,7 @@ impl App {
             }
             return;
         }
-        if Self::wol_welcome_sync(&mut state.dialogs, &state.renderer, &[]).is_none() {
+        if wol_welcome_sync(&mut state.dialogs, &state.renderer, &[]).is_none() {
             return;
         }
         // The dialog's hit test writes the status help on a move
@@ -1097,10 +1137,10 @@ impl App {
             leaf::Pointer::Move => {
                 let mut sounds = UiSounds::default();
                 let events = leaf::pointer(
-                    &mut state.frontend,
+                    state.frontend.chrome.status_line_mut(),
                     &mut state.dialogs,
                     &state.platform.window,
-                    &state.match_state,
+                    state.match_state.input.cursor_px(),
                     &mut sounds,
                     at,
                 );
@@ -1124,7 +1164,7 @@ impl App {
                 let result = leaf::pointer_quiet(
                     &mut state.dialogs,
                     &state.platform.window,
-                    &state.match_state,
+                    state.match_state.input.cursor_px(),
                     &mut sounds,
                     at,
                 );
@@ -1165,21 +1205,6 @@ impl App {
         }
     }
 
-    pub(super) fn wol_page_is_lobby(wol: Option<&WolVisit>) -> bool {
-        matches!(wol.map(|visit| &visit.page), Some(WolPage::Lobby))
-    }
-
-    /// A box or the wait box (shown or still hidden) owns the input.
-    pub(super) fn wol_box_owns_input(wol: Option<&WolVisit>) -> bool {
-        wol.is_some_and(|visit| visit.message().is_some() || visit.waiting())
-    }
-
-    /// Start Game Now's `0x130` over Quick Match's backdrop takes the input.
-    fn wol_quick_match_verify(protocol: Option<&NetworkSetupProtocol>) -> bool {
-        crate::app::shell_network_setup::quick_match(protocol)
-            && crate::app::shell_network_setup::verify(protocol).is_some()
-    }
-
     pub(super) fn handle_wol_mouse_move(state: &mut AppState) {
         Self::wol_pointer(state, leaf::Pointer::Move);
     }
@@ -1195,7 +1220,7 @@ impl App {
     /// The pointer on `0x130`, a page dialog, the page under it, or else on
     /// a box or the welcome. Quick Match and the lobby take none under a box.
     fn wol_pointer(state: &mut AppState, at: leaf::Pointer) {
-        if Self::wol_quick_match_verify(state.frontend.network_setup_protocol.as_ref()) {
+        if wol_quick_match_verify(state.frontend.network_setup_protocol.as_ref()) {
             let down = match at {
                 leaf::Pointer::Move => None,
                 at => Some(at == leaf::Pointer::Down),
@@ -1232,17 +1257,17 @@ impl App {
             return;
         }
         type Handlers = (fn(&mut AppState), fn(&mut AppState, bool));
-        let boxed = Self::wol_box_owns_input(state.frontend.wol.as_ref());
+        let boxed = wol_box_owns_input(state.frontend.wol.as_ref());
         let shown = state.frontend.wol.as_ref().map(|visit| &visit.page);
         let handlers: Option<Handlers> = match shown {
             _ if page::open(state.frontend.wol.as_ref()) => Some((
                 |state| {
                     let mut sounds = UiSounds::default();
                     page::cursor_moved(
-                        &mut state.frontend,
+                        state.frontend.wol.as_mut(),
                         &mut state.dialogs,
                         &state.platform.window,
-                        &state.match_state,
+                        state.match_state.input.cursor_px(),
                         &state.renderer,
                         &mut sounds,
                     );
@@ -1263,10 +1288,14 @@ impl App {
                 |state, pressed| {
                     let mut sounds = UiSounds::default();
                     page::mouse(
-                        &mut state.frontend,
+                        state.frontend.wol.as_mut(),
+                        &state.frontend.wol_account,
+                        &mut state.frontend.wol_lobby_globals,
                         &mut state.dialogs,
-                        &mut state.platform,
-                        &mut state.match_state,
+                        &state.platform.window,
+                        state.match_state.input.cursor_px(),
+                        &state.match_state.session,
+                        &state.match_state.sim_runtime,
                         &state.strings,
                         &state.renderer,
                         &mut sounds,
@@ -1506,31 +1535,6 @@ impl App {
         }
     }
 
-    /// VERA's Esc menu (`app::shell_menu`): the boxes, popups and player card
-    /// over a page keep Esc.
-    pub(super) fn wol_leaves_escape(frontend: &FrontendState) -> bool {
-        if Self::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
-            || page::open(frontend.wol.as_ref())
-        {
-            return false;
-        }
-        let Some(visit) = frontend.wol.as_ref() else {
-            return false;
-        };
-        !visit.waiting()
-            && match &visit.page {
-                WolPage::Login(login) => {
-                    login.policy == crate::ui::wol_login::LoginPolicy::Legacy
-                        && login.account.is_none()
-                }
-                WolPage::Lobby => visit.lobby().is_some_and(|lobby| {
-                    lobby.interactive() && lobby.ui.popup.is_none() && lobby.ui.card.is_none()
-                }),
-                WolPage::Buddy(dialog) => dialog.ui.add.is_none(),
-                _ => true,
-            }
-    }
-
     /// Android: BACK on the WOL lobby and its pages, which is the page's own
     /// Back: a popup cancels first, the Options and Quick Match pages close as
     /// their backs do, the chat view returns to the games, and the games leave
@@ -1645,8 +1649,7 @@ impl App {
         text: Option<&str>,
     ) {
         // 0x130 has no key handling.
-        if !pressed || Self::wol_quick_match_verify(state.frontend.network_setup_protocol.as_ref())
-        {
+        if !pressed || wol_quick_match_verify(state.frontend.network_setup_protocol.as_ref()) {
             return;
         }
         type KeyPress = fn(&mut AppState, Option<winit::keyboard::KeyCode>, Option<&str>);
@@ -1654,10 +1657,13 @@ impl App {
         let handler: Option<KeyPress> = match shown {
             _ if page::open(state.frontend.wol.as_ref()) => Some(|state, code, text| {
                 page::key_press(
-                    &mut state.frontend,
+                    state.frontend.wol.as_mut(),
+                    &state.frontend.wol_account,
+                    &mut state.frontend.wol_lobby_globals,
                     &mut state.dialogs,
-                    &mut state.platform,
-                    &mut state.match_state,
+                    &state.platform,
+                    &state.match_state.session,
+                    &state.match_state.sim_runtime,
                     &state.strings,
                     &state.renderer,
                     code,

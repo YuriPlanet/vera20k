@@ -1042,7 +1042,14 @@ impl WolCapture {
         );
         let message = player_card::layout(state.frontend.wol.as_ref(), &state.renderer.gpu).message;
         let countries = |state: &AppState| {
-            player_card::view(&state.frontend, &state.strings, &state.renderer.gpu)
+            player_card::view(
+                state.frontend.wol.as_ref(),
+                &state.frontend.wol_account,
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.strings,
+                &state.renderer.gpu,
+            )
                 .and_then(|view| view.countries.map(|list| (view.rows, list)))
         };
         // The open list's row for `locale` and the top row it should open at.

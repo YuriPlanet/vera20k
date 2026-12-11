@@ -420,18 +420,13 @@ fn client_code_names_only_its_layer_and_below() {
 /// deletes those it empties, by the lines the failure prints.
 #[rustfmt::skip]
 const LAYER_PINS: &[(&str, Layer, usize)] = &[
-    ("app/frontend/wol_welcome_render.rs", Layer::Entry, 3),
-    ("app/frontend/wol_welcome_render.rs", Layer::Navigation, 1),
     ("app/shell_wol.rs", Layer::Entry, 7),
-    ("app/shell_wol/buddies.rs", Layer::Entry, 1),
     ("app/shell_wol/buddy.rs", Layer::Entry, 5),
     ("app/shell_wol/buddy.rs", Layer::Navigation, 2),
-    ("app/shell_wol/leaf.rs", Layer::Entry, 3),
     ("app/shell_wol/lobby.rs", Layer::Entry, 5),
     ("app/shell_wol/lobby.rs", Layer::Navigation, 1),
     ("app/shell_wol/lobby/create.rs", Layer::Entry, 3),
     ("app/shell_wol/lobby/events.rs", Layer::Entry, 5),
-    ("app/shell_wol/lobby/help.rs", Layer::Entry, 1),
     ("app/shell_wol/lobby/input.rs", Layer::Entry, 5),
     ("app/shell_wol/lobby/input.rs", Layer::Navigation, 2),
     ("app/shell_wol/lobby/join.rs", Layer::Entry, 4),
@@ -440,16 +435,12 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/shell_wol/lobby/visit.rs", Layer::Entry, 3),
     ("app/shell_wol/login.rs", Layer::Entry, 5),
     ("app/shell_wol/login.rs", Layer::Navigation, 1),
-    ("app/shell_wol/login_info.rs", Layer::Entry, 1),
     ("app/shell_wol/my_info.rs", Layer::Entry, 5),
     ("app/shell_wol/options.rs", Layer::Entry, 5),
-    ("app/shell_wol/page.rs", Layer::Entry, 3),
     ("app/shell_wol/persona.rs", Layer::Entry, 5),
-    ("app/shell_wol/player_card.rs", Layer::Entry, 2),
     ("app/shell_wol/quick_match.rs", Layer::Entry, 5),
     ("app/shell_wol/quick_match.rs", Layer::Navigation, 2),
     ("app/shell_wol/service.rs", Layer::Entry, 6),
-    ("app/shell_wol/translation.rs", Layer::Entry, 2),
 ];
 
 /// The failure [`client_code_names_only_its_layer_and_below`] reports for

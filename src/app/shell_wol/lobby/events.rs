@@ -55,7 +55,10 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 refill_games(&mut state.frontend, &state.maps, &state.strings);
                 // The channel-list sink rebuilds an open 0x116's rows.
                 super::buddy::buddies_changed(
-                    &mut state.frontend,
+                    state.frontend.wol.as_mut(),
+                    &state.frontend.wol_buddies,
+                    &state.frontend.wol_lobby_globals,
+                    &state.frontend.multiplayer_shell_runtime,
                     &mut state.dialogs,
                     &state.platform.window,
                     &state.strings,
@@ -188,10 +191,16 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                         WolServiceRequest::HighScores(vec![key]),
                     );
                 }
-                sort_lobby(&mut state.frontend, |lobby, sort, rank| {
-                    lobby.user_joined(member, sort, rank)
-                });
-                refill_players(&mut state.frontend);
+                sort_lobby(
+                    state.frontend.wol.as_mut(),
+                    &state.frontend.wol_lobby_globals,
+                    |lobby, sort, rank| lobby.user_joined(member, sort, rank),
+                );
+                refill_players(
+                    state.frontend.wol.as_mut(),
+                    &state.frontend.wol_lobby_globals,
+                    &state.frontend.multiplayer_shell_runtime,
+                );
                 if in_setup_channel(
                     state.frontend.chrome.shell_route(),
                     state.frontend.network_setup_protocol.as_ref(),
@@ -252,7 +261,11 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 .iter()
                 .any(|member| member.name == name && member.flags & MEMBER_OPERATOR != 0);
             lobby.members.retain(|member| member.name != name);
-            refill_players(&mut state.frontend);
+            refill_players(
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.multiplayer_shell_runtime,
+            );
             if in_setup_channel(
                 state.frontend.chrome.shell_route(),
                 state.frontend.network_setup_protocol.as_ref(),
@@ -757,12 +770,12 @@ pub(in crate::app::shell_wol) fn located(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
+    _maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
+    _process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -772,7 +785,10 @@ pub(in crate::app::shell_wol) fn located(
 ) {
     // 0x007A9986: a pending buddy locate takes any answer first.
     if super::buddies::located(
-        frontend,
+        frontend.wol.as_mut(),
+        &mut frontend.wol_buddies,
+        &frontend.wol_lobby_globals,
+        &frontend.multiplayer_shell_runtime,
         dialogs,
         &platform.window,
         strings,
@@ -818,24 +834,36 @@ pub(in crate::app::shell_wol) fn located(
         text: text.encode_utf16().collect(),
         color: u32::MAX,
     };
-    if !super::page::current_window_line(
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        platform,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
-        strings,
-        renderer,
-        diag,
-        sounds,
-        settings,
-        line,
-    ) {
-        log::info!("WOL find result outside a transcript: {text}");
+    let session_mode = match_state.session_mode();
+    let outcome = {
+        let mut targets = frontend.chat_targets();
+        super::page::current_window_line(
+            renderer,
+            &mut targets,
+            dialogs,
+            shell_layout,
+            &match_state.session,
+            session_mode,
+            line,
+        )
+    };
+    match outcome {
+        super::page::PageLineOutcome::Ignored => {
+            log::info!("WOL find result outside a transcript: {text}");
+        }
+        super::page::PageLineOutcome::Handled => {}
+        super::page::PageLineOutcome::PostInMatch(row) => {
+            let mut ctx = match_state.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_wol_row(&mut ctx, sounds, &row);
+        }
     }
     if let Some(visit) = frontend.wol.as_mut() {
         visit.locate_name = None;
@@ -851,12 +879,12 @@ pub(in crate::app::shell_wol) fn page_result(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
+    _maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
+    _process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -875,25 +903,33 @@ pub(in crate::app::shell_wol) fn page_result(
         color: u32::MAX,
     };
     if result.is_ok() {
-        super::page::append_page_line(frontend, dialogs, renderer, line);
+        super::page::append_page_line(frontend.wol.as_mut(), dialogs, renderer, line);
     } else {
-        super::page::current_window_line(
-            frontend,
-            dialogs,
-            shell_layout,
-            maps,
-            platform,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            renderer,
-            diag,
-            sounds,
-            settings,
-            line,
-        );
+        let session_mode = match_state.session_mode();
+        let outcome = {
+            let mut targets = frontend.chat_targets();
+            super::page::current_window_line(
+                renderer,
+                &mut targets,
+                dialogs,
+                shell_layout,
+                &match_state.session,
+                session_mode,
+                line,
+            )
+        };
+        if let super::page::PageLineOutcome::PostInMatch(row) = outcome {
+            let mut ctx = match_state.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_wol_row(&mut ctx, sounds, &row);
+        }
     }
 }
 
@@ -1035,7 +1071,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
             lobby.covered = false;
         }
         super::leaf::open_art(
-            &mut state.frontend,
+            &mut state.frontend.wol_art,
             &state.shell_layout,
             &state.process_assets,
             &state.renderer,
@@ -1240,7 +1276,11 @@ pub(in crate::app::shell_wol) fn kicked(
         if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
             lobby.members.retain(|member| member.name != user.name);
         }
-        refill_players(&mut state.frontend);
+        refill_players(
+            state.frontend.wol.as_mut(),
+            &state.frontend.wol_lobby_globals,
+            &state.frontend.multiplayer_shell_runtime,
+        );
     }
 }
 
@@ -1345,7 +1385,7 @@ pub(in crate::app::shell_wol) fn page_received(
         );
         crate::app::input::messages::post_wol_row(&mut ctx, sounds, &row);
     } else {
-        super::page::append_page_line(frontend, dialogs, renderer, line.clone());
+        super::page::append_page_line(frontend.wol.as_mut(), dialogs, renderer, line.clone());
         // The walk down the stack stops at the first `0x53F`: the lobby's
         // (also while Options `0x2BC` hides it), C2/C9's, or `0x11E`'s.
         let route = frontend.chrome.shell_route();
@@ -1366,7 +1406,14 @@ pub(in crate::app::shell_wol) fn page_received(
                 line,
             );
         } else {
-            super::page::page_received_line(frontend, dialogs, &platform.window, renderer, line);
+            super::page::page_received_line(
+                frontend.wol.as_mut(),
+                &frontend.wol_buddies,
+                dialogs,
+                &platform.window,
+                renderer,
+                line,
+            );
         }
     }
     // 0x7A94ED..0x7A9510: with [0xB77E40] the pager gets the Quick Match

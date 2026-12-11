@@ -98,7 +98,7 @@ pub(super) fn open(
     if online {
         super::login_info::refresh(&mut frontend.login_info);
     }
-    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
+    super::leaf::open_art(&mut frontend.wol_art, shell_layout, process_assets, renderer, DIALOG);
     let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     sync(frontend, dialogs, renderer);
 }
@@ -575,10 +575,10 @@ pub(super) fn cursor_moved(
 ) {
     sync(frontend, dialogs, renderer);
     leaf::pointer(
-        frontend,
+        frontend.chrome.status_line_mut(),
         dialogs,
         window,
-        match_state,
+        match_state.input.cursor_px(),
         sounds,
         Pointer::Move,
     );
@@ -598,10 +598,10 @@ pub(super) fn mouse(
 ) -> Option<ClientStep> {
     sync(frontend, dialogs, renderer);
     let events = leaf::pointer(
-        frontend,
+        frontend.chrome.status_line_mut(),
         dialogs,
         window,
-        match_state,
+        match_state.input.cursor_px(),
         sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );

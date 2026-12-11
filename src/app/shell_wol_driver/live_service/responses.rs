@@ -644,22 +644,49 @@ pub(super) fn apply_response(
                     state.frontend.chrome.shell_route(),
                     state.frontend.chrome.screen(),
                 );
-                translation::show(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.platform,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.renderer,
-                    &state.diag,
-                    &mut sounds,
-                    &state.settings,
-                    line,
-                    target,
-                    &reply,
-                );
+                let session_mode = state.match_state.session_mode();
+                let in_match_line = {
+                    let mut targets = state.frontend.chat_targets();
+                    translation::show(
+                        &state.renderer,
+                        &mut targets,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.platform.window,
+                        &state.match_state.session,
+                        session_mode,
+                        &state.settings,
+                        line,
+                        target,
+                        &reply,
+                    )
+                };
+                if let Some(in_match) = in_match_line {
+                    let rgb = crate::app::input::messages::packet_player_line_rgb(
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        ),
+                        in_match.color,
+                    );
+                    let mut ctx = state.match_state.message_ctx(
+                        &state.platform,
+                        &state.renderer,
+                        &state.diag,
+                        &mut state.frontend,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.settings,
+                    );
+                    crate::app::input::messages::post_chat_line(
+                        &mut ctx,
+                        &mut sounds,
+                        &in_match.name,
+                        &in_match.text,
+                        rgb,
+                    );
+                }
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(

@@ -2749,7 +2749,10 @@ impl App {
             ScreenPage::Skirmish | ScreenPage::NetworkSetup => {
                 super::shell_skirmish::skirmish_leaves_escape(&frontend.skirmish_shell_state)
             }
-            ScreenPage::Wol => Self::wol_leaves_escape(frontend),
+            ScreenPage::Wol => crate::app::shell_wol::wol_leaves_escape(
+                frontend.wol.as_ref(),
+                frontend.network_setup_protocol.as_ref(),
+            ),
             _ => false,
         }
     }

@@ -77,7 +77,7 @@ pub(crate) fn layout(gpu: &GpuContext) -> WolBuddyLayout {
 
 /// Builds and places `0x116`'s widgets; the root.
 pub(crate) fn sync(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
 ) -> Option<NodeId> {
@@ -91,7 +91,7 @@ pub(crate) fn sync(
         |id| layout.rect_of(id),
     )?;
     // The painter's nodes, found once the tree is built.
-    if let Some(dialog) = page(frontend.wol.as_ref()) {
+    if let Some(dialog) = page(wol) {
         dialog.ui.nodes(dialogs.gui(), root);
     }
     Some(root)
@@ -99,13 +99,13 @@ pub(crate) fn sync(
 
 /// Shows the page in its widgets (under `0x115` too).
 fn present(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     strings: &Strings,
     renderer: &RendererState,
 ) {
     let unknown = strings.text(UNKNOWN_STATS_KEY);
-    sync(frontend, dialogs, renderer);
+    sync(wol, dialogs, renderer);
     let image = layout(&renderer.gpu).rect_of(crate::ui::wol_buddy::OBSERVER_IMAGE);
     let Some(root) = dialogs.root_in(DIALOG) else {
         return;
@@ -120,7 +120,7 @@ fn present(
         vera20k_gui::Prop::HitRect,
         hit,
     );
-    if let Some(WolPage::Buddy(dialog)) = frontend.wol.as_ref().map(|visit| &visit.page) {
+    if let Some(WolPage::Buddy(dialog)) = wol.map(|visit| &visit.page) {
         dialog.ui.present(dialogs.gui_mut(), root, &unknown);
     }
 }
@@ -179,10 +179,10 @@ pub(super) fn open_dialog(
     }));
     frontend.chrome.set_shell_route(ShellRoute::Wol);
     let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
-    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
+    super::leaf::open_art(&mut frontend.wol_art, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
-    super::buddies::restart(frontend);
-    present(frontend, dialogs, strings, renderer);
+    super::buddies::restart(frontend.wol.as_mut(), &mut frontend.wol_buddies);
+    present(frontend.wol.as_ref(), dialogs, strings, renderer);
     window.request_redraw();
 }
 
@@ -537,31 +537,39 @@ fn texts(wol: Option<&WolVisit>, strings: &Strings) -> BuddyTexts {
 /// The mirror changed: an open `0x116` rebuilds its rows (`0x0079AF10`);
 /// after the buddy list Refresh is enabled again (`KillTimer(0x704)`).
 pub(super) fn buddies_changed(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    buddies: &super::buddies::WolBuddies,
+    lobby_globals: &super::lobby::WolLobbyGlobals,
+    runtime: &crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     renderer: &RendererState,
     list_arrived: bool,
 ) {
-    if !page_open(frontend.wol.as_ref()) {
+    if !page_open(wol.as_deref()) {
         return;
     }
-    rows(frontend, strings);
-    if list_arrived && let Some(dialog) = page_mut(frontend.wol.as_mut()) {
+    rows(wol.as_deref_mut(), buddies, lobby_globals, runtime, strings);
+    if list_arrived && let Some(dialog) = page_mut(wol.as_deref_mut()) {
         dialog.refresh_at = None;
         dialog.ui.set_enabled(REFRESH, true);
     }
-    present(frontend, dialogs, strings, renderer);
+    present(wol.as_deref(), dialogs, strings, renderer);
     window.request_redraw();
 }
 
 /// `0x0079AF10`: every buddy's row, the selection found again, then the
 /// enables and statistics.
-fn rows(frontend: &mut FrontendState, strings: &Strings) {
-    let texts = texts(frontend.wol.as_ref(), strings);
-    let games = super::lobby::games(frontend.wol.as_ref());
-    let buddies = &frontend.wol_buddies;
+fn rows(
+    mut wol: Option<&mut WolVisit>,
+    buddies: &super::buddies::WolBuddies,
+    lobby_globals: &super::lobby::WolLobbyGlobals,
+    runtime: &crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
+    strings: &Strings,
+) {
+    let texts = texts(wol.as_deref(), strings);
+    let games = super::lobby::games(wol.as_deref());
     let rows: Vec<WolBuddyRow> = buddies
         .names()
         .iter()
@@ -576,17 +584,22 @@ fn rows(frontend: &mut FrontendState, strings: &Strings) {
         })
         .collect();
     let selected = buddies.selected().to_owned();
-    if let Some(dialog) = page_mut(frontend.wol.as_mut()) {
+    if let Some(dialog) = page_mut(wol.as_deref_mut()) {
         dialog.ui.update_rows(rows, &selected);
     }
-    enables(frontend, strings);
+    enables(wol, buddies, lobby_globals, runtime, strings);
 }
 
 /// The Remove, Join and Page enables, then `0x0079C040`.
-fn enables(frontend: &mut FrontendState, strings: &Strings) {
-    let observer = frontend.multiplayer_shell_runtime.lan_observer();
-    let games = super::lobby::games(frontend.wol.as_ref());
-    let buddies = &frontend.wol_buddies;
+fn enables(
+    mut wol: Option<&mut WolVisit>,
+    buddies: &super::buddies::WolBuddies,
+    lobby_globals: &super::lobby::WolLobbyGlobals,
+    runtime: &crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
+    strings: &Strings,
+) {
+    let observer = runtime.lan_observer();
+    let games = super::lobby::games(wol.as_deref());
     let selected = buddies.selected();
     let status = buddies.status(selected);
     let join = join_enabled(
@@ -595,27 +608,29 @@ fn enables(frontend: &mut FrontendState, strings: &Strings) {
         buddies.channel(selected),
         games,
         observer,
-        super::lobby::squad_id(frontend.wol.as_ref()),
+        super::lobby::squad_id(wol.as_deref()),
     );
     let page = page_enabled(selected, status);
     let remove = !selected.is_empty();
-    if let Some(dialog) = page_mut(frontend.wol.as_mut()) {
+    if let Some(dialog) = page_mut(wol.as_deref_mut()) {
         dialog.ui.set_enables(remove, join, page);
     }
-    stats(frontend, strings);
+    stats(wol, buddies, lobby_globals, strings);
 }
 
 /// The ladder sink while `0x116` is open: `0x0079C040`.
 pub(super) fn stats_changed(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    buddies: &super::buddies::WolBuddies,
+    lobby_globals: &super::lobby::WolLobbyGlobals,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     renderer: &RendererState,
 ) {
-    if page_open(frontend.wol.as_ref()) {
-        stats(frontend, strings);
-        present(frontend, dialogs, strings, renderer);
+    if page_open(wol.as_deref()) {
+        stats(wol.as_deref_mut(), buddies, lobby_globals, strings);
+        present(wol.as_deref(), dialogs, strings, renderer);
         window.request_redraw();
     }
 }
@@ -623,9 +638,14 @@ pub(super) fn stats_changed(
 /// `0x0079C040`: no selection empties the heading and statistics;
 /// otherwise `GUI:UserProfileLabel` names the buddy and the ladder table
 /// (by lowered name) gives the five values, or `GUI:UnknownStats`.
-fn stats(frontend: &mut FrontendState, strings: &Strings) {
+fn stats(
+    wol: Option<&mut WolVisit>,
+    buddies: &super::buddies::WolBuddies,
+    lobby_globals: &super::lobby::WolLobbyGlobals,
+    strings: &Strings,
+) {
     use crate::assets::csf_file::{CsfArg, format_csf};
-    let selected = frontend.wol_buddies.selected().to_owned();
+    let selected = buddies.selected().to_owned();
     let texts = if selected.is_empty() {
         [HEADING]
             .into_iter()
@@ -637,10 +657,7 @@ fn stats(frontend: &mut FrontendState, strings: &Strings) {
             &strings.text("GUI:UserProfileLabel"),
             &[CsfArg::Str(&selected)],
         );
-        let record = frontend
-            .wol_lobby_globals
-            .ladder()
-            .get(&selected.to_ascii_lowercase());
+        let record = lobby_globals.ladder().get(&selected.to_ascii_lowercase());
         let values = match record {
             Some(record) => [
                 record.wins,
@@ -656,7 +673,7 @@ fn stats(frontend: &mut FrontendState, strings: &Strings) {
             .chain(STATS.into_iter().zip(values))
             .collect()
     };
-    if let Some(dialog) = page_mut(frontend.wol.as_mut()) {
+    if let Some(dialog) = page_mut(wol) {
         dialog.ui.texts = Some(texts);
     }
 }
@@ -696,10 +713,17 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
         }
         WolBuddyAction::Select(name) => {
             state.frontend.wol_buddies.set_selected(name);
-            enables(&mut state.frontend, &state.strings);
+            enables(
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.multiplayer_shell_runtime,
+                &state.strings,
+            );
         }
         WolBuddyAction::Page => super::page::open_received_modal(
-            &mut state.frontend,
+            state.frontend.wol.as_mut(),
+            &state.frontend.wol_buddies,
             &mut state.dialogs,
             &state.platform.window,
             &state.renderer,
@@ -721,24 +745,50 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
             close_add(&mut state.frontend, &mut state.dialogs);
             let local = local_nickname(&state.frontend.wol_account);
             if state.frontend.wol_buddies.valid_new(&name, &local) {
-                super::buddies::add(&mut state.frontend, name);
+                super::buddies::add(
+                    state.frontend.wol.as_mut(),
+                    &mut state.frontend.wol_buddies,
+                    name,
+                );
             }
-            rows(&mut state.frontend, &state.strings);
+            rows(
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.multiplayer_shell_runtime,
+                &state.strings,
+            );
         }
         WolBuddyAction::CloseAdd => {
             close_add(&mut state.frontend, &mut state.dialogs);
-            rows(&mut state.frontend, &state.strings);
+            rows(
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.multiplayer_shell_runtime,
+                &state.strings,
+            );
         }
         WolBuddyAction::Remove(name) => {
-            super::buddies::remove(&mut state.frontend, &name);
+            super::buddies::remove(
+                state.frontend.wol.as_mut(),
+                &mut state.frontend.wol_buddies,
+                &name,
+            );
             state.frontend.wol_buddies.clear_selected();
             if let Some(dialog) = page_mut(state.frontend.wol.as_mut()) {
                 dialog.ui.delete_row(&name);
             }
-            rows(&mut state.frontend, &state.strings);
+            rows(
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.multiplayer_shell_runtime,
+                &state.strings,
+            );
         }
         WolBuddyAction::Refresh => {
-            super::buddies::refresh(&mut state.frontend);
+            super::buddies::refresh(state.frontend.wol.as_mut(), &mut state.frontend.wol_buddies);
             if let Some(dialog) = page_mut(state.frontend.wol.as_mut()) {
                 dialog.refresh_at = Some(Instant::now() + REFRESH_HOLD);
             }
@@ -749,7 +799,7 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
             .set_lan_observer(observer),
     }
     present(
-        &state.frontend,
+        state.frontend.wol.as_ref(),
         &mut state.dialogs,
         &state.strings,
         &state.renderer,
@@ -803,13 +853,13 @@ pub(super) fn cursor_moved(
     if add_open(frontend.wol.as_ref()) {
         sync_add(dialogs, renderer);
     } else {
-        sync(frontend, dialogs, renderer);
+        sync(frontend.wol.as_ref(), dialogs, renderer);
     }
     leaf::pointer(
-        frontend,
+        frontend.chrome.status_line_mut(),
         dialogs,
         window,
-        match_state,
+        match_state.input.cursor_px(),
         sounds,
         Pointer::Move,
     );
@@ -824,10 +874,10 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         sync_add(&mut state.dialogs, &state.renderer);
         let mut sounds = UiSounds::default();
         let events = leaf::pointer(
-            &mut state.frontend,
+            state.frontend.chrome.status_line_mut(),
             &mut state.dialogs,
             &state.platform.window,
-            &state.match_state,
+            state.match_state.input.cursor_px(),
             &mut sounds,
             at,
         );
@@ -853,21 +903,21 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         }
         return;
     }
-    if sync(&state.frontend, &mut state.dialogs, &state.renderer).is_none() {
+    if sync(state.frontend.wol.as_ref(), &mut state.dialogs, &state.renderer).is_none() {
         return;
     }
     present(
-        &state.frontend,
+        state.frontend.wol.as_ref(),
         &mut state.dialogs,
         &state.strings,
         &state.renderer,
     );
     let mut sounds = UiSounds::default();
     let events = leaf::pointer(
-        &mut state.frontend,
+        state.frontend.chrome.status_line_mut(),
         &mut state.dialogs,
         &state.platform.window,
-        &state.match_state,
+        state.match_state.input.cursor_px(),
         &mut sounds,
         at,
     );
@@ -934,7 +984,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         }
     }
     present(
-        &state.frontend,
+        state.frontend.wol.as_ref(),
         &mut state.dialogs,
         &state.strings,
         &state.renderer,
@@ -1001,10 +1051,10 @@ pub(super) fn poll(
         leaf::poll(dialogs, window, true),
     ];
     if tick {
-        super::buddies::timer(frontend, now);
+        super::buddies::timer(frontend.wol.as_mut(), &mut frontend.wol_buddies, now);
     }
     if reenabled {
-        present(frontend, dialogs, strings, renderer);
+        present(frontend.wol.as_ref(), dialogs, strings, renderer);
         window.request_redraw();
     }
     deadlines.into_iter().flatten().min()

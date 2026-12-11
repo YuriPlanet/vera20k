@@ -17,8 +17,11 @@ use crate::util::time::{Duration, Instant};
 use std::collections::{HashMap, VecDeque};
 
 use super::service::{self, WolLadderRecord, WolServiceRequest};
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::online_owners::WolAccountOwner;
+use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::renderer_state::RendererState;
+use crate::app::shell_wol::WolVisit;
+use crate::app::shell_wol::lobby::WolLobbyGlobals;
 use crate::app::strings::Strings;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::wol_lobby::{GAME_CHANNEL, WolChannel};
@@ -198,23 +201,23 @@ pub(crate) fn valid_new_buddy(names: &[String], name: &str, local: &str) -> bool
 }
 
 /// The pending-locate kick: API+0x60 for the next queued name.
-fn kick_locate(frontend: &mut FrontendState) {
-    let modern_ui = frontend.wol.as_ref().is_none_or(|visit| visit.modern_ui());
-    if let Some(name) = frontend.wol_buddies.next_locate(Instant::now(), modern_ui) {
-        service::request(frontend.wol.as_mut(), WolServiceRequest::Locate(name));
+fn kick_locate(mut wol: Option<&mut WolVisit>, buddies: &mut WolBuddies) {
+    let modern_ui = wol.as_deref().is_none_or(|visit| visit.modern_ui());
+    if let Some(name) = buddies.next_locate(Instant::now(), modern_ui) {
+        service::request(wol.as_deref_mut(), WolServiceRequest::Locate(name));
     }
 }
 
 /// `0x0079D110`: up to ten names of the ladder queue to the ladder API,
 /// as ladder and high-score requests.
-pub(super) fn request_ladder(frontend: &mut FrontendState) {
-    let names = frontend.wol_buddies.ladder_batch();
+pub(super) fn request_ladder(mut wol: Option<&mut WolVisit>, buddies: &mut WolBuddies) {
+    let names = buddies.ladder_batch();
     if !names.is_empty() {
         service::request(
-            frontend.wol.as_mut(),
+            wol.as_deref_mut(),
             WolServiceRequest::LadderRecords(names.clone()),
         );
-        service::request(frontend.wol.as_mut(), WolServiceRequest::HighScores(names));
+        service::request(wol, WolServiceRequest::HighScores(names));
     }
 }
 
@@ -222,79 +225,76 @@ pub(super) fn request_ladder(frontend: &mut FrontendState) {
 /// (`0x00787BC8..`): the mirror cleared, API+0xDC, then outside Quick
 /// Match the status refresh `0x0079CE70`, then the ladder queue from the
 /// (empty) buddies (`0x0079D2F0`).
-pub(super) fn restart(frontend: &mut FrontendState) {
-    frontend.wol_buddies.clear();
-    service::request(frontend.wol.as_mut(), WolServiceRequest::ListBuddies);
-    if !super::quick_match::mode_active(frontend.wol.as_ref()) {
-        refresh(frontend);
+pub(super) fn restart(mut wol: Option<&mut WolVisit>, buddies: &mut WolBuddies) {
+    buddies.clear();
+    service::request(wol.as_deref_mut(), WolServiceRequest::ListBuddies);
+    if !super::quick_match::mode_active(wol.as_deref()) {
+        refresh(wol.as_deref_mut(), buddies);
     }
-    let buddies = &mut frontend.wol_buddies;
     buddies.ladder_queue = buddies.names.iter().cloned().collect();
-    request_ladder(frontend);
+    request_ladder(wol, buddies);
 }
 
 /// `0x0079CE70` (and Refresh `0x704`, the timer body without its 30 s
 /// test): the game list with autoping (`0x0077EF90(0x29, 1)`), the locate
 /// queue rebuilt from the buddies and one locate started.
-pub(super) fn refresh(frontend: &mut FrontendState) {
-    let buddies = &mut frontend.wol_buddies;
+pub(super) fn refresh(mut wol: Option<&mut WolVisit>, buddies: &mut WolBuddies) {
     buddies.games_at = Some(Instant::now());
     buddies.queue = buddies.names.iter().cloned().collect();
     service::request(
-        frontend.wol.as_mut(),
+        wol.as_deref_mut(),
         WolServiceRequest::ListChannels {
             kind: GAME_CHANNEL,
             flags: 1,
         },
     );
-    kick_locate(frontend);
+    kick_locate(wol, buddies);
 }
 
 /// `0x116`'s `WM_TIMER` 0 (every 1000 ms): the refresh once more than 30 s
 /// passed since the last one.
-pub(super) fn timer(frontend: &mut FrontendState, now: Instant) {
-    let due = frontend
-        .wol_buddies
+pub(super) fn timer(wol: Option<&mut WolVisit>, buddies: &mut WolBuddies, now: Instant) {
+    let due = buddies
         .games_at
         .is_none_or(|at| now.saturating_duration_since(at) > GAMES_REFRESH);
     if due {
-        refresh(frontend);
+        refresh(wol, buddies);
     }
 }
 
 /// `0x0079DFE0`'s Add after API+0xE0: a name the sink has not already added
 /// joins the mirror, a locate starts and the ladder is asked.
-pub(super) fn add(frontend: &mut FrontendState, name: String) {
+pub(super) fn add(mut wol: Option<&mut WolVisit>, buddies: &mut WolBuddies, name: String) {
     service::request(
-        frontend.wol.as_mut(),
+        wol.as_deref_mut(),
         WolServiceRequest::AddBuddy(name.clone()),
     );
-    let buddies = &mut frontend.wol_buddies;
     if !buddies
         .names
         .iter()
         .any(|known| known.eq_ignore_ascii_case(&name))
     {
         buddies.append(name);
-        kick_locate(frontend);
+        kick_locate(wol.as_deref_mut(), buddies);
     }
-    request_ladder(frontend);
+    request_ladder(wol, buddies);
 }
 
 /// `0x0079CBA0`, then API+0xE4.
-pub(super) fn remove(frontend: &mut FrontendState, name: &str) {
-    frontend.wol_buddies.remove(name);
-    service::request(
-        frontend.wol.as_mut(),
-        WolServiceRequest::RemoveBuddy(name.to_owned()),
-    );
+pub(super) fn remove(wol: Option<&mut WolVisit>, buddies: &mut WolBuddies, name: &str) {
+    buddies.remove(name);
+    service::request(wol, WolServiceRequest::RemoveBuddy(name.to_owned()));
 }
 
 /// The buddy-list sink `0x007AC220`: each valid user joins the mirror and
 /// a locate starts; then the ladder is asked and an open `0x116` rebuilds
 /// its rows and enables Refresh again.
 pub(super) fn buddy_list_received(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    buddies: &mut WolBuddies,
+    account: &WolAccountOwner,
+    lobby_globals: &WolLobbyGlobals,
+    runtime: &MultiplayerShellRuntime,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
@@ -304,35 +304,58 @@ pub(super) fn buddy_list_received(
     let Ok(users) = result else {
         return;
     };
-    let local = frontend.wol_account.nickname().to_owned();
+    let local = account.nickname().to_owned();
     for user in users {
-        if frontend.wol_buddies.valid_new(&user, &local) {
-            frontend.wol_buddies.append(user);
-            kick_locate(frontend);
+        if buddies.valid_new(&user, &local) {
+            buddies.append(user);
+            kick_locate(wol.as_deref_mut(), buddies);
         }
     }
-    request_ladder(frontend);
-    super::buddy::buddies_changed(frontend, dialogs, window, strings, renderer, true);
+    request_ladder(wol.as_deref_mut(), buddies);
+    super::buddy::buddies_changed(
+        wol,
+        buddies,
+        lobby_globals,
+        runtime,
+        dialogs,
+        window,
+        strings,
+        renderer,
+        true,
+    );
 }
 
 /// The find sink while a buddy locate is pending: the answer becomes that
 /// buddy's status, an open `0x116` rebuilds its rows, and the next queued
 /// name is located at once. False when no buddy locate is pending.
 pub(super) fn located(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    buddies: &mut WolBuddies,
+    lobby_globals: &WolLobbyGlobals,
+    runtime: &MultiplayerShellRuntime,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     renderer: &RendererState,
     result: &Result<WolChannel, u32>,
 ) -> bool {
-    let Some((name, _)) = frontend.wol_buddies.locating.take() else {
+    let Some((name, _)) = buddies.locating.take() else {
         return false;
     };
-    let games = super::lobby::games(frontend.wol.as_ref()).to_vec();
-    frontend.wol_buddies.located(name, result, &games);
-    super::buddy::buddies_changed(frontend, dialogs, window, strings, renderer, false);
-    kick_locate(frontend);
+    let games = super::lobby::games(wol.as_deref()).to_vec();
+    buddies.located(name, result, &games);
+    super::buddy::buddies_changed(
+        wol.as_deref_mut(),
+        buddies,
+        lobby_globals,
+        runtime,
+        dialogs,
+        window,
+        strings,
+        renderer,
+        false,
+    );
+    kick_locate(wol, buddies);
     true
 }
 
@@ -350,17 +373,20 @@ const LADDER_TABLE_LIMIT: usize = 2000;
 /// in VERA; the `0x57F` ladder list it fills instead of the player list is
 /// not ported.
 pub(super) fn ladder_received(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
+    buddies: &mut WolBuddies,
+    lobby_globals: &mut WolLobbyGlobals,
+    runtime: &MultiplayerShellRuntime,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     renderer: &RendererState,
     records: Vec<WolLadderRecord>,
 ) {
-    if frontend.wol.as_ref().is_none_or(|visit| visit.in_game) || records.is_empty() {
+    if wol.as_deref().is_none_or(|visit| visit.in_game) || records.is_empty() {
         return;
     }
-    let ladder = frontend.wol_lobby_globals.ladder_mut();
+    let ladder = lobby_globals.ladder_mut();
     if ladder.len() > LADDER_TABLE_LIMIT {
         ladder.clear();
     }
@@ -369,15 +395,22 @@ pub(super) fn ladder_received(
             continue;
         }
         let name = record.name.clone();
-        frontend
-            .wol_lobby_globals
+        lobby_globals
             .ladder_mut()
             .insert(name.to_ascii_lowercase(), record);
-        super::lobby::rank_changed(frontend, &name);
+        super::lobby::rank_changed(wol.as_deref_mut(), lobby_globals, &name);
     }
-    super::lobby::refill_players(frontend);
-    request_ladder(frontend);
-    super::buddy::stats_changed(frontend, dialogs, window, strings, renderer);
+    super::lobby::refill_players(wol.as_deref_mut(), lobby_globals, runtime);
+    request_ladder(wol.as_deref_mut(), buddies);
+    super::buddy::stats_changed(
+        wol,
+        buddies,
+        lobby_globals,
+        dialogs,
+        window,
+        strings,
+        renderer,
+    );
 }
 
 #[cfg(all(test, tests_app))]

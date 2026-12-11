@@ -125,7 +125,11 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
     lobby.covered = false;
     close_wait(&mut state.frontend, &mut state.dialogs);
     refill_games(&mut state.frontend, &state.maps, &state.strings);
-    refill_players(&mut state.frontend);
+    refill_players(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.multiplayer_shell_runtime,
+    );
     if close {
         close_runner(state);
     } else if entry {
@@ -230,9 +234,13 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
     runner.step = Step::Ready;
     let listed = joined.members.clone();
     let channel = joined.channel.clone();
-    sort_lobby(&mut state.frontend, |lobby, sort, rank| {
-        lobby.users_listed(channel, joined.members, sort, rank);
-    });
+    sort_lobby(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        |lobby, sort, rank| {
+            lobby.users_listed(channel, joined.members, sort, rank);
+        },
+    );
     request_listed(&mut state.frontend, &listed);
     if joined.channel.kind == GAME_CHANNEL {
         close_wait(&mut state.frontend, &mut state.dialogs);
@@ -330,7 +338,11 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         lobby.ui.set_commands(true, join, true);
     }
     refill_lobbies(state.frontend.wol.as_mut());
-    refill_players(&mut state.frontend);
+    refill_players(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.multiplayer_shell_runtime,
+    );
     if entry {
         entry_shown(&mut state.frontend, &mut state.dialogs);
     } else {

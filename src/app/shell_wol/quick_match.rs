@@ -313,7 +313,7 @@ pub(crate) fn sync(
     renderer: &RendererState,
 ) -> Option<NodeId> {
     let layout = layout(wol, &renderer.gpu);
-    let boxed = App::wol_box_owns_input(wol);
+    let boxed = super::wol_box_owns_input(wol);
     let root = leaf::sync(
         dialogs,
         &renderer.bit_font,
@@ -581,7 +581,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
     );
     // 0x0079FEAC..0x0079FF3E: the buddy mirror restarts (API+0xDC; modes
     // 1-3 skip 0x0079CE70), then the ladder queue.
-    super::buddies::restart(&mut state.frontend);
+    super::buddies::restart(state.frontend.wol.as_mut(), &mut state.frontend.wol_buddies);
     advance(state);
 }
 
@@ -606,7 +606,7 @@ fn open_dialog(
     }));
     frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::Wol);
     let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
-    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
+    super::leaf::open_art(&mut frontend.wol_art, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
 }
 
@@ -2324,10 +2324,10 @@ pub(super) fn cursor_moved(
 ) {
     sync(frontend.wol.as_ref(), dialogs, renderer);
     leaf::pointer(
-        frontend,
+        frontend.chrome.status_line_mut(),
         dialogs,
         window,
-        match_state,
+        match_state.input.cursor_px(),
         sounds,
         Pointer::Move,
     );
@@ -2362,10 +2362,10 @@ pub(super) fn mouse(
         return None;
     }
     let events = leaf::pointer(
-        frontend,
+        frontend.chrome.status_line_mut(),
         dialogs,
         window,
-        match_state,
+        match_state.input.cursor_px(),
         sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
@@ -2469,7 +2469,7 @@ pub(crate) fn add_buddy_answered(
         .unwrap_or_default();
     let local = nickname(&frontend.wol_account);
     if yes && frontend.wol_buddies.valid_new(&opponent, &local) {
-        super::buddies::add(frontend, opponent);
+        super::buddies::add(frontend.wol.as_mut(), &mut frontend.wol_buddies, opponent);
     }
     ClientStep::Now(Box::new(welcome))
 }

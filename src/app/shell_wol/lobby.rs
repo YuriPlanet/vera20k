@@ -1036,10 +1036,18 @@ pub(super) fn squad(
             member.clan_tag = squad.tag.clone();
             member.clan_name = squad.name.clone();
         }
-        insert_members(frontend, matched);
+        insert_members(
+            frontend.wol.as_mut(),
+            &frontend.wol_lobby_globals,
+            matched,
+        );
     }
     if last {
-        refill_players(frontend);
+        refill_players(
+            frontend.wol.as_mut(),
+            &frontend.wol_lobby_globals,
+            &frontend.multiplayer_shell_runtime,
+        );
     }
 }
 
@@ -1117,15 +1125,11 @@ fn ladder_rank(
 /// The runner with the player sort `[0xB77E48]` and the ladder rank
 /// `0x00782320` sorts by.
 fn sort_lobby(
-    frontend: &mut FrontendState,
+    wol: Option<&mut WolVisit>,
+    globals: &WolLobbyGlobals,
     then: impl FnOnce(&mut WolLobby, PlayerSort, &dyn Fn(&str) -> i32),
 ) {
-    let globals = &frontend.wol_lobby_globals;
-    let Some(lobby) = frontend
-        .wol
-        .as_mut()
-        .and_then(|visit| visit.lobby.as_deref_mut())
-    else {
+    let Some(lobby) = wol.and_then(|visit| visit.lobby.as_deref_mut()) else {
         return;
     };
     then(lobby, globals.player_sort, &|name: &str| {
@@ -1134,8 +1138,12 @@ fn sort_lobby(
 }
 
 /// Each member joins the lobby's users by the player sort.
-fn insert_members(frontend: &mut FrontendState, members: impl IntoIterator<Item = WolMember>) {
-    sort_lobby(frontend, |lobby, sort, rank| {
+fn insert_members(
+    wol: Option<&mut WolVisit>,
+    globals: &WolLobbyGlobals,
+    members: impl IntoIterator<Item = WolMember>,
+) {
+    sort_lobby(wol, globals, |lobby, sort, rank| {
         for member in members {
             insert_member(&mut lobby.members, member, sort, rank);
         }
@@ -1150,7 +1158,11 @@ pub(super) fn ladder_season(frontend: &mut FrontendState, season: Option<u32>) {
     if !frontend.wol_lobby_globals.ladder_season(season) {
         return;
     }
-    refill_players(frontend);
+    refill_players(
+        frontend.wol.as_mut(),
+        &frontend.wol_lobby_globals,
+        &frontend.multiplayer_shell_runtime,
+    );
     if frontend.wol.as_ref().is_none_or(|visit| visit.in_game) {
         return;
     }
@@ -1161,12 +1173,16 @@ pub(super) fn ladder_season(frontend: &mut FrontendState, season: Option<u32>) {
 /// The ladder sink's re-sort (`0x007A3966..0x007A39C4`): under a rank
 /// sort, while the current channel's kind (`[0xB76B10]`) is 0, the user of a
 /// stored record leaves the users and joins them again.
-pub(super) fn rank_changed(frontend: &mut FrontendState, name: &str) {
-    let sort = frontend.wol_lobby_globals.player_sort;
-    if !matches!(sort, 2 | 3) || !chat_kind_current(frontend.wol.as_ref()) {
+pub(super) fn rank_changed(
+    mut wol: Option<&mut WolVisit>,
+    globals: &WolLobbyGlobals,
+    name: &str,
+) {
+    let sort = globals.player_sort;
+    if !matches!(sort, 2 | 3) || !chat_kind_current(wol.as_deref()) {
         return;
     }
-    let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
+    let Some(lobby) = lobby_mut(wol.as_deref_mut()) else {
         return;
     };
     let Some(at) = lobby
@@ -1177,7 +1193,7 @@ pub(super) fn rank_changed(frontend: &mut FrontendState, name: &str) {
         return;
     };
     let member = lobby.members.remove(at);
-    insert_members(frontend, [member]);
+    insert_members(wol, globals, [member]);
 }
 
 /// `[0xB76B10] == 0`: the current channel record's kind is 0, or no
@@ -1372,7 +1388,11 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         lobby.covered = false;
         lobby.ui.set_observer(observer);
         lobby.step = Step::Ready;
-        refill_players(&mut state.frontend);
+        refill_players(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.multiplayer_shell_runtime,
+    );
         switch_lobby(state);
         return;
     }
@@ -1390,7 +1410,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         &state.settings,
     );
     super::leaf::open_art(
-        &mut state.frontend,
+        &mut state.frontend.wol_art,
         &state.shell_layout,
         &state.process_assets,
         &state.renderer,
@@ -1458,7 +1478,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     // Quick Match, 0x0079D2F0) before the chat-lobby list.
     // 0x00787B33..0x00787B53: the user's own squad.
     request_squad(state.frontend.wol.as_mut(), 0);
-    super::buddies::restart(&mut state.frontend);
+    super::buddies::restart(state.frontend.wol.as_mut(), &mut state.frontend.wol_buddies);
     if returning {
         await_room(&mut state.frontend, &mut state.dialogs, &state.strings);
     } else {
@@ -1615,9 +1635,13 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
     if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
         lobby.step = Step::Ready;
     }
-    sort_lobby(&mut state.frontend, |lobby, sort, rank| {
-        lobby.users_listed(channel, joined.members, sort, rank);
-    });
+    sort_lobby(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        |lobby, sort, rank| {
+            lobby.users_listed(channel, joined.members, sort, rank);
+        },
+    );
     request_listed(&mut state.frontend, &listed);
     close_wait(&mut state.frontend, &mut state.dialogs);
     let observe = state
@@ -1834,7 +1858,11 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
         runner.current = Some(channel);
     }
     let old = pass_room(&mut runner.members, &name);
-    refill_players(&mut state.frontend);
+    refill_players(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.multiplayer_shell_runtime,
+    );
     if !in_setup_channel(
         state.frontend.chrome.shell_route(),
         state.frontend.network_setup_protocol.as_ref(),
@@ -2120,15 +2148,16 @@ fn refill_lobbies(wol: Option<&mut WolVisit>) {
 /// RESIDUAL: the colors of mode 4 with `[0xA8B244]` 3 (`0x00783F02`) are
 /// not ported; the cells' tooltips (`0x4A8` records) have no reader, as
 /// nothing sends the list `0x4AD`.
-pub(super) fn refill_players(frontend: &mut FrontendState) {
-    let campaigns = frontend
-        .multiplayer_shell_runtime
-        .cooperative_campaign_count();
-    let globals = &frontend.wol_lobby_globals;
-    let Some(visit) = frontend.wol.as_mut() else {
-        return;
-    };
-    let Some(lobby) = visit.lobby.as_deref_mut() else {
+pub(super) fn refill_players(
+    mut wol: Option<&mut WolVisit>,
+    globals: &WolLobbyGlobals,
+    runtime: &crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
+) {
+    let campaigns = runtime.cooperative_campaign_count();
+    let Some(lobby) = wol
+        .as_deref_mut()
+        .and_then(|visit| visit.lobby.as_deref_mut())
+    else {
         return;
     };
     // A visitor's lobby page lists the lobby they visit.
@@ -2165,7 +2194,7 @@ pub(super) fn refill_players(frontend: &mut FrontendState) {
     };
     lobby.ui.replace_players(rows);
     if lobby.ui.is_modern() {
-        refill_lobbies(frontend.wol.as_mut());
+        refill_lobbies(wol);
     }
 }
 
@@ -2660,12 +2689,20 @@ fn leave_finished(state: &mut AppState, left: bool) {
     };
     let Some(then) = lobby.step.take_leave_continuation() else {
         if left {
-            refill_players(&mut state.frontend);
+            refill_players(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.multiplayer_shell_runtime,
+    );
             refill_lobbies(state.frontend.wol.as_mut());
         }
         return;
     };
-    refill_players(&mut state.frontend);
+    refill_players(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.multiplayer_shell_runtime,
+    );
     refill_lobbies(state.frontend.wol.as_mut());
     match then {
         AfterLeave::Join {
@@ -3342,7 +3379,16 @@ fn continue_join(
             lobby.joining = Some(channel);
         }
         dialogs.reset_to(PASSWORD_DIALOG);
-        sync(shell_art, frontend, strings, renderer);
+        sync(
+            shell_art,
+            frontend.wol.as_mut(),
+            &frontend.wol_account,
+            &frontend.wol_buddies,
+            &frontend.wol_lobby_globals,
+            &frontend.wol_art,
+            strings,
+            renderer,
+        );
         return None;
     }
     join_channel(
@@ -3922,7 +3968,16 @@ pub(super) fn begin_create(
     lobby.ui.open_create(width, limit, squad, observer, room);
     dialogs.reset_to(CREATE_DIALOG);
     // Its widgets on their layout before it paints.
-    sync(shell_art, frontend, strings, renderer);
+    sync(
+            shell_art,
+            frontend.wol.as_mut(),
+            &frontend.wol_account,
+            &frontend.wol_buddies,
+            &frontend.wol_lobby_globals,
+            &frontend.wol_art,
+            strings,
+            renderer,
+        );
 }
 
 /// A lobby action; a leave or a join's slide is the returned step.
@@ -4014,7 +4069,11 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                         None => resort_members(&mut lobby.members, sort, &rank),
                     }
                 }
-                refill_players(&mut state.frontend);
+                refill_players(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.multiplayer_shell_runtime,
+    );
             }
         }
         WolLobbyAction::SelectGame { row, double } => {
@@ -4152,10 +4211,13 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             ));
         }
         WolLobbyAction::Page => super::page::open_page_dialog(
-            &mut state.frontend,
+            state.frontend.wol.as_mut(),
+            &state.frontend.wol_account,
+            &mut state.frontend.wol_lobby_globals,
             &mut state.dialogs,
-            &mut state.platform,
-            &mut state.match_state,
+            &state.platform.window,
+            &state.match_state.session,
+            &state.match_state.sim_runtime,
             &state.strings,
             &state.renderer,
             None,
@@ -4182,7 +4244,11 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
         WolLobbyAction::View => {
             sync(
                 &state.shell_art,
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_account,
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.wol_art,
                 &state.strings,
                 &state.renderer,
             );
@@ -4194,7 +4260,11 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             refill_games(&mut state.frontend, &state.maps, &state.strings);
             sync(
                 &state.shell_art,
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_account,
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.wol_art,
                 &state.strings,
                 &state.renderer,
             );
@@ -4203,7 +4273,11 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             refill_games(&mut state.frontend, &state.maps, &state.strings);
             sync(
                 &state.shell_art,
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &state.frontend.wol_account,
+                &state.frontend.wol_buddies,
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.wol_art,
                 &state.strings,
                 &state.renderer,
             );
@@ -4358,7 +4432,11 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                 if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
                     lobby.step = Step::Ready;
                 }
-                refill_players(&mut state.frontend);
+                refill_players(
+        state.frontend.wol.as_mut(),
+        &state.frontend.wol_lobby_globals,
+        &state.frontend.multiplayer_shell_runtime,
+    );
                 refill_lobbies(state.frontend.wol.as_mut());
                 refill_games(&mut state.frontend, &state.maps, &state.strings);
             }

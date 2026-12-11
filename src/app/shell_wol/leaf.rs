@@ -7,14 +7,12 @@
 
 use vera20k_gui::{NodeId, NodeSpec, Prop};
 
-use crate::app::App;
+use crate::app::frontend::online_owners::WolArtOwner;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint;
-use crate::app::frontend::state::FrontendState;
 use crate::app::types::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -25,6 +23,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 use crate::ui::shell::page::{self, PageEvent};
+use crate::ui::shell::static_reveal::PresentedKind1Static;
 
 /// A WOL page's art loader: its background shape and palette (loaded only at
 /// 800 wide, [`shell_layout::art_key_screen_width`]) and its PCX images.
@@ -84,7 +83,7 @@ fn art_files(
 
 /// Loads `dialog`'s art once (its loader above); whether it is loaded.
 pub(crate) fn open_art(
-    frontend: &mut FrontendState,
+    wol_art: &mut WolArtOwner,
     shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -93,10 +92,10 @@ pub(crate) fn open_art(
     // VERA: art a match kept from before `[VERA] WideMainMenu=` changed in
     // its Options loads again, with or without its blurred background.
     let wide = shell_layout.wide();
-    if art(&frontend.wol_art, dialog).is_some_and(|art| art.wide == wide) {
+    if art(wol_art, dialog).is_some_and(|art| art.wide == wide) {
         return true;
     }
-    free_art(&mut frontend.wol_art, dialog);
+    free_art(wol_art, dialog);
     let (Some((background, icons)), Some(assets)) = (art_files(dialog), process_assets.manager())
     else {
         return false;
@@ -112,7 +111,7 @@ pub(crate) fn open_art(
     );
     let loaded = art.is_some();
     if let Some(art) = art {
-        frontend.wol_art.insert(dialog, art);
+        wol_art.insert(dialog, art);
     }
     loaded
 }
@@ -215,15 +214,15 @@ pub(super) enum Pointer {
 /// sounds go in `sounds` (a list row's GenericClick is the page's to cue)
 /// and the rest returns.
 pub(super) fn pointer(
-    frontend: &mut FrontendState,
+    status_line: &mut PresentedKind1Static,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
-    match_state: &MatchState,
+    cursor_px: (i32, i32),
     sounds: &mut UiSounds,
     at: Pointer,
 ) -> Vec<PageEvent> {
-    let events = pointer_quiet(dialogs, window, match_state, sounds, at);
-    frontend.chrome.status_line_mut().repaint();
+    let events = pointer_quiet(dialogs, window, cursor_px, sounds, at);
+    status_line.repaint();
     events
 }
 
@@ -232,11 +231,11 @@ pub(super) fn pointer(
 pub(super) fn pointer_quiet(
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
-    match_state: &MatchState,
+    cursor_px: (i32, i32),
     sounds: &mut UiSounds,
     at: Pointer,
 ) -> Vec<PageEvent> {
-    let (x, y) = match_state.input.cursor_px();
+    let (x, y) = cursor_px;
     let controller = &mut *dialogs;
     match at {
         Pointer::Move => controller.on_pointer_move(x, y),

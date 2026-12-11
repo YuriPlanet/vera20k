@@ -3004,17 +3004,39 @@ impl App {
                             &state.frontend.chrome,
                             &state.frontend.shell_exit,
                         );
+                        let exiting_dialog =
+                            shell_transition::shell_exit_dialog_wave(&state.frontend.shell_exit)
+                                .map(|(dialog, wave)| (dialog, wave.clone()));
+                        let session_mode = state.match_state.session_mode();
+                        let rules = crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        );
                         wol_welcome_render::render_wol_page(
                             &mut state.platform,
                             &state.renderer,
                             &state.shell_art,
-                            &mut state.frontend,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.wol,
+                            &mut state.frontend.wol_art,
+                            &state.frontend.wol_account,
+                            &state.frontend.wol_buddies,
+                            &state.frontend.wol_lobby_globals,
+                            &state.frontend.login_info,
+                            &state.frontend.multiplayer_shell_runtime,
+                            &mut state.frontend.network_setup_protocol,
+                            exiting_dialog
+                                .as_ref()
+                                .map(|(dialog, wave)| (*dialog, wave)),
                             &mut state.dialogs,
                             &state.shell_layout,
                             &state.maps,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
+                            &state.match_state.session,
+                            session_mode,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
@@ -3024,7 +3046,26 @@ impl App {
                             encoder,
                             texture,
                         )?
-                        .then(|| wol_welcome_render::presented_wol_page(&state.frontend.wol))
+                        .then(|| {
+                            use crate::app::shell_wol::WolPage;
+                            match state.frontend.wol.as_ref().map(|visit| visit.page()) {
+                                Some(WolPage::Login(_)) => PresentedShell::WolLogin,
+                                Some(WolPage::Lobby) => PresentedShell::WolLobby,
+                                Some(WolPage::Options(page)) if page.sound.is_some() => {
+                                    PresentedShell::WolSoundOptions
+                                }
+                                Some(WolPage::Options(_)) => PresentedShell::WolOptions,
+                                Some(WolPage::AutoLoginQuery) => PresentedShell::WolAutoLoginQuery,
+                                Some(WolPage::Locale(_)) => PresentedShell::WolLocale,
+                                Some(WolPage::MyInformation(_)) => PresentedShell::WolMyInformation,
+                                Some(WolPage::Buddy(_)) => PresentedShell::WolBuddyList,
+                                Some(WolPage::QuickMatch(_)) => PresentedShell::WolQuickMatch,
+                                Some(WolPage::AddBuddyQuery(_)) => {
+                                    PresentedShell::WolAddBuddyQuery
+                                }
+                                _ => PresentedShell::WolWelcome,
+                            }
+                        })
                     }
                     ScreenPage::LoadSavedGame => {
                         let exit_wave = shell_transition::shell_exit_wave(

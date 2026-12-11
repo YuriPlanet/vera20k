@@ -1339,7 +1339,11 @@ impl WolCapture {
                     state.strings.label("WOL:Locale02", "WOL:Locale02")
                 );
                 let help = crate::app::shell_wol::lobby::status_help(
-                    &state.frontend,
+                    state.frontend.wol.as_ref(),
+                    &state.frontend.wol_lobby_globals,
+                    &state.frontend.wol_buddies,
+                    &state.frontend.wol_account,
+                    &state.frontend.multiplayer_shell_runtime,
                     &state.maps,
                     &state.match_state.input,
                     &state.strings,
@@ -1475,7 +1479,11 @@ impl WolCapture {
                     );
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.wol_lobby_globals,
+                        &state.frontend.wol_buddies,
+                        &state.frontend.wol_account,
+                        &state.frontend.multiplayer_shell_runtime,
                         &state.maps,
                         &state.match_state.input,
                         &state.strings,

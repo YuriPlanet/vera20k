@@ -4479,7 +4479,12 @@ impl ApplicationHandler for App {
                         online,
                     )
                 },
-                |state| crate::app::shell_wol::login_info::poll(&mut state.frontend),
+                |state| {
+                    crate::app::shell_wol::login_info::poll(
+                        state.frontend.wol.as_ref(),
+                        &mut state.frontend.login_info,
+                    )
+                },
                 |state| {
                     crate::app::shell_maps::poll_pictures(
                         &state.platform,

@@ -237,7 +237,7 @@ pub(super) fn open_locale_page(
     visit.requests.push(WolServiceRequest::LocaleCount);
     dialogs.reset_to(LOCALE_DIALOG);
     // OK is created disabled (0x5800000B).
-    if let Some(root) = sync(frontend, dialogs, renderer) {
+    if let Some(root) = sync(frontend.wol.as_ref(), dialogs, renderer) {
         let gui = dialogs.gui_mut();
         page::set(gui, root, ACCEPT, Prop::Enabled, Value::Bool(false));
     }
@@ -260,7 +260,7 @@ pub(super) fn locale_count(
     };
     page.fill(texts);
     let items = page.rows.iter().map(|row| row.text.clone()).collect();
-    if let Some(root) = sync(frontend, dialogs, renderer) {
+    if let Some(root) = sync(frontend.wol.as_ref(), dialogs, renderer) {
         let gui = dialogs.gui_mut();
         page::set(gui, root, LOCALE_LIST, Prop::Items, Value::Items(items));
     }
@@ -280,7 +280,7 @@ pub(super) fn open_auto_login_query(
     };
     visit.page = WolPage::AutoLoginQuery;
     super::leaf::open_art(
-        frontend,
+        &mut frontend.wol_art,
         shell_layout,
         process_assets,
         renderer,
@@ -332,7 +332,7 @@ pub(super) fn open_add_buddy_query(
     let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     dialogs.reset_to(ADD_BUDDY_DIALOG);
     let question = add_buddy_text(frontend.wol.as_ref(), strings).unwrap_or_default();
-    if let Some(root) = sync(frontend, dialogs, renderer) {
+    if let Some(root) = sync(frontend.wol.as_ref(), dialogs, renderer) {
         let gui = dialogs.gui_mut();
         page::set(gui, root, TEXT, Prop::Text, Value::Text(question));
     }
@@ -398,11 +398,11 @@ pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> Option<WolPers
 
 /// Builds and places the open page's widgets; the root.
 pub(crate) fn sync(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
     dialogs: &mut DialogController,
     renderer: &RendererState,
 ) -> Option<NodeId> {
-    let layout = layout(frontend.wol.as_ref(), &renderer.gpu)?;
+    let layout = layout(wol, &renderer.gpu)?;
     let dialog = layout.dialog;
     leaf::sync(
         dialogs,
@@ -429,27 +429,27 @@ pub(super) fn cursor_moved(
     renderer: &RendererState,
     sounds: &mut UiSounds,
 ) {
-    sync(frontend, dialogs, renderer);
+    sync(frontend.wol.as_ref(), dialogs, renderer);
     leaf::pointer(
-        frontend,
+        frontend.chrome.status_line_mut(),
         dialogs,
         window,
-        match_state,
+        match_state.input.cursor_px(),
         sounds,
         Pointer::Move,
     );
 }
 
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
-    let Some(root) = sync(&state.frontend, &mut state.dialogs, &state.renderer) else {
+    let Some(root) = sync(state.frontend.wol.as_ref(), &mut state.dialogs, &state.renderer) else {
         return;
     };
     let mut sounds = UiSounds::default();
     let events = leaf::pointer(
-        &mut state.frontend,
+        state.frontend.chrome.status_line_mut(),
         &mut state.dialogs,
         &state.platform.window,
-        &state.match_state,
+        state.match_state.input.cursor_px(),
         &mut sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );

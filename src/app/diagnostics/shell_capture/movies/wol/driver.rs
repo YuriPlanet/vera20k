@@ -90,7 +90,7 @@ impl WolCapture {
                     && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
             {
                 if self.target == WolTarget::WelcomeProfile {
-                    let texts = &App::wol_welcome_texts(&state.dialogs);
+                    let texts = &crate::app::shell_wol::wol_welcome_texts(&state.dialogs);
                     let text = |id: u16| {
                         texts
                             .iter()
@@ -1316,7 +1316,11 @@ impl WolCapture {
                     );
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.wol_lobby_globals,
+                        &state.frontend.wol_buddies,
+                        &state.frontend.wol_account,
+                        &state.frontend.multiplayer_shell_runtime,
                         &state.maps,
                         &state.match_state.input,
                         &state.strings,
@@ -1349,7 +1353,11 @@ impl WolCapture {
                     );
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.wol_lobby_globals,
+                        &state.frontend.wol_buddies,
+                        &state.frontend.wol_account,
+                        &state.frontend.multiplayer_shell_runtime,
                         &state.maps,
                         &state.match_state.input,
                         &state.strings,
@@ -1395,7 +1403,11 @@ impl WolCapture {
                     );
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.wol_lobby_globals,
+                        &state.frontend.wol_buddies,
+                        &state.frontend.wol_account,
+                        &state.frontend.multiplayer_shell_runtime,
                         &state.maps,
                         &state.match_state.input,
                         &state.strings,
@@ -1409,7 +1421,10 @@ impl WolCapture {
                     // is under the pointer.
                     let label = |key: &str| state.strings.label(key, key);
                     let rows = crate::app::shell_wol::player_card::view(
-                        &state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.wol_account,
+                        &state.frontend.wol_buddies,
+                        &state.frontend.wol_lobby_globals,
                         &state.strings,
                         &state.renderer.gpu,
                     )
@@ -1433,7 +1448,11 @@ impl WolCapture {
                     );
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.wol_lobby_globals,
+                        &state.frontend.wol_buddies,
+                        &state.frontend.wol_account,
+                        &state.frontend.multiplayer_shell_runtime,
                         &state.maps,
                         &state.match_state.input,
                         &state.strings,
@@ -2593,7 +2612,10 @@ impl WolCapture {
                     && Self::page_settled(&state.frontend, ShellSlideKind::WolOptions) =>
             {
                 let checked =
-                    crate::app::shell_wol::options::shown(&state.frontend, &state.dialogs)
+                    crate::app::shell_wol::options::shown(
+                        state.frontend.wol.as_ref(),
+                        &state.dialogs,
+                    )
                         .map(|(preferences, _)| preferences.checks());
                 ensure!(
                     checked == Some([false, true, true, true, true, true, true, true, false]),
@@ -2807,7 +2829,7 @@ impl WolCapture {
                 if rendered == PresentedShell::WolWelcome
                     && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
             {
-                let texts = &App::wol_welcome_texts(&state.dialogs);
+                let texts = &crate::app::shell_wol::wol_welcome_texts(&state.dialogs);
                 ensure!(
                     texts
                         .iter()

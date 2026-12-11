@@ -886,7 +886,10 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         }
         WolServiceEvent::Ladder(records) => {
             super::buddies::ladder_received(
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &mut state.frontend.wol_buddies,
+                &mut state.frontend.wol_lobby_globals,
+                &state.frontend.multiplayer_shell_runtime,
                 &mut state.dialogs,
                 &state.platform.window,
                 &state.strings,
@@ -901,7 +904,11 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         }
         WolServiceEvent::Buddies(result) => {
             super::buddies::buddy_list_received(
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
+                &mut state.frontend.wol_buddies,
+                &state.frontend.wol_account,
+                &state.frontend.wol_lobby_globals,
+                &state.frontend.multiplayer_shell_runtime,
                 &mut state.dialogs,
                 &state.platform.window,
                 &state.strings,
@@ -1204,7 +1211,11 @@ fn connect_succeeded(state: &mut AppState) {
         // player chose on their card goes again after each sign-in.
         let locale = state.settings.online_locale();
         if locale != 0 {
-            send_locale(&mut state.frontend, locale);
+            send_locale(
+                state.frontend.wol.as_mut(),
+                state.frontend.wol_account.nickname(),
+                locale,
+            );
         }
         finish_login(state);
         return;
@@ -1254,9 +1265,11 @@ fn locale_decided(state: &mut AppState) {
                     &nickname,
                 );
             }
-            send_locale(&mut state.frontend, persona.locale);
+            send_locale(state.frontend.wol.as_mut(), &nickname, persona.locale);
         }
-        None if persona.locale != 0 => send_locale(&mut state.frontend, persona.locale),
+        None if persona.locale != 0 => {
+            send_locale(state.frontend.wol.as_mut(), &nickname, persona.locale)
+        }
         None => {
             flow.persona = Some(persona);
             super::persona::open_locale_page(
@@ -1291,22 +1304,21 @@ pub(super) fn locale_chosen(state: &mut AppState, locale: i32) {
         &nickname,
     );
     if locale != 0 {
-        send_locale(&mut state.frontend, locale);
+        send_locale(state.frontend.wol.as_mut(), &nickname, locale);
     }
     connect_returned(state);
 }
 
 /// API+0xB8, the locale request again, and the table entry: `0x007AE1F0`
 /// removes it and only a removed one is inserted again (`0x007ACBE0`).
-pub(super) fn send_locale(frontend: &mut FrontendState, locale: i32) {
-    let nickname = frontend.wol_account.nickname().to_owned();
-    let Some(visit) = frontend.wol.as_mut() else {
+pub(super) fn send_locale(wol: Option<&mut WolVisit>, nickname: &str, locale: i32) {
+    let Some(visit) = wol else {
         return;
     };
     let key = nickname.to_ascii_lowercase();
     visit.requests.push(WolServiceRequest::SetLocale(locale));
     visit.requests.push(WolServiceRequest::RequestLocales {
-        names: vec![nickname],
+        names: vec![nickname.to_owned()],
     });
     if visit.locales.remove(&key).is_some() {
         visit.locales.insert(key, locale);
