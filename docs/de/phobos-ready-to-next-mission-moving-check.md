@@ -11,9 +11,9 @@ support:
 # Optionale Phobos-Prüfung vor der nächsten Mission
 
 Das Original weigert sich, die aktuelle Mission zu beenden, solange der
-Locomotor „bewegt sich" meldet; eine Einheit — auch ein Jumpjet oder ein
-Schweber, der nicht zellenweise fährt — muss also anhalten, bevor sie den
-nächsten Befehl annimmt. Phobos macht diese Lesung konfigurierbar.
+Locomotor „bewegt sich" meldet; eine Einheit — auch ein Jumpjet, der nicht
+zellenweise fährt — muss also anhalten, bevor sie den nächsten Befehl annimmt.
+Phobos macht diese Lesung konfigurierbar.
 
 ```ini
 [General]
@@ -27,7 +27,7 @@ Locomotor zu fragen, es sei denn der Schlüssel behält die Original-Lesung,
 die eingereihte Mission ist `Unload`, oder die aktuelle Mission ist `Enter`,
 `Capture`, `Eaten` oder `Sabotage`.
 `[General] ReadyToNextMission.MovingCheck=yes` stellt die Originalverzögerung
-wieder her; bei ausgeschaltetem Phobos wird der Schlüssel nicht gelesen.
+wieder her; bei ausgeschaltetem Phobos gilt der Schlüssel nicht.
 
 Quelle: `FootClass_ReadyToNextMission_MovingCheck` bei `0x007442D6` und
 `0x00521BA7` (`src/Misc/Hooks.BugFixes.cpp`, Hakenlänge 6) und die

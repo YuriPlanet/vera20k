@@ -47,8 +47,9 @@ retail read.
 
 - Only the cost is configurable. The health one repair tick adds still comes
   from `RepairStep` (vt+0xB4, `0x00712120`).
-- Phobos builds with x87 keep the product in a wider word, so a share that
-  lands on a truncation boundary can differ by one credit from this binary64
-  result (100 x 15% is 15 here and 14 in the retail x87 branch for a Strength
-  below RepairStep). The fixed value enters the config digest while Phobos
-  plays, so peers that disagree are refused.
+- This fixed share is binary64, as Phobos's SSE2 build computes it. Retail's
+  own branch and a non-SSE2 Phobos build use an x87 word, so a share on a
+  rounding boundary can differ by one credit (100 x 15% is 15 here and 14 in
+  retail's branch below one RepairStep). While Phobos plays, switching the
+  precision on enters the config digest, so a peer whose switch differs is
+  refused.

@@ -11,8 +11,8 @@ support:
 # Optional Phobos ready-to-next-mission moving check
 
 Vanilla refuses to end the current mission while the locomotor reports moving,
-so a unit — including a jumpjet or hover unit that does not travel by cell —
-must stop before it takes its next order. Phobos makes that read configurable.
+so a unit — including a jumpjet that does not travel by cell — must stop
+before it takes its next order. Phobos makes that read configurable.
 
 ```ini
 [General]
@@ -25,7 +25,7 @@ ReadyToNextMission.MovingCheck=   ; boolean, default false (the moving read is s
 the locomotor unless the key keeps the retail read, the object's queued
 mission is `Unload`, or its current mission is `Enter`, `Capture`, `Eaten` or
 `Sabotage`. `[General] ReadyToNextMission.MovingCheck=yes` restores the retail
-defer; with Phobos off the key is not read.
+defer; with Phobos off the key does not apply.
 
 Source: `FootClass_ReadyToNextMission_MovingCheck` at `0x007442D6` and
 `0x00521BA7` (`src/Misc/Hooks.BugFixes.cpp`, hook length 6) and the

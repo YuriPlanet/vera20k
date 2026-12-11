@@ -49,9 +49,10 @@ ein; `[General] Phobos=no` behält die Original-Lesung.
 
 - Nur die Kosten sind konfigurierbar. Die Gesundheit, die ein Reparaturschritt
   hinzufügt, kommt weiterhin aus `RepairStep` (vt+0xB4, `0x00712120`).
-- Phobos-Builds mit x87 halten das Produkt in einem breiteren Wort, sodass ein
-  Anteil genau an einer Abschneidegrenze um einen Credit von diesem
-  binary64-Ergebnis abweichen kann (100 x 15% ist hier 15 und im
-  x87-Originalzweig 14 bei einer Strength unter RepairStep). Der korrigierte
-  Wert geht in den Konfigurationsdigest ein, solange Phobos spielt, sodass
-  abweichende Peers abgelehnt werden.
+- Der korrigierte Anteil wird in binary64 gerechnet, wie im SSE2-Build von
+  Phobos. Der Originalzweig und ein Phobos-Build ohne SSE2 halten das Produkt
+  in einem x87-Wort, sodass ein Anteil an einer Rundungsgrenze um einen Credit
+  abweichen kann (100 x 15% ist hier 15 und im Originalzweig bei einer Strength
+  unter RepairStep 14). Solange Phobos spielt, geht die eingeschaltete
+  Korrektur in den Konfigurationsdigest ein, sodass ein Peer mit anderem
+  Schalterwert abgelehnt wird.

@@ -11,7 +11,7 @@ support:
 # 可选的 Phobos 任务结束移动判定
 
 原版在移动器报告仍在移动时拒绝结束当前任务，于是单位——包括不按格子行进的
-Jumpjet 和悬浮单位——必须先停下才能接下一个命令。Phobos 把这次读取改为可配置。
+Jumpjet——必须先停下才能接下一个命令。Phobos 把这次读取改为可配置。
 
 ```ini
 [General]
@@ -24,7 +24,7 @@ ReadyToNextMission.MovingCheck=   ; 布尔，默认 false（跳过移动读取�
 `false`，除非该键保留原版读取，或对象的排队任务是 `Unload`，或当前任务是
 `Enter`、`Capture`、`Eaten`、`Sabotage`。
 `[General] ReadyToNextMission.MovingCheck=yes` 恢复原版的延迟；Phobos 关闭时
-该键不被读取。
+该键不生效。
 
 来源：`0x007442D6` 与 `0x00521BA7` 的
 `FootClass_ReadyToNextMission_MovingCheck`（`src/Misc/Hooks.BugFixes.cpp`，
