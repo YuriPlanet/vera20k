@@ -27,7 +27,19 @@ pub fn combo_rect(
     }
     let slot = state.row_slot(combo_player_row(id)?, layout.shown_rows)?;
     match id {
-        SkirmishComboId::AiType(_) => layout.rows.ai_type_combos.get(slot.checked_sub(1)?),
+        SkirmishComboId::AiType(idx) => {
+            let i = slot.checked_sub(1)?;
+            let mut rect = *layout.rows.ai_type_combos.get(i)?;
+            if !state.opponents.get(idx)?.uses_builtin_ai() {
+                let ai = layout.rows.computer_ai_combos.get(i)?;
+                rect.w = ai.x + ai.w - rect.x;
+            }
+            return Some(rect);
+        }
+        SkirmishComboId::ComputerAi(idx) if state.opponents.get(idx)?.uses_builtin_ai() => {
+            layout.rows.computer_ai_combos.get(slot.checked_sub(1)?)
+        }
+        SkirmishComboId::ComputerAi(_) => None,
         SkirmishComboId::Side(_) => layout.rows.side_combos.get(slot),
         SkirmishComboId::Color(_) => layout.color_combos.get(slot),
         SkirmishComboId::Start(_) => layout.rows.start_combos.get(slot),
@@ -41,7 +53,8 @@ pub const fn combo_dropdown_max_visible_rows(id: SkirmishComboId) -> i32 {
     match id {
         SkirmishComboId::Side(_) => 7,
         SkirmishComboId::Color(_) | SkirmishComboId::Start(_) => 9,
-        SkirmishComboId::AiType(_) | SkirmishComboId::TeamMenu | SkirmishComboId::SeatMenu => 0,
+        SkirmishComboId::AiType(_) => 8,
+        SkirmishComboId::ComputerAi(_) | SkirmishComboId::TeamMenu | SkirmishComboId::SeatMenu => 0,
         // VERA: past eight starts the Team list runs A to O, so it scrolls
         // at nine rows instead of running over the status line. gamemd's
         // five rows never reach the cap.
@@ -92,6 +105,10 @@ pub fn combo_items(
             }
             items
         }
+        SkirmishComboId::ComputerAi(_) => std::iter::once(None)
+            .chain(crate::rules::vera_ai::AiProfile::ALL.map(Some))
+            .map(SkirmishComboItem::ComputerAi)
+            .collect(),
         SkirmishComboId::Side(_) => state.country_catalog.items().to_vec(),
         SkirmishComboId::Color(row) => available_color_choices(
             state.lobby_colors,
@@ -248,6 +265,11 @@ pub fn selected_combo_item(
             .opponents
             .get(idx)
             .map(|opponent| SkirmishComboItem::AiType(opponent.row_type)),
+        SkirmishComboId::ComputerAi(idx) => state
+            .opponents
+            .get(idx)
+            .filter(|opponent| opponent.uses_builtin_ai())
+            .map(|opponent| SkirmishComboItem::ComputerAi(opponent.ai)),
         SkirmishComboId::Side(0) => Some(SkirmishComboItem::Country(if state.player_observer {
             SkirmishCountryChoice::Observer
         } else if state.player_country_random {
@@ -301,7 +323,7 @@ pub fn selected_combo_item_index(
 /// The player row `id` belongs to; none for VERA's menus under the rows.
 pub(super) fn combo_player_row(id: SkirmishComboId) -> Option<usize> {
     match id {
-        SkirmishComboId::AiType(idx) => Some(idx + 1),
+        SkirmishComboId::AiType(idx) | SkirmishComboId::ComputerAi(idx) => Some(idx + 1),
         SkirmishComboId::Side(row)
         | SkirmishComboId::Color(row)
         | SkirmishComboId::Start(row)
@@ -324,6 +346,10 @@ pub fn combo_enabled(
 pub fn combo_open(state: &SkirmishShellState, id: SkirmishComboId) -> bool {
     match id {
         SkirmishComboId::AiType(_) => true,
+        SkirmishComboId::ComputerAi(idx) => state
+            .opponents
+            .get(idx)
+            .is_some_and(SkirmishShellOpponent::uses_builtin_ai),
         SkirmishComboId::Side(0) => true,
         // VERA: an observing player holds no colour or start.
         SkirmishComboId::Color(0) | SkirmishComboId::Start(0) => !state.player_observer,
@@ -486,6 +512,9 @@ pub fn apply_combo_selection(
             let team_default = inactive_ai_team_default(state);
             if let Some(opponent) = state.opponents.get_mut(idx) {
                 opponent.row_type = row_type;
+                if !opponent.uses_builtin_ai() {
+                    opponent.ai = None;
+                }
                 opponent.enabled = row_type.is_active();
                 opponent.team = team_default;
                 if let Some(difficulty) = row_type.difficulty() {
@@ -498,6 +527,13 @@ pub fn apply_combo_selection(
                 if !row_type.is_active() {
                     opponent.apply_inactive_combo_defaults(team_default);
                 }
+            }
+        }
+        (SkirmishComboId::ComputerAi(idx), SkirmishComboItem::ComputerAi(ai)) => {
+            if let Some(opponent) = state.opponents.get_mut(idx)
+                && opponent.uses_builtin_ai()
+            {
+                opponent.ai = ai;
             }
         }
         (SkirmishComboId::Side(0), SkirmishComboItem::Country(choice)) => match choice {

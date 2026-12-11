@@ -271,6 +271,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         rules.ares_form(),
         None,
         false,
+        None,
     );
     assert_eq!(
         custom.houses[&custom_owner].enemy_house(),
@@ -290,6 +291,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         rules.ares_form(),
         None,
         false,
+        None,
     );
     assert_eq!(sim.houses[&owner].enemy_house(), None);
 
@@ -311,6 +313,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         rules.ares_form(),
         None,
         false,
+        None,
     );
     assert_eq!(restored.houses[&owner].enemy_house(), Some(names[1]));
 }
@@ -862,6 +865,7 @@ fn ra2_enemy_search_matches_native_execution() {
             false,
             None,
             true,
+            None,
         );
         let native = row["enemy"].as_i64().map(|index| names[index as usize]);
         assert_eq!(sim.houses[&owner].enemy_house(), native, "{}", row["name"]);
@@ -885,6 +889,7 @@ fn ra2_enemy_search_matches_native_execution() {
             false,
             Some(RA2_NEAREST),
             true,
+            None,
         );
         assert_eq!(
             option[&owner].enemy_house(),
@@ -933,6 +938,7 @@ fn ra2_enemy_search_passes_allies_with_lobby_teams() {
             false,
             None,
             true,
+            None,
         );
         let house = &sim.houses[&owner];
         if teams {
@@ -973,6 +979,7 @@ fn ra2_nearest_enemy_falls_back_to_the_modes_search_when_all_are_allies() {
             false,
             Some(RA2_NEAREST),
             true,
+            None,
         );
         let house = &sim.houses[&owner];
         assert_eq!(house.enemy_house(), None);
@@ -1061,6 +1068,7 @@ fn ai_nearest_enemy_distances_match_the_intended_native_search() {
             false,
             Some(nearest),
             false,
+            None,
         );
         assert_eq!(searched[&owner].enemy_house(), native, "{name}: search");
 
@@ -1144,6 +1152,7 @@ fn ra2_ai_nearest_enemy_measures_game_exe_centres() {
         false,
         Some(RA2_NEAREST),
         true,
+        None,
     );
     assert_eq!(searched[&owner].enemy_house(), Some(names[2]), "search");
 
@@ -1182,6 +1191,7 @@ fn ra2_ai_nearest_enemy_measures_game_exe_centres() {
         false,
         Some(RA2_NEAREST),
         true,
+        None,
     );
     assert_eq!(alone[&owner].enemy_house(), None, "no centre");
 }
@@ -1405,4 +1415,167 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         Some((22, 22)),
         "the living yard takes the centre, not the nearer zero-health yard or unit"
     );
+}
+
+/// The rules a test house plays its AI on.
+fn plain_rules() -> crate::rules::ruleset::RuleSet {
+    crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str("")).unwrap()
+}
+
+/// gamemd's enemy search for each AI, on the native oracle's houses. Original
+/// AI keeps the shipped search, whose three reads (`0x004FD63A`, `0x004FD649`,
+/// `0x004FD651`) take the searching house's own centre: every distance is
+/// zero, so the first house that is not the house, not passive and not
+/// defeated takes the point. Original AI (bugfix) and VERA AI take the
+/// fix and anger the house the oracle's search, run with those reads taking
+/// the candidate, angers.
+#[test]
+fn each_ai_searches_for_its_enemy_as_its_fixes_say() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = plain_rules();
+    let mut nearer = 0;
+    for row in nearest_oracle()["cases"].as_array().unwrap() {
+        let name = &row["name"];
+        let entries = row["houses"].as_array().unwrap();
+        let grid = nearest_grid(row["ground"].as_array().unwrap());
+        let own = int(&row["own"]) as usize;
+        let centred = |entry: &Value| !entry[0].is_null() || !entry[1].is_null();
+        let shipped = centred(&entries[own])
+            .then(|| {
+                (0..entries.len()).find(|&index| {
+                    index != own && !flag(&entries[index][2]) && !flag(&entries[index][3])
+                })
+            })
+            .flatten();
+        let fixed = row["enemy"].as_i64().map(|index| index as usize);
+        nearer += usize::from(shipped != fixed);
+        for ai in AiProfile::ALL {
+            let (mut sim, names) = houses(true, entries.len());
+            for (&id, entry) in names.iter().zip(entries) {
+                let house = sim.houses.get_mut(&id).unwrap();
+                house.set_base_center_for_test(optional_cell(&entry[0]));
+                house
+                    .set_alternate_base_center_for_test(optional_cell(&entry[1]).unwrap_or((0, 0)));
+                house.set_multiplay_passive_for_test(flag(&entry[2]));
+                house.set_is_defeated_for_test(flag(&entry[3]));
+            }
+            let owner = names[own];
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .play_ai_profile(ai, &rules, own as i32, 0);
+            pick_enemy(
+                &sim.interner,
+                &sim.session,
+                &sim.house_alliances,
+                &mut sim.houses,
+                owner,
+                false,
+                None,
+                false,
+                Some(&grid),
+            );
+            let expected = if ai.fixes_original_ai_bugs() {
+                fixed
+            } else {
+                shipped
+            };
+            assert_eq!(
+                sim.houses[&owner].enemy_house(),
+                expected.map(|index| names[index]),
+                "{name}: {ai:?}"
+            );
+        }
+    }
+    assert_eq!(nearer, 7, "cases where the fix changes the choice");
+}
+
+/// The fix changes only what the search measures. A nearest ally still takes
+/// the anger point, and the anger rescan, which passes allies, leaves the
+/// house without an enemy, as the original's search does with an ally first.
+#[test]
+fn original_ai_with_its_bugs_fixed_still_angers_a_nearest_ally() {
+    let rules = plain_rules();
+    let (mut sim, names) = houses(true, 3);
+    let [owner, far, near] = names[..] else {
+        panic!("three houses")
+    };
+    for (&id, centre) in names.iter().zip([(10, 10), (40, 40), (10, 12)]) {
+        sim.houses
+            .get_mut(&id)
+            .unwrap()
+            .set_base_center_for_test(Some(centre));
+    }
+    let owner_name = sim.interner.resolve(owner).to_owned();
+    let ally = sim.interner.resolve(near).to_owned();
+    sim.house_alliances_mut_for_test()
+        .insert(owner_name, BTreeSet::from([ally]));
+    sim.houses.get_mut(&owner).unwrap().play_ai_profile(
+        crate::rules::vera_ai::AiProfile::OriginalFixed,
+        &rules,
+        0,
+        0,
+    );
+    pick_enemy(
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.houses,
+        owner,
+        false,
+        None,
+        false,
+        None,
+    );
+    let house = &sim.houses[&owner];
+    assert_eq!(house.grudge_scores().get(&near), Some(&1));
+    assert_eq!(house.grudge_scores().get(&far), None);
+    assert_eq!(house.enemy_house(), None);
+}
+
+/// `AINearestEnemy=` keeps its own package for every AI: when every
+/// candidate is an ally its fallback gives the anger point to the first
+/// house, for Original AI (bugfix) and VERA AI too, not to the nearest.
+#[test]
+fn ai_nearest_enemy_falls_back_to_the_first_house_for_each_ai() {
+    let rules = plain_rules();
+    let option = NearestEnemy {
+        terrain: None,
+        ra2: false,
+    };
+    for ai in crate::rules::vera_ai::AiProfile::ALL {
+        let (mut sim, names) = houses(true, 3);
+        let [owner, far, near] = names[..] else {
+            panic!("three houses")
+        };
+        for (&id, centre) in names.iter().zip([(10, 10), (40, 40), (10, 12)]) {
+            sim.houses
+                .get_mut(&id)
+                .unwrap()
+                .set_base_center_for_test(Some(centre));
+        }
+        let owner_name = sim.interner.resolve(owner).to_owned();
+        let allies = [far, near].map(|id| sim.interner.resolve(id).to_owned());
+        sim.house_alliances_mut_for_test()
+            .insert(owner_name, BTreeSet::from(allies));
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .play_ai_profile(ai, &rules, 0, 0);
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            Some(option),
+            false,
+            None,
+        );
+        let house = &sim.houses[&owner];
+        assert_eq!(house.grudge_scores().get(&far), Some(&1), "{ai:?}");
+        assert_eq!(house.grudge_scores().get(&near), None, "{ai:?}");
+        assert_eq!(house.enemy_house(), None, "{ai:?}");
+    }
 }

@@ -1070,9 +1070,12 @@ impl MultiplayerShellRuntime {
         state: &mut SkirmishShellState,
         catalog: &ScenarioCatalog,
         modes: &[SkirmishGameMode],
+        computer_ai: crate::rules::vera_ai::AiProfile,
     ) {
         let maps = catalog.shell_maps();
         let records = catalog.records();
+        // Restore explicit seat overrides after installing the current Options default.
+        state.start_computer_rows_with(computer_ai);
         self.hydrate_shell(state, maps, modes);
         // VERA: the last setup names its map by file, so a list that changed
         // since does not move the page to another map. Without it, a saved
@@ -1149,7 +1152,7 @@ impl MultiplayerShellRuntime {
             map: saved_setups::map_key(&map.file_name),
             mode: Some(state.selected_mode.id),
             saved,
-            setup: SkirmishSavedSetup::capture(state, maps),
+            setup: SkirmishSavedSetup::capture_named(state, maps),
         };
         self.update_setups_file(|file| saved_setups::write_named_setup(file, &setup));
         self.named_setups
@@ -1359,7 +1362,13 @@ impl MultiplayerShellRuntime {
         assignments.resolve_local_color(&mut self.scenario_rng);
         assignments.resolve_ai(&mut self.scenario_rng, &mut draw_country)?;
         pack_snapshot_options(&mut self.snapshot, state);
-        let resolved = assignments.finish();
+        let assigned = assignments.finish();
+        // The draws change player rows. Keep the source launch's raw-slot
+        // metadata, including its AI profiles and bot modules.
+        let mut resolved = session.clone();
+        resolved.humans = assigned.humans;
+        resolved.opponents = assigned.opponents;
+        resolved.use_live_house_rows();
         self.validate_network_countries(&resolved)?;
 
         // Native Start/Back refreshes these cached SessionClass fields before
@@ -2716,7 +2725,12 @@ mod tests {
                 3,
             );
             let mut shell = SkirmishShellState::default();
-            runtime.open_skirmish_page(&mut shell, &catalog, &[mode()]);
+            runtime.open_skirmish_page(
+                &mut shell,
+                &catalog,
+                &[mode()],
+                crate::rules::vera_ai::AiProfile::Vera,
+            );
             let mut setup = SkirmishSavedSetup::capture(&shell, &[map()]);
             setup.computers[0].seat.team = saved_team;
             runtime.last_setup = Some(saved_setups::LastSetup {
@@ -2725,7 +2739,12 @@ mod tests {
                 setup,
             });
             let mut shell = SkirmishShellState::default();
-            runtime.open_skirmish_page(&mut shell, &catalog, &[mode()]);
+            runtime.open_skirmish_page(
+                &mut shell,
+                &catalog,
+                &[mode()],
+                crate::rules::vera_ai::AiProfile::Vera,
+            );
             let team = SkirmishSavedSetup::capture(&shell, &[map()]).computers[0]
                 .seat
                 .team;
@@ -3231,7 +3250,12 @@ WOLTaunts=junk
         let mut shell = SkirmishShellState::default();
         shell.refresh_country_catalog(&rules);
 
-        runtime.open_skirmish_page(&mut shell, &catalog, &[mode()]);
+        runtime.open_skirmish_page(
+            &mut shell,
+            &catalog,
+            &[mode()],
+            crate::rules::vera_ai::AiProfile::Vera,
+        );
 
         assert!(
             shell.player_country_random,

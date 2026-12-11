@@ -1,8 +1,8 @@
 //! A computer house's first harvester from its war factory: the scan it makes
 //! the frame it leaves the factory, while the factory still holds its orders
 //! (#5622 f). Original AI latches `House+0x242` there, as gamemd does; VERA AI
-//! does not, and still latches once a harvester out of the factory finds no
-//! ore (`miner_system::vera_ai_ignores_factory_miss`).
+//! and Original AI (bugfix) do not, and still latch once a harvester out
+//! of the factory finds no ore (`miner_system::vera_ai_ignores_factory_miss`).
 
 use super::ResourceType;
 use super::pad_nudge_tests::{scene, spawn};
@@ -232,49 +232,54 @@ fn original_ai_latches_no_ore_as_its_first_factory_harvester_leaves() {
     assert_ne!(Some(scene.unit_choice()), harv);
 }
 
-/// VERA AI: the same harvester leaves the latch clear, harvests the ore it
-/// found, and the house still chooses another harvester.
+/// VERA AI and Original AI (bugfix), which takes the fix for this bug:
+/// the same harvester leaves the latch clear, harvests the ore it found, and
+/// the house still chooses another harvester.
 #[test]
 fn vera_ai_ignores_the_miss_of_a_harvester_leaving_its_factory() {
-    let Some(mut scene) = factory_scene(AiProfile::Vera, true) else {
-        return;
-    };
-    let harv = scene
-        .rules
-        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "HARV");
-    let miner = scene.deliver_harvester();
-    assert!(!scene.latched_while_leaving(miner));
-    let ore = scene.ore_left();
-    let mut frames = 0;
-    while scene.ore_left() == ore {
-        scene.frame();
-        frames += 1;
-        assert!(frames < 1500, "the harvester harvests the ore it found");
+    for profile in [AiProfile::Vera, AiProfile::OriginalFixed] {
+        let Some(mut scene) = factory_scene(profile, true) else {
+            return;
+        };
+        let harv = scene
+            .rules
+            .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "HARV");
+        let miner = scene.deliver_harvester();
+        assert!(!scene.latched_while_leaving(miner), "{profile:?}");
+        let ore = scene.ore_left();
+        let mut frames = 0;
+        while scene.ore_left() == ore {
+            scene.frame();
+            frames += 1;
+            assert!(frames < 1500, "the harvester harvests the ore it found");
+        }
+        assert!(!scene.latched(), "{profile:?}: ore lies in reach");
+        assert_eq!(Some(scene.unit_choice()), harv, "{profile:?}");
     }
-    assert!(!scene.latched(), "ore lies in reach");
-    assert_eq!(Some(scene.unit_choice()), harv);
 }
 
-/// VERA AI with no ore anywhere: once out of the factory the harvester scans
-/// again, misses, and latches the flag, so the house stops choosing
-/// harvesters as the original AI does.
+/// VERA AI and Original AI (bugfix) with no ore anywhere: once out of the
+/// factory the harvester scans again, misses, and latches the flag, so the
+/// house stops choosing harvesters as the original AI does.
 #[test]
 fn vera_ai_still_latches_no_ore_once_the_harvester_is_out() {
-    let Some(mut scene) = factory_scene(AiProfile::Vera, false) else {
-        return;
-    };
-    let harv = scene
-        .rules
-        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "HARV");
-    let miner = scene.deliver_harvester();
-    assert!(!scene.latched_while_leaving(miner));
-    assert_eq!(Some(scene.unit_choice()), harv, "no miss latched yet");
-    let mut frames = 0;
-    while !scene.latched() {
-        scene.frame();
-        frames += 1;
-        assert!(frames < 1500, "a miss out of the factory latches");
+    for profile in [AiProfile::Vera, AiProfile::OriginalFixed] {
+        let Some(mut scene) = factory_scene(profile, false) else {
+            return;
+        };
+        let harv = scene
+            .rules
+            .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "HARV");
+        let miner = scene.deliver_harvester();
+        assert!(!scene.latched_while_leaving(miner), "{profile:?}");
+        assert_eq!(Some(scene.unit_choice()), harv, "no miss latched yet");
+        let mut frames = 0;
+        while !scene.latched() {
+            scene.frame();
+            frames += 1;
+            assert!(frames < 1500, "a miss out of the factory latches");
+        }
+        assert!(!scene.leaving_factory(miner));
+        assert_ne!(Some(scene.unit_choice()), harv, "{profile:?}");
     }
-    assert!(!scene.leaving_factory(miner));
-    assert_ne!(Some(scene.unit_choice()), harv);
 }

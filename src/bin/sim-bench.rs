@@ -66,7 +66,8 @@
 //!
 //! `--original-ai 2,4` (skirmish only) has those computer houses, counted from
 //! 1 as their `Computer<n>` names are, play Original AI while the others play
-//! VERA AI (docs/en/vera-ai.md); `--difficulty hard|normal|easy` gives every
+//! VERA AI (docs/en/vera-ai.md), and `--fixed-ai 1,3` has those play Original
+//! AI (bugfix); `--difficulty hard|normal|easy` gives every
 //! computer house that difficulty, and `--country Russia` that country, in
 //! place of the roster's rotation. With
 //! `--watchers 1`, `--computers 2 --difficulty hard --original-ai 2` pits VERA
@@ -260,6 +261,9 @@ struct Args {
     original_ai: Vec<usize>,
     /// `--fix-original-bugs`: the match plays Fix Original Gameplay Bugs.
     fix_original_bugs: bool,
+    /// `--fixed-ai`: the computer houses, from 1, that play Original AI
+    /// (bugfix).
+    fixed_ai: Vec<usize>,
     /// `--previous-vera`: the computer houses, from 1, that play VERA AI
     /// without its commander.
     previous_vera: Vec<usize>,
@@ -331,6 +335,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         watchers: 0,
         original_ai: Vec::new(),
         fix_original_bugs: false,
+        fixed_ai: Vec::new(),
         previous_vera: Vec::new(),
         seat_vera: Vec::new(),
         vera_tuning: None,
@@ -402,11 +407,16 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--lan" => args.lan = true,
             "--watchers" => args.watchers = number(value()?)? as usize,
             "--fix-original-bugs" => args.fix_original_bugs = true,
-            "--original-ai" => {
+            "--original-ai" | "--fixed-ai" => {
+                let seats = if flag == "--original-ai" {
+                    &mut args.original_ai
+                } else {
+                    &mut args.fixed_ai
+                };
                 for seat in value()?.split(',') {
                     match number(seat.to_string())? as usize {
-                        0 => return Err("--original-ai counts computer houses from 1".into()),
-                        seat => args.original_ai.push(seat),
+                        0 => return Err(format!("{flag} counts computer houses from 1")),
+                        seat => seats.push(seat),
                     }
                 }
             }
@@ -525,7 +535,15 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         // Observers exist only in a network game.
         args.lan = true;
     }
+    if args
+        .original_ai
+        .iter()
+        .any(|seat| args.fixed_ai.contains(seat))
+    {
+        return Err("--original-ai and --fixed-ai name the same computer house".to_string());
+    }
     let seats_ai = !args.original_ai.is_empty()
+        || !args.fixed_ai.is_empty()
         || !args.previous_vera.is_empty()
         || !args.income_cut.is_empty()
         || args.vera_tuning.is_some()
@@ -536,7 +554,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         || args.fix_original_bugs;
     if seats_ai && args.scenario != ScenarioKind::Skirmish {
         return Err(
-            "--original-ai, --previous-vera, --income-cut, --seat-vera-ai-ini, --difficulty, --country and --fix-original-bugs are skirmish options"
+            "--original-ai, --fixed-ai, --previous-vera, --income-cut, --seat-vera-ai-ini, --difficulty, --country and --fix-original-bugs are skirmish options"
                 .to_string(),
         );
     }
@@ -1027,6 +1045,7 @@ fn house_kind(house: &HouseState) -> &'static str {
         }
         (false, AiProfile::Vera) => "computer, VERA AI",
         (false, AiProfile::Original) => "computer, Original AI",
+        (false, AiProfile::OriginalFixed) => "computer, Original AI (bugfix)",
     }
 }
 
@@ -1078,18 +1097,28 @@ fn handicap_computers(
     Ok(())
 }
 
-/// `--original-ai`, `--difficulty` and `--country` applied to the launch's
-/// computer seats, in `Computer<n>` order.
+/// `--original-ai`, `--fixed-ai`, `--difficulty` and `--country` applied to
+/// the launch's computer seats, in `Computer<n>` order.
 fn seat_computers(
     mut session: SkirmishLaunchSession,
     args: &Args,
 ) -> Result<SkirmishLaunchSession, String> {
-    for &seat in &args.original_ai {
+    let chosen = (args
+        .original_ai
+        .iter()
+        .map(|seat| (*seat, AiProfile::Original)))
+    .chain(
+        args.fixed_ai
+            .iter()
+            .map(|seat| (*seat, AiProfile::OriginalFixed)),
+    );
+    for (seat, ai) in chosen {
         let computer = session.opponents.get(seat - 1).ok_or(format!(
-            "--original-ai {seat}: the match seats {} computer houses",
+            "seat {seat}: the match seats {} computer houses",
             session.opponents.len()
         ))?;
-        session.original_ai_slots.push(computer.raw_slot_index);
+        let raw_slot_index = computer.raw_slot_index;
+        session.set_computer_ai(raw_slot_index, ai);
     }
     for &seat in &args.previous_vera {
         let computer = session
@@ -1446,7 +1475,7 @@ fn main() -> Result<(), String> {
                  [--types E1,E2,MTNK,HTNK] [--order-spread 30] [--return-at T] (march) \
                  [--hash-every N] [--frame-hash-every 15] [--csv <path>] [--serial-paths] [--serial-scans] \
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
-                 [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] \
+                 [--original-ai 1,2 (skirmish)] [--fixed-ai 3 (skirmish)] [--previous-vera 2 (skirmish)] \
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
                  [--difficulty hard|normal|easy (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \

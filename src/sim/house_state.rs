@@ -1876,7 +1876,7 @@ impl HouseState {
         rules: &'r crate::rules::ruleset::RuleSet,
     ) -> crate::rules::vera_ai::AiRules<'r> {
         // A sim-bench seat's own VERA AI values (`BenchHandicap::vera_seat`).
-        if self.ai_profile == crate::rules::vera_ai::AiProfile::Vera
+        if self.ai_profile.plays_vera()
             && let Some(vera) = crate::rules::vera_ai::seat_override(self.bench_handicap.vera_seat)
         {
             return crate::rules::vera_ai::AiRules::with_vera(rules, vera);
@@ -1890,7 +1890,7 @@ impl HouseState {
     /// `TeamDelays=` plus the house's team phase, as SetDifficulty arms it
     /// from the rules' (`0x004F7102..0x004F712D`), and takes its own
     /// `RepairDelay=` in place of the difficulty row's (House+1C0). Original
-    /// AI keeps what SetDifficulty stored. A commander seated here first
+    /// AI and Original AI (bugfix) keep what SetDifficulty stored. A commander seated here first
     /// thinks `array_index` frames on, wrapping at its `ThinkFrames=`
     /// ([`CommanderState::delay_first_think`]).
     ///
@@ -1904,7 +1904,7 @@ impl HouseState {
     ) {
         self.ai_profile = profile;
         self.seat_vera_commander(rules, array_index, frame);
-        if profile == crate::rules::vera_ai::AiProfile::Original {
+        if !profile.plays_vera() {
             return;
         }
         let ai = rules.ai_rules(profile);

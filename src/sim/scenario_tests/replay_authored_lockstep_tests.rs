@@ -8,11 +8,10 @@ use crate::sim::house_state::HouseOutcomeKind;
 use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::replay::*;
 use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
-use crate::sim::world::Simulation;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::trigger_runtime::global_variables;
+use crate::sim::world::Simulation;
 use crate::sim::world::batch_target_scans;
-use std::path::Path;
 use crate::sim::world::control_scope_for_source;
 use crate::sim::world::install_network_timing;
 #[cfg(any(test, feature = "test-support"))]
@@ -23,6 +22,7 @@ use crate::skirmish_launch::{
 };
 use crate::util::ini_writer::set_ini_values;
 use std::num::{NonZeroU8, NonZeroU64};
+use std::path::Path;
 
 const TICK_MS: u32 = 22;
 const SEED: u32 = 19;
@@ -71,6 +71,73 @@ fn map_houses_blueprint_round_trips_difficulty_without_recording_local_source() 
         decoded.admitted().local_view_identity(),
         &LocalViewIdentity::default()
     );
+}
+
+/// A replay records each computer seat's AI (`computer_ai`) and its launch
+/// seats them again; a replay from before the choice, without the field,
+/// seats every computer on VERA AI.
+#[test]
+fn slot_blueprint_round_trips_each_computer_seats_ai() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioSession};
+
+    let hard = (LaunchCountry::Russia, AiDifficulty::Hard);
+    let mut launch = battle_session(BATTLE_MAP, &[hard, hard, hard]);
+    let seats: Vec<u8> = launch
+        .opponents
+        .iter()
+        .map(|opponent| opponent.raw_slot_index)
+        .collect();
+    launch.set_computer_ai(seats[0], AiProfile::Original);
+    launch.set_computer_ai(seats[2], AiProfile::OriginalFixed);
+    let mut session = ScenarioSession::from_descriptor(&ScenarioDescriptor::default());
+    let class = Some(launch.mode.class);
+    session.install_admission(
+        ScenarioGameMode::Skirmish,
+        class,
+        ScenarioGameMode::Skirmish.stock_rule_policy(class),
+    );
+    let blueprint = MatchStartBlueprint::capture(
+        ReplayLaunchInput::Slots(&launch),
+        &session,
+        Default::default(),
+    )
+    .unwrap();
+    let encoded = serde_json::to_value(&blueprint).unwrap();
+    let rebuilt = |encoded: serde_json::Value| {
+        let decoded: MatchStartBlueprint = serde_json::from_value(encoded).unwrap();
+        let descriptor = decoded.launch_descriptor(BATTLE_MAP, &[]).unwrap();
+        seats
+            .iter()
+            .map(|&seat| descriptor.session().computer_ai(seat))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rebuilt(encoded.clone()),
+        [
+            AiProfile::Original,
+            AiProfile::Vera,
+            AiProfile::OriginalFixed
+        ]
+    );
+
+    assert!(encoded.to_string().contains("\"computer_ai\""));
+    let mut older = encoded;
+    strip_key(&mut older, "computer_ai");
+    assert!(!older.to_string().contains("\"computer_ai\""));
+    assert_eq!(rebuilt(older), [AiProfile::Vera; 3]);
+}
+
+/// `value` without any member named `key`, at any depth.
+fn strip_key(value: &mut serde_json::Value, key: &str) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.remove(key);
+            map.values_mut().for_each(|value| strip_key(value, key));
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|value| strip_key(value, key)),
+        _ => {}
+    }
 }
 
 // Unoptimized, this body's frames hold about 2.1 MiB of whole copies of the

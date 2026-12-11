@@ -25,8 +25,72 @@ pub enum AiProfile {
     #[default]
     Original,
     /// VERA AI: gamemd's AI with VERA AI's own value for each key
-    /// [`VeraAiRules`] sets.
+    /// [`VeraAiRules`] sets, its own decisions and its fixes for the
+    /// original AI's code bugs.
     Vera,
+    /// Original AI (bugfix): gamemd's AI on the match's rules, as
+    /// [`Self::Original`] plays it, with only the fixes for its code bugs
+    /// (docs/en/vera-ai.md, "Original AI (bugfix)"). Last, so the tags of
+    /// the two before it stay where older saves have them.
+    OriginalFixed,
+}
+
+impl AiProfile {
+    /// Every choice, in the order the lobby and the Options page list them.
+    pub const ALL: [Self; 3] = [Self::Original, Self::OriginalFixed, Self::Vera];
+
+    /// Whether the house takes VERA's fixes for code bugs in the original
+    /// AI: code that plainly means to do something and does not, as the
+    /// original itself shows (docs/en/vera-ai.md). Original AI (bugfix)
+    /// and VERA AI take them; Original AI keeps every bug.
+    pub const fn fixes_original_ai_bugs(self) -> bool {
+        matches!(self, Self::OriginalFixed | Self::Vera)
+    }
+
+    /// Whether the house plays VERA AI: its values (`vera_ai.ini`), its
+    /// decisions, its extra war factories and its Brutal commander. Only
+    /// VERA AI does.
+    pub const fn plays_vera(self) -> bool {
+        matches!(self, Self::Vera)
+    }
+
+    /// The value `[VERA] ComputerAI=` in VERA.INI and a saved setup store.
+    pub const fn ini_value(self) -> &'static str {
+        match self {
+            Self::Original => "Original",
+            Self::OriginalFixed => "OriginalFixed",
+            Self::Vera => "Vera",
+        }
+    }
+
+    /// [`Self::ini_value`] read back, in any case; `None` for any other text.
+    pub fn from_ini_value(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|profile| profile.ini_value().eq_ignore_ascii_case(text.trim()))
+    }
+
+    /// The name players see (`src/i18n`), and the line that says what it
+    /// plays: the lobby's and the Options page's lists show these.
+    pub const fn label_keys(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Original => ("VERA:ComputerAIOriginal", "VERA:ComputerAIOriginalHelp"),
+            Self::OriginalFixed => (
+                "VERA:ComputerAIOriginalFixed",
+                "VERA:ComputerAIOriginalFixedHelp",
+            ),
+            Self::Vera => ("VERA:ComputerAIVera", "VERA:ComputerAIVeraHelp"),
+        }
+    }
+
+    /// The short name a lobby seat's narrow list shows on its face.
+    pub const fn short_label_key(self) -> &'static str {
+        match self {
+            Self::Original => "VERA:ComputerAIOriginalShort",
+            Self::OriginalFixed => "VERA:ComputerAIOriginalFixedShort",
+            Self::Vera => "VERA:ComputerAIVeraShort",
+        }
+    }
 }
 
 /// VERA AI's values, read from the built-in `vera_ai.ini`. Every list runs
@@ -533,7 +597,7 @@ pub struct AiRules<'a> {
 
 impl<'a> AiRules<'a> {
     pub fn new(rules: &'a RuleSet, profile: AiProfile) -> Self {
-        let vera = (profile == AiProfile::Vera).then(|| rules.vera_ai());
+        let vera = profile.plays_vera().then(|| rules.vera_ai());
         Self { rules, vera }
     }
 
@@ -671,6 +735,48 @@ mod tests {
             assert_eq!(list.as_ref().map(Vec::len), Some(3), "{list:?}");
         }
         assert_eq!(rules.repair_delay.as_ref().map(Vec::len), Some(3));
+    }
+
+    /// Original AI keeps every bug and plays the original; Original AI
+    /// (bugfix) takes the bug fixes and still plays the original; VERA AI
+    /// takes both. Each reads back from the value VERA.INI stores.
+    #[test]
+    fn each_choice_takes_its_fixes_and_its_play() {
+        use AiProfile::{Original, OriginalFixed, Vera};
+        let answers = AiProfile::ALL.map(|ai| (ai, ai.fixes_original_ai_bugs(), ai.plays_vera()));
+        assert_eq!(
+            answers,
+            [
+                (Original, false, false),
+                (OriginalFixed, true, false),
+                (Vera, true, true)
+            ]
+        );
+        for ai in AiProfile::ALL {
+            assert_eq!(AiProfile::from_ini_value(ai.ini_value()), Some(ai));
+            let lower = ai.ini_value().to_ascii_lowercase();
+            assert_eq!(AiProfile::from_ini_value(&lower), Some(ai));
+        }
+        assert_eq!(AiProfile::from_ini_value("Fixed"), None);
+    }
+
+    /// Original AI (bugfix) reads the match's values, not VERA AI's: no
+    /// `vera_ai.ini` key, extra war factory or commander reaches it.
+    #[test]
+    fn original_ai_with_its_bugs_fixed_reads_the_matchs_values() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nTeamDelays=1,2,3\nAISuperDefenseProbability=4,5,6\n",
+        ))
+        .unwrap();
+        let fixed = AiRules::new(&rules, AiProfile::OriginalFixed);
+        assert_eq!(fixed.team_delays(), [1, 2, 3]);
+        assert_eq!(fixed.ai_super_defense_probability(), [4, 5, 6]);
+        assert!(fixed.vera_brain().is_none() && fixed.vera_war_factory_counts().is_none());
+        assert!(fixed.vera_repair_delay().is_none());
+        assert!((0..3).all(|side| fixed.vera_base_defense_counts(side).is_none()));
+        let vera = AiRules::new(&rules, AiProfile::Vera);
+        assert_ne!(vera.team_delays(), [1, 2, 3]);
+        assert!(vera.vera_brain().is_some());
     }
 
     /// game.exe reads no `AISuperDefenseProbability=`: in RA2 Mode VERA AI

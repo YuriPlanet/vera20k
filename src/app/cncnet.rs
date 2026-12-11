@@ -561,7 +561,25 @@ impl App {
         state.frontend.shell_first_paint_slide = None;
         let mut clock = SpawnSeedClock { seed: request.seed };
         match request.game {
-            SpawnGame::Skirmish(session) => {
+            SpawnGame::Skirmish(mut session) => {
+                // VERA: a launcher's one-human match seats each computer on the
+                // Options page's Computer AI (docs/en/vera-ai.md), as the
+                // Original AI box seated them before it.
+                let ai = state.settings.computer_ai();
+                let seats: Vec<u8> = session
+                    .opponents
+                    .iter()
+                    .map(|o| o.raw_slot_index)
+                    .filter(|slot| {
+                        !session
+                            .bot_seats()
+                            .iter()
+                            .any(|bot| bot.raw_slot_index == *slot)
+                    })
+                    .collect();
+                for raw_slot_index in seats {
+                    session.set_computer_ai(raw_slot_index, ai);
+                }
                 crate::app::frontend::skirmish_session::prepare_external_skirmish_countries(
                     &mut state.process_assets,
                     &session,

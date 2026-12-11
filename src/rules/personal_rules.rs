@@ -1,8 +1,8 @@
 //! The player's own rule switches: Terrain Deformation, the Superweapon
 //! Limit and Fix Original Gameplay Bugs of the skirmish page's Game Options
 //! and the Options page's Building Production Queue, which a network room's
-//! host shares, and the Options page's Original AI, which only offline games
-//! play. VERA-only.
+//! host shares, and the retired Original AI box, which replays recorded
+//! before per-seat AI still play. VERA-only.
 //!
 //! VERARULES.INI, a file of the player's own rule keys, was read here until
 //! it was retired for New Mod (docs/en/modding.md); `persistence::rules_profile`
@@ -60,10 +60,11 @@ pub struct PersonalRules {
     #[serde(default)]
     automation_allowed: bool,
     /// VERA improvement: the Options page's Original AI box (`[VERA]
-    /// OriginalAI=` in VERA.INI). Computer houses play the original game's AI
-    /// in place of VERA AI: it sets `[General] VeraAI=no` in the scenario
-    /// root (docs/en/vera-ai.md). Offline games only: a network room and a
-    /// launcher's match share none of it and play VERA AI.
+    /// OriginalAI=` in VERA.INI) before each computer seat chose its own AI
+    /// (`SkirmishLaunchSession::computer_ai`, docs/en/vera-ai.md). Every
+    /// computer house played the original game's AI: it sets `[General]
+    /// VeraAI=no` in the scenario root. No launch sets it now; a replay
+    /// recorded with the box ticked still plays it.
     #[serde(default)]
     original_ai: bool,
     /// VERA improvement: the skirmish Game Options' Fix Original Gameplay

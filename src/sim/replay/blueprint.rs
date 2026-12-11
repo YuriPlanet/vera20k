@@ -14,8 +14,8 @@ use crate::sim::scenario_bootstrap::{
 };
 use crate::sim::scenario_session::ScenarioSession;
 use crate::skirmish_launch::{
-    BotSeat, PreFillHouseRoster, SKIRMISH_MAX_SLOT_COUNT, SkirmishAiSlot, SkirmishHumanSlot,
-    SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession,
+    BotSeat, PreFillHouseRoster, SKIRMISH_MAX_SLOT_COUNT, SeatAi, SkirmishAiSlot,
+    SkirmishHumanSlot, SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession,
 };
 use crate::skirmish_modes::MpModeClass;
 
@@ -78,6 +78,11 @@ pub struct AuthoredMatchStart {
     /// empty, so a replay without bots reads as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bot_seats: Vec<BotSeat>,
+    /// The AI each computer seat chose (`SkirmishLaunchSession::computer_ai`).
+    /// Left out while every seat plays VERA AI, so such a replay records what
+    /// it did before; a replay from before the choice has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    computer_ai: Vec<SeatAi>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,6 +141,7 @@ impl MatchStartBlueprint {
             personal_rules: options.personal_rules,
             campaign_carry_over: options.campaign_carry_over,
             bot_seats: launch.bot_seats().to_vec(),
+            computer_ai: launch.computer_ai.clone(),
         };
         let launch = if scripted_lockstep(admitted) {
             ReplayLaunch::Campaign(CampaignReplayStart::Slots(facts))
@@ -276,6 +282,9 @@ impl MatchStartBlueprint {
             options,
         );
         session.ai_player_count = facts.options.ai_players;
+        for seat in &facts.computer_ai {
+            session.set_computer_ai(seat.raw_slot_index, seat.ai);
+        }
         session.previous_vera_slots = session
             .opponents
             .iter()

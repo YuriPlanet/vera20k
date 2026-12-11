@@ -84,7 +84,7 @@ impl HeadlessScenario {
             handle: None,
             difficulty: crate::sim::house_state::HouseDifficulty::Normal,
             commander: None,
-            original_ai: false,
+            ai: crate::rules::vera_ai::AiProfile::Original,
             previous_vera: false,
         };
         let runtime = &mut self.runtime;
@@ -1335,8 +1335,8 @@ pub mod driverless {
     use std::path::Path;
 
     use super::NoPlugins;
-    pub use super::{HeadlessScenario, SIM_TICK_MS, battle_session};
     pub(crate) use super::{CampaignStageCheck, RetailHarrierDockScene, bridge_test_evidence};
+    pub use super::{HeadlessScenario, SIM_TICK_MS, battle_session};
     use crate::skirmish_launch::SkirmishLaunchSession;
 
     pub fn load(

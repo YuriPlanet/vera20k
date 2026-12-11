@@ -342,7 +342,7 @@ impl Simulation {
     /// house's team creation (`0x004F8A00..0x004F8B08`,
     /// `vera20k-sim-teams`), its defeat gate (see the module doc), its
     /// Tags' event-8 raise (`sim::trigger_runtime`), then its strategy tick (`0x004F8FBE..0x004F9032`, `sim::house_strategy`),
-    /// VERA AI's no-ore rescan (`sim::miner::no_ore_rescan`, no native) and
+    /// the no-ore rescan (`sim::miner::no_ore_rescan`, no native) and
     /// production choices (`0x004F9038..0x004F9265`, `sim::ai_base_building`)
     /// and tech recheck (`0x004F9265..0x004F9302`, `sim::production`);
     /// then the game-over scan. The native result head4F85BE precedes teams.
@@ -515,9 +515,10 @@ impl Simulation {
                 registry,
                 frame_effects,
             );
-            // VERA improvement: a VERA AI computer's no-ore latch clears once
-            // ore lies in reach again (`miner::no_ore_rescan`).
-            self.rescan_vera_ai_no_ore(rules, registry, owner, index);
+            // Fix for an original-AI bug (Original AI (bugfix) and VERA AI): a
+            // computer's no-ore latch clears once ore lies in reach again
+            // (`miner::no_ore_rescan`).
+            self.rescan_no_ore(rules, registry, owner, index);
             crate::sim::ai_base_building::update_production_choices(
                 self.playfield_bounds(),
                 self.playfield_size_height(),

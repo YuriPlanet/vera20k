@@ -3522,8 +3522,8 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         (
             "rules/personal_rules.rs",
             "set_original_ai",
-            "VERA's own switch with no native member: the Options page's Original AI box, which \
-             the app passes in for the rules the next offline scenario reads",
+            "VERA's own switch with no native member: the Options page's Original AI box that \
+             per-seat AI choices replaced, which a replay recorded before them still plays",
         ),
         (
             "rules/personal_rules.rs",

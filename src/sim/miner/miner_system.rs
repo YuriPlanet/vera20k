@@ -957,8 +957,11 @@ fn harvest_looking(
 /// queues the ore Cell for after the exit and sets no NavCom, so the miss
 /// path latches with ore in reach. With no clearing writer, the house's
 /// Unit chooser never takes a harvester again. Out of the factory the miner
-/// scans again, and a miss there still latches. Original AI and human
-/// houses keep the original write.
+/// scans again, and a miss there still latches. A fix for an original-AI
+/// bug ([`AiProfile::fixes_original_ai_bugs`]): Original AI (bugfix) and VERA
+/// AI take it; Original AI and human houses keep the original write.
+///
+/// [`AiProfile::fixes_original_ai_bugs`]: crate::rules::vera_ai::AiProfile::fixes_original_ai_bugs
 fn vera_ai_ignores_factory_miss(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -966,7 +969,8 @@ fn vera_ai_ignores_factory_miss(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    super::no_ore_rescan::vera_ai_computer(house)
+    !house.is_human()
+        && house.ai_profile().fixes_original_ai_bugs()
         && entities
             .get(id)
             .and_then(|miner| miner.seldom.radio_contacts.slot(0))

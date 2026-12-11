@@ -57,6 +57,7 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::HealthBarModeSelected(mode) => settings.choose_health_bars(mode),
         // Read at start, as the mod is: this launch keeps the setting it
         // opened its files with.
+        E::ComputerAiSelected(ai) => settings.choose_computer_ai(ai),
         E::AresSelected(setting) => settings.choose_ares(setting),
         E::KratosSelected(setting) => settings.choose_kratos(setting),
         E::PhobosSelected(setting) => settings.choose_phobos(setting),
@@ -224,7 +225,6 @@ fn apply_box(
         C::BuildingProductionQueue => process_assets.set_building_production_queue(on),
         // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
         // Production Queue is; the next offline scenario reads it.
-        C::OriginalAi => process_assets.set_original_ai(on),
         // Experimental, a rule switch as Original AI is: the next offline
         // scenario reads it, and only while its master switch is on.
         C::ExperimentalMaster | C::PerFactoryQueues => {

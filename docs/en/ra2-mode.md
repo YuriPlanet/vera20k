@@ -34,7 +34,7 @@ A new profile starts in Yuri's Revenge.
 - **Computer players.** They choose and count base defenses from their
   weapons and cost, and plan their bases, as Red Alert 2's AI does. By default
   they play [VERA AI](vera-ai.md#in-ra2-mode) on top of it. Set `[General] VeraAI=no`
-  in the match rules, or select Original AI for an offline match, to use Red
+  in the match rules, or seat a skirmish computer on Original AI, to use Red
   Alert 2's original AI.
 
 ## Computers against the humans

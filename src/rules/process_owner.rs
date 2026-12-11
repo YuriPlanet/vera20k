@@ -816,11 +816,6 @@ impl NativeRulesProcessOwner {
             .set_building_production_queue(on);
     }
 
-    /// The Options page's Original AI, read by the next scenario.
-    pub fn set_original_ai(&mut self, on: bool) {
-        self.sources.personal_rules.set_original_ai(on);
-    }
-
     /// The skirmish Game Options' Fix Original Gameplay Bugs box, read by the
     /// next scenario.
     pub fn set_fix_original_bugs(&mut self, on: bool) {

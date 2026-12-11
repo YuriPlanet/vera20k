@@ -1096,9 +1096,13 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
         }
         (house.difficulty() as i32).hash(hasher);
         // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
-        // without it hashes as before.
-        if house.ai_profile() != crate::rules::vera_ai::AiProfile::Original {
-            b"house-vera-ai-v1".hash(hasher);
+        // without it hashes as before, and each other choice has its own tag.
+        match house.ai_profile() {
+            crate::rules::vera_ai::AiProfile::Original => {}
+            crate::rules::vera_ai::AiProfile::Vera => b"house-vera-ai-v1".hash(hasher),
+            crate::rules::vera_ai::AiProfile::OriginalFixed => {
+                b"house-original-ai-fixed-v1".hash(hasher);
+            }
         }
         // Include the controller from launch, so a pre-commander or pre-virtual-purifier
         // replay with Brutal VERA seats is caught by the startup hash check.

@@ -480,7 +480,6 @@ impl App {
         }
         personal_rules.set_fix_original_bugs(options_profile.fix_original_bugs());
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
-        personal_rules.set_original_ai(options_profile.original_ai());
         personal_rules.set_per_factory_queues(options_profile.effective_per_factory_queues());
         personal_rules.set_wasm_budget(options_profile.wasm_budget());
         // The Ares setting holds for the whole launch, as the mod does.

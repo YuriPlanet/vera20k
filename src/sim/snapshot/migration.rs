@@ -296,6 +296,8 @@ const PROCESSED_TYPE_ORE_GATHERING: (&str, &[&str]) = ("ProcessedType", &["ore_g
 // `FreeMCV.CreditsThreshold`. No earlier writer stored them, so older worlds
 // convert with the Phobos constructor values: absent, off, 50 and 1500.
 const PHOBOS_CRATE_IMPROVEMENTS: u32 = 0xA0BB_A6FD;
+// Only an appended AI profile tag. Earlier writers keep all their tags.
+const COMPUTER_AI_PROFILES: u32 = 0xDC73_34CE;
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
     "CrateRules",
     &[
@@ -357,10 +359,11 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_CRATE_IMPROVEMENTS
+        && snapshot_layout() == COMPUTER_AI_PROFILES
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+    const AI_FIXED: (&str, &str) = ("AiProfile", "OriginalFixed");
     const IMAGE_FLAGS: (&str, &[&str]) = ("ObjectImageState", &["alternate_theater_art"]);
     const ALPHA_LISTENER: (&str, &[&str]) = ("AlphaShape", &["anim_listener"]);
     const DECK: (&str, &[&str]) = ("BridgeCellFacts", &["fixed_deck_level"]);
@@ -2362,7 +2365,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_JUMPJET_CLIMB
         | PER_FACTORY_QUEUES
         | PHOBOS_FALLING_DAMAGE
-        | PHOBOS_ORE_GATHERING => &[],
+        | PHOBOS_ORE_GATHERING
+        | PHOBOS_CRATE_IMPROVEMENTS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2371,7 +2375,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, none before the harvester-gathering writer
     // stores the `OreGathering.*` lists, and none before the crate-improvement
     // writer stores the four Phobos `[CrateRules]` values.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ORE_GATHERING {
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_CRATE_IMPROVEMENTS {
+        &[]
+    } else if source == PHOBOS_ORE_GATHERING {
         &[CRATE_RULES_FIELDS]
     } else if source == PHOBOS_FALLING_DAMAGE {
         &[PROCESSED_TYPE_ORE_GATHERING, CRATE_RULES_FIELDS]
@@ -2470,7 +2476,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_JUMPJET_CLIMB
             | PER_FACTORY_QUEUES
             | PHOBOS_FALLING_DAMAGE
-            | PHOBOS_ORE_GATHERING => &[],
+            | PHOBOS_ORE_GATHERING
+            | PHOBOS_CRATE_IMPROVEMENTS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2485,7 +2492,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         },
         // Each appended variant kept the older tags in place.
         absent_variants: match source {
-            V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
+            V0_3_8_AND_0_3_9 => &[
+                ("LocomotorKind", "Mech"),
+                ("WeaponSlot", "BunkerAir"),
+                AI_FIXED,
+            ],
             BUNKER_AIR
             | VERA_AI_COMMANDER
             | RA2_BUILDING_DROP
@@ -2514,8 +2525,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_JUMPJET_CLIMB
             | PER_FACTORY_QUEUES
             | PHOBOS_FALLING_DAMAGE
-            | PHOBOS_ORE_GATHERING => &[],
-            _ => &[("WeaponSlot", "BunkerAir")],
+            | PHOBOS_ORE_GATHERING
+            | PHOBOS_CRATE_IMPROVEMENTS => &[AI_FIXED],
+            _ => &[("WeaponSlot", "BunkerAir"), AI_FIXED],
         },
     })
 }
@@ -2545,9 +2557,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_CRATE_IMPROVEMENTS
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != COMPUTER_AI_PROFILES {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2705,7 +2715,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_CRATE_IMPROVEMENTS
+            || snapshot_layout() != COMPUTER_AI_PROFILES
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2810,7 +2820,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_CRATE_IMPROVEMENTS);
+        assert_eq!(snapshot_layout(), COMPUTER_AI_PROFILES);
     }
 
     #[test]
@@ -2858,7 +2868,7 @@ mod tests {
             &[SHIELD_FIELDS, SHIELD_TIMER_FIELDS]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
     }
 
     #[test]
@@ -2901,7 +2911,7 @@ mod tests {
     fn the_ore_spawner_writer_lacks_the_later_house_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -2948,7 +2958,7 @@ mod tests {
     fn the_insignia_writer_lacks_only_the_jumpjet_crash_rotation() {
         let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -2968,7 +2978,7 @@ mod tests {
     fn the_jumpjet_climb_writer_lacks_only_the_per_factory_waiting_orders() {
         let previous = previous_layout(PHOBOS_JUMPJET_CLIMB).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -2997,7 +3007,7 @@ mod tests {
     fn the_falling_damage_writer_lacks_only_the_ore_gathering_lists() {
         let previous = previous_layout(PHOBOS_FALLING_DAMAGE).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -3018,7 +3028,7 @@ mod tests {
     fn the_ore_gathering_writer_lacks_only_the_crate_rules_improvements() {
         let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.common_absent_fields, &[CRATE_RULES_FIELDS]);
 
@@ -3141,7 +3151,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
     }
 
     /// The Upgrade Crate Limit writer lacks the later upgrade options and the
@@ -3163,7 +3173,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
     }
 
     /// The Extra Upgrade Crates writer lacks the AttachEffect list and the
@@ -3183,7 +3193,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
     }
 
     /// The AlternateFLH writer already kept the managers in the envelope and
@@ -3246,7 +3256,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
     }
 
     /// v0.4.7 writes the AlternateFLH layout, and its games hold random-map
@@ -3573,7 +3583,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, &[("AiProfile", "OriginalFixed")]);
         crate::test_fixture::on_game_stack(move || {
             let mut current = super::super::storage::decode(crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
@@ -3609,7 +3619,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_CRATE_IMPROVEMENTS);
+            assert_eq!(migrated.layout, COMPUTER_AI_PROFILES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3701,7 +3711,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_CRATE_IMPROVEMENTS
+            || snapshot_layout() != COMPUTER_AI_PROFILES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -3796,6 +3806,34 @@ mod tests {
         assert!(rest.is_empty());
         assert_eq!(legacy.ai_profile(), AiProfile::Vera);
         assert!(!legacy.plays_commander());
+    }
+
+    /// A House on Original AI (bugfix) saves and loads as it is. A world
+    /// from the writer before it reads back the Original AI and VERA AI it
+    /// saved, and a tag that writer could not have written is refused.
+    #[test]
+    fn each_house_ai_saves_and_older_writers_keep_their_tags() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, vera_ai::AiProfile};
+        use crate::sim::house_state::HouseState;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
+        let previous = previous_layout(PHOBOS_CRATE_IMPROVEMENTS).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.common_absent_fields.is_empty());
+        for ai in AiProfile::ALL {
+            let mut house = HouseState::new(Default::default(), 0, None, false, 500, 10);
+            house.play_ai_profile(ai, &rules, 0, 0);
+            let saved = save_codec::serialize(&house).unwrap();
+            let current: HouseState = save_codec::deserialize(&saved).unwrap();
+            assert_eq!(current.ai_profile(), ai);
+            let old = save_codec::serialize_previous(&house, &previous).unwrap();
+            let read =
+                save_codec::deserialize_previous::<HouseState>(&old, previous, &mut Vec::new());
+            match ai {
+                AiProfile::OriginalFixed => assert!(read.is_err()),
+                _ => assert_eq!(read.unwrap().0.ai_profile(), ai),
+            }
+        }
     }
 
     #[test]

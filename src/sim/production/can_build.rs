@@ -77,7 +77,7 @@ pub(super) fn brutal_vera_bans_civilian(
         && (obj.civilian || obj.techno_category == TechnoTypeCategory::Civilian)
         && houses.get(&owner).is_some_and(|house| {
             !house.is_human()
-                && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+                && house.ai_profile().plays_vera()
                 && house.difficulty() == HouseDifficulty::Hard
         })
 }

@@ -73,11 +73,11 @@ pub struct NormalizedSkirmishSlot {
     /// (native behaviour, no clips) or to `none`, and
     /// [`crate::rules::personality::personality_for_house`] does the rest.
     pub commander: Option<String>,
-    /// VERA AI: a computer slot the launch seats as Original AI
-    /// ([`crate::skirmish_launch::SkirmishLaunchSession::original_ai_slots`]);
-    /// every other computer slot plays the match's choice
-    /// (`[General] VeraAI=`). Always false for a human.
-    pub original_ai: bool,
+    /// VERA AI: the AI a computer slot chose
+    /// ([`crate::skirmish_launch::SkirmishLaunchSession::computer_ai`]);
+    /// `[General] VeraAI=no` and a campaign world still seat VERA AI's as
+    /// Original AI. Original AI for a human, which plays no AI.
+    pub ai: crate::rules::vera_ai::AiProfile,
     /// A replay or comparison may seat the earlier VERA team AI.
     pub previous_vera: bool,
 }
@@ -974,7 +974,7 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             handle: Some(human.name.clone()),
             difficulty: HouseDifficulty::Normal,
             commander: None,
-            original_ai: false,
+            ai: crate::rules::vera_ai::AiProfile::Original,
             previous_vera: false,
         });
     }
@@ -1000,7 +1000,7 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             difficulty: HouseDifficulty::from_native(opponent.difficulty.as_i32())
                 .expect("native AI difficulty"),
             commander: None,
-            original_ai: session.original_ai_slots.contains(&opponent.raw_slot_index),
+            ai: session.computer_ai(opponent.raw_slot_index),
             previous_vera: session
                 .previous_vera_slots
                 .contains(&opponent.raw_slot_index),
@@ -1170,17 +1170,17 @@ pub fn populate_launch_houses(
         // the constructor value zero and stamps generated computer slots with
         // Rules.MaxIQLevels in non-campaign sessions.
         if !slot.is_human {
-            // VERA improvement (docs/en/vera-ai.md): a computer slot plays VERA
-            // AI unless the match turns it off (`[General] VeraAI=no`), the
-            // launch seats it as Original AI or the slots build a campaign
-            // world. Humans keep Original AI.
-            let profile = if slot.original_ai
-                || !rules.general.vera_ai
-                || sim.session.uses_campaign_world()
+            // VERA improvement (docs/en/vera-ai.md): a computer slot plays the
+            // AI its seat chose. A seat on VERA AI plays Original AI where the
+            // match turns VERA AI off (`[General] VeraAI=no`, as a mod's own
+            // rules do), and every computer of a campaign world plays Original
+            // AI. Humans keep Original AI.
+            let profile = if sim.session.uses_campaign_world()
+                || (slot.ai.plays_vera() && !rules.general.vera_ai)
             {
                 crate::rules::vera_ai::AiProfile::Original
             } else {
-                crate::rules::vera_ai::AiProfile::Vera
+                slot.ai
             };
             house.play_ai_profile(
                 profile,

@@ -142,6 +142,27 @@ fn write_commander(path: &std::path::Path) {
 """
     else:
         dispatch += 'fn write_commander(_: &std::path::Path) { panic!("commander requires the Brutal queues writer") }\n'
+    if tag.startswith("computer-ai-"):
+        dispatch += """
+fn write_computer_ai(path: &std::path::Path) {
+    use rules::vera_ai::AiProfile;
+    writer::write(path, false, writer::Scenario {
+        populate: |world, rules, _| {
+            let owner = world.intern("AIHouse");
+            let mut house = sim::house_state::HouseState::new(owner, 1, None, false, 500, 10);
+            house.play_ai_profile(AiProfile::OriginalFixed, rules, 1, 92);
+            world.register_house(house);
+        },
+        verify: |world, _| {
+            let owner = world.interner().get("AIHouse").unwrap();
+            assert_eq!(world.houses()[&owner].ai_profile(), AiProfile::OriginalFixed);
+        },
+        ..writer::STANDARD
+    });
+}
+"""
+    else:
+        dispatch += 'fn write_computer_ai(_: &std::path::Path) { panic!("computer-ai requires the per-seat AI writer") }\n'
     (staged / "revision_cases.rs").write_text(dispatch, encoding="utf-8")
     (ROOT / "src/bin/snapshot-layout.rs").write_bytes((HERE / "main.rs").read_bytes())
 

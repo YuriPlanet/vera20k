@@ -43,6 +43,8 @@ pub(crate) fn choice(
         SkirmishComboItem::Start(start) => start.shell_value(),
         SkirmishComboItem::Team(value) => value,
         SkirmishComboItem::AiType(value) => value.item_data(),
+        // AI profiles are chosen in offline skirmish.
+        SkirmishComboItem::ComputerAi(_) => -1,
         // Skirmish's own lists, by the room's values for them.
         SkirmishComboItem::TeamTool { tool, .. } => tool.code(),
         SkirmishComboItem::TeamHeading => -1,

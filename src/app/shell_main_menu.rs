@@ -986,6 +986,7 @@ impl App {
             &mut frontend.skirmish_shell_state,
             maps.catalog(),
             maps.modes(),
+            options_profile.computer_ai(),
         );
         // The skirmish dialog (0x102) slides its controls in on first paint like
         // every shell dialog; the per-frame slide trigger starts that wave once

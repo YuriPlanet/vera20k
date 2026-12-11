@@ -82,6 +82,11 @@ pub fn status_help_key_for_hover(target: SkirmishHoverTarget) -> Option<&'static
             id: SkirmishComboId::AiType(_),
             item: SkirmishComboItem::AiType(row_type),
         } => status_help_key_for_ai_row_type(row_type),
+        // VERA: each AI choice says what it plays (docs/en/vera-ai.md).
+        SkirmishHoverTarget::ComboItem {
+            id: SkirmishComboId::ComputerAi(_),
+            item: SkirmishComboItem::ComputerAi(Some(ai)),
+        } => Some(ai.label_keys().1),
         SkirmishHoverTarget::ComboItem {
             id: id @ SkirmishComboId::Side(_),
             item: SkirmishComboItem::Country(country),
@@ -167,6 +172,7 @@ pub fn status_help_key_for_random_map_setup(control: RandomMapSetupControl) -> &
 fn status_help_key_for_combo(id: SkirmishComboId) -> Option<&'static str> {
     match id {
         SkirmishComboId::AiType(_) => Some("STT:SkirmishComboAIPlayer"),
+        SkirmishComboId::ComputerAi(_) => Some("VERA:SkirmishComputerAIHelp"),
         SkirmishComboId::Side(_) => Some("STT:SkirmishComboCountry"),
         SkirmishComboId::Color(_) => Some("STT:SkirmishComboColor"),
         SkirmishComboId::Start(_) => Some("STT:HostComboStart"),
