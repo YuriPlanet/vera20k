@@ -114,9 +114,70 @@ pub(crate) struct MatchState {
     /// [`Self::spectate_hold`] so the console can tell "waiting to start"
     /// from "paused while running".
     pub(crate) spectate_pause: bool,
+    /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
+    /// serialized or admitted in online play.
+    pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
 }
 
 impl MatchState {
+    pub(crate) fn cheat_panel(&self) -> &crate::app::cheat_panel::CheatPanelState {
+        &self.cheat_panel
+    }
+
+    pub(crate) fn cheat_panel_mut(&mut self) -> &mut crate::app::cheat_panel::CheatPanelState {
+        &mut self.cheat_panel
+    }
+
+    pub(crate) fn input_and_cheat_panel_mut(
+        &mut self,
+    ) -> (
+        &crate::app::input::state::MatchInputState,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (&self.input, &mut self.cheat_panel)
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn cheat_service_parts_mut(
+        &mut self,
+    ) -> (
+        &mut super::sim_host::SimHost,
+        &mut crate::app::match_diagnostics::MatchDiagnosticsState,
+        &mut crate::app::input::state::MatchInputState,
+        &crate::map::houses::HouseColorMap,
+        &mut bool,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (
+            &mut self.sim_runtime,
+            &mut self.match_diagnostics,
+            &mut self.input,
+            &self.match_presentation.house_color_map,
+            &mut self.sandbox_full_visibility,
+            &mut self.cheat_panel,
+        )
+    }
+
+    pub(crate) fn cheat_input_parts_mut(
+        &mut self,
+    ) -> (
+        &super::sim_host::SimHost,
+        &mut crate::app::input::state::MatchInputState,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (&self.sim_runtime, &mut self.input, &mut self.cheat_panel)
+    }
+
+    pub(crate) fn cheat_admission_facts(&self) -> crate::app::cheat_panel_runtime::AdmissionFacts {
+        crate::app::cheat_panel_runtime::AdmissionFacts {
+            session_mode: self.session_mode(),
+            live_network_active: self.live_network.is_some(),
+            replay_playback: self.match_diagnostics.is_replay_playback(),
+            watching_active: self.is_watching(),
+            frame_stopped: self.frame_stopped,
+            scenario_exiting: self.scenario_exit.is_some() || self.scenario_outcome.is_some(),
+        }
+    }
     /// Shared ScenarioPause684060 audio hold, independent of menu/debug pause.
     /// Main_Tick55D82C also gates offline world admission on its counter.
     pub(crate) fn presentation_paused(&self, screen: &crate::ui::game_screen::GameScreen) -> bool {
@@ -273,6 +334,7 @@ impl MatchState {
                 .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
             scroll_rate: self.match_presentation.in_game_options.scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
+            cheat_panel_dragging: self.cheat_panel.is_dragging(),
         }
     }
 
@@ -294,6 +356,7 @@ impl MatchState {
                 .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
             scroll_rate: self.match_presentation.in_game_options.scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
+            cheat_panel_dragging: self.cheat_panel.is_dragging(),
         };
         (&mut self.input, world)
     }
@@ -325,6 +388,7 @@ impl MatchState {
     ) {
         if locked {
             crate::app::input::chrome_input::cancel(&mut self.match_presentation);
+            self.cheat_panel.cancel_gesture();
         }
         crate::app::input::campaign_input::apply_input_lock_transition(
             &mut self.input,
@@ -1044,6 +1108,13 @@ impl MatchState {
             over_left_sw_bar,
             over_super_timer_toggle,
             pointer_over_chrome: self.pointer_over_chrome(),
+            pointer_over_cheat_panel: crate::app::cheat_panel_runtime::pointer_over_panel(
+                renderer,
+                &frontend.screen,
+                &self.input,
+                &self.cheat_panel,
+                false,
+            ),
             gadgets: &self.match_presentation.sidebar_gadget_state,
             beacons: &self.match_presentation.beacons,
             painted_anchors: self.match_presentation.unit_motion.painted_anchors(),

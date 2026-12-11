@@ -202,6 +202,7 @@ impl App {
         ))]
         crate::app::mobile_hud::cancel_aim_radar_touch();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
+        match_state.cheat_panel_mut().cancel_gesture();
         let presentation = &mut match_state.match_presentation;
         presentation.dialog_ui.gui_mut().cancel_pointer();
         presentation.diplomacy_page = Default::default();
@@ -2299,6 +2300,18 @@ impl App {
                 if !state.match_state.paused()
                     && !state.match_state.is_input_locked() =>
             {
+                let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+                let (input, panel) = state.match_state.input_and_cheat_panel_mut();
+                if crate::app::cheat_panel_runtime::mouse_wheel(
+                    &state.renderer,
+                    &state.frontend.screen,
+                    input,
+                    panel,
+                    menu_open,
+                    lines,
+                ) {
+                    return;
+                }
                 if crate::app::presentation::super_timers::wheel(
                     &state.platform,
                     &state.renderer,

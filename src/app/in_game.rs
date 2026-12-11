@@ -679,6 +679,7 @@ impl App {
             // pushed looks go here.
             match_state.input.cancel_tactical_drag();
             crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
+            match_state.cheat_panel_mut().cancel_gesture();
         }
         if next == InGameMenuState::Menu {
             match_state.match_presentation.pause_menu_has_saves =

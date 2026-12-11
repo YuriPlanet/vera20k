@@ -42,6 +42,7 @@ pub struct CameraWorld<'a> {
     pub terrain_rect: Option<(f32, f32, f32, f32)>,
     pub scroll_rate: u32,
     pub is_replay: bool,
+    pub cheat_panel_dragging: bool,
 }
 
 /// Arrow-key scroll distance in world pixels per scroll step.
@@ -1715,6 +1716,7 @@ fn mouse_scroll_step(
     if !input.tactical_mouse.is_captured()
         && !input.minimap_press_active()
         && !touch_owns_pointer(input)
+        && !world.cheat_panel_dragging
     {
         let scroll_rate = world.scroll_rate;
         let active_direction = edge_scroll_intent((input.cursor_x(), input.cursor_y()), sw as i32, sh as i32);
@@ -3167,7 +3169,7 @@ pub fn edge_scroll_cursor_state(
 ) -> Option<(ScrollDir, bool)> {
     // The band is inhibited for motion (`poll_mouse_scroll`), so it must not
     // light its arrow either.
-    if touch_owns_pointer(input) {
+    if touch_owns_pointer(input) || world.cheat_panel_dragging {
         return None;
     }
     let sw = renderer.render_width(screen) as f32;

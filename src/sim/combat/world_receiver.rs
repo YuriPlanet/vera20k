@@ -51,7 +51,6 @@ use crate::sim::bomb::bomb_attach;
 use crate::sim::building_art::refresh_building_damage_state;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
-#[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_damage_event;
 use crate::sim::cloak_disguise::disguise_as;
 use crate::sim::combat::ares_warhead_effects::ares_perma_mc_detonation_target;
@@ -1262,7 +1261,6 @@ fn commit_entity(
     let mut caller_damage =
         super::receiver_call::ReceiverDamage::new(event.damage, event.damage_writeback);
     'receiver: {
-        #[cfg(feature = "debug-tools")]
         let Some(debug_event) = debug_damage_event(
             &world.substrate.entities,
             &world.session,
@@ -1272,7 +1270,6 @@ fn commit_entity(
         ) else {
             break 'receiver;
         };
-        #[cfg(feature = "debug-tools")]
         let event = &debug_event;
         let target_id = event.target_id;
         let attacker_id = event.attacker_id;

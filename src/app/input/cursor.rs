@@ -130,6 +130,7 @@ pub struct CursorPresentationFacts<'a> {
     pub over_left_sw_bar: bool,
     pub over_super_timer_toggle: bool,
     pub pointer_over_chrome: bool,
+    pub pointer_over_cheat_panel: bool,
     pub gadgets: &'a SidebarGadgetState,
     pub beacons: &'a BeaconManager,
     pub painted_anchors: &'a PaintedAnchors,
@@ -192,6 +193,9 @@ fn find_cursor_feedback_kind(
     // normal arrow (`SetCursor(0)`) for the whole modal.
     if facts.in_game_menu_open {
         return None;
+    }
+    if facts.pointer_over_cheat_panel {
+        return Some(CursorFeedbackKind::Default);
     }
     let (x, y) = (input.cursor_x(), input.cursor_y());
     if let Some(kind) = scroll_or_arrow_cursor(

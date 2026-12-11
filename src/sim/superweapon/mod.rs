@@ -1238,7 +1238,6 @@ impl SuperWeaponInstance {
     /// The trainer's Superweapons Ready action on a granted, unheld
     /// instance: [`Self::set_charge_percentage`] to 100, then the readiness
     /// edge, without waiting for SuperClass::AI.
-    #[cfg(feature = "debug-tools")]
     pub(crate) fn debug_charge_full(&mut self, sw: &SuperWeaponType, frame: u32) {
         if self.is_active && !self.is_suspended && self.set_charge_percentage(100, sw, frame) {
             self.mark_ready(frame);

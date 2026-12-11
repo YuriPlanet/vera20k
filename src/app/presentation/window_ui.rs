@@ -235,6 +235,22 @@ pub(crate) fn draw_battlefield(
             pass.draw(atlas, buffer, *count, *scissor);
         }
     }
+    if match_state.cheat_panel().admitted()
+        && !match_state.match_presentation.in_game_menu.is_open()
+    {
+        layer(
+            &mut pass,
+            white,
+            crate::app::cheat_panel::view::SOLID_POOL_KEY,
+            frame,
+        );
+        layer(
+            &mut pass,
+            Some(atlas),
+            crate::app::cheat_panel::view::TEXT_POOL_KEY,
+            frame,
+        );
+    }
     if let (Some(texture), Some((buffer, count))) = (
         software_cursor.and_then(|draw| {
             crate::app::presentation::ui_overlays::software_cursor_texture(
@@ -248,6 +264,69 @@ pub(crate) fn draw_battlefield(
     }
     let draws = pass.end();
     renderer.window_ui.keep(draws);
+}
+
+/// Upload the floating offline Cheat Panel's quads and glyphs into the shared
+/// instance pool so both zoomed (`draw_battlefield`) and unzoomed
+/// (`draw_cheat_panel_unzoomed`) window passes draw it before the cursor.
+pub(crate) fn prepare_cheat_panel(renderer: &mut RendererState, match_state: &mut MatchState) -> bool {
+    if match_state.match_presentation.in_game_menu.is_open() {
+        return false;
+    }
+    crate::app::cheat_panel::view::upload_panel(
+        match_state.cheat_panel_mut(),
+        &renderer.gpu,
+        &renderer.bit_font,
+        &mut renderer.instance_pool,
+    )
+}
+
+/// Draw the floating offline Cheat Panel directly onto the unzoomed window
+/// target right before the software cursor.
+pub(crate) fn draw_cheat_panel_unzoomed(
+    renderer: &mut RendererState,
+    match_state: &MatchState,
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+) {
+    if !match_state.cheat_panel().admitted()
+        || match_state.match_presentation.in_game_menu.is_open()
+    {
+        return;
+    }
+    let white = match_state
+        .match_presentation
+        .selection_overlay
+        .as_ref()
+        .map(|overlay| overlay.white_texture());
+    let atlas = renderer.bit_font.atlas();
+    let pool = &renderer.instance_pool;
+    let window_scissor = full_window_scissor(renderer);
+    let mut pass = renderer.window_ui.begin_pass(renderer, encoder, view);
+    if let (Some(texture), Some((buffer, count))) = (
+        white,
+        pool.get(crate::app::cheat_panel::view::SOLID_POOL_KEY),
+    ) {
+        pass.draw(texture, buffer, count, window_scissor);
+    }
+    if let Some((buffer, count)) = pool.get(crate::app::cheat_panel::view::TEXT_POOL_KEY) {
+        pass.draw(atlas, buffer, count, window_scissor);
+    }
+    let draws = pass.end();
+    renderer.window_ui.keep(draws);
+}
+
+fn full_window_scissor(renderer: &RendererState) -> ScissorRect {
+    let config = renderer.gpu.config();
+    ScissorRect::of(
+        TextRect {
+            x: 0,
+            y: 0,
+            w: config.width,
+            h: config.height,
+        },
+        TextRaster::NATIVE,
+    )
 }
 
 /// The frame's rect in the window, where a zoomed match shows it; the
