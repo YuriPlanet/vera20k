@@ -1,7 +1,8 @@
 use crate::lobby_v4::{
     get_remembered_account, LobbyEventsPayload, LobbyManager, LobbySnapshotEvent,
-    LobbyStatsResponse, OnlineMapCatalogResponse, RememberedInfo, RoomMapDownloadResult,
-    RoomMapProbeResult, RoomMapUploadResult, SessionStatusEvent, SignInRequest,
+    LobbyStatsResponse, MatchResumeResponse, OnlineMapCatalogResponse, RememberedInfo,
+    RoomMapDownloadResult, RoomMapProbeResult, RoomMapUploadResult, SessionStatusEvent,
+    SignInRequest,
 };
 use crate::vera_cli::{LaunchResponse, RunningEngine};
 use serde_json::{json, Value};
@@ -407,7 +408,7 @@ pub async fn lobby_resume_match(
     app: AppHandle,
     lobby: State<'_, LobbyManager>,
     match_id: String,
-) -> Result<Value, String> {
+) -> Result<MatchResumeResponse, String> {
     lobby.resume_match(&app, &match_id).await
 }
 

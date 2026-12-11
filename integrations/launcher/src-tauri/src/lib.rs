@@ -7,6 +7,7 @@ mod discord_rpc;
 mod lobby_v4;
 mod map_preview;
 mod relay_probes;
+mod spawn_ini;
 mod updater;
 mod vera_cli;
 

@@ -101,6 +101,35 @@ pub struct SignInRequest {
     pub vera_changes: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RelayGrant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packet_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordering_certificate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub federation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_index: Option<u64>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MatchResumeResponse {
+    pub match_id: String,
+    pub cursor: u64,
+    pub relay: RelayGrant,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayResumeConfig {
     pub pings: Vec<u32>,
@@ -701,7 +730,11 @@ impl LobbyManager {
         self.session.lock().await.as_ref().map(|sess| sess.cursor)
     }
 
-    pub async fn resume_match(&self, app: &AppHandle, match_id: &str) -> Result<Value, String> {
+    pub async fn resume_match(
+        &self,
+        app: &AppHandle,
+        match_id: &str,
+    ) -> Result<MatchResumeResponse, String> {
         let trimmed = match_id.trim();
         if trimmed.is_empty() {
             return Err("Match ID is required to resume.".to_string());
@@ -728,7 +761,8 @@ impl LobbyManager {
         }
         let parsed: Value = serde_json::from_str(&body)
             .map_err(|e| format!("Invalid /v1/match/resume JSON: {e}"))?;
-        let (new_cursor, event) = parse_match_resume_response(&parsed, trimmed, cursor)?;
+        let (resume, event) = parse_match_resume_response(&parsed, trimmed, cursor)?;
+        let new_cursor = resume.cursor;
         {
             let mut guard = self.session.lock().await;
             if let Some(sess) = guard.as_mut() {
@@ -745,6 +779,6 @@ impl LobbyManager {
                 cursor: new_cursor,
             },
         );
-        Ok(parsed)
+        Ok(resume)
     }
 }
