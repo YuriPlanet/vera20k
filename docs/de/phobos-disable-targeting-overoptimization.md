@@ -2,13 +2,17 @@
 layout: default
 title: "Die Überoptimierung der Zielwahl abschalten"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Die Überoptimierung der Zielwahl abschalten
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Jeder VERA20K-Build enthält diese Phobos-Funktion. Der Phobos-Schalter des Spiels aktiviert sie, wenn die Regeln, der Modus oder die Karte `DisableOveroptimizationInTargeting` in `[General]` enthalten oder `[General] Phobos=yes` gesetzt ist. Bei ausgeschaltetem Schalter bleibt gamemds Optimierung erhalten.
+Jeder VERA20K-Build enthält diese Phobos-Funktion. Der Phobos-Schalter des Spiels öffnet sich, wenn die Regeln, der Modus oder die Karte `DisableOveroptimizationInTargeting` in `[General]` enthalten oder `[General] Phobos=yes` gesetzt ist; der Wert des Schlüssels (Standard no) entscheidet dann, ob die Optimierung abgeschaltet wird. Bei ausgeschaltetem Schalter bleibt gamemds Optimierung erhalten.
 
 gamemds Ringscan kehrt zurück, sobald er irgendeinen Kandidaten auf dem Ring `radius/4` oder `radius/2` seiner Suchgrenze hält. Eine Einheit beschießt daher den Feind vor ihren Füßen statt eines schlechter platzierten, aber bedrohlicheren einige Zellen weiter draußen. Dieser Schlüssel nimmt diese Rückkehr heraus, und der Durchlauf besucht jeden Ring bis zur Grenze.
 

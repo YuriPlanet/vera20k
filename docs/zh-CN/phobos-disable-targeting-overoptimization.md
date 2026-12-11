@@ -2,11 +2,15 @@
 layout: default
 title: "禁用目标选择的过度优化"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 禁用目标选择的过度优化
 
-每个 VERA20K 构建都包含此 Phobos 功能。游戏规则、模式或地图在 `[General]` 段出现 `DisableOveroptimizationInTargeting`，或设置 `[General] Phobos=yes` 时，本局的 Phobos 开关打开并启用它。开关关闭时，保留 gamemd 的优化。
+每个 VERA20K 构建都包含此 Phobos 功能。游戏规则、模式或地图在 `[General]` 段出现 `DisableOveroptimizationInTargeting`，或设置 `[General] Phobos=yes` 时，本局的 Phobos 开关打开；键值（默认 no）再决定是否禁用该优化。开关关闭时，保留 gamemd 的优化。
 
 gamemd 的环形扫描在搜索边界的 `radius/4` 或 `radius/2` 环上只要持有任意候选目标就会返回。因此单位会打脚下的敌人，而放过来得更远、威胁更大但站位更差的目标。这个键去掉该返回，让走线访问到边界的每一环。
 

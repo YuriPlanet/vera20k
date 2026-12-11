@@ -1,9 +1,20 @@
+---
+layout: default
+title: "Disabling the targeting over-optimization"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Disabling the targeting over-optimization
 
 Every VERA20K build contains this Phobos feature. The game's Phobos switch
-turns it on when the rules, mode or map hold
-`DisableOveroptimizationInTargeting` on `[General]`, or `[General]
-Phobos=yes`. With the switch off, gamemd's optimization stays.
+opens when the rules, mode or map hold
+`DisableOveroptimizationInTargeting` in `[General]`, or `[General]
+Phobos=yes`; the key's value, default no, then decides whether the
+optimization is disabled. With the switch off, gamemd's optimization stays.
 
 gamemd's ring scan returns as soon as it holds any candidate on the
 `radius/4` or the `radius/2` ring of its search bound. A unit therefore

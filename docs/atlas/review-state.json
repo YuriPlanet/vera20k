@@ -730,6 +730,30 @@
       "updated": "2026-12-11T15:40:08Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-disable-targeting-overoptimization.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos switch/key distinction, the radius/4 and radius/2 early returns, hook 0x006F9AF4 -> 0x006F9B1B, config hash gating, and the ring-walk tests",
+      "hash": "15685e418b163d0fdeeedbdd16cb43b7ae94fa4bf0b90ae668b25c1fece4f66b",
+      "updated": "2026-12-11T15:49:49Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-disable-targeting-overoptimization.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos switch/key distinction, the radius/4 and radius/2 early returns, hook 0x006F9AF4 -> 0x006F9B1B, config hash gating, and the ring-walk tests",
+      "hash": "4b9cfe1d68602cd36483c7af7648b0dd7e7af4bd538c7b21e46beaabad86623c",
+      "updated": "2026-12-11T15:49:49Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-disable-targeting-overoptimization.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos switch/key distinction, the radius/4 and radius/2 early returns, hook 0x006F9AF4 -> 0x006F9B1B, config hash gating, and the ring-walk tests",
+      "hash": "ea8fd22f69e9dd04eddccd32d9b43e525ffb61c4a78974fca27212c252b43092",
+      "updated": "2026-12-11T15:49:49Z",
+      "ai": true,
+      "human": false
     }
   }
 }
