@@ -35,13 +35,11 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::production_tech::production_category_for_object;
-use crate::sim::production::production_types::ProductionCategory;
+use crate::sim::production::production_types::{PRODUCTION_STEPS, ProductionCategory};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::entity_object_type;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
-/// Build completes at exactly this many progress steps (the engine's step count).
-pub const PRODUCTION_STEPS: u16 = 54;
 /// Per-step frame-rate clamp (the engine clamps `total/54` into `[1, 255]`).
 pub const STEP_RATE_MIN: u16 = 1;
 pub const STEP_RATE_MAX: u16 = 255;

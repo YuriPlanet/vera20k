@@ -509,16 +509,6 @@ fn sidebar_state(
     None
 }
 
-/// What `StripClass::Draw` reads for one retained cameo: the unavailable
-/// overlay and the build-limit gate a press reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CameoDrawState {
-    /// The unlinked cameo keeps its normal brightness.
-    pub enabled: bool,
-    /// `check_build_limit`, the independent gate `Select6AB656` reads.
-    pub at_build_limit: bool,
-}
-
 /// `StripClass::Draw`'s per-entry unavailability (`0x006A97A8..0x006A97F9`)
 /// for one retained cameo of `owner`: the unlinked entry is drawn dark while
 /// no online factory may build it (`FindFactory(1, 1, 1)`), or while it is at
