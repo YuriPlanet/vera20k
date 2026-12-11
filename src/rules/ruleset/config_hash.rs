@@ -2048,6 +2048,19 @@ impl RuleSet {
                 guard_ranges.hash(&mut hasher);
             }
             self.general.art_image_swap.hash(&mut hasher);
+            let damaged_speeds = Self::by_upper_id(
+                self.object_list
+                    .iter()
+                    .filter_map(|object| object.damaged_speed().map(|value| (&object.id, value))),
+            );
+            if self.general.damaged_speed
+                != crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED
+                || !damaged_speeds.is_empty()
+            {
+                b"phobos-damaged-speed-v1".hash(&mut hasher);
+                self.general.damaged_speed.hash(&mut hasher);
+                damaged_speeds.hash(&mut hasher);
+            }
             b"phobos-alternate-flh-v1".hash(&mut hasher);
             self.general.alternate_flh_on_turret.hash(&mut hasher);
             self.general.alternate_flh_apply_vehicle.hash(&mut hasher);

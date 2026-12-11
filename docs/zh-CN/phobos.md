@@ -27,6 +27,7 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)
 - [电厂增强器](phobos-power-plant-enhancer.md)
 - [图像交换](phobos-art-image-swap.md)（`[General] ArtImageSwap`）
+- [残血减速](phobos-damaged-speed.md)（`[General]`/`[TechnoType] DamagedSpeed`）
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike 目标资格](phobos-airstrike-targets.md)
 - [AlternateFLH 空间选择](phobos-alternate-flh.md)

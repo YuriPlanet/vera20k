@@ -2124,6 +2124,7 @@ fn compute_track_fresh_accept(
         .map(i32::from);
     let road = fixed_deck == Some(height) || (height - level).abs() >= 2;
     let height2 = if road { height } else { level };
+    let damaged_speed = view.rules.damaged_speed_for(object);
     let Some(fresh_target) = super::track_speed::fresh_track_target_pure(
         entity,
         object.strength,
@@ -2133,6 +2134,7 @@ fn compute_track_fresh_accept(
         &view.terrain_speed_config,
         (cell.0 as u16, cell.1 as u16),
         road,
+        damaged_speed,
     ) else {
         return MovePlan::Deferred;
     };

@@ -1023,6 +1023,12 @@ impl ObjectType {
         self.prone_speed
     }
 
+    /// Phobos `UnitTypeExt::DamagedSpeed`, unset when the key is absent.
+    #[inline]
+    pub(crate) const fn damaged_speed(&self) -> Option<NativeF64Bits> {
+        self.damaged_speed
+    }
+
     /// Phobos `AircraftTypeExt::FlyNoWobbles`, unset when the key is absent.
     pub(crate) const fn fly_no_wobbles(&self) -> Option<bool> {
         self.fly_no_wobbles

@@ -25,6 +25,7 @@ Diese Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und sp
 - [Techno-Typen als andere Teammitglieder](phobos-team-member-considered-as.md)
 - [Kraftwerksverstärker](phobos-power-plant-enhancer.md)
 - [Der Bildtausch](phobos-art-image-swap.md) (`[General] ArtImageSwap`)
+- [Geschwindigkeit bei Schaden](phobos-damaged-speed.md) (`[General]`/`[TechnoType] DamagedSpeed`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Eignung für Luftangriffsziele](phobos-airstrike-targets.md)
 - [AlternateFLH-Raumwahl](phobos-alternate-flh.md)
