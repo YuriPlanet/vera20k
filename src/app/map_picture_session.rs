@@ -229,7 +229,7 @@ impl MapPictureSession {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
         let tiles = tiles(area, battlefield);

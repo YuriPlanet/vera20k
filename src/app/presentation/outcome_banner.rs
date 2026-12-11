@@ -11,13 +11,12 @@
 //! slots per game load (`Game_LoadUI_LoadSideData` 0x1002F4A0), each slot
 //! falling back to the literal file on its own.
 
+use crate::app::PlatformState;
 use crate::app::outcome_banner_art::OutcomeBannerArt;
 use crate::app::outcome_banner_art::centered_origin;
-use crate::app::match_runtime::scenario_exit::ScenarioExitCascade;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::assets::asset_manager::AssetManager;
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
@@ -27,16 +26,16 @@ use crate::ui::game_screen::GameScreen;
 
 /// The verdict in the last battlefield picture handed off for presentation.
 #[derive(Default)]
-pub(crate) struct OutcomeBannerPresentation {
+pub struct OutcomeBannerPresentation {
     last_presented: Option<HouseOutcomeKind>,
 }
 
 impl OutcomeBannerPresentation {
-    pub(crate) fn record_presented(&mut self, verdict: Option<HouseOutcomeKind>) {
+    pub fn record_presented(&mut self, verdict: Option<HouseOutcomeKind>) {
         self.last_presented = verdict;
     }
 
-    pub(crate) fn hold_on_exit(
+    pub fn hold_on_exit(
         &self,
         verdict: HouseOutcomeKind,
         custom_banner: bool,
@@ -55,13 +54,13 @@ impl OutcomeBannerPresentation {
 /// viewport instead of being cropped by it. One picture per outcome, built
 /// once per match; a country that names neither half answers `None` and the
 /// retail banner stays.
-pub(crate) struct EndGameBanner {
+pub struct EndGameBanner {
     victory: Option<OutcomeBannerArt>,
     defeat: Option<OutcomeBannerArt>,
 }
 
 impl EndGameBanner {
-    pub(crate) fn build(
+    pub fn build(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         assets: &AssetManager,
@@ -107,27 +106,9 @@ impl EndGameBanner {
     }
 }
 
-/// The verdict the exit router took. Only the country card reads it alone:
-/// the card goes up when the router takes the result.
-fn router_verdict(scenario_exit: &Option<ScenarioExitCascade>) -> Option<HouseOutcomeKind> {
-    scenario_exit.as_ref()?.verdict()
-}
-
-/// The result the banner shows, from the frame the House is flagged.
-///
-/// Native sets the text once, at Flag time (FlagWin4FC9E0 calls
-/// `Tactical SetScreenText 6D4DB0` at 4FCB5D/4FCB9A, FlagLose4FCBD0 at
-/// 4FCD46/4FCD83), and the text outlives the rest of the sequence. The House
-/// flag does not: House4F8657 clears Won when the whole-Vox wait ends
-/// (`complete_outcome`), before Main_Game routes the result, while
-/// 4F8780..4F87BB keeps Lost. So the banner reads the router's verdict, then
-/// [`sim_outcome`] — the result the simulation already published.
-///
-/// Nothing is withheld while the losing commander's clip plays: the card is
-/// the verdict from the kill frame on, exactly as the native text is, and it
-/// stays on screen through the clip until the score page takes the picture.
-fn local_outcome(match_state: &MatchState) -> Option<HouseOutcomeKind> {
-    router_verdict(&match_state.scenario_exit)
+fn local_outcome(match_state: PresentationMatch<'_>) -> Option<HouseOutcomeKind> {
+    match_state
+        .scenario_exit_verdict()
         .or_else(|| sim_outcome(&match_state.sim_runtime.presentation()?.simulation))
 }
 
@@ -148,7 +129,7 @@ fn sim_outcome(sim: &crate::sim::world::Simulation) -> Option<HouseOutcomeKind> 
 /// `GRFXTXT` atlas while they carried the card's size and offsets, which is a
 /// garbled picture rather than a missing one.
 pub(crate) fn active_art<'a>(
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     options_profile: &RetailOptionsProfile,
 ) -> Option<&'a OutcomeBannerArt> {
     if !options_profile.custom_end_game_banner() {
@@ -173,8 +154,8 @@ pub(crate) fn active_art<'a>(
     let kind = local_outcome(match_state)?;
     match_state
         .match_presentation
-        .end_game_banner
-        .as_ref()?
+        .atlases().end_game_banner()
+        ?
         .art(kind)
         .filter(|art| art.has_usable_art())
 }
@@ -184,14 +165,14 @@ pub(crate) fn active_art<'a>(
 /// `GRFXTXT` slot.
 pub(crate) fn texture<'a>(
     outcome_banner_art: &'a Option<OutcomeBannerArt>,
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     options_profile: &RetailOptionsProfile,
 ) -> Option<&'a BatchTexture> {
     active_art(match_state, options_profile)
         .or(match_state
             .match_presentation
-            .outcome_banner_side_art
-            .as_ref())
+            .atlases().outcome_banner_side_art()
+            )
         .or(outcome_banner_art.as_ref())
         .map(OutcomeBannerArt::texture)
 }
@@ -205,7 +186,7 @@ fn result_view(kind: HouseOutcomeKind, campaign: bool) -> (usize, &'static str) 
     }
 }
 
-pub(crate) fn visible_verdict(match_state: &MatchState) -> Option<HouseOutcomeKind> {
+pub fn visible_verdict(match_state: PresentationMatch<'_>) -> Option<HouseOutcomeKind> {
     if match_state
         .sim_runtime
         .presentation()
@@ -257,7 +238,7 @@ pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     outcome_kind: HouseOutcomeKind,
@@ -319,7 +300,7 @@ fn banner_quad(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     outcome_kind: HouseOutcomeKind,
@@ -356,8 +337,7 @@ fn banner_quad(
     }
     if let Some(quad) = match_state
         .match_presentation
-        .outcome_banner_side_art
-        .as_ref()
+        .atlases().outcome_banner_side_art()
         .or(renderer.outcome_banner_art.as_ref())
         .and_then(|art| art.quad(frame, view, camera))
     {

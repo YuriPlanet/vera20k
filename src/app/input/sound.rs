@@ -11,7 +11,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options::audio::{AudioVolume, apply_volume, set_volume};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -38,8 +37,7 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
     title: Some(("GUI:SoundOptions", "Sound Options")),
     lower: (0x686, ("GUI:Back", "Back")),
     label: "Active Sound B8",
-    ui: |presentation| Some(&presentation.sound_dialog.as_ref()?.ui),
-    ui_mut: |presentation| Some(&mut presentation.sound_dialog.as_mut()?.ui),
+    controller: super::dialog_page::InGameDialogController::Sound,
     own_checkbox_sound: false,
     // B8 reads the control under the pointer on every move, a held
     // trackbar's drag included.
@@ -119,8 +117,9 @@ pub(crate) fn open(
     // BBB's 0x52D writes state 6; State_Machine 0x0048C8B0 then runs B8
     // (0x006B6230 at 0x0048C9EF) inside the same pause bracket. The transition
     // owner clears B8's retained state, so the new dialog is installed after it.
-    match_state.match_presentation.sound_dialog =
-        Some(SoundState::new(positions, rows, audio.theme.current_song()));
+    match_state
+        .menus
+        .set_sound_dialog(Some(SoundState::new(positions, rows, audio.theme.current_song())));
 }
 /// Back `0x686` in `0x6B6300`, shared by B8 and the shell's `0xD6`:
 /// re-apply the three volumes; a zero score volume queues the current song
@@ -179,7 +178,7 @@ fn back(
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
 ) {
-    let Some(dialog) = match_state.match_presentation.sound_dialog.take() else {
+    let Some(dialog) = match_state.menus.take_sound_dialog() else {
         return;
     };
     apply_back_volumes(audio, settings, dialog.positions());
@@ -245,9 +244,8 @@ fn activate(
         SoundButton::Play => {
             settings.choose_in_game_music(true);
             if let Some(index) = match_state
-                .match_presentation
-                .sound_dialog
-                .as_ref()
+                .menus
+                .sound_dialog()
                 .and_then(SoundState::selected_theme)
             {
                 audio.play_sound_selection(index, now);
@@ -263,12 +261,12 @@ fn activate(
 /// Poll the captured list gesture and return its next event-loop wake deadline.
 pub(crate) fn poll_scroll_repeat(
     window: &crate::app::state::PlatformWindow,
-    presentation: &mut MatchPresentationState,
+    menus: &mut crate::app::input::menus_state::MatchMenusState,
 ) -> Option<Instant> {
-    if presentation.in_game_menu != InGameMenuState::Sound {
+    if menus.in_game_menu() != InGameMenuState::Sound {
         return None;
     }
-    let dialog = presentation.sound_dialog.as_mut()?;
+    let dialog = menus.sound_dialog_mut()?;
     dialog.ui.poll_then(|| window.request_redraw())
 }
 
@@ -332,6 +330,7 @@ pub(crate) fn sync(
     let sync = move |gui: &mut vera20k_gui::Gui, root| put_boxes(gui, root, boxes);
     DIALOG.sync(
         &mut match_state.match_presentation,
+        &mut match_state.menus,
         nodes,
         |id| layout.rect(id),
         sync,

@@ -13,6 +13,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::input::menus_state::MatchMenusState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -105,6 +106,14 @@ pub(crate) fn sync_dialog(
 /// [`route`] with nothing to sync.
 pub(crate) fn no_sync(_: &mut Gui, _: NodeId) {}
 
+/// Which controller owns an [`InGameDialog`]'s `vera20k-gui` nodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InGameDialogController {
+    Shared,
+    Connection,
+    Sound,
+}
+
 /// An in-game shell dialog over the active-game shell (`0x00621E90` ->
 /// `0x0072F540`), as its router and painter
 /// ([`crate::app::frontend::skirmish_shell_render`]) share it. Every one has
@@ -121,8 +130,7 @@ pub(crate) struct InGameDialog {
     /// The render pass's label.
     pub(crate) label: &'static str,
     /// The controller its controls live on.
-    pub(crate) ui: fn(&MatchPresentationState) -> Option<&DialogController>,
-    pub(crate) ui_mut: fn(&mut MatchPresentationState) -> Option<&mut DialogController>,
+    pub(crate) controller: InGameDialogController,
     /// Its boxes play GUICheckboxSound where their proc cases do, not at
     /// the toggle.
     pub(crate) own_checkbox_sound: bool,
@@ -134,16 +142,41 @@ pub(crate) struct InGameDialog {
 }
 
 impl InGameDialog {
+    pub(crate) fn ui<'a>(
+        &self,
+        presentation: &'a MatchPresentationState,
+        menus: &'a MatchMenusState,
+    ) -> Option<&'a DialogController> {
+        match self.controller {
+            InGameDialogController::Shared => Some(presentation.dialog_ui()),
+            InGameDialogController::Connection => Some(menus.connection_ui()),
+            InGameDialogController::Sound => Some(&menus.sound_dialog()?.ui),
+        }
+    }
+
+    pub(crate) fn ui_mut<'a>(
+        &self,
+        presentation: &'a mut MatchPresentationState,
+        menus: &'a mut MatchMenusState,
+    ) -> Option<&'a mut DialogController> {
+        match self.controller {
+            InGameDialogController::Shared => Some(presentation.dialog_ui_mut()),
+            InGameDialogController::Connection => Some(menus.connection_ui_mut()),
+            InGameDialogController::Sound => Some(&mut menus.sound_dialog_mut()?.ui),
+        }
+    }
+
     /// [`sync_dialog`] on the dialog's controller: its renderer's per-frame
     /// call before it paints from the nodes.
     pub(crate) fn sync(
         &self,
         presentation: &mut MatchPresentationState,
+        menus: &mut MatchMenusState,
         nodes: impl FnOnce() -> NodeSpec,
         rect_of: impl Fn(u16) -> Option<RectPx>,
         sync: impl FnOnce(&mut Gui, NodeId),
     ) {
-        if let Some(ui) = (self.ui_mut)(presentation) {
+        if let Some(ui) = self.ui_mut(presentation, menus) {
             sync_dialog(ui, self.id, nodes, rect_of, sync);
         }
     }
@@ -172,7 +205,8 @@ impl InGameDialog {
             settings,
             down,
         );
-        let Some(ui) = (self.ui_mut)(&mut match_state.match_presentation) else {
+        let Some(ui) = self.ui_mut(&mut match_state.match_presentation, &mut match_state.menus)
+        else {
             return Vec::new();
         };
         let mut events = route(ui, self.id, nodes, rect_of, sync, event);
@@ -181,17 +215,6 @@ impl InGameDialog {
         }
         take_cues(sounds, events)
     }
-}
-
-/// The controller the scenario's modal dialogs share.
-pub(crate) fn shared_ui(presentation: &MatchPresentationState) -> Option<&DialogController> {
-    Some(&presentation.dialog_ui)
-}
-
-pub(crate) fn shared_ui_mut(
-    presentation: &mut MatchPresentationState,
-) -> Option<&mut DialogController> {
-    Some(&mut presentation.dialog_ui)
 }
 
 /// A dialog's `layout` on the active-game shell as it stands.

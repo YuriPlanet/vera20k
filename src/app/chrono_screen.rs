@@ -11,7 +11,7 @@ use crate::sim::superweapon::chrono_screen::ChronoScreenCommand;
 const HANDLE: HandleOwner = HandleOwner::Global(0x00A9F9B8);
 
 #[derive(Default)]
-pub(crate) struct ChronoScreenPresentation {
+pub struct ChronoScreenPresentation {
     renderer: Option<ChronoScreenRenderer>,
     /// Pending native surface copies are consumed by the existing GPU frame.
     capture_prior: bool,
@@ -28,11 +28,11 @@ impl ChronoScreenPresentation {
 
     /// Whether a draw command or surface capture is pending: the next draws
     /// consume them.
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.draw.is_some() || self.capture_prior || self.capture_destination
     }
 
-    pub(crate) fn before_frame(
+    pub fn before_frame(
         &mut self,
         gpu: &crate::render::gpu::GpuContext,
         encoder: &mut wgpu::CommandEncoder,
@@ -158,9 +158,9 @@ fn finish_audio(sfx: &mut SfxPlayer) {
     sfx.set_chrono_screen_active(false);
 }
 
-pub(crate) fn apply(
+pub fn apply(
     screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     process_assets: &crate::app::process_assets::ProcessAssets,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     command: ChronoScreenCommand,
@@ -168,7 +168,7 @@ pub(crate) fn apply(
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     match command {
         ChronoScreenCommand::Start => {
-            let screen = &mut match_state.match_presentation.chrono_screen;
+            let screen = match_state.match_presentation.effects_mut().chrono_screen_mut();
             screen.renderer = None;
             screen.capture_prior = true;
             screen.capture_destination = false;
@@ -180,17 +180,17 @@ pub(crate) fn apply(
             }
         }
         ChronoScreenCommand::Draw { step, duration } => {
-            match_state.match_presentation.chrono_screen.draw =
+            match_state.match_presentation.effects_mut().chrono_screen_mut().draw =
                 Some(ChronoScreenDraw::Warp { step, duration });
         }
         ChronoScreenCommand::White => {
-            match_state.match_presentation.chrono_screen.draw = Some(ChronoScreenDraw::White);
+            match_state.match_presentation.effects_mut().chrono_screen_mut().draw = Some(ChronoScreenDraw::White);
         }
         ChronoScreenCommand::Pause => {}
         ChronoScreenCommand::CaptureDestination => {
             match_state
                 .match_presentation
-                .chrono_screen
+                .effects_mut().chrono_screen_mut()
                 .capture_destination = true;
             let cue = cue_name(&match_state.sim_runtime, true);
             if let Some(sfx) = audio.sfx_player.as_mut() {
@@ -205,7 +205,7 @@ pub(crate) fn apply(
             if !match_state.elapsed_clock_paused(screen) {
                 match_state.scenario_elapsed_clock.resume(wall_ms);
             }
-            match_state.match_presentation.chrono_screen.draw = Some(ChronoScreenDraw::Restore);
+            match_state.match_presentation.effects_mut().chrono_screen_mut().draw = Some(ChronoScreenDraw::Restore);
         }
     }
 }
@@ -213,13 +213,13 @@ pub(crate) fn apply(
 /// App teardown has no native saved GPU pointer: discard both snapshots. An
 /// EVA suspend left by Start lifts at RadarClass::AI's next resume
 /// (`0x006539B7`) once the phase reads zero, or at the world's ResetAll.
-pub(crate) fn retire(
+pub fn retire(
     screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     wall_ms: u64,
 ) {
-    match_state.match_presentation.chrono_screen = Default::default();
+    match_state.match_presentation.effects_mut().reset_chrono_screen();
     if let Some(sfx) = audio.sfx_player.as_mut() {
         sfx.stop_animation_sound(HANDLE);
         sfx.set_voc_enabled(true);
@@ -230,7 +230,7 @@ pub(crate) fn retire(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::app::audio_runtime::AppAudioRuntime;

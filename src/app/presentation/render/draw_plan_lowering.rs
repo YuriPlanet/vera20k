@@ -24,11 +24,11 @@ pub(crate) struct PlannedBuildingPieceInstance {
     pub instance: SpriteInstance,
 }
 
-pub(crate) use crate::app::terrain_picture::{ObjectDrawRun, ObjectTexture};
+pub use crate::app::terrain_picture::{ObjectDrawRun, ObjectTexture};
 
 /// One already-resolved sprite owned by one retained Display parent object.
 #[derive(Clone)]
-pub(crate) struct ObjectPieceInstance {
+pub struct ObjectPieceInstance {
     pub target: ObjectTexture,
     /// Which depth pipeline draws it (`RenderZPolicy::None` passthrough,
     /// `ReadOnly` Z-tested, `ReadWrite` Z-tested and written).
@@ -128,7 +128,7 @@ impl Extend<ObjectPieceInstance> for PieceSink<'_> {
 /// the order they planned them, and the sprites each one's draw owns.
 /// [`lower_object_instances`] restores the Display order.
 #[derive(Default)]
-pub(crate) struct PlannedObjects {
+pub struct PlannedObjects {
     objects: Vec<PlannedObjectInstance>,
     sprites: PlannedSprites,
 }
@@ -207,7 +207,7 @@ impl PlannedObjects {
         self.objects.is_empty()
     }
 
-    pub(crate) fn iter(&self) -> std::slice::Iter<'_, PlannedObjectInstance> {
+    pub fn iter(&self) -> std::slice::Iter<'_, PlannedObjectInstance> {
         self.objects.iter()
     }
 
@@ -224,7 +224,7 @@ impl PlannedObjects {
     }
 
     /// `object`'s ordinary pieces; empty for a building.
-    pub(crate) fn pieces(&self, object: &PlannedObjectInstance) -> &[ObjectPieceInstance] {
+    pub fn pieces(&self, object: &PlannedObjectInstance) -> &[ObjectPieceInstance] {
         match object.sprites {
             ParentSprites::Object(span) => &self.sprites.pieces[span.range()],
             ParentSprites::Building(_) => &[],
@@ -352,15 +352,15 @@ impl FromIterator<OwnedPlannedObject> for PlannedObjects {
 
 /// One native Display registration and every sprite its display call owns.
 /// Its plan ([`PlannedObjects`]) holds the sprites.
-pub(crate) struct PlannedObjectInstance {
+pub struct PlannedObjectInstance {
     pub parent: ObjectDraw,
     sprites: ParentSprites,
-    pub body_draw: Option<ObjectBodyDraw>,
+    pub(crate) body_draw: Option<ObjectBodyDraw>,
     /// Destination stores the parent's draw call makes after its sprites, such
     /// as the target laser at the end of `UnitClass::Draw_It` (`0x0073D43A`).
     pub tail_draws: Vec<SurfaceDraw>,
-    pub brackets: Option<crate::app::presentation::selection_brackets::BuildingBracketLines>,
-    pub status: Option<crate::app::presentation::ui_overlays::TechnoExtras>,
+    pub(crate) brackets: Option<crate::app::presentation::selection_brackets::BuildingBracketLines>,
+    pub(crate) status: Option<crate::app::presentation::ui_overlays::TechnoExtras>,
     /// The contacts a building draws again at the start of its Display slot,
     /// in radio order ([`assign_tether_redraws`]).
     ///
@@ -472,7 +472,7 @@ pub(crate) struct ObjectLayerPass {
 /// Display member and presentation anim and only looked up, so it takes the
 /// lookup hasher, sized up front.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct NativeDisplayOrder {
+pub struct NativeDisplayOrder {
     positions: LookupMap<DrawId, DisplayPosition>,
     ordered: Vec<(crate::sim::world::display_layers::DisplayLayer, u64)>,
 }
@@ -491,7 +491,7 @@ impl NativeDisplayOrder {
     /// each presentation anim where an ordinary anim of its submission would
     /// stand. They hold no Display slot, so [`Self::ordered`] leaves them
     /// out: every other draw there is registered.
-    pub(crate) fn from_world(
+    pub fn from_world(
         sim: &crate::sim::world::Simulation,
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Self {

@@ -317,7 +317,7 @@ fn reload(
     } else {
         crate::app::persistence::keyboard::reload(config.paths.settings_dir(), archive)
     };
-    crate::app::ui_modules::rebind_game_keys(match_state);
+    crate::app::ui_modules::rebind_game_keys(&mut match_state.ui_modules, &match_state.input);
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyboardExit {
@@ -530,7 +530,10 @@ fn activate(state: &mut AppState, id: KeyboardButton) {
             dialog.captured = 0;
             dialog.current_owner_visible = false;
             // Module hotkeys yield to the new binding (RFC 0001 section 10).
-            crate::app::ui_modules::rebind_game_keys(&mut state.match_state);
+            crate::app::ui_modules::rebind_game_keys(
+                &mut state.match_state.ui_modules,
+                &state.match_state.input,
+            );
         }
     }
 }
@@ -780,60 +783,7 @@ fn capture_key(before: u16, vk: u16, modifiers: u16, pressed: bool, extended: bo
     }
 }
 
-#[cfg(windows)]
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
-    fn GetKeyNameTextW(parameter: i32, buffer: *mut u16, size: i32) -> i32;
-}
-fn virtual_key_name(vk: u16) -> String {
-    #[cfg(windows)]
-    {
-        let mut buffer = [0u16; 32];
-        // SAFETY: read-only platform lookup, valid fixed UTF16 buffer and size.
-        let length = unsafe {
-            let scan = MapVirtualKeyW(u32::from(vk), 0);
-            GetKeyNameTextW(((scan << 16) | 0x02000001) as i32, buffer.as_mut_ptr(), 32)
-        };
-        String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-    }
-    // VERA: Windows names its keys in its own language; elsewhere VERA's
-    // language files name them.
-    #[cfg(not(windows))]
-    {
-        use crate::i18n::tr;
-        match vk {
-            0 => String::new(),
-            0x0d => tr("VERA:KeyEnter"),
-            16 => tr("VERA:KeyShift"),
-            17 => tr("VERA:KeyCtrl"),
-            18 => tr("VERA:KeyAlt"),
-            0x13 => tr("VERA:KeyPause"),
-            0x14 => tr("VERA:KeyCapsLock"),
-            0x1b => tr("VERA:KeyEsc"),
-            0x20 => tr("VERA:KeySpace"),
-            0x2c => tr("VERA:KeyPrintScreen"),
-            0x90 => tr("VERA:KeyNumLock"),
-            0x30..=0x5a => char::from_u32(u32::from(vk)).unwrap().to_string(),
-            0x70..=0x87 => format!("F{}", vk - 0x6f),
-            _ => hotkeys::portable_oem_key_name(vk)
-                .map_or_else(|| format!("{vk}"), |text| text.to_string()),
-        }
-    }
-}
-/// Original61EF70: Alt,Ctrl,Shift names joined by literal '+', then low-byteVK.
-/// No CSF 'None' placeholder; an empty native key name produces an empty caption.
-pub(crate) fn key_name(encoded: u16) -> String {
-    let mut output = String::new();
-    for (mask, vk) in [(0x400, 18), (0x200, 17), (0x100, 16)] {
-        if encoded & mask != 0 {
-            output.push_str(&virtual_key_name(vk));
-            output.push('+');
-        }
-    }
-    output.push_str(&virtual_key_name(encoded & 0xff));
-    output
-}
+pub(crate) use hotkeys::key_name;
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {

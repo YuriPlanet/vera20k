@@ -1110,7 +1110,7 @@ impl WolCapture {
                     } else if matches!(self.target, WolTarget::InternetMenu) {
                         ensure!(
                             crate::app::input::pause_menu::current_template(
-                                &state.match_state.match_presentation
+                                &state.match_state.menus,
                             ) == crate::ui::shell::pause_menu::PauseMenuTemplate::Internet,
                             "a WOL match did not open FF"
                         );

@@ -142,7 +142,7 @@ pub(super) fn capture_tooltip(match_state: &MatchState) -> Result<Value> {
     let point = crate::map::terrain::screen_to_plane_leptons(world.0, world.1);
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
     let cell = cells.lookup_world(point.x, point.y);
-    let active = match_state.match_presentation.tooltips.active().map(|tip| {
+    let active = match_state.match_presentation.tooltips().active().map(|tip| {
         json!({"id": tip.id, "text": tip.text, "cursor_px": [tip.x, tip.y],
                "shown_at_ms": tip.shown_at_ms})
     });

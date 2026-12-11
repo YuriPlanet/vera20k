@@ -763,7 +763,7 @@ fn receive(
                 state.match_state.sim_runtime.rules(),
             );
             out.beacon = Some(crate::app::match_runtime::beacons::receive(
-                &mut state.match_state.match_presentation.beacons,
+                state.match_state.match_presentation.beacons_mut(),
                 &state.match_state.sim_runtime,
                 &mut state.match_state.session,
                 &mut state.match_state.match_audio,
@@ -884,7 +884,7 @@ fn receive(
             if state.match_state.sim_runtime.is_installed() {
                 let mode = state.match_state.session_mode();
                 out.beacon = Some(crate::app::match_runtime::beacons::receive_text(
-                    &mut state.match_state.match_presentation.beacons,
+                    state.match_state.match_presentation.beacons_mut(),
                     &state.match_state.sim_runtime,
                     &mut state.match_state.session,
                     mode,
@@ -1719,7 +1719,7 @@ fn receive_campaign_control(
                 let playing = match_state.session.network_connected_source_indices();
                 match_state
                     .match_presentation
-                    .narrative_sync
+                    .effects_mut().narrative_sync_mut()
                     .receive_signal(is_host, from_host, playing, source, record.signal);
             }
         }

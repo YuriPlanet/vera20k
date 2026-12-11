@@ -104,7 +104,7 @@ fn screen_point(x: i32, y: i32, z: i32) -> [f32; 2] {
 /// One frame's Display members in Tactical's order, split by the loop that
 /// draws them. Terrain objects, which neither loop draws, are left out.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct DisplayMembers {
+pub struct DisplayMembers {
     objects: Vec<ObjectMember>,
     pick_spans: Vec<(u64, ScreenSpan)>,
     effects: Vec<EffectMember>,
@@ -191,7 +191,7 @@ impl DisplayMembers {
 
     /// Record ids and screen spans in Display encounter order, for `entity_pick`
     /// pre-filtering without naming `PresentationFrame` or `DisplayMembers`.
-    pub(crate) fn pick_spans(&self) -> &[(u64, ScreenSpan)] {
+    pub fn pick_spans(&self) -> &[(u64, ScreenSpan)] {
         &self.pick_spans
     }
 

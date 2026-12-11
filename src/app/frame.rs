@@ -125,7 +125,7 @@ fn shake_central_rect(
         settings,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
     );
     let (_, _, tactical_width, _) = sidebar_frame.tactical_rect();
     let (central_source_x, central_source_width) = (
@@ -235,7 +235,7 @@ impl App {
         let (game_speed, network_fps) = sim_tick::local_pacing_inputs(
             &match_state.sim_runtime,
             match_state.live_network.as_ref(),
-            match_state.match_presentation.in_game_options.game_speed as i32,
+            match_state.match_presentation.in_game_options().game_speed as i32,
         );
         frame_pacer
             .until_next_frame(
@@ -339,7 +339,7 @@ impl App {
                     state
                         .match_state
                         .match_presentation
-                        .screen_shake
+                        .effects_mut().screen_shake_mut()
                         .service_offset_snapshot(None, false)
                 }),
                 ..RuntimeServiceResult::default()
@@ -436,7 +436,7 @@ impl App {
                     crate::app::match_runtime::sim_tick::local_pacing_inputs(
                         &state.match_state.sim_runtime,
                         state.match_state.live_network.as_ref(),
-                        state.match_state.match_presentation.in_game_options.game_speed as i32,
+                        state.match_state.match_presentation.in_game_options().game_speed as i32,
                     );
                 if state.platform.frame_pacer.should_admit(
                     crate::app::match_runtime::frame_pacer::wall_clock_ms(),
@@ -514,12 +514,12 @@ impl App {
                 .map(|rt| rt.simulation.session().binary_frame())
         });
         let screen_shake_offset = if in_game {
-            let paused_render_path = state.match_state.match_presentation.in_game_menu.is_open();
+            let paused_render_path = state.match_state.menus.is_open();
             Some(
                 state
                     .match_state
                     .match_presentation
-                    .screen_shake
+                    .effects_mut().screen_shake_mut()
                     .service_offset_snapshot(input_frame.flatten(), paused_render_path),
             )
         } else {
@@ -535,12 +535,12 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &state.match_state.match_presentation.sidebar_layout_spec,
+                state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
             );
             let facts = state.match_state.cheat_admission_facts();
             let cheat_theme = match crate::app::presentation::sidebar_render::current_sidebar_theme(
-                &state.match_state,
+                state.match_state.presentation_view(),
                 state.match_state.sim_runtime.rules(),
             ) {
                 crate::render::sidebar_chrome::SidebarTheme::Soviet => {
@@ -622,10 +622,45 @@ impl App {
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
             {
-                while let Some(step) = crate::app::mobile_hud::step_next_command(state) {
+                loop {
+                    let step = {
+                        let frontend = state
+                            .frontend
+                            .presentation_view(state.match_state.session_mode());
+                        let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                            platform: &state.platform,
+                            config: &state.config,
+                            renderer: &mut state.renderer,
+                            diag: &state.diag,
+                            frontend,
+                            match_state: state.match_state.presentation_mut(),
+                            shell_rules: &state.shell_rules,
+                            process_assets: &state.process_assets,
+                            strings: &state.strings,
+                            sfx_player: &mut state.audio.sfx_player,
+                            settings: &state.settings,
+                        };
+                        crate::app::mobile_hud::step_next_command(&mut ctx)
+                    };
+                    let Some(step) = step else {
+                        break;
+                    };
                     match step {
                         crate::app::mobile_hud::HudStep::Chat(line) => {
                             crate::app::input_driver::chat_send_line(state, &line);
+                        }
+                        crate::app::mobile_hud::HudStep::Click(button) => {
+                            use winit::event::ElementState;
+                            crate::app::input_driver::handle_mouse_input(
+                                state,
+                                button,
+                                ElementState::Pressed,
+                            );
+                            crate::app::input_driver::handle_mouse_input(
+                                state,
+                                button,
+                                ElementState::Released,
+                            );
                         }
                         crate::app::mobile_hud::HudStep::Action(dispatch) => {
                             if let Some(kind) =
@@ -649,12 +684,53 @@ impl App {
                                     dispatch,
                                 )
                             {
-                                crate::app::mobile_hud::keep_category(state, &kind);
+                                let frontend = state
+                                    .frontend
+                                    .presentation_view(state.match_state.session_mode());
+                                let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                                    platform: &state.platform,
+                                    config: &state.config,
+                                    renderer: &mut state.renderer,
+                                    diag: &state.diag,
+                                    frontend,
+                                    match_state: state.match_state.presentation_mut(),
+                                    shell_rules: &state.shell_rules,
+                                    process_assets: &state.process_assets,
+                                    strings: &state.strings,
+                                    sfx_player: &mut state.audio.sfx_player,
+                                    settings: &state.settings,
+                                };
+                                crate::app::mobile_hud::keep_category(&mut ctx, &kind);
                             }
                         }
                     }
                 }
-                crate::app::mobile_hud::finish_tick(state);
+                let begin_held_box_press = {
+                    let frontend = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
+                    let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                        platform: &state.platform,
+                        config: &state.config,
+                        renderer: &mut state.renderer,
+                        diag: &state.diag,
+                        frontend,
+                        match_state: state.match_state.presentation_mut(),
+                        shell_rules: &state.shell_rules,
+                        process_assets: &state.process_assets,
+                        strings: &state.strings,
+                        sfx_player: &mut state.audio.sfx_player,
+                        settings: &state.settings,
+                    };
+                    crate::app::mobile_hud::finish_tick(&mut ctx)
+                };
+                if begin_held_box_press {
+                    crate::app::input_driver::handle_mouse_input(
+                        state,
+                        winit::event::MouseButton::Left,
+                        winit::event::ElementState::Pressed,
+                    );
+                }
             }
             #[cfg(target_os = "android")]
             if let Some(request) = crate::app::mobile_hud::take_leave_request() {
@@ -721,10 +797,45 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         {
-            while let Some(step) = crate::app::mobile_hud::step_next_command(state) {
+            loop {
+                let step = {
+                    let frontend = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
+                    let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                        platform: &state.platform,
+                        config: &state.config,
+                        renderer: &mut state.renderer,
+                        diag: &state.diag,
+                        frontend,
+                        match_state: state.match_state.presentation_mut(),
+                        shell_rules: &state.shell_rules,
+                        process_assets: &state.process_assets,
+                        strings: &state.strings,
+                        sfx_player: &mut state.audio.sfx_player,
+                        settings: &state.settings,
+                    };
+                    crate::app::mobile_hud::step_next_command(&mut ctx)
+                };
+                let Some(step) = step else {
+                    break;
+                };
                 match step {
                     crate::app::mobile_hud::HudStep::Chat(line) => {
                         crate::app::input_driver::chat_send_line(state, &line);
+                    }
+                    crate::app::mobile_hud::HudStep::Click(button) => {
+                        use winit::event::ElementState;
+                        crate::app::input_driver::handle_mouse_input(
+                            state,
+                            button,
+                            ElementState::Pressed,
+                        );
+                        crate::app::input_driver::handle_mouse_input(
+                            state,
+                            button,
+                            ElementState::Released,
+                        );
                     }
                     crate::app::mobile_hud::HudStep::Action(dispatch) => {
                         if let Some(kind) =
@@ -748,12 +859,53 @@ impl App {
                                 dispatch,
                             )
                         {
-                            crate::app::mobile_hud::keep_category(state, &kind);
+                            let frontend = state
+                                .frontend
+                                .presentation_view(state.match_state.session_mode());
+                            let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                                platform: &state.platform,
+                                config: &state.config,
+                                renderer: &mut state.renderer,
+                                diag: &state.diag,
+                                frontend,
+                                match_state: state.match_state.presentation_mut(),
+                                shell_rules: &state.shell_rules,
+                                process_assets: &state.process_assets,
+                                strings: &state.strings,
+                                sfx_player: &mut state.audio.sfx_player,
+                                settings: &state.settings,
+                            };
+                            crate::app::mobile_hud::keep_category(&mut ctx, &kind);
                         }
                     }
                 }
             }
-            crate::app::mobile_hud::finish_tick(state);
+            let begin_held_box_press = {
+                let frontend = state
+                    .frontend
+                    .presentation_view(state.match_state.session_mode());
+                let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                    platform: &state.platform,
+                    config: &state.config,
+                    renderer: &mut state.renderer,
+                    diag: &state.diag,
+                    frontend,
+                    match_state: state.match_state.presentation_mut(),
+                    shell_rules: &state.shell_rules,
+                    process_assets: &state.process_assets,
+                    strings: &state.strings,
+                    sfx_player: &mut state.audio.sfx_player,
+                    settings: &state.settings,
+                };
+                crate::app::mobile_hud::finish_tick(&mut ctx)
+            };
+            if begin_held_box_press {
+                crate::app::input_driver::handle_mouse_input(
+                    state,
+                    winit::event::MouseButton::Left,
+                    winit::event::ElementState::Pressed,
+                );
+            }
         }
         #[cfg(any(
             target_os = "android",
@@ -1075,12 +1227,15 @@ impl App {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::radar_movie::service(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1089,14 +1244,10 @@ impl App {
             &state.settings,
             scenario_now_ms,
         );
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        );
         crate::app::commander_feedback::service(
             &state.renderer,
-            &state.frontend,
-            &mut state.match_state,
+            &state.frontend.screen,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1581,7 +1732,7 @@ impl App {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         crate::app::shell_main_menu::follow_audio_outputs(
             &mut state.frontend,
-            &mut state.match_state.match_presentation,
+            &mut state.match_state.menus,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
         // The glyph atlas empties or grows only between frames, while no
@@ -1674,13 +1825,16 @@ impl App {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         let tooltip_ms = crate::app::input::tooltips::update(
             &state.platform,
             &state.config,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.strings,
@@ -1800,7 +1954,26 @@ impl App {
         // Client extension modules (`ui.wasm`): their events and render call
         // follow the frame's service, so the picture judged below shows what
         // they changed and their console lines join this frame's messages.
-        for command in crate::app::ui_modules::render_frame(state) {
+        let module_commands = {
+            let frontend = state
+                .frontend
+                .presentation_view(state.match_state.session_mode());
+            let mut ctx = crate::app::ui_modules::UiModuleCtx {
+                platform: &state.platform,
+                config: &state.config,
+                renderer: &state.renderer,
+                diag: &state.diag,
+                frontend,
+                match_state: state.match_state.presentation_mut(),
+                shell_rules: &state.shell_rules,
+                process_assets: &state.process_assets,
+                strings: &state.strings,
+                sfx_player: &mut state.audio.sfx_player,
+                settings: &state.settings,
+            };
+            crate::app::ui_modules::render_frame(&mut ctx)
+        };
+        for command in module_commands {
             crate::app::in_game_dispatch::run_button_command(
                 &mut state.platform,
                 &state.config,
@@ -1856,10 +2029,10 @@ impl App {
                 &state.diag,
                 &state.frontend.screen,
                 scroll_text,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state.match_presentation.sidebar_layout_spec(),
                 &match_state.match_diagnostics,
                 &match_state.sim_runtime,
-                &match_state.match_presentation.house_color_map,
+                match_state.match_presentation.house_color_map(),
                 rules,
                 &mut match_state.messages,
                 &state.settings,
@@ -1939,7 +2112,7 @@ impl App {
                     && state
                         .match_state
                         .match_presentation
-                        .unit_motion
+                        .effects_mut().unit_motion_mut()
                         .needs_redraw(motion_frame, phase),
             )
         });
@@ -2139,7 +2312,7 @@ impl App {
         let mut game_render_output: Option<crate::app::presentation::render::GameRenderOutput> =
             None;
 
-        if state.match_state.match_presentation.in_game_menu.is_open()
+        if state.match_state.menus.is_open()
             || state.match_state.network_wait.dialog_open()
             || crate::app::match_runtime::network_failure::pending(
                 &state.frontend.screen,
@@ -2822,8 +2995,7 @@ impl App {
                 painted?;
             }
             _ if screen_page == ScreenPage::InGameCard => {
-                let abort = state.match_state.match_presentation.in_game_menu
-                    == crate::ui::pause_menu::InGameMenuState::AbortConfirm;
+                let abort = state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::AbortConfirm;
                 crate::app::frontend::status_screen::render(
                     &state.renderer,
                     &state.frontend.screen,
@@ -2848,7 +3020,7 @@ impl App {
             GameScreen::InGame => {
                 // Sample after acquiring the surface: VSync may have waited
                 // nearly a refresh since the probe judged the picture.
-                state.match_state.match_presentation.unit_motion.begin_draw(
+                state.match_state.match_presentation.effects_mut().unit_motion_mut().begin_draw(
                     motion_frame,
                     motion_clock.map(|span| span.fraction(Instant::now())),
                     state.match_state.input.zoom_level(),
@@ -2863,14 +3035,14 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &state.match_state.match_presentation.sidebar_layout_spec,
+                        state.match_state.match_presentation.sidebar_layout_spec(),
                         &state.settings,
                     ),
                 );
                 state
                     .match_state
                     .match_presentation
-                    .chrono_screen
+                    .effects_mut().chrono_screen_mut()
                     .before_frame(
                         &state.renderer.gpu,
                         &mut encoder,
@@ -2914,6 +3086,13 @@ impl App {
                 );
                 #[cfg(not(feature = "video"))]
                 let (hide_ui, hide_cursor) = (false, false);
+                // The Surrender box paints from its nodes, kept on its layout.
+                crate::app::input::surrender::sync(
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.match_state.menus,
+                    state.match_state.match_presentation.dialog_ui_mut(),
+                );
                 let game_output = if let Some(up) = state.renderer.upscale_pass.as_ref() {
                     // The frame's rect in the window: the game draws its
                     // composition at the window's pixels with that rect's
@@ -2921,7 +3100,25 @@ impl App {
                     // then puts between the bars.
                     let game_depth = up.depth_view().clone();
                     state.renderer.depth_target.begin_zoomed_frame(game_depth);
-                    let result = render::render_game(state, &mut encoder, times, cadence);
+                    let result = render_game_with_surrender(
+                        &state.platform,
+                        &state.config,
+                        &mut state.renderer,
+                        &state.diag,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.dialogs,
+                        &mut state.match_state,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.settings,
+                        &state.random,
+                        &mut encoder,
+                        times,
+                        cadence,
+                    );
                     state.renderer.depth_target.end_zoomed_frame();
                     let render_output = result?;
                     let renderer = &state.renderer;
@@ -2931,15 +3128,23 @@ impl App {
                         &output.texture,
                     );
                     if !hide_ui {
-                        crate::app::presentation::window_ui::prepare_cheat_panel(
-                            &mut state.renderer,
-                            &mut state.match_state,
-                        );
+                        let cheat_overlay = (!state.match_state.menus.is_open()
+                            && state.match_state.cheat_panel().admitted()
+                            && crate::app::cheat_panel::view::upload_panel(
+                                state.match_state.cheat_panel_mut(),
+                                &state.renderer.gpu,
+                                &state.renderer.bit_font,
+                                &mut state.renderer.instance_pool,
+                            ))
+                        .then_some((
+                            crate::app::cheat_panel::view::SOLID_POOL_KEY,
+                            crate::app::cheat_panel::view::TEXT_POOL_KEY,
+                        ));
                         crate::app::presentation::window_ui::draw_battlefield(
                             &state.platform,
                             &mut state.renderer,
                             &state.frontend.screen,
-                            &state.match_state,
+                            state.match_state.presentation_view(),
                             &state.settings,
                             &mut encoder,
                             &view,
@@ -2948,11 +3153,30 @@ impl App {
                             } else {
                                 render_output.software_cursor
                             },
+                            cheat_overlay,
                         );
                     }
                     render_output
                 } else {
-                    let render_output = render::render_game(state, &mut encoder, times, cadence)?;
+                    let render_output = render_game_with_surrender(
+                        &state.platform,
+                        &state.config,
+                        &mut state.renderer,
+                        &state.diag,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.dialogs,
+                        &mut state.match_state,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.settings,
+                        &state.random,
+                        &mut encoder,
+                        times,
+                        cadence,
+                    )?;
                     // A subscribed whole-map viewer reads the composed frame
                     // back for the dashboard. That frame is the map's own
                     // resolution, not the window's, so the window cannot show
@@ -2973,14 +3197,20 @@ impl App {
                             .renderer
                             .copy_game_frame_to(&mut encoder, &output.texture);
                         if !hide_ui
-                            && crate::app::presentation::window_ui::prepare_cheat_panel(
-                                &mut state.renderer,
-                                &mut state.match_state,
+                            && !state.match_state.menus.is_open()
+                            && state.match_state.cheat_panel().admitted()
+                            && crate::app::cheat_panel::view::upload_panel(
+                                state.match_state.cheat_panel_mut(),
+                                &state.renderer.gpu,
+                                &state.renderer.bit_font,
+                                &mut state.renderer.instance_pool,
                             )
                         {
-                            crate::app::presentation::window_ui::draw_cheat_panel_unzoomed(
+                            crate::app::presentation::window_ui::draw_pool_overlay_unzoomed(
                                 &mut state.renderer,
-                                &state.match_state,
+                                &state.match_state.match_presentation,
+                                crate::app::cheat_panel::view::SOLID_POOL_KEY,
+                                crate::app::cheat_panel::view::TEXT_POOL_KEY,
                                 &mut encoder,
                                 &view,
                             );
@@ -3385,7 +3615,7 @@ impl App {
             state
                 .match_state
                 .match_presentation
-                .unit_motion
+                .effects_mut().unit_motion_mut()
                 .commit_presented();
             if state.external_launch.progress().frame_cost.is_some() {
                 let population = || {
@@ -3404,7 +3634,7 @@ impl App {
                             .count(),
                     )
                 };
-                let unit_motion = &state.match_state.match_presentation.unit_motion;
+                let unit_motion = state.match_state.match_presentation.effects().unit_motion();
                 let kinds = unit_motion.intermediate_kinds();
                 state.external_launch.count_cost(
                     crate::app::spawn_frame_cost::Sample::Battlefield {
@@ -3426,7 +3656,7 @@ impl App {
             state
                 .match_state
                 .match_presentation
-                .outcome_banner_presentation
+                .effects_mut().outcome_banner_presentation_mut()
                 .record_presented(render_output.rendered_verdict);
         }
         let handoff_waited = state.renderer.gpu.take_handoff_wait();
@@ -3499,7 +3729,7 @@ impl App {
         state
             .match_state
             .match_presentation
-            .screen_shake
+            .effects_mut().screen_shake_mut()
             .record_presented(if state.frontend.screen == GameScreen::InGame {
                 runtime_pass.screen_shake_offset.unwrap_or([0, 0])
             } else {
@@ -3795,7 +4025,7 @@ fn performance_match_panel(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let (scale, origin) = renderer
@@ -3825,12 +4055,100 @@ fn performance_match_panel(
             .then(|| {
                 performance_match_sample(
                     &match_state.sim_runtime,
-                    &match_state.match_presentation.frame_cache,
+                    match_state.match_presentation.effects().frame_cache(),
                     platform.frame_pacer.loop_counts(),
                 )
             })
             .flatten(),
     })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "entry bridge forwards disjoint owners into presentation::render::render_game"
+)]
+fn render_game_with_surrender(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    shell_art: &ShellArt,
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &Strings,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    random: &crate::app::process_random::ProcessRandom,
+    encoder: &mut wgpu::CommandEncoder,
+    times: render::GameRenderTimes,
+    cadence: crate::app::presentation::tactical_composite::CompositeCadence,
+) -> anyhow::Result<render::GameRenderOutput> {
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    let software_cursor_active = crate::app::state::use_software_cursor(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        settings,
+    );
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
+    let pres_match = match_state.presentation_mut_for_cursor(renderer, &frontend.screen);
+    let mut ctx = render::GameRenderCtx {
+        platform,
+        config,
+        renderer,
+        diag,
+        shell_art,
+        frontend: frontend_view,
+        match_state: pres_match,
+        software_cursor_active,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        settings,
+        random,
+    };
+    render::render_game(
+        &mut ctx,
+        encoder,
+        times,
+        cadence,
+        |renderer, match_state| {
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let (draw, texts) = crate::app::frontend::skirmish_shell_render::surrender_draw(
+                &platform.ime,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                match_state,
+                rules,
+                strings,
+            );
+            renderer.window_ui.set_surrender_texts(texts);
+            draw
+        },
+        |draw, pass, renderer, shell_art, screen| {
+            if let Some(dialog) = draw.as_ref() {
+                dialog.draw(pass, renderer, shell_art, screen);
+            }
+        },
+    )
 }
 
 #[cfg(all(test, tests_app))]

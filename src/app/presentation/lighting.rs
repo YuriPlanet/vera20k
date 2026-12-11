@@ -1370,7 +1370,7 @@ use crate::sim::scenario_session::ScenarioLightingState;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
-pub(crate) struct MatchLighting {
+pub struct MatchLighting {
     grid: CellLightGrid,
     config: LightingConfig,
     /// Replica of the simulation's building light sources
@@ -1423,19 +1423,19 @@ impl Default for MatchLighting {
 }
 
 impl MatchLighting {
-    pub(crate) fn saved_config(&self) -> &LightingConfig {
+    pub fn saved_config(&self) -> &LightingConfig {
         &self.config
     }
 
-    pub(crate) fn grid(&self) -> &CellLightGrid {
+    pub fn grid(&self) -> &CellLightGrid {
         &self.grid
     }
 
-    pub(crate) fn anim_intensities(&self) -> &BTreeMap<u64, i32> {
+    pub fn anim_intensities(&self) -> &BTreeMap<u64, i32> {
         &self.anim_intensities
     }
 
-    pub(crate) fn restore_anim_intensities(&mut self, saved: Vec<(u64, i32)>) {
+    pub fn restore_anim_intensities(&mut self, saved: Vec<(u64, i32)>) {
         self.anim_intensities = saved.into_iter().collect();
     }
 
@@ -1443,7 +1443,7 @@ impl MatchLighting {
     /// precede ordinary event publication. Replay that pending prefix into a
     /// temporary copy of this owner, leaving live state and the queue alone.
     /// AnimSave4253B0 -> AbstractSave410320 retains FC in the raw object.
-    pub(crate) fn saved_at(
+    pub fn saved_at(
         mut self,
         sim: &Simulation,
     ) -> (lighting::SavedCellLighting, Vec<(u64, i32)>) {
@@ -1459,7 +1459,7 @@ impl MatchLighting {
         (cells, anims)
     }
 
-    pub(crate) fn install(
+    pub fn install(
         &mut self,
         mut grid: CellLightGrid,
         config: LightingConfig,
@@ -1521,7 +1521,7 @@ impl MatchLighting {
     /// Replay native source/global ordering before a draw. Source changes can
     /// coalesce only between global operations or retained Anim reads; their dirty-area union
     /// survives even if the source registry returns to identical final values.
-    pub(crate) fn apply_events(&mut self, terrain: &ResolvedTerrainGrid, events: &[LightingEvent]) {
+    pub fn apply_events(&mut self, terrain: &ResolvedTerrainGrid, events: &[LightingEvent]) {
         let mut dirty = BTreeSet::new();
         let mut rad_sites: Vec<(RadSiteId, (u16, u16))> = Vec::new();
         for event in events {
@@ -1667,7 +1667,7 @@ impl MatchLighting {
     /// the scenario lighting from the simulation, relight what differs, then
     /// follow the detail option. Match frames never call this
     /// ([`Self::after_pass`]).
-    pub(crate) fn refresh(
+    pub fn refresh(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         sim: &Simulation,
@@ -1751,7 +1751,7 @@ impl MatchLighting {
     /// The detail option: Display4AE450 ->545000 destroys only Cell Converts.
     /// The synchronous native iterator resample preserves ColorSchemes and
     /// every already copied Anim+FC.
-    pub(crate) fn set_detail_level(
+    pub fn set_detail_level(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         sim: &Simulation,
@@ -1790,7 +1790,7 @@ impl MatchLighting {
     /// ClearScene539760 restores normal mode without replacing its RGB.
     /// The process value is projected on a clone, including pending writes;
     /// failed preparation cannot mutate outgoing Cells, events or Converts.
-    pub(crate) fn normal_scheme_for_user_load(
+    pub fn normal_scheme_for_user_load(
         &self,
         outgoing: Option<&Simulation>,
         incoming_theater: &str,
@@ -1810,7 +1810,7 @@ impl MatchLighting {
 
 /// Only incoming allocated Cell value authority is admitted. Native CellSave
 /// retains104/108/10A; pointers and outgoing palette history are separate.
-pub(crate) fn validate_saved_lighting(
+pub fn validate_saved_lighting(
     saved: &lighting::SavedCellLighting,
     sim: &Simulation,
 ) -> Result<(), crate::sim::snapshot::saved_local_view::SavedLocalViewError> {
@@ -1867,16 +1867,16 @@ fn scenario_profile(
 /// Fully-derived render-facing lighting view. The simulation owns only the
 /// scenario controller and source inputs; the per-cell grid remains app state.
 #[derive(Debug, PartialEq)]
-pub(crate) struct DerivedLightingView {
+pub struct DerivedLightingView {
     pub(crate) profile: CellRelightProfile,
     pub(crate) alternate_rgb: Option<[i32; 3]>,
     pub(crate) constructor_rgb: Option<[i32; 3]>,
-    pub(crate) point_lights: Vec<PointLight>,
+    pub point_lights: Vec<PointLight>,
     pub(crate) detail_level: u32,
 }
 
 /// Derive the complete visible lighting input from one committed world view.
-pub(crate) fn derive_lighting_view(
+pub fn derive_lighting_view(
     lighting_config: &LightingConfig,
     simulation: Option<&Simulation>,
     detail_level: u32,
@@ -1930,7 +1930,7 @@ pub(crate) fn build_lighting_grid_from_view(
 
 /// Rebuild transient app lighting from the selected scenario profile plus the
 /// current live building and radiation sources.
-pub(crate) fn rebuild_lighting_grid_from_sim(
+pub fn rebuild_lighting_grid_from_sim(
     resolved_terrain: &ResolvedTerrainGrid,
     lighting_config: &LightingConfig,
     simulation: Option<&Simulation>,

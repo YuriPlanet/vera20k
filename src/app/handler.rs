@@ -13,7 +13,6 @@ use super::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use super::input::state::MatchInputState;
 use super::match_runtime::state::MatchState;
 use super::persistence::options_profile::RetailOptionsProfile;
-use super::presentation::state::MatchPresentationState;
 use super::process_assets::ProcessAssets;
 use super::renderer_state::RendererState;
 use super::saved_games_page::SavedGamesPage;
@@ -203,16 +202,15 @@ impl App {
         crate::app::mobile_hud::cancel_aim_radar_touch();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
         match_state.cheat_panel_mut().cancel_gesture();
-        let presentation = &mut match_state.match_presentation;
-        presentation.dialog_ui.gui_mut().cancel_pointer();
-        presentation.diplomacy_page = Default::default();
-        if let Some(page) = presentation.options_page.as_mut() {
+        match_state.match_presentation.dialog_ui_mut().gui_mut().cancel_pointer();
+        match_state.menus.reset_diplomacy_page();
+        if let Some(page) = match_state.menus.options_page_mut() {
             page.dialog.shell_cancel_pointer_gesture();
         }
-        if let Some(dialog) = presentation.sound_dialog.as_mut() {
+        if let Some(dialog) = match_state.menus.sound_dialog_mut() {
             dialog.ui.gui_mut().cancel_pointer();
         }
-        if let Some(browser) = match_state.match_presentation.saved_game_browser.as_mut() {
+        if let Some(browser) = match_state.menus.saved_game_browser_mut() {
             browser.reset_interaction();
         }
     }
@@ -236,12 +234,13 @@ impl App {
         // frame, so a mid-flight resize simply lets it finish; no snap/cancel.
         Self::invalidate_main_menu_movie_if_base_changed(&renderer.gpu, frontend);
         Self::sync_zoom_pass(platform, renderer, settings);
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             process_assets,
@@ -348,7 +347,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         frontend: &mut FrontendState,
-        presentation: &mut MatchPresentationState,
+        menus: &mut crate::app::input::menus_state::MatchMenusState,
         settings: &mut RetailOptionsProfile,
     ) {
         if platform.capture.running() {
@@ -364,7 +363,7 @@ impl App {
         if let Some(dialog) = frontend.options_dialog.as_mut() {
             dialog.sync_full_screen(full_screen);
         }
-        if let Some(page) = presentation.options_page.as_mut() {
+        if let Some(page) = menus.options_page_mut() {
             page.dialog.sync_full_screen(full_screen);
         }
         Self::shell_menu_follow_full_screen(
@@ -817,20 +816,25 @@ impl App {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
+                let frontend_view = state
+                    .frontend
+                    .presentation_view(state.match_state.session_mode());
                 tooltips::on_mouse_move(
                     &state.platform,
                     &state.config,
                     &state.renderer,
                     &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
+                    frontend_view,
+                    &mut state.match_state.presentation_mut(),
                     rules_source,
                     &state.shell_rules,
                     &state.strings,
                     &state.settings,
                 )
             }
-            Input::Button(..) => tooltips::on_button_event(&state.diag, &mut state.match_state),
+            Input::Button(..) => {
+                tooltips::on_button_event(&state.diag, &mut state.match_state.presentation_mut())
+            }
             Input::Key(_) | Input::Wheel(_) => {}
         }
         let screen = match layer {
@@ -1614,7 +1618,7 @@ impl App {
     /// left over when the match ends is dropped (`input::android_back`).
     #[cfg(any(target_os = "android", target_os = "macos"))]
     fn escape_press_in_game(state: &mut AppState) {
-        if Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
+        if Self::in_game_menu_owns_escape(&state.match_state.menus) {
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -2010,7 +2014,7 @@ impl App {
                 return;
             }
         }
-        let menu = state.match_state.match_presentation.in_game_menu;
+        let menu = state.match_state.menus.in_game_menu();
         match screen {
             ScreenPage::Wol => {
                 return Self::handle_wol_key(state, Some(code), pressed, event.text.as_deref());
@@ -2135,7 +2139,7 @@ impl App {
         // An existing modal handles Escape before tactical input. World
         // Escape goes through the bindings below; Options opens B5 only if
         // selected, or as the native fallback.
-        if is_escape && Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
+        if is_escape && Self::in_game_menu_owns_escape(&state.match_state.menus) {
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -2261,10 +2265,7 @@ impl App {
             }
             ScreenPage::InGameShell(_)
                 if state
-                    .match_state
-                    .match_presentation
-                    .options_page
-                    .as_ref()
+                    .match_state.menus.options_page()
                     .is_some_and(|page| page.dialog.shell_list_open()) =>
             {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2291,7 +2292,7 @@ impl App {
                         &state.match_state,
                         &state.settings,
                     );
-                    if let Some(page) = state.match_state.match_presentation.options_page.as_mut() {
+                    if let Some(page) = state.match_state.menus.options_page_mut() {
                         page.dialog.shell_mouse_wheel(lines, x, y, &layout);
                     }
                 }
@@ -2300,7 +2301,7 @@ impl App {
                 if !state.match_state.paused()
                     && !state.match_state.is_input_locked() =>
             {
-                let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+                let menu_open = state.match_state.menus.is_open();
                 let (input, panel) = state.match_state.input_and_cheat_panel_mut();
                 if crate::app::cheat_panel_runtime::mouse_wheel(
                     &state.renderer,
@@ -2316,7 +2317,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
-                    &mut state.match_state,
+                    &mut state.match_state.presentation_mut(),
                     &state.settings,
                     lines,
                 ) {
@@ -2332,7 +2333,7 @@ impl App {
                         &state.renderer,
                         &state.frontend.screen,
                         &state.match_state.input,
-                        &state.match_state.match_presentation.sidebar_layout_spec,
+                        state.match_state.match_presentation.sidebar_layout_spec(),
                         &state.settings,
                     )
                 {
@@ -2340,12 +2341,15 @@ impl App {
                 } else if let Some(action) =
                     crate::app::presentation::sidebar_actions::wheel_notch(lines)
                 {
+                    let frontend_view = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
                     if !crate::app::presentation::sidebar_actions::sidebar_cameo_wheel(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
-                        &state.frontend,
-                        &mut state.match_state,
+                        frontend_view,
+                        &mut state.match_state.presentation_mut(),
                         crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
                             &state.frontend.screen,
@@ -2365,7 +2369,7 @@ impl App {
                             &state.platform,
                             &state.renderer,
                             &state.frontend.screen,
-                            &mut state.match_state,
+                            &mut state.match_state.presentation_mut(),
                             &state.settings,
                             action,
                         );
@@ -2986,7 +2990,10 @@ impl ApplicationHandler for App {
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
                 if matches!(touch.phase, winit::event::TouchPhase::Started) {
-                    let hud = crate::app::mobile_hud::gestures(state);
+                    let hud = crate::app::mobile_hud::gestures(
+                        &state.frontend.screen,
+                        state.match_state.menus.is_open(),
+                    );
                     state.match_state.input.touch_mapper.set_touch_hud(hud);
                 }
                 let output = state.match_state.input.touch_mapper.translate(
@@ -3038,7 +3045,25 @@ impl ApplicationHandler for App {
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
-                let output = crate::app::mobile_hud::aim_touch(state, touch, output);
+                let output = {
+                    let frontend = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
+                    let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                        platform: &state.platform,
+                        config: &state.config,
+                        renderer: &mut state.renderer,
+                        diag: &state.diag,
+                        frontend,
+                        match_state: state.match_state.presentation_mut(),
+                        shell_rules: &state.shell_rules,
+                        process_assets: &state.process_assets,
+                        strings: &state.strings,
+                        sfx_player: &mut state.audio.sfx_player,
+                        settings: &state.settings,
+                    };
+                    crate::app::mobile_hud::aim_touch(&mut ctx, touch, output)
+                };
                 if let Some(pinch) = output.pinch
                     && in_game
                 {
@@ -3047,7 +3072,7 @@ impl ApplicationHandler for App {
                     // clamp keeps the view on the playable area.
                     let blocked = state.match_state.paused()
                         || state.match_state.is_input_locked()
-                        || state.match_state.match_presentation.in_game_menu.is_open();
+                        || state.match_state.menus.is_open();
                     let (input, world) = state.match_state.camera_mut();
                     crate::app::input::camera::apply_touch_pinch(
                         &state.platform,
@@ -3079,7 +3104,26 @@ impl ApplicationHandler for App {
                     && let Some(state) = self.state.as_mut()
                 {
                     if held {
-                        if crate::app::mobile_hud::long_press(state) {
+                        let handled = {
+                            let frontend = state
+                                .frontend
+                                .presentation_view(state.match_state.session_mode());
+                            let ctx = crate::app::mobile_hud::MobileHudCtx {
+                                platform: &state.platform,
+                                config: &state.config,
+                                renderer: &mut state.renderer,
+                                diag: &state.diag,
+                                frontend,
+                                match_state: state.match_state.presentation_mut(),
+                                shell_rules: &state.shell_rules,
+                                process_assets: &state.process_assets,
+                                strings: &state.strings,
+                                sfx_player: &mut state.audio.sfx_player,
+                                settings: &state.settings,
+                            };
+                            crate::app::mobile_hud::long_press(&ctx)
+                        };
+                        if handled {
                             state.match_state.input.touch_mapper.end_held();
                         } else {
                             let events = state
@@ -3091,7 +3135,25 @@ impl ApplicationHandler for App {
                                 self.window_event(event_loop, _id, event);
                             }
                         }
-                    } else if crate::app::mobile_hud::tapped(state) {
+                    } else if {
+                        let frontend = state
+                            .frontend
+                            .presentation_view(state.match_state.session_mode());
+                        let ctx = crate::app::mobile_hud::MobileHudCtx {
+                            platform: &state.platform,
+                            config: &state.config,
+                            renderer: &mut state.renderer,
+                            diag: &state.diag,
+                            frontend,
+                            match_state: state.match_state.presentation_mut(),
+                            shell_rules: &state.shell_rules,
+                            process_assets: &state.process_assets,
+                            strings: &state.strings,
+                            sfx_player: &mut state.audio.sfx_player,
+                            settings: &state.settings,
+                        };
+                        crate::app::mobile_hud::tapped(&ctx)
+                    } {
                         let mut sounds = crate::app::ui_sound::UiSounds::default();
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
@@ -3168,7 +3230,10 @@ impl ApplicationHandler for App {
                             && pressed
                             && !event.repeat
                             && in_game
-                            && crate::app::ui_modules::key_escape(state)
+                            && crate::app::ui_modules::key_escape(
+                                &mut state.match_state.ui_modules,
+                                &state.match_state.match_presentation,
+                            )
                         {
                             // Esc dismissed a client module's node before
                             // the viewer's own Esc (RFC 0001 section 10).
@@ -3218,7 +3283,7 @@ impl ApplicationHandler for App {
                             );
                             let modifiers = state.match_state.input.hotkey_modifiers();
                             crate::app::ui_modules::key_unused(
-                                state,
+                                &mut state.match_state.ui_modules,
                                 key,
                                 event.location,
                                 modifiers,
@@ -3238,7 +3303,16 @@ impl ApplicationHandler for App {
                     );
                     // Client module nodes take a viewer's pointer too.
                     if state.frontend.screen == GameScreen::InGame {
-                        crate::app::ui_modules::pointer_moved(state);
+                        crate::app::ui_modules::pointer_moved(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend.screen,
+                            &mut state.match_state.ui_modules,
+                            &state.match_state.input,
+                            &state.match_state.sim_runtime,
+                            &state.match_state.match_presentation,
+                            &state.settings,
+                        );
                     }
                     return;
                 }
@@ -3255,7 +3329,14 @@ impl ApplicationHandler for App {
                             .relock_cursor_on_click(state.settings.lock_cursor());
                     }
                     if !crate::app::ui_modules::pointer_button(
-                        state,
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &mut state.match_state.ui_modules,
+                        &state.match_state.input,
+                        &state.match_state.sim_runtime,
+                        &mut state.match_state.match_presentation,
+                        &state.settings,
                         *button,
                         button_state.is_pressed(),
                     ) && observer_mouse
@@ -3310,12 +3391,15 @@ impl ApplicationHandler for App {
                         }
                     };
                     if replay_observer {
+                        let frontend_view = state
+                            .frontend
+                            .presentation_view(state.match_state.session_mode());
                         crate::app::input::chrome_input::scroll_sidebar(
                             &state.platform,
                             &state.renderer,
                             &state.diag,
-                            &state.frontend,
-                            &mut state.match_state,
+                            frontend_view,
+                            &mut state.match_state.presentation_mut(),
                             &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
@@ -3625,6 +3709,7 @@ impl ApplicationHandler for App {
                     &mut state.frontend,
                     &mut state.movie_player,
                     state.match_state.session_mode(),
+                    state.match_state.menus.is_open(),
                     &mut state.match_state.match_presentation,
                     hidden,
                 );
@@ -3665,12 +3750,15 @@ impl ApplicationHandler for App {
                         &state.frontend.screen,
                     );
                     Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);
+                    let frontend_view = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
                     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
                         &state.platform,
                         &mut state.renderer,
                         &state.diag,
-                        &mut state.frontend,
-                        &mut state.match_state,
+                        frontend_view,
+                        &mut state.match_state.presentation_mut(),
                         rules_source,
                         &state.shell_rules,
                         &state.process_assets,
@@ -3811,6 +3899,7 @@ impl ApplicationHandler for App {
                     &mut state.frontend,
                     &mut state.movie_player,
                     state.match_state.session_mode(),
+                    state.match_state.menus.is_open(),
                     &mut state.match_state.match_presentation,
                     occluded && !invisible_spawn,
                 );
@@ -3843,7 +3932,10 @@ impl ApplicationHandler for App {
                 // `WM_SETCURSOR` with it), so VERA stops drawing mouse.shp rather
                 // than fighting it for the same pixel.
                 state.platform.pointer.leave_client();
-                crate::app::input::tooltips::on_button_event(&state.diag, &mut state.match_state);
+                crate::app::input::tooltips::on_button_event(
+                    &state.diag,
+                    &mut state.match_state.presentation_mut(),
+                );
                 state.platform.window.request_redraw();
             }
             WindowEvent::ModifiersChanged(_) => {
@@ -4068,7 +4160,7 @@ impl ApplicationHandler for App {
                 &mut state.platform,
                 &state.config,
                 &mut state.frontend,
-                &mut state.match_state.match_presentation,
+                &mut state.match_state.menus,
                 &mut state.settings,
             );
             // cursor lock: the OS drops the clip on focus loss /
@@ -4186,7 +4278,7 @@ impl ApplicationHandler for App {
                 |state| {
                     crate::app::input::sound::poll_scroll_repeat(
                         &state.platform.window,
-                        &mut state.match_state.match_presentation,
+                        &mut state.match_state.menus,
                     )
                 },
                 |state| {

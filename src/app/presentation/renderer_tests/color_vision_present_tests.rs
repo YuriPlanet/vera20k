@@ -51,7 +51,7 @@ fn every_direct_present_path_encodes_the_shared_filter() {
 
     let mut checked = 0;
     visit(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app"),
+        &crate::test_fixture::checkout_root().join("src/app"),
         &mut checked,
     );
     assert!(

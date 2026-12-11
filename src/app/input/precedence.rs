@@ -103,7 +103,7 @@ impl Layers {
             fullscreen_movie: movie_player.is_playing(),
             credits_roll: movies.credits_rolling(),
             launcher_options: App::native_launcher_options_active(shell_art, frontend),
-            in_game_menu: match_state.match_presentation.in_game_menu,
+            in_game_menu: match_state.menus.in_game_menu(),
             in_game_shell: crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                 platform,
                 renderer,

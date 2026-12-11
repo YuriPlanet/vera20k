@@ -7,17 +7,17 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::ui::field_layout::{FieldLayout, FieldPart};
 use crate::ui::game_screen::GameScreen;
 
 /// The local side's places for the pieces over the battlefield.
 pub(crate) fn layout(presentation: &MatchPresentationState) -> FieldLayout {
-    presentation.sidebar_layout_spec.field
+    presentation.sidebar_layout_spec().field
 }
 
 /// Whether the side's layout has this piece.
@@ -39,7 +39,7 @@ pub(crate) fn rect(
         platform,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
         settings,
         part,
     )
@@ -52,7 +52,7 @@ pub(crate) fn lane_camera(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     part: FieldPart,
 ) -> [f32; 2] {

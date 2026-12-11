@@ -352,7 +352,7 @@ fn build_model(
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
-        &match_state.match_presentation.house_color_map,
+        match_state.match_presentation.house_color_map(),
         rules,
         strings.table(),
         &computer,
@@ -450,7 +450,7 @@ fn build_campaign_end(
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
-        &match_state.match_presentation.house_color_map,
+        match_state.match_presentation.house_color_map(),
         rules,
         strings.table(),
         &computer,

@@ -615,11 +615,16 @@ impl TacticalCaptureSession {
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
+                        let frontend_view = state
+                            .frontend
+                            .presentation_view(state.match_state.session_mode());
                         crate::app::input::chrome_input::refresh(
                             &state.platform,
                             &state.renderer,
-                            &state.frontend,
-                            &mut state.match_state,
+                            frontend_view,
+                            &mut state
+                                .match_state
+                                .presentation_mut_for_cursor(&state.renderer, &state.frontend.screen),
                             rules_source,
                             &state.shell_rules,
                             &state.strings,
@@ -661,7 +666,16 @@ impl TacticalCaptureSession {
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
                         );
-                        let position = crate::app::presentation::sidebar_render::minimap_object_click_position(&state.platform, &state.renderer, &state.frontend, &state.match_state, rules, &state.settings, *entity_id)
+                        let position = crate::app::presentation::sidebar_render::minimap_object_click_position(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend.screen,
+                            &state.match_state.sim_runtime,
+                            &state.match_state.match_presentation,
+                            rules,
+                            &state.settings,
+                            *entity_id,
+                        )
                             .context("requested object has no retained clickable radar pixel")?;
                         (position, position, None)
                     }
@@ -698,13 +712,16 @@ impl TacticalCaptureSession {
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
+                    let frontend_view = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
                     crate::app::input::tooltips::on_mouse_move(
                         &state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
-                        &state.frontend,
-                        &mut state.match_state,
+                        frontend_view,
+                        &mut state.match_state.presentation_mut(),
                         rules_source,
                         &state.shell_rules,
                         &state.strings,
@@ -720,7 +737,7 @@ impl TacticalCaptureSession {
                 let button = |state: &mut AppState, edge| {
                     crate::app::input::tooltips::on_button_event(
                         &state.diag,
-                        &mut state.match_state,
+                        &mut state.match_state.presentation_mut(),
                     );
                     crate::app::input_driver::handle_mouse_input(state, mouse_button, edge);
                 };
@@ -744,8 +761,10 @@ impl TacticalCaptureSession {
                     let target = crate::app::presentation::sidebar_render::minimap_camera_target(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
-                        &state.match_state,
+                        &state.frontend.screen,
+                        &state.match_state.sim_runtime,
+                        &state.match_state.input,
+                        &state.match_state.match_presentation,
                         rules,
                         &state.settings,
                     )
@@ -782,7 +801,7 @@ impl TacticalCaptureSession {
                         .map(|(_, nodes)| nodes);
                 // What the press reached: the node it fired, pressed or
                 // passed on, else the holder.
-                let routed = state.match_state.match_presentation.in_game_chrome.last_route;
+                let routed = state.match_state.match_presentation.sidebar().in_game_chrome().last_route;
                 // A consumed chrome press still reaches the shared physical
                 // button owner; only tactical capture depends on its route.
                 let physical_press_observed =
@@ -832,8 +851,10 @@ impl TacticalCaptureSession {
                             &state.platform,
                             &state.config,
                             &state.renderer,
-                            &state.frontend,
-                            &mut state.match_state,
+                            &state.frontend.screen,
+                            &mut state
+                                .match_state
+                                .presentation_mut_for_cursor(&state.renderer, &state.frontend.screen),
                             rules_source,
                             &state.shell_rules,
                             &state.settings,

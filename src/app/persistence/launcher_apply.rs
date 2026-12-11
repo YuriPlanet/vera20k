@@ -195,7 +195,7 @@ fn apply_box(
                 renderer,
                 &frontend.screen,
                 &mut match_state.input,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             )
         }
@@ -280,7 +280,7 @@ fn apply_launcher_parent(
     if let Some(detail) = moved(opened.map(|o| o.detail_level), packed.detail_level) {
         let changed = settings.choose_detail_level(detail);
         let presentation = &mut match_state.match_presentation;
-        presentation.in_game_options.detail_level = detail.max(0) as u32;
+        presentation.in_game_options_mut().detail_level = detail.max(0) as u32;
         // Display4AE450 resamples synchronously, before the next Logic visit
         // can copy a Cell's light into a grapple anim. This local operation
         // never enters Simulation's replay/sync hash.
@@ -288,9 +288,9 @@ fn apply_launcher_parent(
             if let Some(runtime) = match_state.sim_runtime.runtime()
                 && let Some(terrain) = runtime.simulation.resolved_terrain()
             {
-                let detail = presentation.in_game_options.detail_level;
+                let detail = presentation.in_game_options().detail_level;
                 presentation
-                    .lighting
+                    .effects_mut().lighting_mut()
                     .set_detail_level(terrain, &runtime.simulation, detail);
             }
             platform.window.request_redraw();
@@ -305,23 +305,23 @@ fn apply_launcher_parent(
         packed.unit_action_lines,
     ) {
         settings.tick_box(C::TargetLines, lines);
-        presentation.in_game_options.unit_action_lines = lines;
+        presentation.in_game_options_mut().unit_action_lines = lines;
         presentation
-            .target_lines
+            .effects_mut().target_lines_mut()
             .set_unit_action_lines_enabled(lines);
     }
     if let Some(hidden) = moved(opened.map(|o| o.show_hidden), packed.show_hidden) {
         settings.tick_box(C::ShowHidden, hidden);
-        presentation.in_game_options.show_hidden = hidden;
+        presentation.in_game_options_mut().show_hidden = hidden;
     }
     if let Some(tooltips) = moved(opened.map(|o| o.tooltips), packed.tooltips) {
         settings.tick_box(C::Tooltips, tooltips);
-        presentation.in_game_options.tooltips = tooltips;
-        presentation.tooltips.set_enabled(tooltips);
+        presentation.in_game_options_mut().tooltips = tooltips;
+        presentation.tooltips_mut().set_enabled(tooltips);
     }
     if let Some(rate) = moved(opened.map(|o| o.scroll_rate), packed.scroll_rate) {
         settings.choose_scroll_rate(rate);
-        presentation.in_game_options.scroll_rate = rate.max(0) as u32;
+        presentation.in_game_options_mut().scroll_rate = rate.max(0) as u32;
     }
     if let Some(volume) = moved(opened.map(|o| o.score_volume), packed.score_volume) {
         set_volume(audio, settings, AudioVolume::Score, volume);

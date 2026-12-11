@@ -4,13 +4,13 @@
 //! Color caches are derived afresh; native cache invalidation equivalence remains
 //! unproven. No presentation result feeds back into synchronized state.
 
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::target_lines::{TacticalViewport, push_rect};
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
+use crate::ui::game_screen::GameScreen;
 use crate::render::native_surface_format::{RGB565, interpolate_rgb8};
 use crate::render::surface_line::{StoreGate, SurfaceStroke, clip_line};
 use crate::rules::ruleset::RuleSet;
@@ -25,8 +25,8 @@ const PATTERN: [u8; 16] = [1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0];
 pub(super) fn build(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     view: TacticalViewport,
@@ -66,10 +66,10 @@ pub(super) fn build(
     let hovered = node(crate::app::input::planning_mode::hover_node(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.input,
         &match_state.sim_runtime,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         rules,
         settings,
     ));
@@ -306,7 +306,7 @@ pub(super) fn stroke_rgb(
 ) -> [u8; 3] {
     let name = sim.interner().resolve(owner);
     let index = presentation
-        .house_color_map
+        .house_color_map()
         .get(name)
         .copied()
         .unwrap_or(crate::rules::house_colors::NO_REMAP);
@@ -427,8 +427,7 @@ fn emit_badge(
         PlanningBadgeKind::AttackMove => 434,
     };
     let Some(badge) = presentation
-        .software_cursor
-        .as_ref()
+        .atlases().software_cursor()
         .and_then(|cursor| cursor.planning_badge(frame))
     else {
         return;

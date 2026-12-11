@@ -69,7 +69,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
     let current_speed = state
         .match_state
         .match_presentation
-        .in_game_options
+        .in_game_options()
         .game_speed;
     let game_speed = session
         .network_setup()
@@ -244,7 +244,7 @@ fn apply_host_room(
         }
         _ => anyhow::bail!("LAN host setup projection does not match its options body"),
     }
-    envelope.apply_current_speed(&mut state.match_state.match_presentation.in_game_options);
+    envelope.apply_current_speed(state.match_state.match_presentation.in_game_options_mut());
     Ok(())
 }
 

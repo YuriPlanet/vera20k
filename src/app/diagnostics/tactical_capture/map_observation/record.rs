@@ -474,7 +474,7 @@ impl TacticalCaptureSession {
             radiation_beams: (profile.observe_radiation_beams == Some(true))
                 .then(|| {
                     MapRadiationBeamObservation::capture(
-                        &match_state.match_presentation.radiation_beams,
+                        match_state.match_presentation.effects().radiation_beams(),
                     )
                 })
                 .transpose()?,
@@ -560,7 +560,7 @@ impl TacticalCaptureSession {
         let radiation = (profile.observe_radiation_beams == Some(true))
             .then(|| {
                 MapRadiationBeamObservation::capture(
-                    &match_state.match_presentation.radiation_beams,
+                    match_state.match_presentation.effects().radiation_beams(),
                 )
             })
             .transpose()?;
@@ -689,7 +689,7 @@ impl TacticalCaptureSession {
             ),
             process_assets,
         )?;
-        let unit_atlas = unit_atlas_statistics(match_state.match_presentation.unit_atlas.as_ref())?;
+        let unit_atlas = unit_atlas_statistics(match_state.match_presentation.atlases().unit_atlas())?;
         let sidebar_drawn = output
             .drawn_sidebar_view(&match_state.match_presentation)
             .is_some();
@@ -701,13 +701,26 @@ impl TacticalCaptureSession {
             && !diag.overlays.shows(DebugOverlay::Heightmap)
             && self.focus_violations == 0
             && self.input_violations == 0;
-        let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(
+        let software_cursor_active = crate::app::state::use_software_cursor(
             platform,
-            config,
             renderer,
             shell_art,
             frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
+            settings,
+        );
+        let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(
+            platform,
+            config,
+            renderer,
+            software_cursor_active,
+            &frontend.screen,
+            &mut match_state.presentation_mut_for_cursor(renderer, &frontend.screen),
             rules_source,
             shell_rules,
             settings,

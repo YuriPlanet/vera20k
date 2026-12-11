@@ -651,7 +651,7 @@ impl BattleOpening {
                         state
                             .match_state
                             .match_presentation
-                            .sidebar_projection
+                            .sidebar_mut().projection_mut()
                             .model
                             .clear_ready_building(product_id);
                     }
@@ -804,7 +804,7 @@ impl BattleOpening {
                         state
                             .match_state
                             .match_presentation
-                            .sidebar_projection
+                            .sidebar_mut().projection_mut()
                             .model
                             .clear_ready_building(product_id);
                     }
@@ -1304,7 +1304,7 @@ impl BattleOpening {
                     state
                         .match_state
                         .match_presentation
-                        .sidebar_gadget_state
+                        .sidebar_mut().gadgets_mut()
                         .sell_mode_on,
                     "ordinary Sell click did not retain sticky mode"
                 );
@@ -1358,7 +1358,7 @@ impl BattleOpening {
                     !state
                         .match_state
                         .match_presentation
-                        .sidebar_gadget_state
+                        .sidebar_mut().gadgets_mut()
                         .sell_mode_on,
                     "Sell mode remained active after sale"
                 );
@@ -2198,13 +2198,15 @@ impl BattleOpening {
                     let input = &match_state.input;
                     let linked = match_state
                         .match_presentation
-                        .sidebar_projection
+                        .sidebar()
+                        .projection()
                         .model
                         .cameo_factory(sim, owner, e1)
                         .is_some();
                     let cameo_present = match_state
                         .match_presentation
-                        .sidebar_projection
+                        .sidebar()
+                        .projection()
                         .model
                         .cameo_strips()
                         .items(crate::ui::sidebar::SidebarTab::for_category(
@@ -2218,7 +2220,8 @@ impl BattleOpening {
                             && !linked
                             && !match_state
                                 .match_presentation
-                                .sidebar_gadget_state
+                                .sidebar()
+                                .gadgets()
                                 .sell_mode_on,
                         "local sale selection/cameo/mode cleanup failed"
                     );
@@ -3658,7 +3661,7 @@ pub(super) fn latency_move_with_mouse(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation.sidebar_layout_spec,
+        state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
     );
     let offsets = [(6, 0), (-6, 0), (0, 6), (0, -6)];
@@ -3717,7 +3720,7 @@ pub(super) fn latency_move_with_mouse(
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation.sidebar_layout_spec,
+            state.match_state.match_presentation.sidebar_layout_spec(),
             &state.settings,
         ),
     )?;
@@ -4018,7 +4021,7 @@ fn repair_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
     if state
         .match_state
         .match_presentation
-        .sidebar_gadget_state
+        .sidebar_mut().gadgets_mut()
         .repair_mode_on
         != enabled
     {
@@ -4039,7 +4042,7 @@ fn repair_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
         state
             .match_state
             .match_presentation
-            .sidebar_gadget_state
+            .sidebar_mut().gadgets_mut()
             .repair_mode_on
             == enabled,
         "real Repair key did not set the expected cursor mode"
@@ -4065,7 +4068,7 @@ fn sell_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
     if state
         .match_state
         .match_presentation
-        .sidebar_gadget_state
+        .sidebar_mut().gadgets_mut()
         .sell_mode_on
         != enabled
     {
@@ -4086,7 +4089,7 @@ fn sell_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
         state
             .match_state
             .match_presentation
-            .sidebar_gadget_state
+            .sidebar_mut().gadgets_mut()
             .sell_mode_on
             == enabled,
         "real Sell key did not set the expected cursor mode"
@@ -4115,7 +4118,7 @@ fn repair_with_mouse(state: &mut AppState, producer: u64) -> Result<()> {
         state
             .match_state
             .match_presentation
-            .sidebar_gadget_state
+            .sidebar_mut().gadgets_mut()
             .repair_mode_on,
         "GAPILE Repair click did not retain the sticky cursor mode"
     );
@@ -4418,7 +4421,7 @@ fn cameo(
             .iter()
             .any(|tab| match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .cameo_strips()
                 .items(*tab)

@@ -4,13 +4,13 @@
 use super::*;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
+use crate::ui::game_screen::GameScreen;
 
 /// Where the command bar's twelve buttons take the pointer, in frame pixels
 /// (none: no button), and the thumb's id.
@@ -34,22 +34,22 @@ pub(crate) struct CommandBarPlaces {
 pub(crate) fn places(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> CommandBarPlaces {
     let layout = crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
         platform,
         renderer,
-        frontend,
+        screen,
         match_state,
         rules,
         settings,
     );
     let closed = match_state
         .match_presentation
-        .sidebar_gadget_state
+        .sidebar().gadgets()
         .command_bar_closed;
     places_for(
         layout.as_ref(),
@@ -58,8 +58,8 @@ pub(crate) fn places(
             platform,
             settings,
             renderer,
-            &frontend.screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            screen,
+            match_state.match_presentation.sidebar_layout_spec(),
         ),
     )
 }
@@ -170,7 +170,7 @@ pub(super) enum CommandBarClick {
 
 /// A command-bar button fired: `id` its result id.
 pub(super) fn apply(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -212,7 +212,7 @@ pub(super) fn apply(
         );
         match_state
             .match_presentation
-            .sidebar_gadget_state
+            .sidebar_mut().gadgets_mut()
             .command_bar_closed = !opening;
         return CommandBarClick::Consumed;
     }
@@ -231,13 +231,13 @@ pub(super) fn apply(
 /// PlanMgr owner's mode, written every frame by
 /// `sidebar_gadgets::update_sidebar_gadget_state`.
 pub(super) fn publish(presentation: &mut MatchPresentationState, pressed: [bool; 12]) {
-    let out = &mut presentation.sidebar_gadget_state;
+    let out = presentation.sidebar_mut().gadgets_mut();
     out.command_pressed[..9].copy_from_slice(&pressed[..9]);
     out.command_pressed[10] = pressed[10];
     out.command_thumb_pressed = pressed[11];
 }
 
-#[cfg(all(test, tests_app_input_a_c))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::ui::sidebar::command_bar::CommandBarLayout;

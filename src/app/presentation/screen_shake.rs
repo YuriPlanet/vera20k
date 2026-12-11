@@ -2,7 +2,7 @@
 
 /// MatchPresentationState owns this one offset across scenario transitions.
 #[derive(Debug, Default)]
-pub(crate) struct ScreenShakeState {
+pub struct ScreenShakeState {
     offset_px: [i32; 2],
     /// Cache of the offset used by the last successful present. Focus-frozen
     /// redraws reuse it because native sleeps without presenting a new frame.
@@ -25,7 +25,7 @@ impl ScreenShakeState {
     /// Paused Main_Tick renders first at 0x0055D84F and reaches Throttle/Input
     /// at 0x0055E253; snapshot before consuming that event, independently of
     /// whether the host later acquires or presents a GPU frame.
-    pub(crate) fn service_offset_snapshot(
+    pub fn service_offset_snapshot(
         &mut self,
         input_frame: Option<u32>,
         render_before_input: bool,
@@ -44,13 +44,13 @@ impl ScreenShakeState {
     /// Whether the next Input event at `binary_frame` moves the offset: an
     /// even frame decays any offset left, an odd one holds it. Every service
     /// pass sends one, so a paused odd frame keeps a shake standing.
-    pub(crate) fn decays_at(&self, binary_frame: u32) -> bool {
+    pub fn decays_at(&self, binary_frame: u32) -> bool {
         binary_frame & 1 == 0 && self.offset_px != [0, 0]
     }
 
     /// Derived presentation cache; updated only after the corresponding GPU
     /// frame is presented, never from a later Logic write.
-    pub(crate) fn record_presented(&mut self, offset_px: [i32; 2]) {
+    pub fn record_presented(&mut self, offset_px: [i32; 2]) {
         self.last_presented_offset_px = offset_px;
     }
 
@@ -62,14 +62,14 @@ impl ScreenShakeState {
     /// only by `0x004F4BB0` while battle input runs; the GScreenClass init
     /// slots (`0x004F42B0`, `0x004F42D0`, `0x004F42E0`) leave it, so quitting
     /// mid-shake started the next game with leftover camera movement.
-    pub(crate) fn reset_for_scenario(&mut self) {
+    pub fn reset_for_scenario(&mut self) {
         self.offset_px = [0, 0];
         self.last_presented_offset_px = [0, 0];
     }
 
     /// Apply Logic's native-ordered detonation writes after the render's
     /// pre-Logic offset snapshot has been taken.
-    pub(crate) fn apply_updates(&mut self, updates: &[crate::sim::combat::ScreenShakeUpdate]) {
+    pub fn apply_updates(&mut self, updates: &[crate::sim::combat::ScreenShakeUpdate]) {
         for update in updates {
             if let Some(x) = update.x {
                 self.offset_px[0] = x;

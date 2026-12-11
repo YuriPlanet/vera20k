@@ -92,11 +92,11 @@ pub(crate) fn refresh_string_key_labels(
             dialog.set_languages(choices.clone(), selected.clone());
         }
     }
-    if let Some(page) = match_state.match_presentation.options_page.as_mut() {
+    if let Some(page) = match_state.menus.options_page_mut() {
         page.dialog.set_labels(option_labels);
         page.dialog.set_languages(choices, selected);
         crate::app::input::pause_menu::refresh_in_game_options_labels(
-            &match_state.match_presentation.in_game_options,
+            match_state.match_presentation.in_game_options(),
             &mut page.dialog,
             strings,
         );
@@ -3281,15 +3281,12 @@ fn read_audio_outputs(
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn follow_audio_outputs(
     frontend: &mut crate::app::frontend::state::FrontendState,
-    presentation: &mut crate::app::presentation::state::MatchPresentationState,
+    menus: &mut crate::app::input::menus_state::MatchMenusState,
     now_ms: u64,
 ) {
     let dialogs = [
         frontend.options_dialog.as_mut(),
-        presentation
-            .options_page
-            .as_mut()
-            .map(|page| &mut page.dialog),
+        menus.options_page_mut().map(|page| &mut page.dialog),
     ];
     for dialog in dialogs.into_iter().flatten() {
         if dialog.audio_outputs_due(now_ms) {

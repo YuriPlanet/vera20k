@@ -681,7 +681,7 @@ impl SkirmishCapture {
                     | Phase::InGameMenu
             ),
             (rest.0 as f32, rest.1 as f32),
-            self.keyboard_open(&match_state.match_presentation),
+            self.keyboard_open(&match_state.menus),
             self.window,
         )
     }
@@ -689,10 +689,10 @@ impl SkirmishCapture {
     /// The Keyboard route's A3 is up over the running game: the one shell
     /// dialog the guard admits, only on that route and only while the
     /// in-game menu state is A3's.
-    fn keyboard_open(&self, match_presentation: &MatchPresentationState) -> bool {
+    fn keyboard_open(&self, menus: &crate::app::input::menus_state::MatchMenusState) -> bool {
         self.loading == Some(LoadingTarget::InGameMenu(InGameMenuTarget::Keyboard))
             && self.phase == Phase::InGameMenu
-            && match_presentation.in_game_menu == crate::ui::pause_menu::InGameMenuState::Keyboard
+            && menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Keyboard
     }
 
     /// Track press above the map list's thumb (scrolls to the top), a press
@@ -766,7 +766,7 @@ impl SkirmishCapture {
             &state.settings,
             &state.renderer,
             &state.frontend.screen,
-            &presentation.sidebar_layout_spec,
+            presentation.sidebar_layout_spec(),
         );
         let arrows = [(true, view.scroll_down_button.rect), (false, view.scroll_up_button.rect)];
         let (x, y, width, height) = sidebar_frame.tactical_rect();
@@ -830,12 +830,15 @@ impl SkirmishCapture {
         // moves one player even when its delta spans several lines.
         let zoom = state.match_state.input.zoom_target();
         for (lines, expected) in [(-3.0, 1), (0.0, 1), (1.0, 0)] {
+            let frontend_view = state
+                .frontend
+                .presentation_view(state.match_state.session_mode());
             chrome_input::scroll_sidebar(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
-                &state.frontend,
-                &mut state.match_state,
+                frontend_view,
+                &mut state.match_state.presentation_mut(),
                 &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
@@ -2221,7 +2224,7 @@ impl SkirmishCapture {
                     crate::app::input_driver::handle_cursor_moved_in_game(state);
                     ensure!(
                         crate::app::input::dialog_page::hovered(
-                            &state.match_state.match_presentation.dialog_ui
+                            state.match_state.match_presentation.dialog_ui()
                         ) == Some(crate::ui::shell::diplomacy::DiplomacyControl::Name(1).id()),
                         "the pointer missed row 1's name"
                     );
@@ -2241,8 +2244,7 @@ impl SkirmishCapture {
                     state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu
-                        == crate::ui::pause_menu::InGameMenuState::Diplomacy
+                    state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Diplomacy
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
@@ -2380,7 +2382,7 @@ impl SkirmishCapture {
                 if let Some(view) = state
                     .match_state
                     .match_presentation
-                    .sidebar_projection
+                    .sidebar().projection()
                     .view()
                     && view.observer.is_some()
                 {
@@ -2404,13 +2406,13 @@ impl SkirmishCapture {
                         runtime.simulation.session().replay_observer()
                             && !runtime.simulation.session().watcher()
                             && state.match_state.sandbox_full_visibility
-                            && state.match_state.match_presentation.has_radar,
+                            && state.match_state.match_presentation.radar().has_radar(),
                         "replay did not show the full-map observer view and minimap"
                     );
                     let observer = state
                         .match_state
                         .match_presentation
-                        .sidebar_projection
+                        .sidebar().projection()
                         .view()
                         .and_then(|view| view.observer.as_ref())
                         .context("replay observer sidebar")?;
@@ -2543,7 +2545,7 @@ impl SkirmishCapture {
                 state.match_state.sim_runtime.rules(),
             );
             ensure!(
-                state.match_state.match_presentation.in_game_menu == target.state()
+                state.match_state.menus.in_game_menu() == target.state()
                     && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                         &state.platform,
                         &state.renderer,
@@ -2595,10 +2597,7 @@ impl SkirmishCapture {
                 );
                 ensure!(
                     state
-                        .match_state
-                        .match_presentation
-                        .options_page
-                        .as_ref()
+                        .match_state.menus.options_page()
                         .is_some_and(|page| page.dialog.category() != Category::GameControls),
                     "B5's Options did not show the Options column"
                 );
@@ -2668,7 +2667,7 @@ impl SkirmishCapture {
             }
         }
         ensure!(
-            state.match_state.match_presentation.in_game_menu == target.state(),
+            state.match_state.menus.in_game_menu() == target.state(),
             "{target:?} did not open through its button (Sound needs launcher audio)"
         );
         super::movies::MoviesCapture::restore_neutral_pointer(
@@ -3184,8 +3183,7 @@ pub(super) fn press_diplomacy_tab(state: &mut AppState) -> Result<()> {
         );
     }
     ensure!(
-        state.match_state.match_presentation.in_game_menu
-            == crate::ui::pause_menu::InGameMenuState::Diplomacy,
+        state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Diplomacy,
         "Tab did not open the Diplomacy dialog"
     );
     Ok(())

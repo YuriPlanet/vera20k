@@ -116,7 +116,7 @@ pub(crate) fn tactical_mouse(
                     &frontend.screen,
                     &match_state.input,
                     &match_state.sim_runtime,
-                    &match_state.match_presentation.sidebar_layout_spec,
+                    match_state.match_presentation.sidebar_layout_spec(),
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
@@ -142,17 +142,17 @@ pub(crate) fn tactical_mouse(
                     || match_state.input.targeting_mode().is_some()
                     || match_state
                         .match_presentation
-                        .sidebar_gadget_state
+                        .sidebar_mut().gadgets_mut()
                         .repair_mode_on
                     || match_state
                         .match_presentation
-                        .sidebar_gadget_state
+                        .sidebar_mut().gadgets_mut()
                         .sell_mode_on
                     // LeftDown 0x004AC310 also refuses the band in power mode
                     // (+0x11B2, 0x004AC31A).
                     || match_state
                         .match_presentation
-                        .sidebar_gadget_state
+                        .sidebar_mut().gadgets_mut()
                         .power_mode_on
                     // The held-drag 4AC380 never starts a band in beacon
                     // mode (4AC3A3). RESIDUAL (kept by the maintainer): past
@@ -161,7 +161,7 @@ pub(crate) fn tactical_mouse(
                     // rectangle and places no beacon when that stale rectangle
                     // catches an object.
                     || crate::app::input::beacon::mode_active(
-                        &match_state.match_presentation.sidebar_gadget_state,
+                        match_state.match_presentation.sidebar().gadgets(),
                     )
                     // VERA ferry: the armed click names the drop spot.
                     || match_state.input.ferry.armed()
@@ -247,7 +247,7 @@ pub(crate) fn tactical_mouse(
                     &frontend.screen,
                     &mut match_state.input,
                     &match_state.sim_runtime,
-                    &match_state.match_presentation.sidebar_layout_spec,
+                    match_state.match_presentation.sidebar_layout_spec(),
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
@@ -422,7 +422,7 @@ fn left_up_branches(
         {
             match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .clear_ready_building(product_id);
         }
@@ -559,7 +559,7 @@ fn tactical_left_up(
     )
     .is_empty();
     match match_state.input.tactical_pointer_mode(
-        &match_state.match_presentation.sidebar_gadget_state,
+        match_state.match_presentation.sidebar().gadgets(),
         selection_empty,
     ) {
         crate::app::input::state::TacticalPointerMode::SuperWeapon(section) => {
@@ -575,7 +575,7 @@ fn tactical_left_up(
             crate::app::input::commands::launch_super_weapon_at_cursor(
                 config,
                 &mut match_state.input,
-                match_state.match_presentation.unit_motion.painted_anchors(),
+                match_state.match_presentation.effects().unit_motion().painted_anchors(),
                 match_state.sandbox_full_visibility,
                 &mut match_state.sim_runtime,
                 &match_state.match_diagnostics,
@@ -680,7 +680,7 @@ fn tactical_left_up(
     // the beacon (0x004AC033).
     if selection_empty
         && crate::app::input::beacon::mode_active(
-            &match_state.match_presentation.sidebar_gadget_state,
+            match_state.match_presentation.sidebar().gadgets(),
         )
     {
         let cell = crate::app::input::camera::screen_point_to_world_cell(
@@ -723,7 +723,7 @@ fn tactical_left_up(
                 platform,
                 renderer,
                 &frontend.screen,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             ),
         )
@@ -742,7 +742,7 @@ fn tactical_left_up(
         // Evidence: tools/procedural_drawing_oracle/action_lines.
         apply_selection_action_line_policy(
             &match_state.sim_runtime,
-            &mut match_state.match_presentation.target_lines,
+            match_state.match_presentation.effects_mut().target_lines_mut(),
             ORDINARY_SELECTION_ACTION_LINE_POLICY,
         );
     }
@@ -775,14 +775,14 @@ fn tactical_left_up(
                 platform,
                 renderer,
                 &frontend.screen,
-                match_state,
+                match_state.presentation_view(),
                 settings,
             );
         if band_caught_drawn_object(
             config,
             &match_state.input,
             &match_state.sim_runtime,
-            Some(match_state.match_presentation.unit_motion.painted_anchors()),
+            Some(match_state.match_presentation.effects().unit_motion().painted_anchors()),
             match_state.sandbox_full_visibility,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -812,7 +812,7 @@ fn tactical_left_up(
             sy,
         );
         if crate::app::input::beacon::beacon_at_cell(
-            &match_state.match_presentation.beacons,
+            match_state.match_presentation.beacons(),
             &match_state.sim_runtime,
             cell,
         ) {
@@ -926,7 +926,7 @@ fn tactical_left_up(
             );
             apply_selection_action_line_policy(
                 &match_state.sim_runtime,
-                &mut match_state.match_presentation.target_lines,
+                match_state.match_presentation.effects_mut().target_lines_mut(),
                 TYPE_SELECT_TAP_ACTION_LINE_POLICY,
             );
             return;
@@ -940,7 +940,7 @@ fn tactical_left_up(
                 platform,
                 renderer,
                 &frontend.screen,
-                match_state,
+                match_state.presentation_view(),
                 settings,
             );
         let current_selection = selected_stable_ids_in_order(
@@ -1215,7 +1215,7 @@ fn tactical_left_up(
         if !band_release {
             apply_selection_action_line_policy(
                 &match_state.sim_runtime,
-                &mut match_state.match_presentation.target_lines,
+                match_state.match_presentation.effects_mut().target_lines_mut(),
                 ORDINARY_SELECTION_ACTION_LINE_POLICY,
             );
         }
@@ -1249,7 +1249,7 @@ fn double_click_type_select(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        match_state.presentation_view(),
         settings,
     );
     let world_x = sx / match_state.input.zoom_level() + match_state.input.camera_x();
@@ -1289,13 +1289,13 @@ fn cancel_armed_pointer_mode(
 ) -> bool {
     if match_state
         .input
-        .cancel_pointer_mode(&mut match_state.match_presentation.sidebar_gadget_state)
+        .cancel_pointer_mode(match_state.match_presentation.sidebar_mut().gadgets_mut())
     {
         return true;
     }
     // RightUp4AAE47: beacon mode is the last rung before Unselect_All.
     if crate::app::input::beacon::mode_active(
-        &match_state.match_presentation.sidebar_gadget_state,
+        match_state.match_presentation.sidebar().gadgets(),
     ) {
         let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
             platform,
@@ -1471,7 +1471,7 @@ pub(crate) fn minimap_mouse(
                     &match_state.input,
                     &match_state.sim_runtime,
                     match_state.sandbox_full_visibility,
-                    &match_state.match_presentation.sidebar_gadget_state,
+                    match_state.match_presentation.sidebar().gadgets(),
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
@@ -1489,7 +1489,7 @@ pub(crate) fn minimap_mouse(
                 &mut match_state.input,
                 &match_state.sim_runtime,
                 match_state.sandbox_full_visibility,
-                &match_state.match_presentation.sidebar_gadget_state,
+                match_state.match_presentation.sidebar().gadgets(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -1534,7 +1534,7 @@ pub(crate) fn minimap_mouse(
                 &mut match_state.input,
                 &match_state.sim_runtime,
                 match_state.sandbox_full_visibility,
-                &match_state.match_presentation.sidebar_gadget_state,
+                match_state.match_presentation.sidebar().gadgets(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -1586,7 +1586,7 @@ pub(crate) fn minimap_mouse(
                 &mut match_state.input,
                 &match_state.sim_runtime,
                 match_state.sandbox_full_visibility,
-                &match_state.match_presentation.sidebar_gadget_state,
+                match_state.match_presentation.sidebar().gadgets(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -1731,7 +1731,7 @@ fn apply_sidebar_action_inner(
         ),
         SidebarAction::SelectTab(tab) => {
             // Retained strips own their rows; changing tabs only selects a strip.
-            match_state.match_presentation.active_sidebar_tab = tab;
+            match_state.match_presentation.sidebar_mut().set_active_tab(tab);
         }
         SidebarAction::CameoPress {
             type_id,
@@ -1745,12 +1745,13 @@ fn apply_sidebar_action_inner(
                 sidebar_eva::CameoPress::Left
             };
             let mut sounds = UiSounds::default();
+            let frontend_view = frontend.presentation_view(match_state.session_mode());
             sidebar_cameo_press(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 strings,
@@ -1774,12 +1775,13 @@ fn apply_sidebar_action_inner(
         }
         SidebarAction::SuperWeaponPress { section, right } => {
             let mut sounds = UiSounds::default();
+            let frontend_view = frontend.presentation_view(match_state.session_mode());
             press_super_weapon(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 strings,
@@ -1815,7 +1817,7 @@ fn apply_sidebar_action_inner(
             let placement_armed = match_state.input.armed_building_type().is_some();
             if match_state
                 .match_presentation
-                .sidebar_gadget_state
+                .sidebar_mut().gadgets_mut()
                 .toggle_selection_mode(mode, placement_armed, i32::from(has_building))
             {
                 // NPatch (NPExt item 89, #2940): either selection-mode toggle
@@ -1903,11 +1905,12 @@ pub(crate) fn chrome_mouse_button(
 ) -> ChromeRoute {
     let rules_source =
         crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
     let step = chrome_input::route_mouse_button(
         platform,
         renderer,
-        frontend,
-        match_state,
+        frontend_view,
+        &mut match_state.presentation_mut(),
         rules_source,
         shell_rules,
         process_assets,
@@ -1927,8 +1930,8 @@ pub(crate) fn chrome_mouse_button(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 shell_rules,
                 process_assets,
                 strings,
@@ -2305,7 +2308,7 @@ pub(crate) fn handle_options_hotkey(
 ) {
     // Only Escape reaches a hotkey while paused, and the in-game menu takes
     // Escape whenever it is open, so the only pause seen here is the debug one.
-    debug_assert!(!match_state.match_presentation.in_game_menu.is_open());
+    debug_assert!(!match_state.menus.is_open());
     if match_state.debug_pause {
         match_state.debug_pause = false;
         platform.frame_pacer.reset_for_immediate_frame();

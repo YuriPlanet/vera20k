@@ -23,14 +23,14 @@
 use glam::IVec3;
 
 use super::helpers::{TacticalAdmission, projection_admitted};
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::map::houses::HouseColorMap;
 use crate::map::lighting::CellLightGrid;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -153,7 +153,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
     platform: &'a PlatformState,
     renderer: &'a RendererState,
     screen: &'a GameScreen,
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     process_assets: &'a ProcessAssets,
     settings: &'a RetailOptionsProfile,
     order: &'a NativeDisplayOrder,
@@ -175,7 +175,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
         admission: TacticalAdmission::of_state(platform, renderer, screen, match_state, settings),
         axis: super::helpers::depth_axis(&match_state.match_presentation),
     };
-    let presentation = &match_state.match_presentation;
+    let presentation = match_state.match_presentation;
     Some(move |objects: &mut PlannedObjects, id: u64| {
         // A piece off the view is passed by before its type, palette and
         // floor are looked up.
@@ -196,7 +196,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 kind,
                 sim,
                 presentation.effective_house_color_map(),
-                presentation.lighting.grid(),
+                presentation.effects().lighting().grid(),
             );
             let remap_row = palette.0;
             voxel_anim_draw_instance(
@@ -229,7 +229,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
             kind,
             sim,
             presentation.effective_house_color_map(),
-            presentation.lighting.grid(),
+            presentation.effects().lighting().grid(),
         );
         voxel_anim_draw_instance(
             id,
@@ -242,7 +242,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
             // VoxelAnimClass draws uncached in the style 0xB43180 holds: its
             // shadow renders, then its body (`0x00749CBE`, `0x00749DA8`).
             |section, matrix| {
-                let mut images = presentation.voxel_images.borrow_mut();
+                let mut images = presentation.voxel_images_mut();
                 let mut cache = renderer.unit_frame.poses().borrow_mut();
                 let depth_tested = images.part_style(false);
                 let (body, shadow) =

@@ -30,7 +30,7 @@ pub(crate) fn apply_deferred_effects(
         match effect {
             DeferredEffect::TacticalRadar(available) => {
                 crate::app::presentation::building_anim::set_local_tactical_radar(
-                    match_state,
+                    &mut match_state.presentation_mut(),
                     sfx_player,
                     available,
                 );
@@ -53,7 +53,7 @@ pub(crate) fn apply_deferred_effects(
             }
             DeferredEffect::ProductionRequestCleared(type_id) => match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .clear_production_request(type_id),
             // Recorded only when the sim emits Ares bounty text, so this runs in every game.
@@ -61,8 +61,7 @@ pub(crate) fn apply_deferred_effects(
                 if let Some(rt) = match_state.sim_runtime.runtime() {
                     match_state
                         .match_presentation
-                        .flying_credits
-                        .borrow_mut()
+                        .flying_credits_mut()
                         .admit(rt.simulation.client_world(), &rt.resources.rules, text);
                 }
             }

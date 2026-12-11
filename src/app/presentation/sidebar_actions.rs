@@ -8,7 +8,6 @@ use winit::event::MouseButton;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
     cancel_build_by_type, preferred_command_owner, queue_build_by_type, suspend_build,
 };
@@ -20,9 +19,11 @@ use crate::app::input::entity_pick::SelectionMutation;
 use crate::app::input::sidebar_eva;
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_runtime::sim_host::SimHost;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_render::current_sidebar_view;
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -34,7 +35,7 @@ use crate::ui::sidebar::SidebarTab;
 
 /// The sidebar command one wheel notch resolves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WheelAction {
+pub enum WheelAction {
     /// Scroll the active build strip up one row.
     SidebarUp,
     /// Scroll the active build strip down one row.
@@ -62,7 +63,7 @@ pub(crate) fn wheel_action(delta_lines: f32) -> WheelAction {
 /// native sign mapping (which would interpret zero as SidebarUp).
 /// winit 0.30.13, macOS View::scroll_wheel:
 /// https://github.com/rust-windowing/winit/blob/v0.30.13/src/platform_impl/macos/view.rs#L663-L701
-pub(crate) fn wheel_notch(delta_lines: f32) -> Option<WheelAction> {
+pub fn wheel_notch(delta_lines: f32) -> Option<WheelAction> {
     (delta_lines != 0.0).then(|| wheel_action(delta_lines))
 }
 
@@ -75,11 +76,11 @@ pub(crate) fn wheel_notch(delta_lines: f32) -> Option<WheelAction> {
 /// retail binding is a window message routed straight to a command, not a
 /// hit-tested gadget, so the wheel scrolls the sidebar from anywhere on the
 /// screen — and there is no world zoom in gamemd for the wheel to reach instead.
-pub(crate) fn sidebar_scroll_command(
+pub fn sidebar_scroll_command(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     settings: &RetailOptionsProfile,
     action: WheelAction,
 ) {
@@ -90,7 +91,7 @@ pub(crate) fn sidebar_scroll_command(
     let cursor = (match_state.input.cursor_x(), match_state.input.cursor_y());
     if match_state
         .match_presentation
-        .per_factory_bar
+        .sidebar_mut().per_factory_bar_mut()
         .wheel(cursor, action == WheelAction::SidebarDown)
     {
         return;
@@ -108,7 +109,7 @@ pub(crate) fn sidebar_scroll_command(
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
     )
     .point_to_layout(match_state.input.cursor_x(), match_state.input.cursor_y());
     let over = current_sidebar_view(&match_state.match_presentation).and_then(|view| {
@@ -118,7 +119,7 @@ pub(crate) fn sidebar_scroll_command(
             .copied()
     });
     if let Some(grid) = over {
-        let scroll = &mut match_state.match_presentation.added_grid_scroll;
+        let scroll = match_state.match_presentation.sidebar_mut().added_grid_scroll_mut();
         if scroll.len() <= grid.part {
             scroll.resize(grid.part + 1, 0);
         }
@@ -130,8 +131,9 @@ pub(crate) fn sidebar_scroll_command(
         return;
     }
     let presentation = &mut match_state.match_presentation;
-    presentation.sidebar_projection.model.queue_scroll(
-        presentation.active_sidebar_tab,
+    let active_tab = presentation.sidebar().active_tab();
+    presentation.sidebar_mut().projection_mut().model.queue_scroll(
+        active_tab,
         action == WheelAction::SidebarDown,
         visible_rows,
         1,
@@ -173,12 +175,12 @@ fn hovered_unit_cameo(
 /// under the pointer). Returns `false` when the option is disabled, or for
 /// structures, superweapons, observer view, or anywhere outside a unit cameo so
 /// the caller falls through to [`sidebar_scroll_command`].
-pub(crate) fn sidebar_cameo_wheel(
+pub fn sidebar_cameo_wheel(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -197,8 +199,8 @@ pub(crate) fn sidebar_cameo_wheel(
         platform,
         settings,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        frontend.screen,
+        match_state.match_presentation.sidebar_layout_spec(),
     )
     .point_to_layout(match_state.input.cursor_x(), match_state.input.cursor_y());
     let Some((type_id, category, at_build_limit)) =
@@ -219,7 +221,7 @@ pub(crate) fn sidebar_cameo_wheel(
         WheelAction::SidebarDown => sidebar_eva::CameoWheel::Decrement { shift },
     };
     let queue = local_queue_view(
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
@@ -231,7 +233,7 @@ pub(crate) fn sidebar_cameo_wheel(
         let sim = &match_state.sim_runtime.runtime()?.simulation;
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .cameo_factory(sim, sim.interner().get(&owner)?, type_iid?)
             .map(|factory| factory.cameo_state())
@@ -239,7 +241,7 @@ pub(crate) fn sidebar_cameo_wheel(
     let request = type_iid.and_then(|id| {
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .cameo_request(id)
     });
@@ -266,7 +268,6 @@ pub(crate) fn sidebar_cameo_wheel(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -301,7 +302,7 @@ pub(crate) fn sidebar_cameo_wheel(
     {
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .record_cameo_click(
                 &runtime.simulation,
@@ -313,7 +314,7 @@ pub(crate) fn sidebar_cameo_wheel(
         if own.is_none() && matches!(click.order, Some(sidebar_eva::CameoOrder::Abandon { .. })) {
             match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .clear_production_request(type_iid);
         }
@@ -325,7 +326,6 @@ pub(crate) fn sidebar_cameo_wheel(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -337,7 +337,6 @@ pub(crate) fn sidebar_cameo_wheel(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -360,7 +359,7 @@ pub(crate) fn sidebar_cameo_wheel(
 
 /// The local player's queue of record, in queue order (empty without a sim).
 pub(crate) fn local_queue_view(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Vec<crate::sim::production::QueueItemView> {
     crate::app::match_runtime::tactical_queries::local_queue_view_for(
@@ -386,8 +385,8 @@ pub(crate) fn push_local_eva(match_audio: &mut MatchAudioState, event: &str) {
 /// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
 /// Naval (5) after the current one, `back` (Shift) going the other way, or
 /// the first enabled one from any other tab. Otherwise the unit tab, 3.
-pub(crate) fn unit_tab_cycle_index(
-    match_state: &MatchState,
+pub fn unit_tab_cycle_index(
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     back: bool,
 ) -> i32 {
@@ -399,9 +398,9 @@ pub(crate) fn unit_tab_cycle_index(
     if !settings.effective_six_tabs() {
         return 3;
     }
-    let projection = &match_state.match_presentation.sidebar_projection.model;
+    let projection = &match_state.match_presentation.sidebar().projection().model;
     let enabled = |tab: SidebarTab| projection.six_tab_has_entries(tab);
-    let current = match_state.match_presentation.active_sidebar_tab;
+    let current = match_state.match_presentation.sidebar().active_tab();
     let Some(at) = CYCLE.iter().position(|&(tab, _)| tab == current) else {
         return CYCLE
             .iter()
@@ -430,13 +429,13 @@ pub(crate) fn unit_tab_cycle_index(
 /// `SidebarModel::selectable_tab`. Structures and Defense then run
 /// their completed-building tail; a tab that is already active still runs it,
 /// because native only skips the switch, not the tail.
-pub(crate) fn select_sidebar_tab_command(
+pub fn select_sidebar_tab_command(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
+    _rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -454,7 +453,7 @@ pub(crate) fn select_sidebar_tab_command(
             5 => SidebarTab::Naval,
             _ => return,
         };
-        let projection = &match_state.match_presentation.sidebar_projection.model;
+        let projection = &match_state.match_presentation.sidebar_mut().projection_mut().model;
         if !projection.six_tab_has_entries(target) {
             return;
         }
@@ -462,7 +461,7 @@ pub(crate) fn select_sidebar_tab_command(
     } else {
         let Some(tab) = match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .selectable_tab(index)
         else {
@@ -470,7 +469,7 @@ pub(crate) fn select_sidebar_tab_command(
         };
         tab
     };
-    match_state.match_presentation.active_sidebar_tab = tab;
+    match_state.match_presentation.sidebar_mut().set_active_tab(tab);
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
         place_ready_building_for_tab(
             platform,
@@ -478,7 +477,6 @@ pub(crate) fn select_sidebar_tab_command(
             diag,
             frontend,
             match_state,
-            rules_source,
             shell_rules,
             strings,
             sounds,
@@ -500,16 +498,15 @@ pub(crate) fn place_ready_building_for_tab(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
+    frontend: crate::app::presentation::world::PresentationFrontend<'_>,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     shell_rules: &crate::app::shell_rules::ShellRules,
     _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     tab: SidebarTab,
 ) {
-    let Some(owner_name) = preferred_command_owner(&match_state.sim_runtime) else {
+    let Some(owner_name) = preferred_command_owner(match_state.sim_runtime) else {
         return;
     };
     let ready_target = {
@@ -523,7 +520,7 @@ pub(crate) fn place_ready_building_for_tab(
         };
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .ready_building_for_tab(sim, owner_id, tab)
             .and_then(|(type_id, held)| {
@@ -548,9 +545,9 @@ pub(crate) fn place_ready_building_for_tab(
         centre_placement_on_factory(
             platform,
             renderer,
-            frontend,
+            frontend.screen,
             match_state,
-            rules_source,
+            frontend.rules_source,
             shell_rules,
             settings,
             builder,
@@ -561,12 +558,11 @@ pub(crate) fn place_ready_building_for_tab(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
         queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
-        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
+        let gadgets = match_state.match_presentation.sidebar_mut().gadgets_mut();
         gadgets.disable_cursor_modes();
     }
 }
@@ -578,8 +574,8 @@ pub(crate) fn place_ready_building_for_tab(
 fn centre_placement_on_factory(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &crate::ui::game_screen::GameScreen,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
@@ -602,7 +598,7 @@ fn centre_placement_on_factory(
     update_building_placement_preview(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         input,
         world,
         rules_source,
@@ -620,8 +616,8 @@ fn begin_ready_placement(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     _strings: &Strings,
@@ -640,7 +636,7 @@ fn begin_ready_placement(
         centre_placement_on_factory(
             platform,
             renderer,
-            frontend,
+            frontend.screen,
             match_state,
             rules_source,
             shell_rules,
@@ -656,12 +652,11 @@ fn begin_ready_placement(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
         queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
-        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
+        let gadgets = match_state.match_presentation.sidebar_mut().gadgets_mut();
         gadgets.disable_cursor_modes();
     }
 }
@@ -674,8 +669,8 @@ fn place_ready_at_factory(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -726,12 +721,12 @@ fn place_ready_at_factory(
 /// VERA `PerFactoryQueues=yes`: a click on the bottom production bar changes
 /// the map selection, the only owner of what the bar shows, centres the
 /// camera on a factory, or places a ready structure from its yard.
-pub(crate) fn per_factory_bar_action(
+pub fn per_factory_bar_action(
     platform: &PlatformState,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -774,7 +769,6 @@ pub(crate) fn per_factory_bar_action(
         renderer,
         diag,
         frontend,
-        rules_source,
         shell_rules,
         settings,
     );
@@ -790,7 +784,7 @@ pub(crate) fn per_factory_bar_action(
         crate::app::input::camera::center_view_on_selection(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.screen,
             input,
             world,
             rules_source,
@@ -811,12 +805,12 @@ pub(crate) fn per_factory_bar_action(
 /// sound and the EVA line are spoken once per click regardless of the repeat.
 /// When Ares plays in the game (`RuleSet::ares`) Shift repeats without the
 /// option, five copies ([`sidebar_eva::produce_copies`]).
-pub(crate) fn sidebar_cameo_press(
+pub fn sidebar_cameo_press(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -837,7 +831,7 @@ pub(crate) fn sidebar_cameo_press(
         return;
     };
     let queue = local_queue_view(
-        match_state,
+        match_state.as_view(),
         crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
@@ -894,7 +888,7 @@ pub(crate) fn sidebar_cameo_press(
         }
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .cameo_factory(sim, owner_id, tid)
             .map(|factory| {
@@ -941,7 +935,7 @@ pub(crate) fn sidebar_cameo_press(
         type_iid.and_then(|type_id| {
             match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .cameo_request(type_id)
         }),
@@ -1002,7 +996,6 @@ pub(crate) fn sidebar_cameo_press(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -1042,7 +1035,7 @@ pub(crate) fn sidebar_cameo_press(
     {
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .record_cameo_click(
                 &runtime.simulation,
@@ -1122,7 +1115,6 @@ pub(crate) fn sidebar_cameo_press(
                         renderer,
                         diag,
                         frontend,
-                        rules_source,
                         shell_rules,
                         settings,
                     );
@@ -1140,7 +1132,6 @@ pub(crate) fn sidebar_cameo_press(
                         renderer,
                         diag,
                         frontend,
-                        rules_source,
                         shell_rules,
                         settings,
                     );
@@ -1154,7 +1145,6 @@ pub(crate) fn sidebar_cameo_press(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -1171,7 +1161,6 @@ pub(crate) fn sidebar_cameo_press(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -1209,7 +1198,6 @@ pub(crate) fn sidebar_cameo_press(
                         renderer,
                         diag,
                         frontend,
-                        rules_source,
                         shell_rules,
                         settings,
                     );
@@ -1246,7 +1234,6 @@ pub(crate) fn sidebar_cameo_press(
                         renderer,
                         diag,
                         frontend,
-                        rules_source,
                         shell_rules,
                         sounds,
                         settings,
@@ -1279,12 +1266,12 @@ pub(crate) fn sidebar_cameo_press(
 /// A superweapon cameo press. Phobos's `FireTacticalSW` keys call
 /// `LaunchSuper` without the `GUIBuildSound` its button's `Action` plays, so
 /// they pass `gui_sound: false`.
-pub(crate) fn press_super_weapon(
+pub fn press_super_weapon(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -1318,8 +1305,8 @@ pub(crate) fn press_super_weapon_slot(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -1352,7 +1339,7 @@ pub(crate) fn press_super_weapon_slot(
     })();
     let click = crate::app::input::superweapon_cameo::press(
         &mut match_state.input,
-        &mut match_state.match_presentation.sidebar_gadget_state,
+        match_state.match_presentation.sidebar_mut().gadgets_mut(),
         selection.as_ref().map(|(view, _)| view),
         selection.as_ref().and_then(|(_, action)| action.as_deref()),
         right,
@@ -1396,7 +1383,6 @@ pub(crate) fn press_super_weapon_slot(
                 renderer,
                 diag,
                 frontend,
-                rules_source,
                 shell_rules,
                 settings,
             );
@@ -1425,7 +1411,7 @@ pub(crate) fn press_super_weapon_slot(
                 crate::app::input::commands::queue_super_weapon_click_from_building(
                     &mut match_state.sim_runtime,
                     &match_state.match_diagnostics,
-                    match_state.live_network.as_ref(),
+                    match_state.live_network,
                     &owner,
                     sw_type_id,
                     building_id,
@@ -1460,7 +1446,6 @@ pub(crate) fn press_super_weapon_slot(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -1477,12 +1462,12 @@ pub(crate) fn press_super_weapon_slot(
 /// Handle pointer button press/release over the experimental Left Support
 /// Powers & Superweapons sidebar. Returns `true` when the event was consumed
 /// so it never falls through to the battlefield.
-pub(crate) fn handle_left_sw_bar_pointer(
+pub fn handle_left_sw_bar_pointer(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -1498,7 +1483,7 @@ pub(crate) fn handle_left_sw_bar_pointer(
         || !settings.effective_left_sw_bar()
         || match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar().projection()
             .view()
             .is_none()
     {
@@ -1506,21 +1491,21 @@ pub(crate) fn handle_left_sw_bar_pointer(
     }
     let x = match_state.input.cursor_x();
     let y = match_state.input.cursor_y();
-    let Some(hit) = match_state.match_presentation.left_sw_bar.hit_test(x, y) else {
+    let Some(hit) = match_state.match_presentation.sidebar_mut().left_sw_bar_mut().hit_test(x, y) else {
         return false;
     };
     let mut sounds = UiSounds::default();
     match hit {
         crate::ui::left_sw_bar::LeftSwBarHit::ToggleCollapse => {
             if button == MouseButton::Left {
-                match_state.match_presentation.left_sw_bar.toggle_expanded();
+                match_state.match_presentation.sidebar_mut().left_sw_bar_mut().toggle_expanded();
                 sounds.push(UiSound::GuiMainButton);
             }
         }
         crate::ui::left_sw_bar::LeftSwBarHit::ClickSlot { slot_index } => {
             let slot_target = match_state
                 .match_presentation
-                .left_sw_bar
+                .sidebar_mut().left_sw_bar_mut()
                 .entry(slot_index)
                 .map(|entry| (entry.type_id.clone(), entry.building_id));
             if let Some((section, building_id)) = slot_target

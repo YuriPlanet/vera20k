@@ -117,13 +117,20 @@ pub(crate) fn reset_scenario_exit_runtime(
 ) {
     match_state.scenario_outcome = None;
     match_state.scenario_exit = None;
-    match_state.match_presentation.outcome_banner_presentation = Default::default();
+    match_state
+        .match_presentation
+        .effects_mut()
+        .reset_outcome_banner_presentation();
     match_state.network_failure = None;
     match_state.frame_stopped = false;
     // A new world or a restored save starts without the outgoing match's
     // client modules or their nodes (`ui_modules::install` builds the
     // incoming one's).
-    crate::app::ui_modules::drop_modules(match_state);
+    crate::app::ui_modules::drop_modules(
+        &mut match_state.ui_modules,
+        &match_state.sim_runtime,
+        &mut match_state.match_presentation,
+    );
     match_state.cheat_panel_mut().reset_for_new_match();
     if let Some(report) = crate::app::lan_service::return_transport(
         &match_state.sim_runtime,
@@ -144,7 +151,7 @@ pub(crate) fn reset_scenario_exit_runtime(
     if reset_screen_shake {
         match_state
             .match_presentation
-            .screen_shake
+            .effects_mut().screen_shake_mut()
             .reset_for_scenario();
     }
 }
@@ -270,15 +277,13 @@ pub(crate) fn use_software_cursor(
     platform.owns_pointer()
         && !(frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
             && frontend.main_menu_shell_error.is_some())
-        && (match_state.match_presentation.software_cursor.is_some()
-            || (match_state.match_presentation.ra2_shell_cursor.is_some()
+        && (match_state.match_presentation.atlases().software_cursor().is_some()
+            || (match_state.match_presentation.atlases().has_ra2_shell_cursor()
                 && (frontend.screen != crate::ui::game_screen::GameScreen::InGame
                     || in_game_shell())))
         && (!match_state.paused()
             || in_game_shell()
-            || match_state
-                .match_presentation
-                .in_game_menu
+            || match_state.menus.in_game_menu()
                 .draws_over_battlefield())
 }
 

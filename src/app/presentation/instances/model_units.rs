@@ -31,8 +31,8 @@ use super::helpers::compute_sprite_depth;
 use super::units::{
     CompositeDrawBounds, animation_frames_with, body_sort_depth, unit_body_draw_state,
 };
-use crate::app::AppState;
 use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, ObjectTexture};
+use crate::app::renderer_state::RendererState;
 use crate::assets::model_file::{Model, ModelPart};
 use crate::map::voxel_pose::VxlSlopeBlend;
 use crate::render::batch::SpriteInstance;
@@ -144,21 +144,16 @@ pub(super) enum ShadowDepth {
 /// ([`crate::render::model_draw::ModelFrame::begin_frame`]). Nothing happens
 /// while no type declares a model, so retail data allocates and walks
 /// nothing here.
-pub(crate) fn begin_model_frame(state: &mut AppState, camera_zoom: f32) {
-    if !crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    )
-    .is_some_and(|rules| rules.declares_models())
-    {
+pub(crate) fn begin_model_frame(
+    renderer: &mut RendererState,
+    sprite_atlas: &mut Option<crate::render::sprite_atlas::SpriteAtlas>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    camera_zoom: f32,
+) {
+    if !rules.is_some_and(|rules| rules.declares_models()) {
         return;
     }
-    let renderer = &mut state.renderer;
-    let Some(atlas) = state.match_state.match_presentation.sprite_atlas.as_mut() else {
+    let Some(atlas) = sprite_atlas.as_mut() else {
         return;
     };
     renderer.unit_frame.begin_models(
@@ -254,10 +249,10 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
 /// The match state a unit's model draw reads.
 #[derive(Clone, Copy)]
 pub(super) struct ModelUnitContext<'a> {
-    pub platform: &'a crate::app::state::PlatformState,
+    pub platform: &'a crate::app::PlatformState,
     pub renderer: &'a crate::app::renderer_state::RendererState,
-    pub frontend: &'a crate::app::frontend::state::FrontendState,
-    pub match_state: &'a crate::app::match_runtime::state::MatchState,
+    pub screen: &'a crate::ui::game_screen::GameScreen,
+    pub match_state: crate::app::presentation::world::PresentationMatch<'a>,
     /// The active rules, resolved where the draw began.
     pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
     pub settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -332,7 +327,7 @@ pub(super) fn emit_model_unit(
     let draw_state = unit_body_draw_state(
         state.platform,
         state.renderer,
-        &state.frontend.screen,
+        state.screen,
         state.match_state,
         state.settings,
         draw.entity,

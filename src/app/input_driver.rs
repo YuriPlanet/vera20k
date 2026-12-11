@@ -42,7 +42,7 @@ fn apply_radar_events(match_state: &mut MatchState, radar_events: &[(u16, u16)])
     };
     let tick = runtime.simulation.session().tick();
     let rules = &runtime.resources.rules;
-    let Some(minimap) = match_state.match_presentation.minimap.as_mut() else {
+    let Some(minimap) = match_state.match_presentation.radar_mut().minimap_mut() else {
         return;
     };
     for &(rx, ry) in radar_events {
@@ -179,16 +179,17 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -196,7 +197,7 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
         chat::key_edge(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -231,16 +232,17 @@ pub(crate) fn chat_commit_text(state: &mut AppState, text: &str) {
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -248,7 +250,7 @@ pub(crate) fn chat_commit_text(state: &mut AppState, text: &str) {
         chat::commit_text(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -268,7 +270,7 @@ pub(crate) fn chat_composition_changed(
     chat::composition_changed(
         ime,
         &mut match_state.messages,
-        &mut match_state.match_presentation.beacons,
+        match_state.match_presentation.beacons_mut(),
         &match_state.sim_runtime,
         &mut match_state.session,
         session_mode,
@@ -297,16 +299,17 @@ fn collect_chat_right_button(
         shell_rules,
         match_state.sim_runtime.rules(),
     );
+    let parts = match_state.match_presentation.selection_parts_mut();
     let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
         platform,
         renderer,
         diag,
         &frontend.screen,
         scroll_text,
-        &match_state.match_presentation.sidebar_layout_spec,
+        parts.sidebar_layout_spec,
         &match_state.match_diagnostics,
         &match_state.sim_runtime,
-        &match_state.match_presentation.house_color_map,
+        parts.house_color_map,
         rules,
         &mut match_state.messages,
         settings,
@@ -314,7 +317,7 @@ fn collect_chat_right_button(
     chat::right_button(
         &mut ctx,
         &mut match_state.session,
-        &mut match_state.match_presentation.beacons,
+        parts.beacons,
         &platform.ime,
         strings,
         session_mode,
@@ -352,10 +355,10 @@ pub(crate) fn chat_open_touch_edit(state: &mut AppState) -> bool {
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            match_state.match_presentation.house_color_map(),
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -395,16 +398,17 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -412,7 +416,7 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
         chat::send_line(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -443,16 +447,17 @@ pub(crate) fn chat_backspace(state: &mut AppState) {
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -460,7 +465,7 @@ pub(crate) fn chat_backspace(state: &mut AppState) {
         chat::backspace(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -489,16 +494,17 @@ pub(crate) fn chat_send_touch(state: &mut AppState) -> bool {
             &state.shell_rules,
             match_state.sim_runtime.rules(),
         );
+        let parts = match_state.match_presentation.selection_parts_mut();
         let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend.screen,
             scroll_text,
-            &match_state.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &match_state.match_diagnostics,
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            parts.house_color_map,
             rules,
             &mut match_state.messages,
             &state.settings,
@@ -506,7 +512,7 @@ pub(crate) fn chat_send_touch(state: &mut AppState) -> bool {
         chat::send_touch(
             &mut ctx,
             &mut match_state.session,
-            &mut match_state.match_presentation.beacons,
+            parts.beacons,
             &state.platform.ime,
             &state.strings,
             session_mode,
@@ -653,7 +659,7 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state.input,
-                &state.match_state.match_presentation.sidebar_layout_spec,
+                state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
                 state.match_state.pointer_over_chrome(),
             )
@@ -760,7 +766,7 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.input,
-        &state.match_state.match_presentation.sidebar_layout_spec,
+        state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
         state.match_state.pointer_over_chrome(),
     )
@@ -990,7 +996,7 @@ pub(crate) fn in_game_key_edge(
     // typing numbers or unit IDs never triggers gameplay hotkeys, while
     // respecting the match's pause/lock/menu gates and still allowing the
     // CheatPanel toggle chord (Ctrl+Alt+C) to close the panel immediately.
-    let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+    let menu_open = state.match_state.menus.is_open();
     let locked_at_event = state.match_state.is_input_locked();
     if state.match_state.cheat_panel().is_typing()
         && !paused_at_event
@@ -1063,7 +1069,7 @@ pub(crate) fn in_game_key_edge(
         && !locked
         && !paused_at_event
     {
-        let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+        let menu_open = state.match_state.menus.is_open();
         if crate::app::cheat_panel_runtime::key_escape(
             state.match_state.cheat_panel_mut(),
             menu_open,
@@ -1078,7 +1084,10 @@ pub(crate) fn in_game_key_edge(
         && !edge.repeat
         && !locked
         && !paused_at_event
-        && crate::app::ui_modules::key_escape(state)
+        && crate::app::ui_modules::key_escape(
+            &mut state.match_state.ui_modules,
+            &state.match_state.match_presentation,
+        )
     {
         return;
     }
@@ -1232,7 +1241,12 @@ pub(crate) fn in_game_key_edge(
         && resolution == hotkeys::HotkeyResolution::Unhandled
     {
         let modifiers = state.match_state.input.hotkey_modifiers();
-        crate::app::ui_modules::key_unused(state, binding_key, edge.location, modifiers);
+        crate::app::ui_modules::key_unused(
+            &mut state.match_state.ui_modules,
+            binding_key,
+            edge.location,
+            modifiers,
+        );
     }
     // Paused capture changes no held-key state, even on the closing Escape.
     if paused_at_event {
@@ -1425,13 +1439,16 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::input::layout_edit::mouse(
             &state.platform,
             &state.config,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1452,7 +1469,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
             state.match_state.cheat_panel_mut().cancel_gesture();
         }
-        match state.match_state.match_presentation.in_game_menu {
+        match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
                 if button == MouseButton::Left {
                     crate::app::App::saved_game_mouse(state, pressed);
@@ -1497,7 +1514,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     }
     // Offline floating Cheat Panel sits above the battlefield and sidebar:
     // clicks inside it (or on its collapsed chip) never leak into gameplay.
-    let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+    let menu_open = state.match_state.menus.is_open();
     {
         let (sim_runtime, input, panel) = state.match_state.cheat_input_parts_mut();
         if crate::app::cheat_panel_runtime::pointer_button(
@@ -1516,7 +1533,18 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     // Client module nodes lie over the match: a press on a clickable one, a
     // press that dismisses one, or a map click a module captures never
     // reaches the chrome or the battlefield (RFC 0001 section 10).
-    if crate::app::ui_modules::pointer_button(state, button, pressed) {
+    if crate::app::ui_modules::pointer_button(
+        &state.platform,
+        &state.renderer,
+        &state.frontend.screen,
+        &mut state.match_state.ui_modules,
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
+        &mut state.match_state.match_presentation,
+        &state.settings,
+        button,
+        pressed,
+    ) {
         return;
     }
     // The stock tactical handler has no middle-button case. VERA's optional
@@ -1528,7 +1556,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &state.renderer,
                 &state.frontend.screen,
                 &mut state.match_state.input,
-                &state.match_state.match_presentation.sidebar_layout_spec,
+                state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
             );
         }
@@ -1559,8 +1587,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.match_state.input.cursor_y(),
     );
     let shift = is_shift_held(&state.match_state.input);
-    let tab = state.match_state.match_presentation.active_sidebar_tab;
-    if let Some(action) = state.match_state.match_presentation.per_factory_bar.press(
+    let tab = state.match_state.match_presentation.sidebar().active_tab();
+    if let Some(action) = state.match_state.match_presentation.sidebar_mut().per_factory_bar_mut().press(
         cursor,
         button == MouseButton::Left,
         pressed,
@@ -1575,12 +1603,15 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &state.frontend.screen,
             );
             let mut sounds = UiSounds::default();
+            let frontend_view = state
+                .frontend
+                .presentation_view(state.match_state.session_mode());
             per_factory_bar_action(
                 &state.platform,
                 &mut state.renderer,
                 &state.diag,
-                &state.frontend,
-                &mut state.match_state,
+                frontend_view,
+                &mut state.match_state.presentation_mut(),
                 rules_source,
                 &state.shell_rules,
                 &state.strings,
@@ -1605,13 +1636,16 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let left_sw_frontend = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     let handled_left_sw = pressed
         && handle_left_sw_bar_pointer(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            left_sw_frontend,
+            &mut state.match_state.presentation_mut(),
             left_sw_rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1653,7 +1687,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     && state
                         .match_state
                         .match_presentation
-                        .sidebar_projection
+                        .sidebar().projection()
                         .view()
                         .is_some()
                     && state.match_state.input.captured_cursor().is_none()
@@ -1661,7 +1695,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     && state
                         .match_state
                         .match_presentation
-                        .left_sw_bar
+                        .sidebar_mut().left_sw_bar_mut()
                         .contains_point(
                             state.match_state.input.cursor_x(),
                             state.match_state.input.cursor_y(),
@@ -1750,12 +1784,15 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let frontend_view = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         &state.platform,
         &state.renderer,
         &state.diag,
-        &state.frontend,
-        &mut state.match_state,
+        frontend_view,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.process_assets,
@@ -1861,7 +1898,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         && !state.match_state.is_input_locked()
         && !crate::app::input::layout_edit::active(&state.match_state.match_presentation)
     {
-        let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+        let menu_open = state.match_state.menus.is_open();
         let (input, panel) = state.match_state.input_and_cheat_panel_mut();
         if crate::app::cheat_panel_runtime::pointer_moved(
             &state.renderer,
@@ -1881,11 +1918,14 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::input::chrome_input::refresh_pointer(
             &state.platform,
             &state.renderer,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.strings,
@@ -1900,12 +1940,15 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::input::layout_edit::cursor_moved(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1919,7 +1962,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // cadence applies on close, KD-8) and swallow the move so it can't begin a
     // selection drag or camera pan behind the overlay.
     if state.match_state.paused() {
-        match state.match_state.match_presentation.in_game_menu {
+        match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
                 crate::app::App::update_saved_game_browser(state, true);
             }
@@ -1954,7 +1997,16 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         return;
     }
     // Client module nodes follow the pointer (`Hover`) before the game does.
-    crate::app::ui_modules::pointer_moved(state);
+    crate::app::ui_modules::pointer_moved(
+        &state.platform,
+        &state.renderer,
+        &state.frontend.screen,
+        &mut state.match_state.ui_modules,
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
+        &state.match_state.match_presentation,
+        &state.settings,
+    );
     // Minimap: gamemd re-centers only on press edges and ignores held motion
     // (decompile 0x006539D0: `param_1 & 0x22` early-out). The touch HUD is the
     // exception: a finger held on its small radar follows the finger, and the
@@ -1997,7 +2049,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation.sidebar_layout_spec,
+            state.match_state.match_presentation.sidebar_layout_spec(),
             &state.settings,
         ),
     );
@@ -2051,7 +2103,7 @@ pub(crate) fn show_hardware_cursor(
             let (art, id, frame) = match offer.frame {
                 CursorFrame::Shell => (presentation.shell_cursor()?, CursorId::Default, 0),
                 CursorFrame::Battlefield(id, frame) => {
-                    (presentation.software_cursor.as_ref()?, id, frame)
+                    (presentation.atlases().software_cursor()?, id, frame)
                 }
             };
             let shape = Shape {
@@ -2087,20 +2139,20 @@ fn apply_watch_view_switched(
 ) {
     match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar_mut().projection_mut()
         .model
         .reset_cameo_seed();
     match_state.refresh_relation_colors();
     match_state.sandbox_full_visibility = switched.whole_map;
     let presentation = &mut match_state.match_presentation;
-    if let Some(shroud) = presentation.shroud_buffer.as_mut() {
+    if let Some(shroud) = presentation.atlases_mut().shroud_buffer_mut() {
         shroud.mark_stale();
     }
-    if let Some(minimap) = presentation.minimap.as_mut() {
+    if let Some(minimap) = presentation.radar_mut().minimap_mut() {
         minimap.mark_stale();
     }
     crate::app::presentation::building_anim::set_local_tactical_radar(
-        match_state,
+        &mut match_state.presentation_mut(),
         sfx_player,
         switched.radar_available,
     );
@@ -2149,8 +2201,10 @@ pub(crate) fn watching_mouse(
     let over_minimap = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        &match_state.sim_runtime,
+        &match_state.input,
+        &match_state.match_presentation,
         crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
@@ -2164,7 +2218,7 @@ pub(crate) fn watching_mouse(
             renderer,
             &frontend.screen,
             &match_state.input,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
     match crate::app::match_runtime::watching::mouse_parts(
@@ -2191,7 +2245,7 @@ pub(crate) fn watching_mouse(
                 renderer,
                 &frontend.screen,
                 &mut match_state.input,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             );
         }

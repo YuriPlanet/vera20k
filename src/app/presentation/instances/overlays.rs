@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
 use crate::render::batch::SpriteInstance;
 use crate::render::bridge_atlas::is_high_bridge_body_identity;
@@ -1354,7 +1354,7 @@ fn terrain_object_window(
 /// Low bridges (LOBRDG*) are ordinary bodies on the regular overlay atlas.
 pub(crate) fn build_overlay_instances(
     config: &crate::app::config::Config,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     sw: f32,
@@ -1363,15 +1363,14 @@ pub(crate) fn build_overlay_instances(
     ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
 ) {
-    let atlas = match &match_state.match_presentation.overlay_atlas {
+    let atlas = match match_state.match_presentation.atlases().overlay_atlas() {
         Some(a) => a,
         None => return,
     };
     let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
     let (origin_y, world_height) = match_state
         .match_presentation
-        .terrain_grid
-        .as_ref()
+        .map_view().terrain_grid()
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
 
@@ -1386,7 +1385,7 @@ pub(crate) fn build_overlay_instances(
                     .and_then(|name| sim.interner().get(name));
                 (
                     viewer.filter(|_| {
-                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility
+                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
                     }),
                     Some(sim.fog()),
                     super::helpers::effective_fog_of_war(sim, viewer),
@@ -1400,13 +1399,13 @@ pub(crate) fn build_overlay_instances(
     // the opaque leaf keeps the first pixel on equal Z (0x004991EA..0x004991EC),
     // so the bodies' order is part of the image.
     let window = overlay_body_window(terrain, atlas.art_extent(), [cam_x, cam_y], [sw, sh]);
-    let overlays = &match_state.match_presentation.overlays;
+    let overlays = match_state.match_presentation.map_view().overlays();
     let window_entries: Vec<_> = overlays.entries_in(window).copied().collect();
     let start = bodies.len();
     let input = CellOverlayInputs {
         entries: &window_entries,
         atlas,
-        names: &match_state.match_presentation.overlay_names,
+        names: match_state.match_presentation.map_view().overlay_names(),
         live_grid: match_state
             .sim_runtime
             .presentation()
@@ -1419,7 +1418,7 @@ pub(crate) fn build_overlay_instances(
             .map(|runtime| runtime.simulation.interner()),
         tiberium_types: rules.map(|rules| &rules.tiberium_types),
         terrain,
-        lighting: match_state.match_presentation.lighting.grid(),
+        lighting: match_state.match_presentation.effects().lighting().grid(),
         camera: [cam_x, cam_y],
         viewport: [sw, sh],
         origin_y,
@@ -1541,12 +1540,12 @@ pub(crate) fn build_overlay_instances(
         );
         let tint: [f32; 3] = match_state
             .match_presentation
-            .lighting
+            .effects().lighting()
             .grid()
             .terrain_object_tint_for_type(obj.cell(), spawns_tiberium);
         // Terrain DrawIt 0071C286..0071C304: SpawnsTiberium selects the
         // global ordinary Convert/top; ordinary trees select cell Convert/common.
-        let light_grid = match_state.match_presentation.lighting.grid();
+        let light_grid = match_state.match_presentation.effects().lighting().grid();
         let palette_light = if spawns_tiberium {
             crate::render::palette_light::PaletteLight::plain(
                 53,
@@ -1649,7 +1648,7 @@ fn native_terrain_instance(
 
 /// Attach native Sonic/magnetic destination edits to retained Display parents.
 pub(crate) fn build_weapon_wave_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
 ) {
@@ -1685,7 +1684,7 @@ pub(crate) fn build_weapon_wave_instances(
     } else {
         None
     };
-    let colors = &match_state.match_presentation.house_color_map;
+    let colors = match_state.match_presentation.house_color_map();
     let blend = move |wave: &crate::sim::wave::Wave| match &ares_frame {
         Some(frame) => {
             crate::app::presentation::fire_effects::ares_wave_blend(sim, frame, rules, colors, wave)

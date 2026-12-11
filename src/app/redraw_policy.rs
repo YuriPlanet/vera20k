@@ -96,7 +96,7 @@ pub(crate) fn still_frame<R>(
         && !input.tactical_mouse.right_held()
         && !simulation.is_some_and(|sim| {
             presentation
-                .screen_shake
+                .effects().screen_shake()
                 .decays_at(sim.session().binary_frame())
         });
     if !still {
@@ -104,7 +104,7 @@ pub(crate) fn still_frame<R>(
     }
     let revision = simulation.map(|sim| sim.revision());
     let tooltip = presentation
-        .tooltips
+        .tooltips()
         .active()
         .map(|tip| (tip.id, tip.x, tip.y));
     let panel_due = renderer.performance_overlay.readings_due(clock.at);
@@ -117,29 +117,28 @@ pub(crate) fn still_frame<R>(
                 shake_px,
                 tooltip,
                 caret: matches!(menu, InGameMenuState::SavedGame(_))
-                    && presentation
-                        .saved_game_browser
-                        .as_ref()
+                    && match_state
+                        .menus
+                        .saved_game_browser()
                         .is_some_and(|browser| browser.caret_visible()),
                 panel_due,
                 fonts,
             })
         }
         ScreenPage::Battlefield => {
-            let detail = presentation.detail.borrow();
+            let detail = presentation.detail();
             let moving = match_state.paused()
                 || !crate::app::input::camera::zoom_settled(&match_state.input)
                 || presentation
-                    .radar_anim
-                    .as_ref()
+                    .radar().radar_anim()
                     .is_some_and(|radar| radar.housing_moving())
                 || crate::app::radar_movie::has_pending(&match_state.match_presentation)
-                || presentation.chrono_screen.active()
-                || presentation.power_bar_anim.in_motion()
+                || presentation.effects().chrono_screen().active()
+                || presentation.sidebar().power_bar_anim().in_motion()
                 || match_state.messages.revealing()
                 || detail.threshold_wraps()
                 // Ares' FPS counter line shows each new sample's average.
-                || (presentation.ares_fps_counter
+                || (presentation.toggles().ares_fps_counter()
                     && rules.is_some_and(crate::rules::ruleset::RuleSet::ares))
                 || (crate::app::state::use_software_cursor(
                     platform,
@@ -150,22 +149,25 @@ pub(crate) fn still_frame<R>(
                     rules,
                     settings,
                 ) && input.software_cursor_step_due())
-                || crate::app::presentation::super_timers::blink_due(diag, match_state)
+                || crate::app::presentation::super_timers::blink_due(
+                    diag,
+                    match_state.presentation_view(),
+                )
                 || match_state.cheat_panel().has_pending_actions()
                 || match_state.cheat_panel().is_dragging();
             (!moving).then(|| StillFrame::Battlefield {
                 revision,
-                composite: presentation.tactical_composite.ticks(),
+                composite: presentation.effects().tactical_composite().ticks(),
                 camera: [input.camera_x(), input.camera_y(), input.zoom_level()].map(f32::to_bits),
                 shake_px,
                 tooltip,
-                sidebar_view: presentation.sidebar_projection.view_revision(),
+                sidebar_view: presentation.sidebar().projection().view_revision(),
                 messages: match_state.messages.messages().len(),
                 detail_fps: detail.frame_rate(),
-                talk_bubble: presentation.talk_bubble.shown(clock.wall_ms()),
-                atlas_growths: presentation.atlas_growth.published(),
+                talk_bubble: presentation.effects().talk_bubble().shown(clock.wall_ms()),
+                atlas_growths: presentation.atlases().atlas_growth_published(),
                 modules: match_state.ui_modules.as_ref().map(|ui| {
-                    crate::app::ui_modules::paint::layers_key(presentation.dialog_ui.gui(), ui)
+                    crate::app::ui_modules::paint::layers_key(presentation.dialog_ui().gui(), ui)
                 }),
                 cheat_panel: match_state.cheat_panel().revision(),
                 panel_due,
@@ -228,7 +230,7 @@ fn shell_still_frame(
         caret: browser.caret_visible(),
         tooltip: match_state
             .match_presentation
-            .tooltips
+            .tooltips()
             .active()
             .map(|tip| (tip.id, tip.x, tip.y)),
         panel_due: renderer.performance_overlay.readings_due(clock.at),
@@ -356,7 +358,7 @@ fn network_picture_moves(
     let Some(live) = match_state.live_network.as_ref() else {
         return false;
     };
-    match_state.match_presentation.tactical_composite.animated()
+    match_state.match_presentation.effects().tactical_composite().animated()
         || simulation.is_some_and(|sim| {
             live.recovery_status(clock.wall_ms() as u32, sim.session().binary_frame())
                 .is_some()

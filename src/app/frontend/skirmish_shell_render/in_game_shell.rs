@@ -86,7 +86,7 @@ pub(crate) fn in_game_shell_size(
         settings,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
         renderer.window_chrome_size(screen),
     )
     .layout_size();
@@ -108,7 +108,7 @@ pub(crate) fn in_game_shell_cursor(
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         renderer.window_chrome_size(screen),
     )
     .pixel_to_layout(x.round() as i32, y.round() as i32)
@@ -147,7 +147,7 @@ pub(crate) fn native_in_game_shell_active(
 ) -> bool {
     frontend.screen == crate::app::GameScreen::InGame
         && matches!(
-            match_state.match_presentation.in_game_menu,
+            match_state.menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
                 | crate::ui::pause_menu::InGameMenuState::Sound
@@ -157,11 +157,14 @@ pub(crate) fn native_in_game_shell_active(
                 | crate::ui::pause_menu::InGameMenuState::MissionBriefing
         )
         && (matches!(
-            match_state.match_presentation.in_game_menu,
+            match_state.menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
         ) || shell_art.skirmish_chrome().is_some())
-        && crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
+        && crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state.presentation_view(),
+            rules,
+        )
             .is_some_and(|atlas| atlas.in_game_shell.panel_tile.is_some())
         && current_in_game_shell_layout(platform, renderer, frontend, match_state, rules, settings)
             .is_some()
@@ -175,8 +178,10 @@ pub(crate) fn current_in_game_shell_layout(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<InGameShellGeometry> {
-    let atlas =
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)?;
+    let atlas = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+        match_state.presentation_view(),
+        rules,
+    )?;
     let (width, height) = in_game_shell_size(
         platform,
         renderer,
@@ -186,7 +191,7 @@ pub(crate) fn current_in_game_shell_layout(
     );
     // Phobos `[Sidebar] CenterPauseMenuBackground`; its default leaves the
     // native top-left placement.
-    let center_background = match_state.match_presentation.center_pause_menu_background;
+    let center_background = match_state.menus.center_pause_menu_background();
     Some(InGameShellGeometry {
         width,
         height,
@@ -241,14 +246,16 @@ impl<'a> InGamePaint<'a> {
             settings,
         )
         .expect("active-game shell geometry");
-        let atlas =
-            crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
-                .expect("active-game shell art");
+        let atlas = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state.presentation_view(),
+            rules,
+        )
+        .expect("active-game shell art");
         InGamePaint {
             atlas,
             shell,
             theme: crate::app::presentation::sidebar_render::current_sidebar_theme(
-                match_state,
+                match_state.presentation_view(),
                 rules,
             ),
             art: background_instances(
@@ -399,7 +406,9 @@ pub(super) fn paint_dialog(
     extras: impl FnOnce(&mut InGamePaint<'_>, &DialogController),
 ) -> InGameShellFrame {
     use crate::ui::shell::in_game_shell::{FOOTER, TITLE};
-    let ui = (dialog.ui)(&match_state.match_presentation).expect("the open dialog's controls");
+    let ui = dialog
+        .ui(&match_state.match_presentation, &match_state.menus)
+        .expect("the open dialog's controls");
     let mut paint = InGamePaint::new(
         platform,
         renderer,
@@ -503,7 +512,10 @@ fn wide_picture<'a>(
     if !shell_layout.wide() || shell.width * 3 <= shell.height * 4 {
         return None;
     }
-    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules);
+    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
+        match_state.presentation_view(),
+        rules,
+    );
     let pictures = shell_art.in_game_pictures();
     let page = WidePage::in_game(theme);
     let picture = pictures.own(&renderer.gpu, &renderer.batch_renderer, page)?;
@@ -525,7 +537,10 @@ pub(crate) fn prepare_in_game_pictures(
     let folder = shell_layout
         .wide()
         .then(|| crate::render::movie_backdrop::picture_folder(settings_dir));
-    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules);
+    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
+        match_state.presentation_view(),
+        rules,
+    );
     shell_art.prepare_in_game_pictures(renderer, folder.flatten(), WidePage::in_game(theme));
 }
 
@@ -755,7 +770,7 @@ pub(super) fn render_shell_frame<R>(
             settings,
             renderer,
             &frontend.screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             (width, height),
         )
     });
@@ -816,7 +831,7 @@ pub(super) fn render_shell_frame<R>(
     let background_texture = match art {
         ShellFrameArt::Sidebar => Some(
             &crate::app::presentation::sidebar_render::current_sidebar_chrome(
-                match_state,
+                match_state.presentation_view(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,

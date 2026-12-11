@@ -154,7 +154,7 @@ pub(crate) fn open(
             None => format!("{house} · {access}"),
         });
     }
-    match_state.match_presentation.restate_text = lines.join("\n");
+    match_state.menus.set_restate_text(lines.join("\n"));
     App::enter_in_game_menu_state(
         platform,
         config,

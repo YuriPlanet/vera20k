@@ -7,7 +7,7 @@
 //! words), whose nodes are the pieces in drawing order. Screen-fixed
 //! coordinates, so callers draw these in the full-window pass.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::presentation::picture_hud::{PictureHud, covering};
 use crate::app::presentation::sidebar_build::{
     CameoStatusLabels, OUTLINE_DEPTH, READY_PAD_X, READY_PAD_Y, build_darken_instance,
@@ -62,7 +62,7 @@ const DEPTH_TEXT: f32 = 0.00041;
 /// (no sidebar). The labels' text draws at the font's raster of now.
 pub(crate) fn build(
     renderer: &RendererState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     huds: &mut SwSidebarHuds,
     shown: bool,
@@ -120,22 +120,22 @@ fn outline(hud: &mut TextHud, rect: Rect, tint: [f32; 3]) {
 
 fn draw(
     renderer: &RendererState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     huds: &mut SwSidebarHuds,
     labels: CameoStatusLabels<'_>,
     ready_tint: [f32; 3],
 ) {
-    let sw = &match_state.match_presentation.sw_sidebar;
+    let sw = match_state.match_presentation.sidebar().sw_sidebar();
     if !sw.ui.enabled {
         return;
     }
-    let art = match_state.match_presentation.sw_sidebar_art.as_ref();
+    let art = match_state.match_presentation.atlases().sw_sidebar_art();
     // The cameo labels' colour of the layout (`[Cameos] LabelColor=`).
     let hover_tint = crate::render::sidebar_text::side_text_tint(
         match_state
             .match_presentation
-            .sidebar_layout_spec
+            .sidebar_layout_spec()
             .label_text,
     );
     let (cursor_x, cursor_y) = match_state.input.cursor_px();
@@ -220,7 +220,7 @@ fn draw(
         }
     }
 
-    let atlas = match_state.match_presentation.sidebar_cameo_atlas.as_ref();
+    let atlas = match_state.match_presentation.atlases().sidebar_cameo_atlas();
     let chrome =
         crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules);
     let gclock_frames: &[SidebarChromeEntry] = chrome
@@ -283,7 +283,7 @@ fn draw(
                     .first_key(crate::app::input::hotkeys::HotkeyCommand::FireTacticalSw(
                         entry.column_button,
                     ))
-                    .map(crate::app::input::keyboard::key_name)
+                    .map(crate::app::input::hotkeys::key_name)
             })
             .flatten()
             .filter(|name| !name.is_empty());

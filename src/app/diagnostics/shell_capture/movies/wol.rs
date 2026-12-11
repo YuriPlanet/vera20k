@@ -1206,7 +1206,7 @@ impl WolCapture {
             });
             return Ok(self.phase == WolPhase::Settle(0)
                 && frontend.screen == GameScreen::InGame
-                && match_state.match_presentation.in_game_menu == menu
+                && match_state.menus.in_game_menu() == menu
                 && ran_on
                 && (!matches!(
                     self.target,

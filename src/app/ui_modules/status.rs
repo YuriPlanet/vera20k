@@ -708,7 +708,7 @@ pub(crate) fn is_status_section(name: &str) -> bool {
     strip_prefix_ci(name, SECTION).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use vera20k_gui::status::WorldOp;

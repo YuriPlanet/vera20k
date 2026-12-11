@@ -167,6 +167,65 @@ fn apply_live_service<I, T: Default>(
     }
 }
 
+pub fn multiplayer_pause_reached(
+    pause: crate::net::live_commands::MultiplayerPauseStatus,
+    next_frame: u32,
+    transaction_pending: bool,
+) -> bool {
+    pause.available && pause.paused && next_frame > pause.frame && !transaction_pending
+}
+
+/// `result_waits` is VERA's: a published result the exit router leaves
+/// waiting for a commander clip. Native routes a result after the frame that
+/// publishes it, so its score time ends on that frame; the clip's own pause
+/// and resume must not restart the clock.
+pub fn elapsed_clock_pause_for_screen(
+    screen: &crate::ui::game_screen::GameScreen,
+    mode: super::session::SessionMode,
+    menu_open: bool,
+    movie_paused: bool,
+    scenario_paused: bool,
+    result_waits: bool,
+) -> bool {
+    matches!(screen, crate::ui::game_screen::GameScreen::InGame)
+        && (movie_paused
+            || result_waits
+            || (menu_open && !mode.is_network())
+            || blocks_main_tick(mode, scenario_paused))
+}
+
+/// A retained runtime can outlive its tactical screen. This is a physical
+/// audio/presentation query; it never retires saved simulation pause credits.
+pub fn presentation_pause_for_screen(
+    screen: &crate::ui::game_screen::GameScreen,
+    local_pause: bool,
+    scenario: Option<&crate::sim::scenario_session::ScenarioSession>,
+) -> bool {
+    matches!(screen, crate::ui::game_screen::GameScreen::InGame)
+        && (local_pause || scenario.is_some_and(|session| session.scenario_paused()))
+}
+
+pub fn held_session_mode(
+    session: &super::session::MatchSession,
+    world: Option<&crate::sim::scenario_session::ScenarioSession>,
+) -> super::session::SessionMode {
+    session.shell_mode().unwrap_or_else(|| {
+        world
+            .expect("only an installed world holds GameMode")
+            .game_mode()
+    })
+}
+
+pub fn local_pause_excluding_debug_pause(
+    menu_open: bool,
+    narrative_sync: bool,
+    spectate_hold: bool,
+    spectate_pause: bool,
+    radar_movie_pause: bool,
+) -> bool {
+    menu_open || narrative_sync || spectate_hold || spectate_pause || radar_movie_pause
+}
+
 #[cfg(all(test, tests_app_match))]
 #[path = "scenario_pause_tests.rs"]
 mod tests;

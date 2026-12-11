@@ -132,12 +132,15 @@ impl App {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::radar_movie::retire(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -149,7 +152,7 @@ impl App {
         crate::app::commander_feedback::retire(&mut state.match_state.match_presentation);
         crate::app::chrono_screen::retire(
             &state.frontend.screen,
-            &mut state.match_state,
+            &mut state.match_state.presentation_mut(),
             &mut state.audio,
             wall_ms,
         );
@@ -188,13 +191,12 @@ impl App {
             &state.persistence,
             &mut state.settings,
         );
-        state.match_state.match_presentation.options_page_category = None;
-        state.match_state.match_presentation.in_game_menu =
-            crate::ui::pause_menu::InGameMenuState::Closed;
-        state.match_state.match_presentation.dialog_ui = Default::default();
-        state.match_state.match_presentation.diplomacy_page = Default::default();
-        state.match_state.match_presentation.sound_dialog = None;
-        state.match_state.match_presentation.saved_game_browser = None;
+        state.match_state.menus.set_options_page_category(None);
+        state.match_state.menus.set_in_game_menu(crate::ui::pause_menu::InGameMenuState::Closed);
+        state.match_state.match_presentation.reset_dialog_ui();
+        state.match_state.menus.reset_diplomacy_page();
+        state.match_state.menus.set_sound_dialog(None);
+        state.match_state.menus.set_saved_game_browser(None);
         state.match_state.network_wait = Default::default();
         state.match_state.network_failure = None;
         if let Some(report) = crate::app::lan_service::return_transport(
@@ -363,6 +365,7 @@ impl App {
             frontend,
             movie_player,
             match_state.session_mode(),
+            match_state.menus.is_open(),
             &mut match_state.match_presentation,
         );
         if active {
@@ -444,6 +447,7 @@ impl App {
         frontend: &mut FrontendState,
         movie_player: &mut MoviePlayer<MovieReturn>,
         session: SessionMode,
+        menu_open: bool,
         presentation: &mut MatchPresentationState,
     ) {
         if !platform.focus.movie_activity(None).runs() {
@@ -453,7 +457,7 @@ impl App {
             let activity = return_to.activity(platform, session);
             movie_player.follow_window(activity);
         }
-        crate::app::radar_movie::sync_activity(platform, session, presentation);
+        crate::app::radar_movie::sync_activity(platform, session, menu_open, presentation);
     }
 
     /// Apply one window-visibility edge. Waking on the un-hide edge is what
@@ -463,13 +467,21 @@ impl App {
         frontend: &mut FrontendState,
         movie_player: &mut MoviePlayer<MovieReturn>,
         session: SessionMode,
+        menu_open: bool,
         presentation: &mut MatchPresentationState,
         hidden: bool,
     ) {
         if !platform.focus.visibility_edge(hidden) {
             return;
         }
-        Self::sync_window_movies(platform, frontend, movie_player, session, presentation);
+        Self::sync_window_movies(
+            platform,
+            frontend,
+            movie_player,
+            session,
+            menu_open,
+            presentation,
+        );
         if !hidden {
             platform.window.request_redraw();
         }
@@ -481,9 +493,9 @@ impl App {
     /// 55DEE0 resolves bindings first; Options is its55E079 fallback. Opening
     /// B5 before that lookup would consume a reloaded custom Escape binding.
     pub(super) fn in_game_menu_owns_escape(
-        presentation: &crate::app::presentation::state::MatchPresentationState,
+        menus: &crate::app::input::menus_state::MatchMenusState,
     ) -> bool {
-        crate::ui::pause_menu::escape_belongs_to_modal_machine(presentation.in_game_menu)
+        crate::ui::pause_menu::escape_belongs_to_modal_machine(menus.in_game_menu())
     }
 
     /// Route one Escape press, or the Options Back control, through the
@@ -509,7 +521,7 @@ impl App {
     ) {
         use crate::ui::pause_menu::InGameMenuState;
 
-        let current = match_state.match_presentation.in_game_menu;
+        let current = match_state.menus.in_game_menu();
         if current == InGameMenuState::Menu
             && (crate::app::input::pause_menu::close_options_list(
                 platform,
@@ -530,7 +542,7 @@ impl App {
                 persistence,
                 settings,
             ) || crate::app::input::pause_menu::back_from_options(
-                &mut match_state.match_presentation,
+                &mut match_state.menus,
             ))
         {
             return;
@@ -584,7 +596,7 @@ impl App {
     ) {
         use crate::ui::pause_menu::InGameMenuState;
 
-        let previous = match_state.match_presentation.in_game_menu;
+        let previous = match_state.menus.in_game_menu();
         if previous == next {
             return;
         }
@@ -613,7 +625,7 @@ impl App {
         if !next.is_open() {
             // Back in play by any route (Resume, or a cancelled Abort or
             // Surrender): the next Escape opens on Game Controls again.
-            match_state.match_presentation.options_page_category = None;
+            match_state.menus.set_options_page_category(None);
         }
         let was_open = previous.is_open();
         let will_be_open = next.is_open();
@@ -647,8 +659,7 @@ impl App {
             if will_be_open
                 || match_state
                     .match_presentation
-                    .radar_anim
-                    .as_ref()
+                    .radar().radar_anim()
                     .is_some_and(|radar| radar.movie_pause())
             {
                 match_state.scenario_elapsed_clock.pause(now_ms);
@@ -656,17 +667,18 @@ impl App {
                 match_state.scenario_elapsed_clock.resume(now_ms);
             }
         }
-        match_state.match_presentation.in_game_menu = next;
+        match_state.menus.set_in_game_menu(next);
         crate::app::radar_movie::sync_activity(
             platform,
             match_state.session_mode(),
+            match_state.menus.is_open(),
             &mut match_state.match_presentation,
         );
         // The menus' dialogs go; the chrome under them (the sidebar's and
         // the command bar's nodes) stays.
-        match_state.match_presentation.dialog_ui.close_all();
-        match_state.match_presentation.diplomacy_page = Default::default();
-        match_state.match_presentation.sound_dialog = None;
+        match_state.match_presentation.dialog_ui_mut().close_all();
+        match_state.menus.reset_diplomacy_page();
+        match_state.menus.set_sound_dialog(None);
         if will_be_open {
             // Deactivate683EB0/4AEAD0 tears down drag/capture on the way into
             // the modal — WITHOUT dropping a pending building placement or
@@ -682,8 +694,7 @@ impl App {
             match_state.cheat_panel_mut().cancel_gesture();
         }
         if next == InGameMenuState::Menu {
-            match_state.match_presentation.pause_menu_has_saves =
-                persistence.repository.has_browser_entry();
+            match_state.menus.set_pause_menu_has_saves(persistence.repository.has_browser_entry());
             crate::app::input::pause_menu::on_open(
                 platform,
                 &renderer.performance_overlay,
@@ -732,7 +743,7 @@ impl App {
             .map(|runtime| &runtime.simulation);
         let latch = Self::state_machine_admission(
             sim.is_some_and(|sim| !sim.session().uses_campaign_world()),
-            match_state.match_presentation.modal_latch,
+            match_state.menus.modal_latch(),
             sim.and_then(|sim| {
                 sim.session()
                     .current_house()
@@ -740,7 +751,7 @@ impl App {
             }),
         );
         if let Some(latch) = latch {
-            match_state.match_presentation.modal_latch = latch;
+            match_state.menus.set_modal_latch(latch);
         }
         latch.is_some()
     }
@@ -834,7 +845,7 @@ impl App {
                 // latch keeps every modal closed until the House is
                 // Defeated, which re-arms it (0x0048C911).
                 Self::queue_local_destruct(match_state);
-                match_state.match_presentation.modal_latch = false;
+                match_state.menus.set_modal_latch(false);
                 Self::enter_in_game_menu_state(
                     platform,
                     config,
@@ -935,12 +946,13 @@ impl App {
             &match_state.match_presentation,
         ) {
             let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+            let frontend_view = frontend.presentation_view(match_state.session_mode());
             crate::app::commander_feedback::skip_verdict_clip(
                 platform,
                 renderer,
                 diag,
-                frontend,
-                match_state,
+                frontend_view,
+                &mut match_state.presentation_mut(),
                 rules_source,
                 shell_rules,
                 process_assets,
@@ -973,7 +985,7 @@ impl App {
         // 0x0048CAA1 clears the admission latch after queueing EXIT, even
         // when the event ring is full: until EXIT runs, State_Machine opens
         // no modal for a player who is not defeated.
-        match_state.match_presentation.modal_latch = false;
+        match_state.menus.set_modal_latch(false);
         if match_state.scenario_exit.is_some() {
             return;
         }
@@ -1165,12 +1177,13 @@ impl App {
             super::external_launch::ExternalMatchResult::Quit,
         );
         //686570 clears the movie queue before its independent audio fade.
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::radar_movie::retire(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             process_assets,
@@ -1180,7 +1193,12 @@ impl App {
             wall_ms,
         );
         crate::app::commander_feedback::retire(&mut match_state.match_presentation);
-        crate::app::chrono_screen::retire(&frontend.screen, match_state, audio, wall_ms);
+        crate::app::chrono_screen::retire(
+            &frontend.screen,
+            &mut match_state.presentation_mut(),
+            audio,
+            wall_ms,
+        );
         let elapsed_seconds = match_state.scenario_elapsed_clock.stop(wall_ms);
         // gamemd provenance: battle abort teardown; verified
         // GameExit__BattleControlTerminated @ 0x00686570 starts Theme's fade
@@ -1304,12 +1322,13 @@ impl App {
         settings: &RetailOptionsProfile,
     ) {
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::radar_movie::retire(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
+            frontend_view,
+            &mut match_state.presentation_mut(),
             rules_source,
             shell_rules,
             process_assets,
@@ -1319,7 +1338,12 @@ impl App {
             wall_ms,
         );
         crate::app::commander_feedback::retire(&mut match_state.match_presentation);
-        crate::app::chrono_screen::retire(&frontend.screen, match_state, audio, wall_ms);
+        crate::app::chrono_screen::retire(
+            &frontend.screen,
+            &mut match_state.presentation_mut(),
+            audio,
+            wall_ms,
+        );
         audio.fade_out_theme(wall_ms);
         frontend.quit_cascade = Some(crate::app::frontend::quit_cascade::QuitCascade::start(
             Instant::now(),
@@ -1521,16 +1545,20 @@ mod tests {
                     direct_writers(&path, writers);
                     continue;
                 }
-                if path.extension().is_none_or(|ext| ext != "rs") || path.ends_with("in_game.rs") {
+                if path.extension().is_none_or(|ext| ext != "rs")
+                    || path.ends_with("in_game.rs")
+                    || path.ends_with("menus_state.rs")
+                {
                     continue;
                 }
                 let source: String = std::fs::read_to_string(&path)
                     .unwrap()
                     .split_whitespace()
                     .collect();
-                if source
-                    .match_indices(".in_game_menu=")
-                    .any(|(at, write)| !source[at + write.len()..].starts_with('='))
+                if source.contains(".set_in_game_menu(")
+                    || source
+                        .match_indices(".in_game_menu=")
+                        .any(|(at, write)| !source[at + write.len()..].starts_with('='))
                 {
                     writers.push(path);
                 }
