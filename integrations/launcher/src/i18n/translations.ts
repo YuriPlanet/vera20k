@@ -1,454 +1,220 @@
-export type UiLang = 'zh-CN' | 'en' | 'de' | 'th' | 'vi';
+import {
+  DEFAULT_UI_LANG,
+  UI_LANG_OPTIONS,
+  detectSystemUiLang,
+  normalizeUiLang,
+  type ExtraLocaleBundle,
+  type Translations,
+  type UiLang,
+} from './types';
+import { AR_LOCALE } from './locales/ar';
+import { ES_LOCALE } from './locales/es';
+import { KO_LOCALE } from './locales/ko';
+import { PT_BR_LOCALE } from './locales/pt-BR';
+import { RU_LOCALE } from './locales/ru';
+import { SV_LOCALE } from './locales/sv';
+import { TR_LOCALE } from './locales/tr';
+import { ZH_TW_LOCALE } from './locales/zh-TW';
 
-export const DEFAULT_UI_LANG: UiLang = 'zh-CN';
+export {
+  DEFAULT_UI_LANG,
+  UI_LANG_OPTIONS,
+  detectSystemUiLang,
+  normalizeUiLang,
+  type ExtraLocaleBundle,
+  type Translations,
+  type UiLang,
+};
 
-export const UI_LANG_OPTIONS: ReadonlyArray<{
-  code: UiLang;
-  shortLabel: string;
-  nativeLabel: string;
-}> = [
-  { code: 'zh-CN', shortLabel: '中文', nativeLabel: '简体中文' },
-  { code: 'en', shortLabel: 'EN', nativeLabel: 'English' },
-  { code: 'de', shortLabel: 'DE', nativeLabel: 'Deutsch' },
-  { code: 'th', shortLabel: 'ไทย', nativeLabel: 'ไทย' },
-  { code: 'vi', shortLabel: 'VI', nativeLabel: 'Tiếng Việt' },
-];
+type ExtraUiLang = 'zh-TW' | 'es' | 'pt-BR' | 'ru' | 'ko' | 'ar' | 'tr' | 'sv';
 
-export function normalizeUiLang(raw: string | null | undefined): UiLang | null {
-  const s = (raw || '').trim().toLowerCase().replace(/_/g, '-');
-  if (s === 'en' || s.startsWith('en-')) return 'en';
-  if (s === 'de' || s.startsWith('de-')) return 'de';
-  if (s === 'zh' || s === 'zh-cn' || s.startsWith('zh-')) return 'zh-CN';
-  if (s === 'th' || s.startsWith('th-')) return 'th';
-  if (s === 'vi' || s.startsWith('vi-')) return 'vi';
+const EXTRA_LOCALES: Record<ExtraUiLang, ExtraLocaleBundle> = {
+  'zh-TW': ZH_TW_LOCALE,
+  es: ES_LOCALE,
+  'pt-BR': PT_BR_LOCALE,
+  ru: RU_LOCALE,
+  ko: KO_LOCALE,
+  ar: AR_LOCALE,
+  tr: TR_LOCALE,
+  sv: SV_LOCALE,
+};
+
+const CURRENT_PREFIX: Record<ExtraUiLang, string> = {
+  'zh-TW': '目前：',
+  es: 'Actual: ',
+  'pt-BR': 'Atual: ',
+  ru: 'Текущий: ',
+  ko: '현재: ',
+  ar: 'الحالي: ',
+  tr: 'Geçerli: ',
+  sv: 'Aktuellt: ',
+};
+
+const MENU_MUSIC_LABEL: Record<ExtraUiLang, string> = {
+  'zh-TW': '主選單音樂',
+  es: 'Música del menú',
+  'pt-BR': 'Música do menu',
+  ru: 'Музыка меню',
+  ko: '메뉴 음악',
+  ar: 'موسيقى القائمة',
+  tr: 'Menü Müziği',
+  sv: 'Menymusik',
+};
+
+const MENU_MUSIC_PAUSED: Record<ExtraUiLang, string> = {
+  'zh-TW': '遊戲中已暫停',
+  es: 'En pausa durante la partida',
+  'pt-BR': 'Pausada durante o jogo',
+  ru: 'Пауза во время игры',
+  ko: '게임 중 일시정지됨',
+  ar: 'متوقفة مؤقتًا أثناء اللعب',
+  tr: 'Oyun sırasında duraklatıldı',
+  sv: 'Pausad under spel',
+};
+
+const MENU_MUSIC_CLICK_MUTE: Record<ExtraUiLang, string> = {
+  'zh-TW': '點擊靜音',
+  es: 'Haz clic para silenciar',
+  'pt-BR': 'Clique para silenciar',
+  ru: 'Нажмите, чтобы выключить',
+  ko: '클릭하여 음소거',
+  ar: 'انقر لكتم الصوت',
+  tr: 'Sessize almak için tıklayın',
+  sv: 'Klicka för att tysta',
+};
+
+const MENU_MUSIC_CLICK_START: Record<ExtraUiLang, string> = {
+  'zh-TW': '點擊任意位置開始播放',
+  es: 'Haz clic en cualquier lugar para reproducir',
+  'pt-BR': 'Clique em qualquer lugar para iniciar',
+  ru: 'Нажмите в любом месте для воспроизведения',
+  ko: '재생하려면 아무 곳이나 클릭',
+  ar: 'انقر في أي مكان لبدء التشغيل',
+  tr: 'Çalmak için herhangi bir yere tıklayın',
+  sv: 'Klicka var som helst för att starta uppspelning',
+};
+
+const MENU_MUSIC_OFF_PLAY: Record<ExtraUiLang, string> = {
+  'zh-TW': '已關閉 — 點擊播放 ',
+  es: 'Desactivada — Haz clic para reproducir ',
+  'pt-BR': 'Desativada — Clique para tocar ',
+  ru: 'Выкл. — Нажмите, чтобы включить ',
+  ko: '꺼짐 — 클릭하여 재생: ',
+  ar: 'متوقفة — انقر لتشغيل ',
+  tr: 'Kapalı — Oynatmak için tıklayın: ',
+  sv: 'Av — Klicka för att spela ',
+};
+
+const ONLINE_SUFFIX: Record<ExtraUiLang, (n: string) => string> = {
+  'zh-TW': (n) => `${n} 人在線`,
+  es: (n) => `${n} en línea`,
+  'pt-BR': (n) => `${n} online`,
+  ru: (n) => `${n} в сети`,
+  ko: (n) => `${n}명 온라인`,
+  ar: (n) => `${n} متصل`,
+  tr: (n) => `${n} çevrimiçi`,
+  sv: (n) => `${n} online`,
+};
+
+const OPEN_SEATS_FMT: Record<ExtraUiLang, (n: string) => string> = {
+  'zh-TW': (n) => `剩餘 ${n} 個空位`,
+  es: (n) => `${n} plazas libres`,
+  'pt-BR': (n) => `${n} vagas abertas`,
+  ru: (n) => `${n} своб. мест`,
+  ko: (n) => `빈 자리 ${n}개`,
+  ar: (n) => `${n} مقاعد شاغرة`,
+  tr: (n) => `${n} açık yer`,
+  sv: (n) => `${n} lediga platser`,
+};
+
+const TEAMS_FORMING_FMT: Record<ExtraUiLang, (n: string) => string> = {
+  'zh-TW': (n) => `${n} 支隊伍組隊中`,
+  es: (n) => `${n} equipos formándose`,
+  'pt-BR': (n) => `${n} equipes em formação`,
+  ru: (n) => `Формируется ${n} команд`,
+  ko: (n) => `${n}개 팀 구성 중`,
+  ar: (n) => `تشكيل ${n} فرق`,
+  tr: (n) => `${n} takım kuruluyor`,
+  sv: (n) => `${n} lag bildas`,
+};
+
+const SAVED_SEEDS_FMT: Record<ExtraUiLang, (n: string) => string> = {
+  'zh-TW': (n) => `已儲存的 VR1 地圖種子 (${n})`,
+  es: (n) => `Semillas VR1 guardadas (${n})`,
+  'pt-BR': (n) => `Sementes de mapa VR1 salvas (${n})`,
+  ru: (n) => `Сохранённые зерна карт VR1 (${n})`,
+  ko: (n) => `저장된 VR1 맵 시드 (${n})`,
+  ar: (n) => `بذور خرائط VR1 المحفوظة (${n})`,
+  tr: (n) => `Kayıtlı VR1 Harita Tohumları (${n})`,
+  sv: (n) => `Sparade VR1-kartfrön (${n})`,
+};
+
+const SEASON_STANDINGS_FMT: Record<ExtraUiLang, (season: string, count: string) => string> = {
+  'zh-TW': (s, c) => `第 ${s} 賽季 · ${c} 名排位指揮官`,
+  es: (s, c) => `Temporada ${s} · ${c} comandantes clasificados`,
+  'pt-BR': (s, c) => `Temporada ${s} · ${c} comandantes ranqueados`,
+  ru: (s, c) => `Сезон ${s} · ${c} рейтинговых командиров`,
+  ko: (s, c) => `시즌 ${s} · 랭크 사령관 ${c}명`,
+  ar: (s, c) => `الموسم ${s} · ${c} قائدًا مصنفًا`,
+  tr: (s, c) => `Sezon ${s} · ${c} dereceli komutan`,
+  sv: (s, c) => `Säsong ${s} · ${c} rankade befälhavare`,
+};
+
+function translateCommonDynamicPhrase(lang: ExtraUiLang, text: string): string | null {
+  if (text.startsWith('Current: ')) {
+    return `${CURRENT_PREFIX[lang]}${text.slice('Current: '.length)}`;
+  }
+  let m = /^Menu Music: (.+) \(Paused while in-game\)$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]}: ${m[1]} (${MENU_MUSIC_PAUSED[lang]})`;
+  }
+  m = /^Menu Music: (.+) \((\d+)%\) — Click to mute$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]}: ${m[1]} (${m[2]}%) — ${MENU_MUSIC_CLICK_MUTE[lang]}`;
+  }
+  m = /^Menu Music: (.+) \((\d+)%\) — Click anywhere to start playback$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]}: ${m[1]} (${m[2]}%) — ${MENU_MUSIC_CLICK_START[lang]}`;
+  }
+  m = /^Menu Music: Off — Click to play (.+)$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]}: ${MENU_MUSIC_OFF_PLAY[lang]}${m[1]}`;
+  }
+  m = /^Menu Music \[([^\]]+)\]: (.+)$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]} [${m[1]}]: ${m[2]}`;
+  }
+  m = /^(\d+) online$/.exec(text);
+  if (m) return ONLINE_SUFFIX[lang](m[1]);
+  m = /^(\d+) open seats$/.exec(text);
+  if (m) return OPEN_SEATS_FMT[lang](m[1]);
+  m = /^(\d+) Teams forming$/.exec(text);
+  if (m) return TEAMS_FORMING_FMT[lang](m[1]);
+  m = /^Saved VR1 Map Seeds \((\d+)\)$/.exec(text);
+  if (m) return SAVED_SEEDS_FMT[lang](m[1]);
+  m = /^Season (\d+) · (\d+) ranked commanders$/.exec(text);
+  if (m) return SEASON_STANDINGS_FMT[lang](m[1], m[2]);
   return null;
 }
 
 export function pickLang<T>(lang: UiLang, en: T, zh: T, de: T, th?: T, vi?: T): T {
+  if (lang === 'en') return en;
   if (lang === 'zh-CN') return zh;
   if (lang === 'de') return de;
   if (lang === 'th') return th !== undefined ? th : en;
   if (lang === 'vi') return vi !== undefined ? vi : en;
+  if (typeof en === 'string') {
+    const extraLang = lang as ExtraUiLang;
+    const bundle = EXTRA_LOCALES[extraLang];
+    if (bundle) {
+      if (Object.prototype.hasOwnProperty.call(bundle.phrases, en)) {
+        return bundle.phrases[en] as T;
+      }
+      const dynamic = translateCommonDynamicPhrase(extraLang, en);
+      if (dynamic !== null) return dynamic as T;
+    }
+  }
   return en;
-}
-
-export interface Translations {
-  langButton: string;
-  orbitHint: string;
-  orbitView: string;
-  showUi: string;
-  online: string;
-  euRelay: string;
-  officialPin: string;
-  nav: {
-    campaign: string;
-    skirmish: string;
-    multiplayer: string;
-    custom: string;
-    library: string;
-    replays: string;
-  };
-  subNav: {
-    lobbies: string;
-    quickmatch: string;
-    watch: string;
-    leaderboard: string;
-    profile: string;
-    activeRoom: string;
-    maps: string;
-    badges: string;
-    mods: string;
-    replays: string;
-    campaign: string;
-    skirmish: string;
-  };
-  openLobbies: {
-    title: string;
-    subtitle: string;
-    hideFull: string;
-    hideLocked: string;
-    filterPlaceholder: string;
-    allLobbies: string;
-    openRooms: string;
-    rankedOnly: string;
-    watchLive: string;
-    runningQueue: string;
-    colMap: string;
-    colLobby: string;
-    colHost: string;
-    colPing: string;
-    noMatch: string;
-    tabMap: string;
-    tabRules: string;
-    playersWord: string;
-    rankedS4: string;
-    officialRuleset: string;
-    protocolPin: string;
-    spawnsOn: string;
-    spawnsOff: string;
-    lobbyHeading: string;
-    openSlot: string;
-    returnToLobby: string;
-    joinLobby: string;
-    requiresMod: string;
-    watchStream: string;
-    leaveQueue: string;
-    queueForMatch: string;
-    createLobby: string;
-    spectate: string;
-    kbdHint: string;
-    badgeLive: string;
-    badgeQueued: string;
-    badgeSeated: string;
-  };
-  room: {
-    visitLobbies: string;
-    teams2: string;
-    teams3: string;
-    teams4: string;
-    ffa: string;
-    maxN: (n: number) => string;
-    balanceOs: string;
-    teamStarts: string;
-    teamColors: string;
-    avgOs: string;
-    joinTeam: (title: string) => string;
-    openSlot: string;
-    takeSeat: string;
-    hostBadge: string;
-    autoStart: string;
-    spectators: string;
-    none: string;
-    moveToSpec: string;
-    takeOpenSeat: string;
-    startsHint: string;
-    changeMap: string;
-    matchOptions: string;
-    allVerified: (n: number) => string;
-    gameSpeed: string;
-    credits: string;
-    optShortGame: string;
-    optSuperweapons: string;
-    optMcvRepacks: string;
-    optNoHarv: string;
-    optExtraUpgradeCrates: string;
-    upgradeCrateLimit: string;
-    upgradeCrateLimitOff: string;
-    optTerrainDeform: string;
-    optBuildingQueue: string;
-    startMatch: string;
-    leaveLobby: string;
-    relayReady: string;
-    teamTitle: (n: number) => string;
-    tabOptions: string;
-    tabRules: string;
-    bansHeading: string;
-    banNoYuri: string;
-    banNoFrance: string;
-    banNoSpy: string;
-    banNoStolenTech: string;
-    hostRulesHeading: string;
-    superweaponLimit: string;
-    swLimitOff: string;
-    allowSpectators: string;
-    watchingLabel: string;
-    watchLive: string;
-    watchDelayed: string;
-    watchOff: string;
-    joinQueue: string;
-    leaveQueue: string;
-    queueLabel: string;
-    kick: string;
-    kickBan5m: string;
-    sharedBases: string;
-    tooManyStarts: (needed: number, mapCap: number) => string;
-  };
-  quickMatch: {
-    title: string;
-    subtitle: string;
-    seasonBadge: string;
-    osHeading: string;
-    osDesc: string;
-    yourOs: string;
-    preferredCountry: string;
-    preferredColor: string;
-    change: string;
-    searching: (pool: number | null) => string;
-    cancel: string;
-    simulateFound: string;
-    findMatch: string;
-    poolTitle: string;
-    poolMaps: string;
-    installCheck: string;
-    inQueue: string;
-    searchingCount: (n: number) => string;
-    streamDelay: string;
-    delayRanked: string;
-  };
-  watch: {
-    title: string;
-    subtitle: string;
-    live0s: string;
-    delay2m: string;
-    watchersWord: string;
-    watchBtn: string;
-  };
-  leaderboard: {
-    title: string;
-    subtitle: string;
-    searchPlaceholder: string;
-    trend: string;
-    colRank: string;
-    colCommander: string;
-    colOs: string;
-    colWl: string;
-    colWinPct: string;
-  };
-  library: {
-    mapsTitle: string;
-    mapsSubtitle: string;
-    mapsSearch: string;
-    useInRoom: string;
-    download: string;
-    modsTitle: string;
-    modsSubtitle: string;
-    activeBadge: string;
-    activeBtn: string;
-    selectBtn: string;
-    probeOutputTitle: string;
-    rerunProbe: string;
-    probeLiveTag: string;
-    probeDemoTag: string;
-  };
-  replays: {
-    title: string;
-    subtitle: string;
-    watchBtn: string;
-    victory: string;
-    defeat: string;
-  };
-  campaign: {
-    title: string;
-    subtitle: string;
-    alliedTag: string;
-    alliedTitle: string;
-    alliedDesc: string;
-    alliedBtn: string;
-    sovietTag: string;
-    sovietTitle: string;
-    sovietDesc: string;
-    sovietBtn: string;
-  };
-  skirmish: {
-    title: string;
-    subtitle: string;
-    cardTitle: string;
-    cardDesc: string;
-    launchDirectBtn: string;
-    launchSkirmishBtn: string;
-    goLobbiesBtn: string;
-  };
-  chat: {
-    lobbyTab: string;
-    roomTab: string;
-    prefixLobby: string;
-    prefixRoom: string;
-    placeholder: string;
-    transLabel: (lang: string) => string;
-    onlineCommanders: string;
-    filterCommanders: string;
-    seatedPrefix: string;
-    returnLink: string;
-  };
-  settings: {
-    title: string;
-    guestSession: string;
-    signIn: string;
-    guestMode: string;
-    veraBinLabel: string;
-    ra2DirLabel: string;
-    browse: string;
-    autoDetect: string;
-    engineStatusReady: string;
-    engineStatusMissing: string;
-    launchDirect: string;
-    done: string;
-  };
-  modals: {
-    createTitle: string;
-    lobbyName: string;
-    mode: string;
-    maxPlayers: string;
-    watching: string;
-    passwordOpt: string;
-    publicPlaceholder: string;
-    rankedCheck: string;
-    cancel: string;
-    createBtn: string;
-    chooseMapTitle: string;
-    shareCode: string;
-    randomMapBtn: string;
-    close: string;
-    cmdPlaceholder: string;
-  };
-  countries: Record<string, string>;
-  colors: Record<string, string>;
-  badges: Record<string, string>;
-  theaters: Record<string, string>;
-  gameModes: Record<number, string>;
-  engineUi: {
-    runningLabel: (pid: number) => string;
-    stopBtn: string;
-    difficulty: string;
-    diffEasy: string;
-    diffNormal: string;
-    diffBrutal: string;
-    missionBriefing: string;
-    launchMissionBtn: string;
-    noProbeCampaignHint: string;
-    seatsHeading: string;
-    addAiBtn: string;
-    humanTag: string;
-    aiTag: string;
-    gameModeLabel: string;
-    unitsLabel: string;
-    techLabel: string;
-    optBases: string;
-    optCrates: string;
-    optBridgeDestroy: string;
-    optBuildOffAlly: string;
-    optFogOfWar: string;
-    optMultiEngineer: string;
-    optHarvesterTruce: string;
-    optAlliesAllowed: string;
-    favoritesOnly: string;
-    needAiToLaunch: string;
-    selectMapHeading: string;
-    filterLocalMaps: string;
-    browseMapBtn: string;
-    generateMapBtn: string;
-    noMapSelected: string;
-    noLocalMapsFound: string;
-    sourceGenerated: string;
-    sourceVeraMaps: string;
-    sourceRetail: string;
-    sourceCustom: string;
-    randomMapTitle: string;
-    tabOptions: string;
-    tabShareCode: string;
-    seedLabel: string;
-    playersLabel: string;
-    sizeLabel: string;
-    mapTypeLabel: string;
-    theaterLabel: string;
-    fairStartsLabel: string;
-    generateActionBtn: string;
-    generatingBtn: string;
-    stockYrName: string;
-    stockYrDesc: string;
-    modsUnavailable: string;
-    rulesBreakdownTitle: string;
-    retailStatus: string;
-    changedStatus: string;
-    rawProbeToggle: string;
-    localMapsTab: string;
-    featuredMapsTab: string;
-    playInSkirmish: string;
-    refreshBtn: string;
-    openReplayFileBtn: string;
-    playableBadge: string;
-    diagnosticBadge: string;
-    noReplaysFound: string;
-    customMapsDirLabel: string;
-    reprobeBtn: string;
-    ra2Verified: string;
-    ra2Missing: string;
-    appBundleTag: string;
-    exitDiagTitle: string;
-    exitReasonLabel: string;
-    exitLogTailLabel: string;
-    resultWon: string;
-    resultLost: string;
-    resultDraw: string;
-    resultQuit: string;
-    resultFailed: string;
-    teamNone: string;
-    teamLabel: (n: number) => string;
-    hideOnLaunchLabel: string;
-    launchingTitle: string;
-    launchingSub: string;
-    launchingHandoff: string;
-    cancelLaunchBtn: string;
-    renderingHdPreview: string;
-    hdPreviewTag: string;
-    expandHdBtn: string;
-  };
-  onlineUi: {
-    signInBtn: string;
-    signOutBtn: string;
-    playAsGuestBtn: string;
-    connectingLabel: string;
-    connectedWs: string;
-    connectedPoll: string;
-    offlineLabel: string;
-    serverUrlLabel: string;
-    authTitle: string;
-    tabSignIn: string;
-    tabRegister: string;
-    tabForgot: string;
-    usernameLabel: string;
-    emailLabel: string;
-    passwordLabel: string;
-    newPasswordLabel: string;
-    codeLabel: string;
-    rememberLabel: string;
-    rememberedBtn: (name: string) => string;
-    forgetBtn: string;
-    sendCodeBtn: string;
-    verifyBtn: string;
-    resetBtn: string;
-    chatSignInPrompt: string;
-    onlineLibraryTab: string;
-    loadingCatalog: string;
-    installedTag: string;
-    downloadingTag: string;
-    noLiveRooms: string;
-    noWatchMatches: string;
-    noActiveSeason: string;
-    addBuddy: string;
-    removeBuddy: string;
-    games24h: (n: number) => string;
-  };
-  teamTools: {
-    quickTeamSetup: string;
-    bulkSeatActions: string;
-    quickTeamsHeading: string;
-    teamStarts: string;
-    teamColors: string;
-    balanceTeams: string;
-    playersVsAi: string;
-    aiTeamsN: (n: number) => string;
-    freeForAll: string;
-    fillEasyAi: string;
-    fillNormalAi: string;
-    fillHardAi: string;
-    fillRandomAi: string;
-    add4Ai: string;
-    add8Ai: string;
-    closeAllOpen: string;
-    openClosed: string;
-    removeAllAi: string;
-    closedSeatsBadge: (n: number) => string;
-    refusals: {
-      twoTeamsNeeded: string;
-      noPlayers: string;
-      noAi: string;
-      fewAi: (n: number) => string;
-      noFreeTeam: string;
-      modeNeedsTeams: string;
-    };
-  };
-  maps: Record<string, { name: string; author: string; desc: string }>;
 }
 
 export const I18N: Record<UiLang, Translations> = {
@@ -1477,7 +1243,7 @@ export const I18N: Record<UiLang, Translations> = {
   },
 
   'zh-CN': {
-    langButton: '中文',
+    langButton: '简中',
     orbitHint: '拖动地球旋转 · 滚轮缩放 · 双击重置视角',
     orbitView: '轨道视角',
     showUi: '显示界面',
@@ -3011,4 +2777,12 @@ export const I18N: Record<UiLang, Translations> = {
       },
     },
   },
+  'zh-TW': ZH_TW_LOCALE.translations,
+  es: ES_LOCALE.translations,
+  'pt-BR': PT_BR_LOCALE.translations,
+  ru: RU_LOCALE.translations,
+  ko: KO_LOCALE.translations,
+  ar: AR_LOCALE.translations,
+  tr: TR_LOCALE.translations,
+  sv: SV_LOCALE.translations,
 };

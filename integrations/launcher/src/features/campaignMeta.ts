@@ -713,6 +713,9 @@ export function getMissionFlavor(
 }
 
 const HAS_CJK_RE = /[\u4e00-\u9fff]/;
+const HAS_CYRILLIC_RE = /[\u0400-\u04ff]/;
+const HAS_HANGUL_RE = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/;
+const HAS_ARABIC_RE = /[\u0600-\u06ff]/;
 const HAS_THAI_RE = /[\u0e00-\u0e7f]/;
 // Vietnamese-distinctive letters (`ă đ ơ ư`) and stacked/hook/dot-below tone vowels,
 // deliberately excluding pan-European accents (`é`, `à`, `ô`, etc.) such as German `Déjà-vu`.
@@ -730,7 +733,10 @@ function normalizeMissionTitleForMatch(text: string): string {
 
 function textAlreadyMatchesTargetScript(text: string, lang: UiLang): boolean {
   if (!text) return false;
-  if (lang === 'zh-CN') return HAS_CJK_RE.test(text);
+  if (lang === 'zh-CN' || lang === 'zh-TW') return HAS_CJK_RE.test(text);
+  if (lang === 'ru') return HAS_CYRILLIC_RE.test(text);
+  if (lang === 'ko') return HAS_HANGUL_RE.test(text);
+  if (lang === 'ar') return HAS_ARABIC_RE.test(text);
   if (lang === 'th') return HAS_THAI_RE.test(text);
   if (lang === 'vi') return HAS_VI_DIACRITICS_RE.test(text);
   return false;

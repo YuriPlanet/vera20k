@@ -245,8 +245,9 @@ export function localizeRoomRules(rules: string[], rulesZh: string[], rulesDe?: 
   if (state.lang === 'de') return rulesDe ?? rules;
   return rules.map((tag) => {
     const mapped = DEMO_RULE_TAG_LOCALIZATIONS[tag];
-    if (!mapped) return tag;
-    return state.lang === 'th' ? mapped.th : mapped.vi;
+    if (state.lang === 'th') return mapped?.th ?? tag;
+    if (state.lang === 'vi') return mapped?.vi ?? tag;
+    return pickLang(state.lang, tag, tag, tag);
   });
 }
 

@@ -108,7 +108,7 @@ export interface LauncherConfig {
   ra2Dir: string | null;
   playerName: string;
   avatarId?: string;
-  uiLang: UiLang;
+  uiLang?: UiLang | string | null;
   translateLang: string;
   activeMod: string | null;
   customMapsDir: string | null;

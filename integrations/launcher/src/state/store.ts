@@ -2,7 +2,7 @@ import type { BackdropMode } from '../earth/spinningEarth';
 import type { LastLaunchMeta } from '../features/postMatch';
 import { DEFAULT_MENU_MUSIC_VOLUME } from '../features/menuMusic';
 import type { UpdatesUiState } from '../features/updateModal';
-import { DEFAULT_UI_LANG, I18N, pickLang, type UiLang } from '../i18n/translations';
+import { DEFAULT_UI_LANG, I18N, detectSystemUiLang, pickLang, type UiLang } from '../i18n/translations';
 import { loadLocalRecentMaps, type MapSortMode } from '../features/mapLibraryTools';
 import {
   DEFAULT_AUDIO_CUE_EVENTS,
@@ -402,7 +402,7 @@ export interface LauncherState {
 
 export function createInitialLauncherState(): LauncherState {
   return {
-    lang: DEFAULT_UI_LANG as UiLang,
+    lang: detectSystemUiLang(),
     topSection: 'multiplayer',
     subTab: 'lobbies',
     inspectorTab: 'map',

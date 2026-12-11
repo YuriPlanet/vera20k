@@ -58,7 +58,7 @@ import {
 } from './features/rmgAndChat';
 import type { SettingsTab } from './features/settingsModal';
 import { updateLiveDownloadProgressDom } from './features/updateModal';
-import { normalizeUiLang, type UiLang } from './i18n/translations';
+import { detectSystemUiLang, normalizeUiLang, type UiLang } from './i18n/translations';
 import type { ChatMessage, HostMapDraft } from './state/catalog';
 import { hydrateSkirmishSetup, persistConfig, recordRecentMap } from './state/persistence';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
@@ -1558,10 +1558,16 @@ async function boot(): Promise<void> {
     if (humanSeat) humanSeat.name = state.user.name;
     state.user.activeMod = cfg.activeMod;
     const parsedCfgLang = normalizeUiLang(cfg.uiLang);
-    if (!parsedUrlLang && parsedCfgLang) state.lang = parsedCfgLang;
+    if (!parsedUrlLang) {
+      state.lang = parsedCfgLang ?? detectSystemUiLang();
+    }
     state.translateLang = normalizeTranslateLang(cfg.translateLang || state.translateLang);
     document.documentElement.lang = state.lang;
   } else {
+    if (!parsedUrlLang) {
+      state.lang = detectSystemUiLang();
+      document.documentElement.lang = state.lang;
+    }
     syncEarthBackdropState();
     audioCtrl.syncMenuMusicState();
   }

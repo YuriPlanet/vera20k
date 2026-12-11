@@ -537,11 +537,28 @@ mod tests {
             .languages
             .as_ref()
             .expect("Windows NSIS languages must be configured");
-        for expected_lang in ["English", "SimpChinese", "German"] {
+        for expected_lang in [
+            "English",
+            "SimpChinese",
+            "TradChinese",
+            "German",
+            "Spanish",
+            "PortugueseBR",
+            "Russian",
+            "Korean",
+            "Arabic",
+            "Vietnamese",
+            "Turkish",
+            "Swedish",
+        ] {
             assert!(
                 langs.iter().any(|l| l == expected_lang),
                 "NSIS languages missing {expected_lang}: {langs:?}"
             );
         }
+        assert!(
+            !langs.iter().any(|l| l == "Thai"),
+            "NSIS languages must omit Thai (unsupported by tauri-bundler): {langs:?}"
+        );
     }
 }

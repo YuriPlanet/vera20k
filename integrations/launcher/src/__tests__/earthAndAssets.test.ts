@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/translations';
+import {
+  DEFAULT_UI_LANG,
+  I18N,
+  UI_LANG_OPTIONS,
+  detectSystemUiLang,
+  normalizeUiLang,
+  pickLang,
+} from '../i18n/translations';
 import { ONLINE_COVER_ASSETS, getOnlineCoverForLang } from '../state/catalog';
 import { state } from '../state/store';
 import { renderVeraOnlineCoverPanelHtml } from '../views/onlineAlerts';
@@ -244,9 +251,35 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(wavBuf.subarray(8, 12).toString('ascii')).toBe('WAVE');
   });
 
-  it('maintains complete key and value-type parity across en, de, zh-CN, th, and vi translations and script-aware CSS typography', () => {
+  it('maintains complete key and value-type parity across all 13 engine-aligned UI languages and script-aware CSS typography', () => {
+    const expectedOrder = [
+      'en',
+      'zh-CN',
+      'zh-TW',
+      'de',
+      'es',
+      'pt-BR',
+      'ru',
+      'ko',
+      'ar',
+      'th',
+      'vi',
+      'tr',
+      'sv',
+    ] as const;
+    const nonEnglishLangs = expectedOrder.filter((l) => l !== 'en');
+
+    // Verify exact parity with every shipped engine language file (src/i18n/vera20k.<lang>.ini)
+    const engineI18nDir = path.resolve(__dirname, '../../../../src/i18n');
+    const engineLangCodes = fs
+      .readdirSync(engineI18nDir)
+      .filter((f) => /^vera20k\.[^.]+\.ini$/.test(f))
+      .map((f) => f.slice('vera20k.'.length, -'.ini'.length))
+      .sort();
+    expect(UI_LANG_OPTIONS.map((o) => o.code).slice().sort()).toEqual(engineLangCodes);
+
     const enShape = collectShape(I18N.en);
-    for (const lang of ['de', 'zh-CN', 'th', 'vi'] as const) {
+    for (const lang of nonEnglishLangs) {
       const targetShape = collectShape(I18N[lang]);
       expect(Object.keys(targetShape).sort(), `Key parity for ${lang}`).toEqual(Object.keys(enShape).sort());
       for (const key of Object.keys(enShape)) {
@@ -267,23 +300,42 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
         }
       }
     };
-    for (const lang of ['de', 'zh-CN', 'th', 'vi'] as const) {
+    for (const lang of nonEnglishLangs) {
       walkStrings(I18N.en, I18N[lang], lang);
     }
 
-    expect(DEFAULT_UI_LANG).toBe('zh-CN');
-    expect(UI_LANG_OPTIONS.map((o) => o.code)).toEqual(['zh-CN', 'en', 'de', 'th', 'vi']);
+    expect(DEFAULT_UI_LANG).toBe('en');
+    expect(UI_LANG_OPTIONS.map((o) => o.code)).toEqual([...expectedOrder]);
     expect(normalizeUiLang('de')).toBe('de');
     expect(normalizeUiLang('de-DE')).toBe('de');
     expect(normalizeUiLang('DE_AT')).toBe('de');
     expect(normalizeUiLang('zh-CN')).toBe('zh-CN');
     expect(normalizeUiLang('zh')).toBe('zh-CN');
-    expect(normalizeUiLang('  zh-TW  ')).toBe('zh-CN');
+    expect(normalizeUiLang('zh-Hans-SG')).toBe('zh-CN');
+    expect(normalizeUiLang('  zh-TW  ')).toBe('zh-TW');
+    expect(normalizeUiLang('zh-HK')).toBe('zh-TW');
+    expect(normalizeUiLang('zh-MO')).toBe('zh-TW');
+    expect(normalizeUiLang('zh_Hant_TW')).toBe('zh-TW');
+    expect(normalizeUiLang('es')).toBe('es');
+    expect(normalizeUiLang('es-MX')).toBe('es');
+    expect(normalizeUiLang('pt')).toBe('pt-BR');
+    expect(normalizeUiLang('pt-BR')).toBe('pt-BR');
+    expect(normalizeUiLang('pt_PT')).toBe('pt-BR');
+    expect(normalizeUiLang('ru')).toBe('ru');
+    expect(normalizeUiLang('ru-RU')).toBe('ru');
+    expect(normalizeUiLang('ko')).toBe('ko');
+    expect(normalizeUiLang('ko-KR')).toBe('ko');
+    expect(normalizeUiLang('ar')).toBe('ar');
+    expect(normalizeUiLang('ar-EG')).toBe('ar');
     expect(normalizeUiLang('th')).toBe('th');
     expect(normalizeUiLang('th-TH')).toBe('th');
     expect(normalizeUiLang('vi')).toBe('vi');
     expect(normalizeUiLang('vi-VN')).toBe('vi');
     expect(normalizeUiLang('VI_VN')).toBe('vi');
+    expect(normalizeUiLang('tr')).toBe('tr');
+    expect(normalizeUiLang('tr-TR')).toBe('tr');
+    expect(normalizeUiLang('sv')).toBe('sv');
+    expect(normalizeUiLang('sv-SE')).toBe('sv');
     expect(normalizeUiLang('en')).toBe('en');
     expect(normalizeUiLang('  en-US  ')).toBe('en');
     expect(normalizeUiLang('fr')).toBeNull();
@@ -291,6 +343,22 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(normalizeUiLang('   ')).toBeNull();
     expect(normalizeUiLang(null)).toBeNull();
     expect(normalizeUiLang(undefined)).toBeNull();
+
+    // OS/WebView locale auto-detection picks first supported candidate and falls back to 'en'
+    expect(detectSystemUiLang(['de-DE', 'en-US'])).toBe('de');
+    expect(detectSystemUiLang(['fr-FR', 'zh-Hant-HK', 'en-US'])).toBe('zh-TW');
+    expect(detectSystemUiLang(['zh-Hans-CN'])).toBe('zh-CN');
+    expect(detectSystemUiLang(['pt-BR'])).toBe('pt-BR');
+    expect(detectSystemUiLang(['es-AR'])).toBe('es');
+    expect(detectSystemUiLang(['ru-RU'])).toBe('ru');
+    expect(detectSystemUiLang(['ko-KR'])).toBe('ko');
+    expect(detectSystemUiLang(['ar-SA'])).toBe('ar');
+    expect(detectSystemUiLang(['tr-TR'])).toBe('tr');
+    expect(detectSystemUiLang(['sv-SE'])).toBe('sv');
+    expect(detectSystemUiLang(['fr-FR', 'ja-JP'])).toBe('en');
+    expect(detectSystemUiLang([])).toBe('en');
+    expect(detectSystemUiLang(null)).toBe('en');
+
     expect(pickLang('en', 'E', 'Z', 'D', 'T', 'V')).toBe('E');
     expect(pickLang('zh-CN', 'E', 'Z', 'D', 'T', 'V')).toBe('Z');
     expect(pickLang('de', 'E', 'Z', 'D', 'T', 'V')).toBe('D');
@@ -300,15 +368,33 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(pickLang('th', 'E', 'Z', 'D')).toBe('E');
     expect(pickLang('vi', 'E', 'Z', 'D')).toBe('E');
 
-    // Verify script-aware CSS typography scaling for Chinese (zh-CN) and Thai (th)
+    // New languages translate inline phrases & common dynamic patterns cleanly and resist prototype keys
+    for (const lang of ['zh-TW', 'es', 'pt-BR', 'ru', 'ko', 'ar', 'tr', 'sv'] as const) {
+      const translatedDisplayLang = pickLang(lang, 'Display Language', '界面语言', 'Anzeigesprache');
+      expect(translatedDisplayLang).not.toBe('Display Language');
+      expect(translatedDisplayLang.length).toBeGreaterThan(0);
+      const translatedCurrent = pickLang(lang, 'Current: English', '当前：English', 'Aktuell: English');
+      expect(translatedCurrent).not.toBe('Current: English');
+      expect(translatedCurrent).toContain('English');
+      expect(pickLang(lang, 'constructor', 'z', 'd')).toBe('constructor');
+      expect(pickLang(lang, 'toString', 'z', 'd')).toBe('toString');
+    }
+
+    // Verify script-aware CSS typography scaling for CJK (zh-CN / zh-TW), Korean (ko), Arabic (ar), Thai (th), and Vietnamese (vi)
     const cssPath = path.resolve(__dirname, '../styles.css');
     const cssText = fs.readFileSync(cssPath, 'utf8');
     expect(cssText).toContain('html[lang="zh-CN"] body');
+    expect(cssText).toContain('html[lang="zh-TW"] body');
     expect(cssText).toContain('html[lang="zh-CN"] .top-nav-tab.top-nav-tab');
+    expect(cssText).toContain('html[lang="zh-TW"] .top-nav-tab.top-nav-tab');
     expect(cssText).toContain('html[lang="zh-CN"] .sub-nav-tab.sub-nav-tab');
     expect(cssText).toContain('html[lang="zh-CN"] .text-xs');
     expect(cssText).toContain('html[lang="zh-CN"] .text-\\[10px\\]');
     expect(cssText).toContain('html[lang="zh-CN"] .text-\\[11px\\]');
+    expect(cssText).toContain('html[lang="ko"] body');
+    expect(cssText).toContain('html[lang="ar"] body');
+    expect(cssText).toContain('unicode-bidi: plaintext');
+    expect(cssText).toContain('html[lang="ar"] .top-nav-tab');
     expect(cssText).toContain('html[lang="th"] .top-nav-tab');
     expect(cssText).toContain('html[lang="th"] .title-glow');
     expect(cssText).toContain('html[lang="th"] .text-\\[9px\\]');
@@ -318,6 +404,7 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(cssText).toContain('@media (prefers-reduced-motion: reduce)');
     expect(cssText).toContain('letter-spacing: 0');
     expect(cssText).not.toContain('html[lang="zh-CN"] .spawn-pin');
+    expect(cssText).not.toContain('html[lang="zh-TW"] .spawn-pin');
     // Ensure Latin system font ("Segoe UI") precedes CJK fonts globally so Windows WebView2 never triggers mid-word glyph fallback in Vietnamese
     const bodyBlock = cssText.slice(0, cssText.indexOf('/* Sleek cobalt scrollbars */'));
     expect(bodyBlock.indexOf('"Segoe UI"')).toBeGreaterThan(-1);
