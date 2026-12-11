@@ -43,7 +43,7 @@ pub struct TranslucentShpCommand {
 pub fn translucent_shp_eligible(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
     matches!(render_z, RenderZPolicy::ReadOnly | RenderZPolicy::None)
         && !super::packed::warps(instance, render_z)
-        && instance.z_gradient & 0x1B00 == 0
+        && instance.z_gradient & 0x3B00 == 0
         && instance.draw_state.native_selector_bits() & 6 != 0
 }
 
@@ -1130,6 +1130,9 @@ mod tests {
         inst.z_gradient = 0x100;
         assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
         inst.z_gradient = 0x1000;
+        assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
+        // Unclipped HD composite rect bit (0x2000) needs zshape_origin, so it stays on Packed.
+        inst.z_gradient = crate::render::native_z::Z_GRADIENT_COMPOSITE_RECT_FLAG;
         assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
         // Raw-frame bit (0x400) is plain and eligible.
         inst.z_gradient = 0x400;

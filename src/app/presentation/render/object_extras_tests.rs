@@ -36,3 +36,14 @@ fn rank_batches_split_where_the_rank_shape_changes() {
     assert_eq!(rank_run_end(&runs, 1), 3);
     assert_eq!(rank_run_end(&runs, 3), 4);
 }
+
+#[test]
+fn rank_batches_do_not_absorb_units_with_digital_text_or_shapes() {
+    let mut with_text = rank_only(2, 1, None);
+    if let ObjectExtrasRun::Status { digital_text, .. } = &mut with_text {
+        digital_text.push((0, 0..0, 0..1));
+    }
+    let runs = [rank_only(1, 0, None), with_text, rank_only(3, 2, None)];
+    assert_eq!(rank_run_end(&runs, 0), 1);
+    assert_eq!(rank_run_end(&runs, 1), 2);
+}

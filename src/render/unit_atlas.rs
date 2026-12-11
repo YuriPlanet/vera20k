@@ -2326,6 +2326,37 @@ impl UnitAtlas {
         atlas
     }
 
+    /// An atlas populated with centered indexed pixel sprites for cross-crate
+    /// shadow-masking unit tests.
+    pub fn from_test_pixel_sprites(sprites: Vec<(UnitSpriteKey, Vec<u8>, u32, u32)>) -> Self {
+        Self::from_test_sprites(
+            sprites
+                .into_iter()
+                .map(|(key, pixels, width, height)| {
+                    let offset_x = -(width as f32) / 2.0;
+                    let offset_y = -(height as f32) / 2.0;
+                    CachedUnitSprite {
+                        key,
+                        pixels,
+                        width,
+                        height,
+                        offset_x,
+                        offset_y,
+                        native_draw_bounds: Some([
+                            offset_x as i32,
+                            offset_y as i32,
+                            width as i32,
+                            height as i32,
+                        ]),
+                        shadow_center: None,
+                        pool_bytes: 0,
+                        hd: None,
+                    }
+                })
+                .collect(),
+        )
+    }
+
     /// Place `sprite` as a first-use draw does.
     fn place_test_sprite(&self, sprite: CachedUnitSprite) {
         self.resident

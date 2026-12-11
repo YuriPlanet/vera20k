@@ -205,14 +205,20 @@ impl CenteredShapeStrip {
         draw: PlacementCellDraw,
         alpha: f32,
     ) -> Option<SpriteInstance> {
-        let PlacementCellDraw { cell, frame } = draw;
+        let PlacementCellDraw {
+            cell,
+            frame,
+            autofill,
+        } = draw;
         // Caller supplies the unraised tile point;47EC90 adds30 to X and
         // subtracts15*signed_level+1 from Y before the centered shape draw.
         // iso_to_screen includes that signed level and VERA's shared row bias.
         let (x, y) = terrain::iso_to_screen(cell.coord.0, cell.coord.1, cell.level as u8);
         let mut instance = self.instance(frame, (x + 30.0, y - 1.0), 0.0)?;
         instance.palette_light = crate::render::palette_light::PaletteLight::plain(53, 1000);
-        instance.alpha = alpha;
+        // Wall auto-fill connectors draw with 75% translucency (25% source) so
+        // they read clearly fainter than the active cursor cell.
+        instance.alpha = if autofill { alpha * 0.25 } else { alpha };
         Some(instance)
     }
 
@@ -434,11 +440,13 @@ impl CenteredShapeStrip {
     }
 }
 
-/// One PLACE.SHP draw of `Tactical6D5030`: the cell and its frame.
+/// One PLACE.SHP draw of building/wall placement: the cell, its frame, and
+/// whether it is a translucent wall auto-fill connector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlacementCellDraw {
     pub cell: BuildingPlacementCell,
     pub frame: usize,
+    pub autofill: bool,
 }
 
 /// `BuildingPlacement_OverlayRenderer @ 0x006D5030`'s PLACE cells in draw
@@ -481,7 +489,11 @@ pub fn placement_cell_draws(
         for cell in x_outer(&current.cells) {
             let marked = pending.iter().any(|mark| mark.coord == cell.coord);
             let frame = if marked { 1 } else { admission_frame(cell) };
-            draws.push(PlacementCellDraw { cell, frame });
+            draws.push(PlacementCellDraw {
+                cell,
+                frame,
+                autofill: false,
+            });
         }
         draws.extend(
             current
@@ -490,13 +502,18 @@ pub fn placement_cell_draws(
                 .map(|&cell| PlacementCellDraw {
                     cell,
                     frame: admission_frame(cell),
+                    autofill: true,
                 }),
         );
     }
     draws.extend(
         x_outer(pending)
             .into_iter()
-            .map(|cell| PlacementCellDraw { cell, frame: 1 }),
+            .map(|cell| PlacementCellDraw {
+                cell,
+                frame: 1,
+                autofill: false,
+            }),
     );
     draws
 }
@@ -1233,6 +1250,30 @@ mod tests {
             drawn(&placement_cell_draws(None, Some(&pending), false)),
             vec![((12, 10), 1)]
         );
+    }
+
+    #[test]
+    fn wall_autofill_cells_are_tagged_translucent_while_cursor_stays_opaque() {
+        let mut current = grid(&[(10, 10, true)]);
+        current.wall_autofill_cells = vec![
+            BuildingPlacementCell {
+                coord: (11, 10),
+                valid: true,
+                level: 0,
+                slope: 0,
+            },
+            BuildingPlacementCell {
+                coord: (12, 10),
+                valid: true,
+                level: 0,
+                slope: 0,
+            },
+        ];
+        let draws = placement_cell_draws(Some(&current), None, true);
+        assert_eq!(draws.len(), 3);
+        assert!(!draws[0].autofill);
+        assert!(draws[1].autofill);
+        assert!(draws[2].autofill);
     }
 
     #[test]
