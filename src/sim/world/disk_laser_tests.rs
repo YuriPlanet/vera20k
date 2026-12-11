@@ -281,6 +281,10 @@ impl Scene {
 
 fn assert_laser(actual: LaserBirth, expected: &Value, context: &str) {
     let state = &expected["laser"];
+    assert!(
+        actual.follow.is_none(),
+        "{context}: stock rules build no Phobos tracking data"
+    );
     assert_eq!(
         actual.frame,
         int(&expected["frame"]),

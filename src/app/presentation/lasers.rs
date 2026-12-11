@@ -3,7 +3,7 @@
 //! attached source/target pointers. Source death does not detach a beam.
 
 use crate::render::laser::{LaserDraw, LaserDrawColor};
-use crate::sim::combat::laser::{LaserBirth, LaserColor};
+use crate::sim::combat::laser::{LaserBirth, LaserColor, LaserFollow, LaserTrackingUpdate};
 use crate::sim::rng::MainRngDraws;
 use crate::sim::timer::CdTimer;
 
@@ -108,6 +108,33 @@ impl Lasers {
             };
             *outer = Some(sampled);
         }
+    }
+
+    /// Phobos `LaserRT::Update` runs before LaserDraw's lifetime step: every
+    /// tracked endpoint is re-read from the live object, then the normal
+    /// 550150 age/restart pass runs. A missing object leaves the last
+    /// coordinate in place, as clearing its pointer does upstream.
+    pub fn update_tracking(
+        &mut self,
+        frame: i32,
+        mut resolve: impl FnMut(&LaserFollow) -> LaserTrackingUpdate,
+    ) {
+        for laser in self.live.iter_mut().rev() {
+            let Some(follow) = laser.birth.follow.as_mut() else {
+                continue;
+            };
+            let update = resolve(follow);
+            if update.clear_shooter {
+                follow.shooter = None;
+            }
+            if let Some(from) = update.from {
+                laser.birth.from = from;
+            }
+            if let Some(to) = update.to {
+                laser.birth.to = to;
+            }
+        }
+        self.update(frame);
     }
 
     /// 550150 visits backwards. At most one increment/restart per visit,

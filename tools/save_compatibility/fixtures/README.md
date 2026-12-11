@@ -216,6 +216,12 @@ The `phobos-alternate-flh-and-heal-base` fixture was saved again from the
 `HealBaseNoScatter` world through that merged writer; no single branch commit
 contains both fields.
 
+The airburst/splits writer stores each projectile's `Gravity=` policy and the
+firer's captured FirepowerMult in every build, layout `0xFD8BB179`. Earlier
+writers compiled both fields out, so their worlds convert with no type gravity
+(the live Rules value) and an unscaled payload. The `phobos-airburst-splits`
+fixture was converted from the merged world through this writer.
+
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
 Loading and applying the queued tick-92 speed change leaves the unit able to act

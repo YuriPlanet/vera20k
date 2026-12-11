@@ -253,8 +253,7 @@ impl Simulation {
         if retained.is_some() {
             projectiles.set_phobos_firer_house(bullet, retained);
         }
-        #[cfg(feature = "phobos")]
-        {
+        if rules.phobos() {
             if let Some(multiplier) =
                 crate::sim::combat::world_fire::bullet_init_firepower_multiplier(
                     interner, substrate, houses, rules, source_id,

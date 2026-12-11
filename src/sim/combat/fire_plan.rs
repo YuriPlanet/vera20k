@@ -319,7 +319,7 @@ fn planned_bullet(
         Some(LaunchSpeedProjectile {
             rot: kind.rot,
             floater: kind.floater,
-            gravity: kind.gravity(),
+            gravity: kind.gravity(rules.phobos()),
         }),
         rules.general.gravity,
         fireat_launch_distance(origin, aim, session.map_exceeds_original_size()),

@@ -424,14 +424,16 @@ fn launch_scatter_with(
 pub(crate) fn bullet_fire_flak_placement(
     launch: ProjectileCoord,
     target: ProjectileCoord,
-    ballistic_scatter: i32,
+    ballistic_scatter_min: i32,
+    ballistic_scatter_max: i32,
     weapon_range: i32,
     rng: &mut SimRng,
 ) -> ProjectileCoord {
     flak_placement_with(
         launch,
         target,
-        ballistic_scatter,
+        ballistic_scatter_min,
+        ballistic_scatter_max,
         weapon_range,
         |low, high| rng.next_range_i32_inclusive(low, high),
         TrigTable::embedded(),
@@ -442,7 +444,8 @@ pub(crate) fn bullet_fire_flak_placement(
 fn flak_placement_with(
     launch: ProjectileCoord,
     target: ProjectileCoord,
-    ballistic_scatter: i32,
+    ballistic_scatter_min: i32,
+    ballistic_scatter_max: i32,
     weapon_range: i32,
     mut random_ranged: impl FnMut(i32, i32) -> i32,
     trig: &TrigTable,
@@ -456,7 +459,7 @@ fn flak_placement_with(
     );
     let magnitude = flak_magnitude(
         delta,
-        (0, ballistic_scatter << 1),
+        (ballistic_scatter_min << 1, ballistic_scatter_max << 1),
         weapon_range,
         &mut random_ranged,
     );
@@ -1183,6 +1186,7 @@ mod tests {
             let result = flak_placement_with(
                 coord(&input["launch"]),
                 coord(&input["target"]),
+                0,
                 int("scatter"),
                 int("range"),
                 |low, high| {

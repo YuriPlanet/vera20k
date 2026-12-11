@@ -313,6 +313,16 @@ const PHOBOS_CRATE_IMPROVEMENTS: u32 = 0xA0BB_A6FD;
 /// This writer is newer than either branch's own layout, so a save from either
 /// branch converts by filling only the field that branch lacked.
 const PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE: u32 = 0x84E5_8A65;
+// The Phobos airburst/splits port stores the projectile type's `Gravity=` and
+// the firer's captured FirepowerMult in every build. Earlier stock writers
+// compiled both fields out, so their worlds convert with no type gravity (the
+// live Rules value) and an unscaled payload (1.0).
+const PROJECTILE_PHOBOS_FIELDS: u32 = 0xFD8B_B179;
+const PROJECTILE_GRAVITY: (&str, &[&str]) = ("ProjectileCollisionPolicy", &["gravity"]);
+const PROJECTILE_FIREPOWER_MULTIPLIER: (&str, &[&str]) =
+    ("ProjectilePayload", &["firepower_multiplier"]);
+/// `NativeF64Bits::ONE` as the codec writes it.
+const ONE_F64: &[u8] = &[0, 0, 0, 0, 0, 0, 0xF0, 0x3F];
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
     "CrateRules",
     &[
@@ -378,7 +388,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
+        && snapshot_layout() == PROJECTILE_PHOBOS_FIELDS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2386,7 +2396,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_ORE_GATHERING
         | PHOBOS_CRATE_IMPROVEMENTS
         | PHOBOS_HEAL_BASE_NO_SCATTER
-        | PHOBOS_ALTERNATE_FLH_PORTS => &[],
+        | PHOBOS_ALTERNATE_FLH_PORTS
+        | PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2395,22 +2406,41 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, none before the harvester-gathering writer
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ALTERNATE_FLH_PORTS {
-        &[CRATE_RULES_FIELDS]
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
+        &[PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER]
+    } else if source == PHOBOS_ALTERNATE_FLH_PORTS {
+        &[
+            CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
+        ]
     } else if source == PHOBOS_HEAL_BASE_NO_SCATTER {
-        &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS]
+        &[
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
+        ]
     } else if source == PHOBOS_CRATE_IMPROVEMENTS {
         &[
             HEAL_BASE_NO_SCATTER_FIELD,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
         ]
     } else if source == PHOBOS_ORE_GATHERING {
-        &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
+        &[
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+            CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
+        ]
     } else if source == PHOBOS_FALLING_DAMAGE {
         &[
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
         ]
     } else if source == PER_FACTORY_QUEUES {
         &[
@@ -2418,6 +2448,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
         ]
     } else if source == PHOBOS_JUMPJET_CLIMB {
         &[
@@ -2426,6 +2458,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
         ]
     } else if source == PHOBOS_INSIGNIA {
         &[
@@ -2435,6 +2469,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
         ]
     } else if source == PHOBOS_PIP_SCALE {
         &[
@@ -2445,6 +2481,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
         ]
     } else if source == PHOBOS_ORE_SPAWNERS {
         &[
@@ -2456,6 +2494,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
         ]
     } else {
         &[
@@ -2468,6 +2508,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS,
+            PROJECTILE_GRAVITY,
+            PROJECTILE_FIREPOWER_MULTIPLIER,
         ]
     };
     Some(save_codec::PreviousLayout {
@@ -2496,6 +2538,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 "free_mcv_credits_threshold",
                 CREDITS_THRESHOLD_1500,
             ),
+            ("ProjectilePayload", "firepower_multiplier", ONE_F64),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2599,8 +2642,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PROJECTILE_PHOBOS_FIELDS
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -2759,7 +2801,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
+            || snapshot_layout() != PROJECTILE_PHOBOS_FIELDS
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2864,7 +2906,36 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE);
+        assert_eq!(snapshot_layout(), PROJECTILE_PHOBOS_FIELDS);
+    }
+
+    #[test]
+    fn an_older_world_converts_projectile_fields_to_stock_defaults() {
+        let previous = previous_layout(PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE).unwrap();
+
+        let policy = crate::sim::projectile::ProjectileCollisionPolicy::NONE;
+        let old = save_codec::serialize_previous(&policy, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::projectile::ProjectileCollisionPolicy, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(decoded.gravity, None);
+
+        let payload = crate::sim::projectile::ProjectilePayload::new(
+            1,
+            crate::sim::intern::InternedId::default(),
+            None,
+            false,
+        );
+        let old = save_codec::serialize_previous(&payload, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::projectile::ProjectilePayload, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(
+            decoded.firepower_multiplier(),
+            crate::util::native_x87::NativeF64Bits::ONE
+        );
     }
 
     #[test]
@@ -2931,6 +3002,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER,
             ]
         );
 
@@ -2969,6 +3042,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER,
             ]
         );
 
@@ -2997,6 +3072,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER,
             ]
         );
     }
@@ -3016,6 +3093,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER,
             ]
         );
     }
@@ -3036,6 +3115,8 @@ mod tests {
                 PROCESSED_TYPE_ORE_GATHERING,
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER,
             ]
         );
 
@@ -3064,7 +3145,9 @@ mod tests {
             &[
                 PROCESSED_TYPE_ORE_GATHERING,
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS
+                CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER
             ]
         );
 
@@ -3092,7 +3175,12 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
+            &[
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+                CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER
+            ]
         );
 
         let processed =
@@ -3136,7 +3224,12 @@ mod tests {
         let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
         assert_eq!(
             previous.common_absent_fields,
-            &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
+            &[
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+                CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER
+            ]
         );
 
         // The fills are the codec's encoding of the values, not hand bytes.
@@ -3179,7 +3272,14 @@ mod tests {
     fn the_alternate_flh_writer_lacks_only_the_crate_rules() {
         let previous = previous_layout(PHOBOS_ALTERNATE_FLH_PORTS).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[CRATE_RULES_FIELDS]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                CRATE_RULES_FIELDS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER
+            ]
+        );
 
         let mut current = crate::rules::crate_rules::CrateRules::default();
         current.free_mcv_present = true;
@@ -3212,7 +3312,11 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS]
+            &[
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER
+            ]
         );
 
         let processed =
@@ -3243,7 +3347,9 @@ mod tests {
             previous.common_absent_fields,
             &[
                 HEAL_BASE_NO_SCATTER_FIELD,
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS
+                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER
             ]
         );
     }
@@ -3807,7 +3913,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE);
+            assert_eq!(migrated.layout, PROJECTILE_PHOBOS_FIELDS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3899,7 +4005,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
+            || snapshot_layout() != PROJECTILE_PHOBOS_FIELDS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
