@@ -1774,8 +1774,8 @@
     },
     "zh-CN/wasm-modules/status.md": {
       "source": "en/wasm-modules/status.md",
-      "sourceHash": "ea6e8cbb6e8eac8a92dff8c653bbabbc86651ca8c08a02a0d0dde321f4843bf9",
-      "translationHash": "30768472458098766910dda94658fdd885a814437b8b2fb3e37a008f868b49dc"
+      "sourceHash": "df837f2c4dd24945cd27123a618f87287bcfdb4d5d2c26d4d79eec7a0e74690c",
+      "translationHash": "254f324c07169b9beeb7cadf0683eb4bb7934ed8a7851fe5fbd125319daba122"
     },
     "zh-CN/wasm-modules/ts-sdk.md": {
       "source": "en/wasm-modules/ts-sdk.md",

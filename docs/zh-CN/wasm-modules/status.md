@@ -169,9 +169,9 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 - 所属方保留在第 47 位引用上：把它们放到共享创建计数器会重新编号每场游戏中的每个对象，无论有没有模块（原版状态哈希、存档、回放），并会破坏 SDK 的 `const fn House::from_index`。记录在 `HOUSE_REF_BIT`。
 - 原子动作从 1000 起按附录 5.3 顺序（`ATOMIC_ACTIONS`）：`LaunchSuperWeapon` = 1001，`Remove` = 1004，`Kill` = 1005，`Damage` = 1006，`CreateObject` = 1008，`ClearTarget` = 1011，`AddMoney` = 1015，`SetOwner` = 1017，`SetVar` = 1024，`DetonateWarhead` = 1026，`EndFor` = 1030，`Log` = 1033，`Module` = 1036；原版动作保留编号 0..149。一个 wasm-ext 测试对照表检查触发器常量。
 - TechnoType ID：规则对象注册表中的位置；Weapon/Warhead ID：规则武器/弹头注册表中的位置（武器按规则处理器顺序，弹头按 `[Warheads]` 顺序）（`RuleSet::weapon_index`/`warhead_index`）；Country ID：`CountryIdx`；TeamType ID：地图定义序号；超级武器 ID：`[SuperWeaponTypes]` 顺序；覆盖物 ID：覆盖物类型索引；路径点引用种类 3，全局引用种类 4。
-- 引用：对象 = 实体 `stable_id`；所属方 = 第 47 位加所属方索引（RFC 希望所属方在共享创建计数器上）；超级武器 = 第 46 位加 `(house index << 16) | [SuperWeaponTypes] index`（同样原因；记录在 `SUPER_REF_BIT`）；类型 `(1<<48)|(kind<<32)|id`；地格 `(2<<48)|(x<<16)|y`；全局 `4<<48`。
+- 引用：对象 = 实体 `stable_id`；所属方 = 第 47 位加所属方索引（RFC 希望所属方在共享创建计数器上）；超级武器 = 第 46 位加 `(house index << 16) | [SuperWeaponTypes] index`（同样原因；记录在 `SUPER_REF_BIT`）；触发器/修饰器 = 第 45 位加 `(frame << 16) | n`（`MODULE_HANDLE_BIT`，RFC 0001 0.5.1，脱离对象创建序号计数器以免旁观模块重排后续对象）；类型 `(1<<48)|(kind<<32)|id`；地格 `(2<<48)|(x<<16)|y`；全局 `4<<48`。
 - `Command` 编号（附录 8.3）0..25，与 SDK 的 `Command` 列出的一致；`Order` 布局是 24 字节头（kind、count、target、value）加单位句柄。
-- 修饰器和触发器句柄：来自对象的共享创建计数器（`allocate_stable_id`）的序列号，符合 RFC 要求。
+- 修饰器和触发器句柄：来自模块句柄段（`MODULE_HANDLE_BIT`、`Simulation::allocate_module_handle`）的种类 0 句柄，不再取自对象的共享创建计数器。
 - 变量 ID：从 1000 起，先 mod 模块的声明，再地图的，按声明顺序。
 
 

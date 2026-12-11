@@ -269,7 +269,8 @@ struct Queue {
     overflowed: bool,
 }
 
-/// The registry. Every map is keyed by creation serial or type ID, so
+/// The registry. Every map is keyed by creation-ordered handle (module handle
+/// band for triggers, creation serial for bound objects) or type ID, so
 /// iteration, saves and the hash follow creation order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ModuleTriggers {
