@@ -10,12 +10,13 @@ support:
 
 # Phobos crate improvements
 
-This feature is in every build and switches on with the Phobos switch. Five
+This feature is in every build and switches on with the Phobos switch. Six
 keys change where crates appear and what the Unit crate gives: crates can be
 kept off water, the vehicle ceiling becomes configurable, a buildingless house
-can be denied its free MCV, and a drawn goodie can be rerolled. While Phobos
-plays, the random placer also samples the scenario's playfield cells uniformly
-instead of the stock `MapRect` square.
+can be denied its free MCV, a full-health HealBase receiver stops scattering,
+and a drawn goodie can be rerolled. While Phobos plays, the random placer also
+samples the scenario's playfield cells uniformly instead of the stock `MapRect`
+square.
 
 ```ini
 [CrateRules]                     ; rulesmd.ini
@@ -23,17 +24,18 @@ CrateOnlyOnLand=no               ; boolean, default no
 UnitCrateVehicleCap=50           ; integer, default 50; negative = no ceiling
 FreeMCV=no                       ; stock boolean; under Phobos absent means yes
 FreeMCV.CreditsThreshold=1500    ; integer, default 1500
+HealBaseNoScatter=yes            ; boolean, default yes
 
 [UNIT]                           ; a [VehicleTypes] entry
 CrateGoodie.RerollChance=0.0     ; double, default 0.0
 ```
 
 Reading any of `CrateOnlyOnLand`, `UnitCrateVehicleCap`,
-`FreeMCV.CreditsThreshold` or `CrateGoodie.RerollChance` is a Phobos input and
-turns Phobos on for that game. `FreeMCV` is the stock byte and turns nothing on
-by itself. `[General] Phobos=no` keeps all five keys from playing, and the
-launch setting is the outer answer. A save, a replay and every player in an
-online match carry the same parsed values with the rules.
+`FreeMCV.CreditsThreshold`, `HealBaseNoScatter` or `CrateGoodie.RerollChance`
+is a Phobos input and turns Phobos on for that game. `FreeMCV` is the stock
+byte and turns nothing on by itself. `[General] Phobos=no` keeps all six keys
+from playing, and the launch setting is the outer answer. A save, a replay and
+every player in an online match carry the same parsed values with the rules.
 
 ## `CrateOnlyOnLand`
 
@@ -65,6 +67,24 @@ the test is strict: exactly the threshold is not enough.
 
 `FreeMCV` alone does not turn Phobos on: a game with no other Phobos key keeps
 the stock behaviour, which ignores the byte.
+
+## `HealBaseNoScatter`
+
+The HealBase arm sends every same-house receiver `Health - Type.Strength`
+through `ReceiveDamage(.., C4Warhead=, ..)` (`0x00482C61`). Stock sends zero to
+a receiver already at full health, and the damage tail's scatter check then
+runs. With this key on, Phobos sends `-1` instead, so a full or overhealed
+receiver commits as hit and keeps its position. The default is yes; `no`
+restores the stock zero-damage packet. The scatter itself is stock: a Unit at
+zero damage runs `TechnoClass::ReceiveDamage`'s SCATTER tail
+(`0x00702B47..0x00702D0B`); when the tail's gates admit it (a computer
+owner, `[CombatDamage] PlayerScatter=yes`, or the rank's Scatter ability),
+it moves to a nearby passable cell. Buildings have no locomotor, so they never
+scatter either way.
+
+VERA's direct receiver already runs that SCATTER tail for a zero packet, so the
+pickup only changes the packet: `no` (or Phobos off) keeps 0 and the tail's
+gates decide, while `yes` sends -1 and the tail does not run.
 
 ## `CrateGoodie.RerollChance`
 

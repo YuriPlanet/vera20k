@@ -10,7 +10,7 @@ support:
 
 # Phobos 箱子改进
 
-所有构建都包含此功能，并通过 Phobos 开关启用。五个键改变箱子的出现位置和 Unit 箱子的产物：箱子可以不出现在水面，载具上限可以配置，无建筑房屋可以被拒绝免费 MCV，抽到的载具也可以重新 roll。Phobos 生效时，随机放置器还会在场景的可玩格内均匀抽取，而不是原版的 `MapRect` 方形。
+所有构建都包含此功能，并通过 Phobos 开关启用。六个键改变箱子的出现位置和 Unit 箱子的产物：箱子可以不出现在水面，载具上限可以配置，无建筑房屋可以被拒绝免费 MCV，满血的 HealBase 接收者不再散射，抽到的载具也可以重新 roll。Phobos 生效时，随机放置器还会在场景的可玩格内均匀抽取，而不是原版的 `MapRect` 方形。
 
 ```ini
 [CrateRules]                     ; rulesmd.ini
@@ -18,12 +18,13 @@ CrateOnlyOnLand=no               ; 布尔值，默认 no
 UnitCrateVehicleCap=50           ; 整数，默认 50；负数表示无上限
 FreeMCV=no                       ; 原版布尔值；Phobos 下缺省视为 yes
 FreeMCV.CreditsThreshold=1500    ; 整数，默认 1500
+HealBaseNoScatter=yes            ; 布尔值，默认 yes
 
 [UNIT]                           ; 一个 [VehicleTypes] 条目
 CrateGoodie.RerollChance=0.0     ; 浮点数，默认 0.0
 ```
 
-读取 `CrateOnlyOnLand`、`UnitCrateVehicleCap`、`FreeMCV.CreditsThreshold` 或 `CrateGoodie.RerollChance` 中任意一个都算 Phobos 输入，会为该局开启 Phobos。`FreeMCV` 是原版字节，本身不会开启 Phobos。`[General] Phobos=no` 会让这五个键都不生效，启动设置是更外层的答案。存档、回放和联机中的每一方都从规则里拿到相同的解析值。
+读取 `CrateOnlyOnLand`、`UnitCrateVehicleCap`、`FreeMCV.CreditsThreshold`、`HealBaseNoScatter` 或 `CrateGoodie.RerollChance` 中任意一个都算 Phobos 输入，会为该局开启 Phobos。`FreeMCV` 是原版字节，本身不会开启 Phobos。`[General] Phobos=no` 会让这六个键都不生效，启动设置是更外层的答案。存档、回放和联机中的每一方都从规则里拿到相同的解析值。
 
 ## `CrateOnlyOnLand`
 
@@ -38,6 +39,12 @@ CrateGoodie.RerollChance=0.0     ; 浮点数，默认 0.0
 在大厅 Bases 选项开启时，没有已跟踪建筑、没有已跟踪的第一个可拥有 `BaseUnit=`、且资金高于下限的房屋会被强制切到 Unit 槽，并得到该基础单位。原版拾取不读 `FreeMCV=`，下限固定为 1500。Phobos 下钩子 `CellClass_GoodieCheck_FreeMCV @ 0x481BB8` 读取该字节，且 Phobos 把构造函数默认值补成 yes（`0x6656B3`），所以缺省键仍会强制 MCV；`FreeMCV=no` 才会关闭。`FreeMCV.CreditsThreshold` 替换 1500，比较是严格的：正好等于阈值不算“资金充足”。
 
 单独写 `FreeMCV` 不会开启 Phobos：没有其他 Phobos 键的游戏仍按原版行为，忽略该字节。
+
+## `HealBaseNoScatter`
+
+HealBase 分支对同房屋的每个接收者发送 `Health - Type.Strength`，走 `ReceiveDamage(.., C4Warhead=, ..)`（`0x00482C61`）。原版对满血接收者发送 0，随后伤害尾部的散射检查会执行。该键开启时，Phobos 改发 `-1`，因此满血或超血的接收者会记为受击并留在原地。默认是 yes；`no` 恢复原版的 0 伤害包。散射本身是原版行为：0 伤害的 Unit 会走 `TechnoClass::ReceiveDamage` 的 SCATTER 尾部（`0x00702B47..0x00702D0B`）；当该尾部的门槛放行时（电脑所属、`[CombatDamage] PlayerScatter=yes` 或军衔的 Scatter 能力），它会移动到附近的可通行格。建筑没有 locomotor，两种设置下都不会散射。
+
+VERA 的直接接收路径在伤害包为 0 时已经会执行该 SCATTER 尾部，因此拾取只改变伤害包：`no`（或 Phobos 关闭）保留 0，由尾部的门槛决定是否散射；`yes` 发送 `-1`，尾部不运行。
 
 ## `CrateGoodie.RerollChance`
 

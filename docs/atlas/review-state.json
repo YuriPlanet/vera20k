@@ -541,25 +541,25 @@
     },
     "en/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, rule reads, playfield sampler and VERA tests checked",
-      "hash": "605d18736f9ba19a3cac15a5b1c5df01777f1dd8eeb68e25a52e0c877154c982",
-      "updated": "2026-12-10T23:29:54Z",
+      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
+      "hash": "d03d4fe4c9d8cb0a6e3adf72a402fcfda9abd80d9ae88b8be04993e067c664e8",
+      "updated": "2026-12-11T04:05:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, rule reads, playfield sampler and VERA tests checked",
-      "hash": "a3de1ecb1663b540c1a9d91e7c7a49377e39c7986fd65888bb5fd806a116c48e",
-      "updated": "2026-12-10T23:29:54Z",
+      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
+      "hash": "e297beb655b727d7704614c6eca23772fa325834a92ac6142dfe8704c596574e",
+      "updated": "2026-12-11T04:05:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, rule reads, playfield sampler and VERA tests checked",
-      "hash": "a79087837bf4f298fc1ad2cbdb24b3025d97a0f6b9ea0c96d541c2636af3ba69",
-      "updated": "2026-12-10T23:29:54Z",
+      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
+      "hash": "5c611ac4f50e551a19839631fe06d3e9d37a2edb780b947efc70d2da103ad381",
+      "updated": "2026-12-11T04:05:00Z",
       "ai": true,
       "human": false
     },

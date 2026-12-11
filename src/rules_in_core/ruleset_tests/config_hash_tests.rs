@@ -1156,6 +1156,13 @@ fn simulation_config_hash_covers_phobos_crate_improvements_only_when_phobos_play
         "FreeMCV.CreditsThreshold changes the Phobos digest"
     );
     changed.crate_rules.free_mcv_credits_threshold = 1500;
+    changed.crate_rules.heal_base_no_scatter = Some(false);
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "HealBaseNoScatter changes the Phobos digest"
+    );
+    changed.crate_rules.heal_base_no_scatter = None;
     changed
         .object_list
         .iter_mut()
@@ -1176,6 +1183,7 @@ fn simulation_config_hash_covers_phobos_crate_improvements_only_when_phobos_play
     off_changed.crate_rules.free_mcv_present = true;
     off_changed.crate_rules.crate_only_on_land = true;
     off_changed.crate_rules.unit_crate_vehicle_cap = -1;
+    off_changed.crate_rules.heal_base_no_scatter = Some(false);
     off_changed.crate_rules.free_mcv_credits_threshold = 9999;
     off_changed
         .object_list

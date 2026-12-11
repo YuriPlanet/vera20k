@@ -1450,6 +1450,55 @@ fn heal_base_crate_restores_the_owners_buildings() {
     );
 }
 
+/// Phobos `HealBaseNoScatter=false` (`0x00482C61`): a receiver already at full
+/// health takes zero damage, and stock `ReceiveDamage` scatters it. The default
+/// (`true`) makes that damage negative, which commits as a hit instead.
+#[test]
+fn heal_base_no_scatter_off_scatters_a_full_health_receiver() {
+    let scattered = ARENA_RULES
+        .replace("[CombatDamage]\n", "[CombatDamage]\nPlayerScatter=yes\n")
+        .replace("[CrateRules]\n", "[CrateRules]\nHealBaseNoScatter=no\n");
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&scattered);
+    assert!(rules.phobos());
+    sim.session.game_options_mut_for_test().bases = false;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let unit = sim.substrate.entities.get(actor).expect("actor");
+    assert_eq!(unit.health.current(), 300, "a full receiver stays full");
+    assert!(
+        unit.navigation.nav_com().is_some(),
+        "zero HealBase damage scatters the full-health unit"
+    );
+
+    let quiet = ARENA_RULES
+        .replace("[CombatDamage]\n", "[CombatDamage]\nPlayerScatter=yes\n")
+        .replace("[CrateRules]\n", "[CrateRules]\nHealBaseNoScatter=yes\n");
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&quiet);
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let unit = sim.substrate.entities.get(actor).expect("actor");
+    assert_eq!(unit.health.current(), 300);
+    assert!(
+        unit.navigation.nav_com().is_none(),
+        "the default negative damage does not scatter"
+    );
+}
+
 /// Drive `Process_Movement` (`0x004B405D`/`0x004B46E6`) through the master
 /// frame: a tank ordered across a crate cell picks the crate up.
 #[test]

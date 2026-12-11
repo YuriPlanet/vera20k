@@ -71,6 +71,7 @@ def main():
     commits["868d0ea9193e6ac095cb89d6cf255b94ee289d4c"] = "phobos-falling-damage-868d0ea91"
     commits["b60ed8ef487098469234f737dffa6ae9a64f5741"] = "phobos-ore-gathering-b60ed8ef4"
     commits["b4bac9ef9e203d66c18a6b55a119fcdbc47f9b76"] = "phobos-crate-improvements-b4bac9ef9"
+    commits["524eb5206f8e22119b46f7cae2c575ccb2e922df"] = "phobos-heal-base-no-scatter"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")
@@ -148,3 +149,5 @@ fn write_commander(path: &std::path::Path) {
 
 if __name__ == "__main__":
     main()
+
+
