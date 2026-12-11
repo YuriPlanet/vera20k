@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use super::super::demand::{Demand, DemandQueue};
 use super::super::live_rules::{LiveProductionRules, LiveWrite};
+#[cfg(debug_assertions)]
+use super::PRODUCTION_STEPS;
 use super::{
-    EnqueueOutcome, FactoryEdit, FactoryHolder, FactoryRegistry, PRODUCTION_STEPS,
-    ProductionCategory,
+    EnqueueOutcome, FactoryEdit, FactoryHolder, FactoryRegistry, ProductionCategory,
 };
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;

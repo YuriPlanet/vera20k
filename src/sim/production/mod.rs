@@ -23,8 +23,9 @@ use vera20k_sim_production::sim::production::{
 mod factory {
     pub(super) use super::factory_world::{
         held_time_to_build, held_time_to_build_with_speed, object_time_to_build_with_speed,
-        time_to_build_inputs,
     };
+    #[cfg(test)]
+    pub(super) use super::factory_world::time_to_build_inputs;
     pub use vera20k_sim_production::sim::production::factory::*;
 }
 mod per_factory;

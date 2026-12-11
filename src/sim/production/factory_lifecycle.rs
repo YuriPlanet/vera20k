@@ -1023,6 +1023,7 @@ pub(super) fn start_next_queued(
     }
 }
 
+#[cfg(test)]
 pub(super) fn active_entity_id(
     entities: &EntityStore,
     production: &ProductionState,
@@ -1034,35 +1035,6 @@ pub(super) fn active_entity_id(
         .view(owner_id, category)
         .and_then(|view| view.object.and_then(|object| object.entity_id))
         .filter(|&stable_id| entities.contains(stable_id))
-}
-/// Publish the completion edge once, without releasing the held object.
-pub(super) fn publish_completion(
-    interner: &StringInterner,
-    production: &mut ProductionState,
-    sound_events: &mut FrameChannel<SimSoundEvent>,
-    rules: &RuleSet,
-    owner: InternedId,
-    category: ProductionCategory,
-) {
-    let Some(type_id) = production
-        .factories()
-        .view(owner, category)
-        .and_then(|view| view.object.map(|object| object.type_id))
-    else {
-        return;
-    };
-    if !production
-        .edit_factories()
-        .account_completed_object_once(owner, category)
-    {
-        return;
-    }
-    if interner
-        .object_type_in_category(type_id, category.object_category(), rules)
-        .is_some_and(|object| object.category == ObjectCategory::Building)
-    {
-        sound_events.emit(SimSoundEvent::BuildingComplete { owner, type_id });
-    }
 }
 
 /// Delivery effects already committed; retain the revealed identity and let

@@ -13,7 +13,6 @@ use crate::sim::world::Simulation;
 
 use super::PRODUCTION_STEPS;
 use super::factory::FactoryHolder;
-use super::factory_lifecycle;
 use super::production_spawn::{
     ExitArm, dock_exit, exit_arm, held_naval_unit_coord, mark_war_factory_spawn_contact,
     naval_exit_cell,
