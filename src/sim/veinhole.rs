@@ -1603,7 +1603,11 @@ impl Simulation {
             return false;
         };
         let angle = vein_random_double(&mut self.scenario_rng) * std::f64::consts::TAU;
-        let drift = [(angle.cos() * 8.0) as i32, (angle.sin() * 8.0) as i32, 12];
+        let drift = [
+            (libm::cos(angle) * 8.0) as i32,
+            (libm::sin(angle) * 8.0) as i32,
+            12,
+        ];
         crate::sim::particles::gas::set_gas_drift(&mut self.substrate, id, drift)
     }
 }
@@ -1710,7 +1714,7 @@ fn vein_occupier_is_eligible(
         && crate::sim::movement::air_movement::queried_flight_height(entity, cells) <= 5
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 mod tests {
     use super::*;
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};

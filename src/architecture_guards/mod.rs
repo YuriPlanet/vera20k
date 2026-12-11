@@ -2315,6 +2315,12 @@ fn object_pass_functions_take_the_owners_they_use() {
     const TEAM_SCRIPTS: &str = "the attached team scripts bring a trigger's reinforcement team: \
                                 they build its members, place or chronoshift them and start \
                                 its script, across the world's owners";
+    const VEINHOLE_WORLD: &str = "the veinhole monster's attack animation, growth, mouth and \
+                                  attack passes are a rare world orchestrator: one native call \
+                                  order mutates the overlay grid, resolved terrain, terrain-object \
+                                  registry, RNG, projectiles, lifecycle events and presentation \
+                                  caches together, so splitting it into owner parameters would \
+                                  duplicate the order across its callers";
     const WHOLE: &[(&str, &str)] = &[
         (
             "sim/ext_state/mod.rs:Simulation::apply_module_offer",
@@ -2328,6 +2334,25 @@ fn object_pass_functions_take_the_owners_they_use() {
         (
             "sim/world/team_entries.rs:Simulation::team_reinforcements",
             TEAM_SCRIPTS,
+        ),
+        ("sim/veinhole.rs:anim_attack", VEINHOLE_WORLD),
+        (
+            "sim/veinhole.rs:Simulation::spawn_vein_attack",
+            VEINHOLE_WORLD,
+        ),
+        (
+            "sim/veinhole.rs:Simulation::spawn_vein_gas",
+            VEINHOLE_WORLD,
+        ),
+        ("sim/veinhole.rs:destroy_monster", VEINHOLE_WORLD),
+        ("sim/veinhole.rs:grow", VEINHOLE_WORLD),
+        ("sim/veinhole.rs:mouth_ai", VEINHOLE_WORLD),
+        ("sim/veinhole.rs:something_nearby", VEINHOLE_WORLD),
+        ("sim/veinhole.rs:tick", VEINHOLE_WORLD),
+        ("sim/veinhole.rs:trigger_veins_at", VEINHOLE_WORLD),
+        (
+            "sim/veinhole.rs:vein_occupier_is_eligible",
+            VEINHOLE_WORLD,
         ),
     ];
     // Functions that hand the world to code the scan cannot follow, where that

@@ -272,7 +272,7 @@ impl TerrainObjectState {
     }
 
     #[inline]
-    pub(crate) fn veinhole_mut(&mut self) -> Option<&mut crate::sim::veinhole::VeinholeRuntime> {
+    fn veinhole_mut(&mut self) -> Option<&mut crate::sim::veinhole::VeinholeRuntime> {
         self.veinhole.as_mut()
     }
 

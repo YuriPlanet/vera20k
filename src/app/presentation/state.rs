@@ -106,9 +106,9 @@ pub struct MatchPresentationState {
     placement_preview_art: super::placement_preview::PlacementPreviewArt,
     /// Phobos `[Phobos] ShowWeedsCounter`, the client half of the sidebar weed
     /// total.
-    pub(crate) show_weeds_counter: bool,
+    show_weeds_counter: bool,
     /// Phobos `uimd.ini [Sidebar] WeedsCounter.*` for this match.
-    pub(crate) weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
+    weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
 }
 
 impl MatchPresentationState {
@@ -689,6 +689,18 @@ impl MatchPresentationState {
     /// toggle flips.
     pub fn set_colour_override(&mut self, map: Option<HouseColorMap>) {
         self.colors.set_colour_override(map);
+    }
+
+    /// Whether the Phobos weeds counter should draw for this match.
+    pub(crate) fn show_weeds_counter(&self) -> bool {
+        self.show_weeds_counter
+    }
+
+    /// The loaded weeds-counter art and visibility settings.
+    pub(crate) fn weeds_counter_ui(
+        &self,
+    ) -> &crate::rules::phobos_weeds_counter::WeedsCounterUi {
+        &self.weeds_counter_ui
     }
 
     /// Install the loaded weeds-counter art.
