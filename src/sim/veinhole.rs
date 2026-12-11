@@ -962,24 +962,22 @@ fn destroy_monster(
     changed_cells: &mut Vec<(u16, u16)>,
 ) {
     let center = runtime.center();
-    let Some(center_overlay) = sim
+    // Native `Destroy_Monster` writes the centre without rechecking its
+    // overlay: another monster's 5x5 pass or a script may already have
+    // replaced it. Only a world with no overlay grid or terrain data cannot
+    // take the pass.
+    if sim.map.overlay_grid.is_none() || sim.map.resolved_terrain.is_none() {
+        return;
+    }
+    if sim
         .map
         .overlay_grid
         .as_ref()
-        .and_then(|grid| grid.cell(center.0, center.1).overlay_id)
-    else {
-        return;
-    };
-    if !registry
-        .flags(center_overlay)
-        .is_some_and(|flags| flags.is_veinhole_monster)
+        .is_some_and(|grid| center.0 >= grid.width() || center.1 >= grid.height())
     {
         return;
     }
     // Native writes VEINS with data 0 at the centre before the 5x5 pass.
-    if sim.map.resolved_terrain.is_none() {
-        return;
-    }
     {
         let grid = sim.map.overlay_grid.as_mut().expect("checked above");
         replace_vein(grid, &mut sim.map.resolved_terrain, registry, center, 0);
@@ -1283,13 +1281,6 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
             continue;
         };
         let center = runtime.center();
-        let center_is_monster = sim.map.overlay_grid.as_ref().is_some_and(|grid| {
-            grid.cell(center.0, center.1).overlay_id.is_some_and(|id| {
-                registry
-                    .flags(id)
-                    .is_some_and(|flags| flags.is_veinhole_monster)
-            })
-        });
         mouth_ai(sim, &mut runtime, rules, center);
         // `VeinholeMonsterClass::AI` calls `Destroy_Monster` from the DYING
         // arm once the death pose reaches its transition stage. That call is
@@ -1298,9 +1289,7 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
             && runtime.mouth_state == MouthState::Dying
             && runtime.control_stage == STATE_TRANSITION_STAGE[MouthState::Dying.index()]
         {
-            if center_is_monster {
-                destroy_monster(sim, &mut runtime, registry, rules, &mut changed_cells);
-            }
+            destroy_monster(sim, &mut runtime, registry, rules, &mut changed_cells);
         }
         if runtime.growth_timer > 0 {
             runtime.growth_timer -= 1;
@@ -2486,6 +2475,59 @@ mod tests {
                 .cell(VEINHOLE.0, VEINHOLE.1)
                 .overlay_id,
             Some(VEINHOLE_OVERLAY_ID)
+        );
+    }
+
+    #[test]
+    fn a_dead_monster_still_destroys_after_another_pass_cleared_its_center() {
+        let (mut sim, rules, registry) = world();
+        let id = place_monster(&mut sim, &rules, &registry);
+        let mut runtime = sim
+            .terrain_objects
+            .take_veinhole_runtime(id)
+            .expect("monster runtime");
+        runtime.begin_death();
+        runtime.growth_timer = 1;
+        sim.terrain_objects.put_veinhole_runtime(id, runtime);
+        // Another monster's 5x5 destructor, or a script, may clear the
+        // centre before this monster's death pose finishes.
+        sim.map
+            .overlay_grid
+            .as_mut()
+            .unwrap()
+            .clear_overlay(VEINHOLE.0, VEINHOLE.1);
+
+        // The entry stage is 5 and a stage step takes four logic frames.
+        for _ in 0..64 {
+            tick(&mut sim, &rules, &registry);
+            let dead = sim
+                .terrain_objects
+                .get(id)
+                .and_then(|obj| obj.veinhole())
+                .is_some_and(|runtime| runtime.dead);
+            if dead {
+                break;
+            }
+        }
+
+        let runtime = sim
+            .terrain_objects
+            .get(id)
+            .and_then(|obj| obj.veinhole())
+            .expect("the shrinking runtime stays until its queue drains");
+        assert!(
+            runtime.dead,
+            "Destroy_Monster must still run without its centre overlay"
+        );
+        assert_eq!(
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(VEINHOLE.0, VEINHOLE.1)
+                .overlay_id,
+            Some(VEINS_OVERLAY_ID),
+            "Destroy_Monster rewrites the centre even after it was cleared"
         );
     }
 
