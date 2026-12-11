@@ -133,23 +133,62 @@ remaining lever is the shape of the search itself, and every algorithm that
 changes the shape changes the route with it, so it belongs behind an opt-in of
 its own rather than in the stock path.
 
+## Corridor A*
+
+To try the experimental route planner, add this to the map or rules INI.
+
+```ini
+[General]
+AStarCorridor=yes
+```
+
+Omit the key or set it to `no` for stock routing. The setting affects all
+players. It changes routes and how many re-paths fit in a frame, so enabling
+it changes the simulation configuration hash. Use the same build and rules
+for every participant and for replay playback.
+
+The [cell search](core.rs) starts inside the existing zone route. At the
+edge it keeps untried directions on the heap, with a delay worth two ordinary
+steps. When one of those entries wins, the search opens up and continues
+from its existing frontier. A tank can take a clear side lane when a queue
+makes the direct approach expensive. Every step still needs the mover's
+permission. Both parts of a split expansion count against the batch budget.
+
+The [priority](corridor.rs) weights eight-way distance by 9/8. For trips
+longer than eight cells, changing direction costs an extra 1/16 of a step
+to favor straighter approaches to a gap. These are preferences. A unit can
+still turn or wait, and two units can choose the same lane.
+
+Long trips use an adaptation of [partial-refinement A*](https://fileadmin.cs.lth.se/ai/Proceedings/aaai05/PAPERS/AAAI05-221.pdf).
+The movement queue holds 24 directions. Beyond two queue lengths, the
+search can finish a segment on the marked route once it has gained 24
+cells toward the destination. If the first queue would leave the unit no
+closer, the search continues to the destination. The unit keeps its order
+and plans again as the queue runs out.
+
+Trains, units leading followers, movers actively avoiding threats, trips
+starting or ending on a bridge deck and searches without a zone route
+keep the stock planner. Routes crossing bridges still use the separate
+ground and deck layers.
+
 ## The mass order, and what a shared field would change
 
-A click gives every selected unit the same destination cell: the client commits
-one `Command::AttackMove` per selected object, each with the clicked cell
-([`click_command`](../../app/input/context_order/click_command.rs)). Six hundred
-tanks ordered onto one cell ask for six hundred paths to that cell.
+A click can give every selected unit the same initial destination cell
+([`click_command`](../../app/input/context_order/click_command.rs)).
+The [command scheduler](../world/command_schedule.rs) can spread a group
+order across formation slots before individual units ask for a path.
+Sharing the middle of a route can still help when the final cells differ.
 
-The batch answers them as six hundred searches. Over the benchmark's 300 ticks
+The batch still plans a separate path per unit. Over the benchmark's 300 ticks
 the registrations are three quarters of all the search work: 236,000 of the
 323,000 expansions a tick are the registrations, the rest are the jam re-paths,
 and the batch answers about 106 of them a tick under its cap of 256. One shared
 reverse search per goal cell would replace a hundred of those searches with one,
 and each unit's path with a walk down its gradient.
 
-The benchmark's march gives every unit its own formation-offset destination, so
-its registrations share nothing; the reuse comes from the order a player gives,
-not from the benchmark's.
+The benchmark's march gives every unit a formation-offset destination, so
+few registrations share an exact goal. A field for a common passage could
+guide several units until they split up for the final approach.
 
 That is the flow field of the survey's first row, and it is not a small change:
 a field is a different graph, so it gives different routes, and the game has to

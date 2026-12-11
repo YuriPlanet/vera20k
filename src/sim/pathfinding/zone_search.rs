@@ -623,6 +623,27 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
     let Some((precheck, mut corridor)) = admitted else {
         return search(None);
     };
+    if start_layer == MovementLayer::Ground
+        && !entry.goal_bridge
+        && foot_entry
+            .corridor_window()
+            .is_some_and(|window| window > 0)
+    {
+        // The soft corridor can release every boundary edge, including a
+        // detour around a moving queue. It needs no exclusion flood or retry.
+        return super::core::astar_search_along_route_in::<_, true>(
+            grid,
+            start,
+            start_layer,
+            goal,
+            foot_entry,
+            marker_overlay,
+            urgency,
+            Some(corridor.gate().0),
+            resolved_terrain,
+            None,
+        );
+    }
     let mut exclusions = ZonePrecheckExclusions::default();
     let mut tries = 0;
     loop {

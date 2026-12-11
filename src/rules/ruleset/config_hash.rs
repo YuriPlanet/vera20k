@@ -2029,6 +2029,10 @@ impl RuleSet {
         if self.general.per_factory_queues {
             b"per-factory-queues".hash(&mut hasher);
         }
+        // Routes and the number of re-paths answered in a frame can change.
+        if self.general.astar_corridor {
+            b"astar-corridor-v1".hash(&mut hasher);
+        }
         // VERA improvement: on by default; hash only when switched off so stock
         // rules keep their existing config hash while explicit `=no` differs.
         if !self.general.collapse_isolated_fences {

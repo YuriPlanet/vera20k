@@ -726,6 +726,8 @@ struct FootSearchKey {
     movement_zone: MovementZone,
     /// The mover's half of AStar's allowHS.
     allow_zone_hierarchy: bool,
+    /// A newly attached follower needs the route's final direction.
+    corridor_allowed: bool,
     threat_coefficient: u64,
     owner: InternedId,
     veterancy: u16,
@@ -1869,6 +1871,7 @@ fn foot_search_key(
             request,
             is_train,
         ),
+        corridor_allowed: rules.general.astar_corridor && actor.unit_follower().is_none(),
         threat_coefficient: foot_path_threat_coefficient(entities, teams, id).bits(),
         owner: actor.owner(),
         veterancy: actor.veterancy.rank(),

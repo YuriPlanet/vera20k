@@ -127,6 +127,7 @@ struct FootSearchEntry<'a> {
     /// from one cell.
     previous: LastRealCell,
     train_pose: Option<TrainSearchPose>,
+    corridor_window: Option<u16>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
     /// The path batch's test whether a re-path goes on
@@ -178,6 +179,10 @@ pub(super) enum MoverLift {
 }
 
 impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
+    fn corridor_window(&self) -> Option<u16> {
+        self.corridor_window
+    }
+
     fn train_pose(&self) -> Option<TrainSearchPose> {
         self.train_pose
     }
@@ -1488,6 +1493,7 @@ pub(super) fn foot_core_search(
     // search fails at the first class question.
     let object = interner.object_type(actor.type_ref(), rules);
     let is_train = object.is_some_and(|object| object.is_train);
+    let threat_coefficient = foot_path_threat_coefficient(entities, teams, id);
     let entry = FootSearchEntry {
         occupancy,
         entities,
@@ -1518,7 +1524,17 @@ pub(super) fn foot_core_search(
             facts,
         ),
         chains: facts.filter(|_| lift == MoverLift::Emulated),
-        threat_coefficient: foot_path_threat_coefficient(entities, teams, id),
+        threat_coefficient,
+        // Trains have directional rail constraints. A team avoiding threats
+        // relies on the coarse route to keep it out of dangerous zones.
+        // A leader with followers needs the final direction of the whole trip.
+        corridor_window: (rules.general.astar_corridor
+            && !is_train
+            && actor.unit_follower().is_none()
+            && !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+                threat_coefficient,
+            ))
+        .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
         unlisted,
         own_cell: unlisted.map(|_| (own_cell.0 as i16, own_cell.1 as i16)),
         own_index: unlisted

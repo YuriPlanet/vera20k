@@ -32,9 +32,13 @@ const CODE2: WaitingRequest = WaitingRequest::Code2Ladder { urgency: 1 };
 /// A tank, a tank that cannot move, an armed tank, a tank with two turrets,
 /// an infantryman, an engineer and a one-cell building.
 fn rules() -> RuleSet {
+    rules_with_general("")
+}
+
+fn rules_with_general(general: &str) -> RuleSet {
     // This synthetic scene needs native buildable Clear ground and the
     // explicitly intended one-cell HUT foundation in the fixed ART reader.
-    let ini = crate::sim::arena_fixture::clear_ground_ini(
+    let mut ini = crate::sim::arena_fixture::clear_ground_ini(
         "[VehicleTypes]\n0=TANK\n1=STUCK\n2=GUNTANK\n3=IFV\n\
          [InfantryTypes]\n0=E1\n1=ENGR\n\
          [BuildingTypes]\n0=HUT\n\
@@ -55,6 +59,9 @@ fn rules() -> RuleSet {
          Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
          [HUT]\nStrength=100\n",
     );
+    if !general.is_empty() {
+        ini.merge(&IniFile::from_str(general));
+    }
     RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str("[HUT]\nFoundation=1x1\n"))
         .expect("batch rules")
 }
@@ -414,7 +421,15 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
 /// takes items beside the workers.
 #[test]
 fn whole_frames_do_not_depend_on_the_thread_count() {
-    let rules = rules();
+    check_crossing_frames(rules());
+}
+
+#[test]
+fn corridor_crossing_frames_do_not_depend_on_the_thread_count() {
+    check_crossing_frames(rules_with_general("[General]\nAStarCorridor=yes\n"));
+}
+
+fn check_crossing_frames(rules: RuleSet) {
     let frames = || {
         let (mut sim, grid) = arena(&rules);
         for i in 0..12u16 {
@@ -447,6 +462,53 @@ fn whole_frames_do_not_depend_on_the_thread_count() {
     );
     assert_eq!(run(4), (one.clone(), used));
     assert_eq!(frames(), (one, used), "off the pool");
+}
+
+#[test]
+fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
+    let mut enabled = rules_with_general("[General]\nAStarCorridor=yes\n");
+    assert!(enabled.general.astar_corridor);
+    assert!(!rules().general.astar_corridor);
+    assert!(
+        !rules_with_general("[General]\nAStarCorridor=invalid\n")
+            .general
+            .astar_corridor
+    );
+    let hash = enabled.simulation_config_hash();
+    let answer_length = |rules: &RuleSet, follower: bool| {
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 77, 80);
+        sim.map.overlay_grid = Some(OverlayGrid::new(80, 80));
+        let tank = spawn(&mut sim, rules, "TANK", (6, 12));
+        send(&mut sim, rules, tank, (70, 12));
+        if follower {
+            let other = spawn(&mut sim, rules, "TANK", (5, 12));
+            sim.substrate
+                .entities
+                .get_mut(tank)
+                .unwrap()
+                .set_unit_follower(Some(other));
+        }
+        batch_path_searches(&mut sim.path_batch);
+        register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
+        sim.answer_searches_within(rules, RepathBounds::PASS);
+        sim.path_batch.as_ref().unwrap().ready[&tank]
+            .answer
+            .as_ref()
+            .expect("a batched route")
+            .found
+            .as_ref()
+            .expect("a clear row")
+            .len()
+    };
+    assert_eq!(
+        answer_length(&enabled, false),
+        crate::sim::components::FIND_PATH_WINDOW_WORDS
+    );
+    assert_eq!(answer_length(&enabled, true), 64);
+    // Keep source text identical to exercise the processed compatibility key.
+    enabled.general.astar_corridor = false;
+    assert_ne!(enabled.simulation_config_hash(), hash);
+    assert_eq!(answer_length(&enabled, false), 64);
 }
 
 /// A saved game keeps the batching and the Foots waiting for the next

@@ -1,0 +1,226 @@
+//! The widening search on an east-west corridor one cell wide.
+use super::*;
+
+fn search(
+    grid: &PathGrid,
+    start: (u16, u16),
+    goal: (u16, u16),
+    entry: &dyn SearchFootEntry,
+) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
+    let (width, height) = (grid.width(), grid.height());
+    let zones = (0..height)
+        .flat_map(|y| (0..width).map(move |_| if y == start.1 { 1 } else { 2 }))
+        .collect();
+    let graph = ZoneLevelGraph::new(2).with_cell_zone_ids(zones, width, height);
+    let gate = HierarchyGate {
+        level0_zones: &graph,
+        marked_level0: &MarkedZones::from_iter([1]),
+        blocker_neighbor_counts: &BlockerNeighborCounts::new(width, height),
+        level0_route: &[1],
+    };
+    astar_search_along_route_in::<_, true>(
+        grid,
+        start,
+        MovementLayer::Ground,
+        goal,
+        entry,
+        None,
+        2,
+        Some(gate),
+        None,
+        None,
+    )
+}
+fn route(
+    grid: &PathGrid,
+    start: (u16, u16),
+    goal: (u16, u16),
+) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
+    search(grid, start, goal, &WalkableEntry::new(grid))
+}
+#[test]
+fn the_corridor_opens_in_both_directions_and_forgets_the_previous_route() {
+    let mut grid = PathGrid::new(21, 17);
+    for y in 0..16 {
+        grid.set_blocked(10, y, true);
+    }
+    let a = (2, 8);
+    let b = (18, 8);
+    for (start, goal) in [(a, b), (b, a)] {
+        let path = route(&grid, start, goal).unwrap();
+        assert!(path.iter().any(|s| (s.rx, s.ry) == (10, 16)));
+        assert_eq!(path, route(&grid, start, goal).unwrap());
+    }
+    grid.set_blocked(10, 16, true);
+    assert_eq!(
+        route(&grid, a, b),
+        Err(PathSearchFailure::CellSearchExhausted)
+    );
+    grid.set_blocked(10, 8, false);
+    let straight = route(&grid, a, b).unwrap();
+    assert_eq!(straight.len(), 17);
+    assert!(straight.iter().all(|s| s.ry == 8));
+}
+
+#[test]
+fn a_costly_but_passable_barrier_also_releases_the_boundary() {
+    struct Traffic;
+    impl SearchFootEntry for Traffic {
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((5, 2..=4)) => 2,
+                _ => 0,
+            })
+        }
+    }
+    let grid = PathGrid::new(11, 7);
+    let path = search(&grid, (1, 3), (9, 3), &Traffic).unwrap();
+    assert!(path.iter().any(|s| s.rx == 5 && !(2..=4).contains(&s.ry)));
+}
+
+#[test]
+fn widening_keeps_the_budget_and_does_not_restart_a_cancelled_search() {
+    struct Cancellable;
+    impl SearchFootEntry for Cancellable {
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((40, _)) => 7,
+                _ => 0,
+            })
+        }
+        fn keeps_searching(&self, expanded: u32) -> bool {
+            assert_eq!(expanded, PROGRESS_STRIDE);
+            false
+        }
+    }
+    let grid = PathGrid::new(64, 64);
+    let before = search_steps();
+    let result = search(&grid, (2, 32), (60, 32), &Cancellable);
+    assert_eq!(result, Err(PathSearchFailure::Stopped));
+    assert_eq!(search_steps() - before, u64::from(PROGRESS_STRIDE));
+}
+
+#[test]
+fn an_open_corridor_defers_lane_exits_without_asking_the_mover() {
+    struct OnlyRow(Cell<usize>);
+    impl SearchFootEntry for OnlyRow {
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            assert!(matches!(
+                query.candidate,
+                SearchEntryCandidate::CopiedCoord((_, 1))
+            ));
+            self.0.set(self.0.get() + 1);
+            Ok(0)
+        }
+    }
+    let entry = OnlyRow(Cell::new(0));
+    let path = search(&PathGrid::new(20, 3), (0, 1), (19, 1), &entry).unwrap();
+    assert_eq!(path.len(), 20);
+    assert_eq!(entry.0.get(), 19);
+}
+
+#[test]
+fn widening_keeps_the_layer_and_height_of_a_bridge_exit() {
+    let mut grid = PathGrid::new(9, 3);
+    for x in 0..9 {
+        grid.set_cell_for_test(
+            x,
+            1,
+            if (2..7).contains(&x) { 0 } else { 4 },
+            (2..7).contains(&x),
+            false,
+        );
+    }
+    let path = route(&grid, (0, 1), (8, 1)).unwrap();
+    assert_eq!(path.len(), 9);
+    for step in path {
+        let expected = if (2..7).contains(&step.rx) {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        };
+        assert_eq!((step.layer, step.path_height()), (expected, 4));
+    }
+}
+
+#[test]
+fn a_detour_away_from_the_goal_needs_more_than_one_window() {
+    struct Partial<'a>(&'a PathGrid);
+    impl SearchFootEntry for Partial<'_> {
+        fn corridor_window(&self) -> Option<u16> {
+            Some(4)
+        }
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            WalkableEntry::new(self.0).classify(query)
+        }
+    }
+    let mut grid = PathGrid::new(21, 13);
+    for y in 0..12 {
+        grid.set_blocked(3, y, true);
+    }
+    let start = (2, 1);
+    let goal = (18, 1);
+    let path = search(&grid, start, goal, &Partial(&grid)).unwrap();
+    assert_eq!(path.last().map(|s| (s.rx, s.ry)), Some(goal));
+    grid.set_blocked(3, 1, false);
+    let path = search(&grid, start, goal, &Partial(&grid)).unwrap();
+    assert_eq!(path.last().map(|s| (s.rx, s.ry)), Some((6, 1)));
+}
+
+#[test]
+fn a_tube_is_offered_once_even_when_its_entrance_is_on_the_boundary() {
+    use crate::map::tube_facts::TubeFact;
+    struct Tube(Cell<u32>);
+    impl SearchFootEntry for Tube {
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            if query.direction == 8 {
+                self.0.set(self.0.get() + 1);
+                return Ok(7);
+            }
+            Ok(
+                if matches!(query.candidate, SearchEntryCandidate::CopiedCoord((1, 1))) {
+                    7
+                } else {
+                    0
+                },
+            )
+        }
+    }
+    let mut cells: Vec<_> = (0..3)
+        .flat_map(|y| (0..5).map(move |x| crate::map::resolved_terrain::test_flat_cell(x, y)))
+        .collect();
+    cells[5].tube_index = Some(TubeId(0));
+    let terrain = ResolvedTerrainGrid::from_cells_with_tubes(
+        5,
+        3,
+        cells,
+        vec![TubeFact::explicit((0, 1), (3, 1), 2, vec![2, 2, 2])],
+    );
+    let graph = ZoneLevelGraph::new(2).with_cell_zone_ids(
+        vec![2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2],
+        5,
+        3,
+    );
+    let gate = HierarchyGate {
+        level0_zones: &graph,
+        marked_level0: &MarkedZones::from_iter([1]),
+        blocker_neighbor_counts: &BlockerNeighborCounts::new(5, 3),
+        level0_route: &[1],
+    };
+    let tube = Tube(Cell::new(0));
+    let path = astar_search_along_route_in::<_, true>(
+        &PathGrid::new(5, 3),
+        (0, 1),
+        MovementLayer::Ground,
+        (4, 1),
+        &tube,
+        None,
+        0,
+        Some(gate),
+        Some(&terrain),
+        None,
+    )
+    .unwrap();
+    assert_eq!(tube.0.get(), 1);
+    assert_ne!(path[1].ry, 1);
+}
