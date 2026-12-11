@@ -490,18 +490,19 @@ pub fn wheel(
         .wheel(x, y, delta)
 }
 
-/// The colour a blinking time prints in: [`BLINK_SCHEME`], or with Phobos
-/// `ColorScheme::Array[TimerBlinkColorScheme]` (`PrintTimerOnTactical_BlinkColor`
+/// The colour a blinking time prints in: [`BLINK_SCHEME`], or when Phobos
+/// plays `ColorScheme::Array[TimerBlinkColorScheme]` (`PrintTimerOnTactical_BlinkColor`
 /// at `0x006D4CD9`). A `none` (-1) keeps the native scheme where Phobos would
 /// read `Array[-1]`.
 fn blink_rgb(rules: &RuleSet) -> [u8; 3] {
-    #[cfg(feature = "phobos")]
-    let scheme = usize::try_from(rules.general.timer_blink_color_scheme)
-        .ok()
-        .and_then(|scheme| u8::try_from(scheme / 2).ok())
-        .map_or(BLINK_SCHEME, HouseColorIndex);
-    #[cfg(not(feature = "phobos"))]
-    let scheme = BLINK_SCHEME;
+    let scheme = if rules.phobos() {
+        usize::try_from(rules.general.timer_blink_color_scheme)
+            .ok()
+            .and_then(|scheme| u8::try_from(scheme / 2).ok())
+            .map_or(BLINK_SCHEME, HouseColorIndex)
+    } else {
+        BLINK_SCHEME
+    };
     house_text_rgb(&rules.color_schemes, scheme)
 }
 

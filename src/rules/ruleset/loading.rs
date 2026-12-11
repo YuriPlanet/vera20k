@@ -300,10 +300,7 @@ impl RuleSet {
         (rules.general.shroud_grow, rules.general.shroud_rate) = processed.shroud_growth_inputs();
         rules.general.fog_rate = processed.fog_rate();
         rules.general.prism_type = processed.prism_type().map(str::to_owned);
-        #[cfg(feature = "phobos")]
-        {
-            rules.general.timer_blink_color_scheme = processed.timer_blink_color_scheme();
-        }
+        rules.general.timer_blink_color_scheme = processed.timer_blink_color_scheme();
         rules.general.missing_cameo = processed.missing_cameo().to_owned();
         let (drop_zone_anim, drop_zone_radius) = processed.drop_zone_controls();
         rules.general.drop_zone_anim = drop_zone_anim.map(str::to_owned);

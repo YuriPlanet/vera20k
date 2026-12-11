@@ -193,8 +193,7 @@ fn each_line_prints_as_native() {
 
 /// Phobos `[AudioVisual] TimerBlinkColorScheme=`: the named `[Colors]` entry
 /// prints the blinking time; the key absent, or `none` (scheme -1), prints the
-/// native third entry.
-#[cfg(feature = "phobos")]
+/// native third entry. The switch, not the build, decides.
 #[test]
 fn timer_blink_color_scheme_selects_the_named_colors_entry() {
     let colors = "[Colors]\nGold=43,239,255\nGrey=0,0,131\nLightGrey=0,0,240\n";
@@ -214,6 +213,12 @@ fn timer_blink_color_scheme_selects_the_named_colors_entry() {
         blink_rgb_of("[AudioVisual]\nTimerBlinkColorScheme=Gold\n"),
         crate::rules::color_scheme::hsv_to_rgb([43, 239, 255])
     );
+    let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
+        "{colors}[AudioVisual]\nTimerBlinkColorScheme=Gold\n"
+    ));
+    let mut off = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules read");
+    off.set_phobos_for_test(false);
+    assert_eq!(blink_rgb(&off), white);
 }
 
 /// A new grant clears the blink (`+0x40`, Grant `0x006CB580`) but leaves its

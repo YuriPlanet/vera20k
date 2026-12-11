@@ -51,10 +51,10 @@
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
 //! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
-//! switch (`[General] DisableOveroptimizationInTargeting`), and the optional
-//! superweapon sidebar
-//! (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
-//! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
+//! switch (`[General] DisableOveroptimizationInTargeting`), the optional
+//! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
+//! a SuperWeaponType's sidebar keys), the timer blink colour (`[AudioVisual]
+//! TimerBlinkColorScheme`), and custom insignia (`[InsigniaTypes]`,
 //! the `[AudioVisual] DrawInsignia.*` and `[General]
 //! DisguiseBlinkingVisibility` globals, a country/house type's
 //! `DisguiseBlinkingVisibility`, and a TechnoType's `InsigniaFrames`,
