@@ -3868,7 +3868,7 @@ pub fn build_software_cursor_instances(
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> (Vec<SpriteInstance>, Option<SoftwareCursorDraw>) {
-    if !software_cursor_active || !match_state.input.cursor_visibility.is_visible() {
+    if !software_cursor_active || !match_state.input.cursor_visibility().is_visible() {
         return (Vec::new(), None);
     }
     let Some(id) = active_cursor_id(

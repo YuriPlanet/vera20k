@@ -6,30 +6,30 @@
 use crate::ui::skirmish_shell::SkirmishShellLayout;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum GenericBackgroundRole {
+pub enum GenericBackgroundRole {
     Mnscrns640,
     MnscrnlLarge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum LowerStripRole {
+pub enum LowerStripRole {
     Lwscrns640,
     LwscrnlLarge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ShellDialogChromeProfile {
+pub enum ShellDialogChromeProfile {
     SkirmishSetup0x102,
     ChooseMap0x6b,
     RandomMapSetup0x105,
 }
 
 impl ShellDialogChromeProfile {
-    pub(super) const fn draws_top_highlight(self) -> bool {
+    pub const fn draws_top_highlight(self) -> bool {
         true
     }
 
-    pub(super) const fn draws_map_button(self) -> bool {
+    pub const fn draws_map_button(self) -> bool {
         matches!(self, Self::SkirmishSetup0x102)
     }
 }
@@ -69,14 +69,14 @@ pub enum SkirmishShellDrawRole {
 
 /// The parent background shapes exist at 640 and "large"; a stretched page is
 /// authored at 800, so it always takes the large one.
-pub(super) fn generic_background_role(layout: &SkirmishShellLayout) -> GenericBackgroundRole {
+pub fn generic_background_role(layout: &SkirmishShellLayout) -> GenericBackgroundRole {
     match layout.authored_width() {
         640 => GenericBackgroundRole::Mnscrns640,
         _ => GenericBackgroundRole::MnscrnlLarge,
     }
 }
 
-pub(super) fn lower_strip_role(layout: &SkirmishShellLayout) -> LowerStripRole {
+pub fn lower_strip_role(layout: &SkirmishShellLayout) -> LowerStripRole {
     match layout.authored_width() {
         640 => LowerStripRole::Lwscrns640,
         _ => LowerStripRole::LwscrnlLarge,

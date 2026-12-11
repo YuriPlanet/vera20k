@@ -565,6 +565,10 @@ pub(crate) fn finish_presentation_assets(
         .as_ref()
         .map(crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::from_ini)
         .unwrap_or_default();
+    let weeds_counter_ui = uimd
+        .as_ref()
+        .map(crate::rules::phobos_weeds_counter::WeedsCounterUi::from_ini)
+        .unwrap_or_default();
     if !rules.phobos() {
         sw_sidebar_ui.enabled = false;
     }
@@ -703,6 +707,7 @@ pub(crate) fn finish_presentation_assets(
         sidebar_chrome,
         match_layout_ini,
         sw_sidebar_ui,
+        weeds_counter_ui,
         center_pause_menu_background,
         sw_sidebar_art,
         outcome_banner_side_art,

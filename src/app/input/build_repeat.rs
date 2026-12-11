@@ -139,7 +139,7 @@ pub fn top_up(
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
 ) {
-    if input.build_repeat.types.is_empty() {
+    if input.build_repeat().types.is_empty() {
         return;
     }
     let Some(tick) = bus
@@ -157,7 +157,7 @@ pub fn top_up(
     // Per-factory: each repeated type's factory kind, and the local factories.
     let slots = super::per_factory::factory_slots(bus.sim_runtime);
     let categories: Vec<(String, Option<ProductionCategory>)> = input
-        .build_repeat
+        .build_repeat()
         .types
         .iter()
         .map(|repeat| {
@@ -191,7 +191,7 @@ pub fn top_up(
             .runtime()
             .map(|runtime| &runtime.simulation);
         let interned = |name: &str| sim.and_then(|sim| sim.interner().get(name));
-        let repeat = &mut input.build_repeat;
+        let repeat = input.build_repeat_mut();
         repeat.due(tick, &queue, interned, kept)
     };
     for (type_id, scope) in due {
@@ -215,20 +215,20 @@ mod tests {
         let interned = |name: &str| (name == "E1").then_some(gi);
         let e1 = vec![("E1".to_string(), None)];
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        assert!(input.build_repeat.toggle("E1", None));
-        assert_eq!(input.build_repeat.due(100, &[], interned, stock_kept), e1);
+        assert!(input.build_repeat_mut().toggle("E1", None));
+        assert_eq!(input.build_repeat_mut().due(100, &[], interned, stock_kept), e1);
 
         input.reset_targeting_for_new_world();
         assert!(
             input
-                .build_repeat
+                .build_repeat_mut()
                 .due(1000, &[], interned, stock_kept)
                 .is_empty(),
             "a prior match's repeat must not request PRODUCE in the next world"
         );
-        assert!(input.build_repeat.toggle("E1", None));
+        assert!(input.build_repeat_mut().toggle("E1", None));
         assert_eq!(
-            input.build_repeat.due(1000, &[], interned, stock_kept),
+            input.build_repeat_mut().due(1000, &[], interned, stock_kept),
             e1,
             "an explicit new-world repeat still works"
         );

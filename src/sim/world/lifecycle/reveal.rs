@@ -351,11 +351,7 @@ impl Simulation {
     /// ObjectClass::Reveal: clear limbo for the attempt, commit coordinates,
     /// Mark(PUT), expose display, then append eligible LogicClass membership.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn try_reveal_entity(
-        &mut self,
-        stable_id: u64,
-        request: RevealRequest,
-    ) -> RevealOutcome {
+    pub fn try_reveal_entity(&mut self, stable_id: u64, request: RevealRequest) -> RevealOutcome {
         self.try_reveal_entity_with_context(stable_id, request, UninitContext::default())
     }
 
@@ -503,6 +499,29 @@ impl Simulation {
             stable_id,
             context.reborrow(),
         );
+        // `ObjectClass::Unlimbo` walks the techno's occupy list after Mark
+        // and layer/Logic submission, then calls `CellClass::Trigger_Veins`
+        // for each cell. This is the placement path that covers production,
+        // transport unload and paradrop; movement arrival is handled
+        // separately by `Per_Cell`.
+        let trigger_cells = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .filter(|entity| {
+                matches!(
+                    entity.category(),
+                    crate::map::entities::EntityCategory::Unit
+                        | crate::map::entities::EntityCategory::Infantry
+                        | crate::map::entities::EntityCategory::Aircraft
+                        | crate::map::entities::EntityCategory::Structure
+                )
+            })
+            .map(crate::sim::occupancy::entity_occupancy_cells)
+            .unwrap_or_default();
+        for cell in trigger_cells {
+            crate::sim::veinhole::trigger_veins_at(self, context.rules(), cell);
+        }
         // Techno6F6D04/D0C tests +90 once before the synchronous sight
         // receiver. Original6F6D27..6EDE does not recheck it after callbacks;
         // carry this admission while each owner retains object-existence safety.

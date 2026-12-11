@@ -485,7 +485,7 @@ pub fn cursor(
         return None;
     }
     Some(written_cursor(
-        input.tactical_mouse.left_held(),
+        input.tactical_mouse().left_held(),
         snapshot.minimap_shown,
         snapshot.over_minimap_image,
         || {

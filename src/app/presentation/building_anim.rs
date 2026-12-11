@@ -571,7 +571,7 @@ pub fn set_local_tactical_radar(
         &rt.resources.rules,
         available,
     ) {
-        match_state.match_audio.sound_events.push(sound);
+        match_state.match_audio.sound_events_mut().push(sound);
     }
 }
 
@@ -650,7 +650,7 @@ fn drain_sound_events_inner(
 ) {
     use crate::audio::sfx::{SpatialSource, spatial_gain};
 
-    let events = match_state.match_audio.sound_events.drain();
+    let events = match_state.match_audio.sound_events_mut().drain();
     let listener = sound_listener(platform, renderer, screen, match_state.as_view(), settings);
     let local_owner = preferred_local_owner_name(match_state.sim_runtime);
     // The bombs' and owners' coordinates are the frame's

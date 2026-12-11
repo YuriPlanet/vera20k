@@ -241,7 +241,7 @@ pub fn execute_combatant_selection(
     {
         return;
     }
-    ctx.input.type_select.prepare_combatant_scope();
+    ctx.input.type_select_mut().prepare_combatant_scope();
     let result = {
         let Some(sim) = ctx.bus.sim_runtime.runtime().map(|rt| &rt.simulation) else {
             return;
@@ -262,7 +262,7 @@ pub fn execute_combatant_selection(
             &map_entity_creation_order(sim.entities()),
             &selected,
             !ctx.input.hotkey_modifiers().shift_key(),
-            ctx.input.type_select.across_map(),
+            ctx.input.type_select().across_map(),
         )
     };
     super::apply_selection_mutation(
@@ -285,7 +285,7 @@ pub fn execute_combatant_selection(
         crate::app::types::TypeSelectOutcome::Screen
     };
     ctx.input
-        .type_select
+        .type_select_mut()
         .finish_combatant_selection(outcome, result.across_map);
     let mut msg_ctx = ctx.bus.message_ctx();
     crate::app::input::messages::post_type_select_feedback(&mut msg_ctx, strings, outcome.csf_key());
@@ -373,10 +373,10 @@ impl CategoryNavigation {
 /// saved CurrentObjects vector replaces the outgoing selection ledger later.
 /// Body/caller evidence and executed expiry: input_oracle/selection_navigation.
 pub fn reset_for_world_replacement(input: &mut crate::app::input::state::MatchInputState) {
-    input.category_navigation.candidates.clear();
+    input.category_navigation_mut().candidates.clear();
     input.clear_selection_order();
     // The committed ledger named the outgoing world's objects.
-    input.selection_committed = None;
+    *input.selection_committed_slot_mut() = None;
 }
 
 fn category_key(kind: CategoryNavigationKind, category: u8) -> &'static str {
@@ -487,7 +487,7 @@ pub fn needs_screen_order_for_category(
     let Some(sim) = sim_runtime.runtime().map(|rt| &rt.simulation) else {
         return false;
     };
-    if !selection_navigation_allowed(sim) || input.type_select.category_navigation_continues(kind) {
+    if !selection_navigation_allowed(sim) || input.type_select().category_navigation_continues(kind) {
         return false;
     }
     super::selected_stable_ids_in_order(
@@ -527,11 +527,12 @@ pub fn execute_category_navigation(
         );
         let rules = &runtime.resources.rules;
         let clear = !ctx.input.hotkey_modifiers().shift_key();
+        let (cat_nav, type_select) = ctx.input.category_and_type_select_mut();
         category_selection(
             &runtime.simulation,
             rules,
-            &mut ctx.input.category_navigation,
-            &ctx.input.type_select,
+            cat_nav,
+            type_select,
             kind,
             screen_order,
             current,
@@ -594,10 +595,10 @@ pub fn execute_category_navigation(
     let mut msg_ctx = ctx.bus.message_ctx();
     crate::app::input::messages::post_selection_navigation_text(&mut msg_ctx, &text);
     ctx.input
-        .category_navigation
+        .category_navigation_mut()
         .record_category(kind, result.category);
     ctx.input
-        .type_select
+        .type_select_mut()
         .finish_category_navigation(kind, result.has_candidates);
 }
 
@@ -664,23 +665,23 @@ mod tests {
         let outgoing: Vec<u64> =
             serde_json::from_value(native["retained_navigation"].clone()).unwrap();
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        input.category_navigation.prepare(
+        input.category_navigation_mut().prepare(
             CategoryNavigationKind::Veterancy,
             false,
             outgoing.clone(),
             vec![],
         );
-        input.category_navigation.record_category(
+        input.category_navigation_mut().record_category(
             CategoryNavigationKind::Veterancy,
             native["veterancy_category"].as_u64().unwrap() as u8,
         );
         input
-            .type_select
+            .type_select_mut()
             .finish_category_navigation(CategoryNavigationKind::Veterancy, true);
         input
-            .type_select
+            .type_select_mut()
             .set_across_map_for_test(native["across_map"].as_bool().unwrap());
-        input.type_select.press(
+        input.type_select_mut().press(
             winit::keyboard::KeyCode::KeyT,
             std::time::Instant::now(),
             false,
@@ -694,7 +695,7 @@ mod tests {
         // replacement helper is not a full native save-stream execution.
         reset_for_world_replacement(&mut input);
         let expired = &native["steps"][2];
-        let (candidates, health, veterancy) = input.category_navigation.navigation_view();
+        let (candidates, health, veterancy) = input.category_navigation().navigation_view();
         assert_eq!(
             serde_json::json!(candidates),
             expired["retained_navigation"]
@@ -706,12 +707,12 @@ mod tests {
         );
         assert!(
             input
-                .type_select
+                .type_select()
                 .category_navigation_continues(CategoryNavigationKind::Veterancy)
         );
-        assert_eq!(input.type_select.across_map(), expired["across_map"]);
-        assert!(input.type_select.held());
-        assert!(input.type_select.owns_key(winit::keyboard::KeyCode::KeyT));
+        assert_eq!(input.type_select().across_map(), expired["across_map"]);
+        assert!(input.type_select().held());
+        assert!(input.type_select().owns_key(winit::keyboard::KeyCode::KeyT));
         assert!(input.selection_order().is_empty());
         assert!(!input.selection_order_pending());
         assert!(input.cursor_coordinates_enabled());
@@ -719,15 +720,16 @@ mod tests {
         // A reused stable ID in the incoming selection cannot resurrect an
         // outgoing navigation candidate. The next Y advances only its retained
         // category, matching the fourth original command in this history.
-        let category = input.category_navigation.prepare(
+        let continues = input
+            .type_select()
+            .category_navigation_continues(CategoryNavigationKind::Veterancy);
+        let category = input.category_navigation_mut().prepare(
             CategoryNavigationKind::Veterancy,
-            input
-                .type_select
-                .category_navigation_continues(CategoryNavigationKind::Veterancy),
+            continues,
             vec![20],
             vec![],
         );
-        assert!(input.category_navigation.candidates.is_empty());
+        assert!(input.category_navigation().candidates.is_empty());
         assert_eq!(category, native["steps"][3]["veterancy_category"]);
     }
 
@@ -777,22 +779,22 @@ mod tests {
             )
             .unwrap();
             let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-            input.category_navigation.prepare(
+            input.category_navigation_mut().prepare(
                 CategoryNavigationKind::Veterancy,
                 false,
                 vec![10, 20, 30],
                 vec![],
             );
             input
-                .category_navigation
+                .category_navigation_mut()
                 .record_category(CategoryNavigationKind::Health, 2);
             input
-                .category_navigation
+                .category_navigation_mut()
                 .record_category(CategoryNavigationKind::Veterancy, 1);
             input
-                .type_select
+                .type_select_mut()
                 .finish_category_navigation(CategoryNavigationKind::Veterancy, true);
-            input.type_select.set_across_map_for_test(true);
+            input.type_select_mut().set_across_map_for_test(true);
             input.replace_selection_order(vec![20], false);
             // Deselect and its normal app reconciliation have no expiry fact.
             sim.entity_mut_for_test(20)
@@ -801,7 +803,7 @@ mod tests {
                 .selection
                 .set_selected_for_test(false);
             super::super::reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
-            assert_eq!(input.category_navigation.candidates, [10, 20, 30]);
+            assert_eq!(input.category_navigation().candidates, [10, 20, 30]);
 
             if conceal {
                 assert_eq!(sim.object_conceal(20), ConcealOutcome::Concealed);
@@ -861,15 +863,15 @@ mod tests {
             // tests the Rust frame handoff, not full native world lifecycle.
             for output in frame.lifecycle_outputs {
                 if let LifecycleOutput::ObjectPointerExpired { stable_id } = output {
-                    input.category_navigation.pointer_expired(stable_id);
+                    input.category_navigation_mut().pointer_expired(stable_id);
                 }
             }
             assert_eq!(
-                input.category_navigation.navigation_view(),
+                input.category_navigation().navigation_view(),
                 (&[10, 30][..], Some(2), Some(1))
             );
             assert_eq!(
-                input.type_select.selection_scope_view(),
+                input.type_select().selection_scope_view(),
                 ("veterancy", true, None)
             );
             assert!(sim.entities().get(20).unwrap().is_object_alive());

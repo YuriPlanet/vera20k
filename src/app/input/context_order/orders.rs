@@ -559,7 +559,7 @@ fn emit_entity_order_voice(
                 input.selection_voice_enabled(),
             )
         {
-            match_audio.sound_events.push(event);
+            match_audio.sound_events_mut().push(event);
         }
         return;
     }
@@ -573,7 +573,7 @@ fn emit_entity_order_voice(
                     input.selection_voice_enabled(),
                 )
         {
-            match_audio.sound_events.push(event);
+            match_audio.sound_events_mut().push(event);
         }
         return;
     }
@@ -601,7 +601,7 @@ fn emit_entity_order_voice(
             sound_id: runtime.resources.rules.sound_name(id),
         }
     };
-    match_audio.sound_events.push(event);
+    match_audio.sound_events_mut().push(event);
 }
 
 /// Commit a resolved context dispatch: one voice line, the queue, then its timer.
@@ -629,7 +629,7 @@ pub(super) fn finish_order(
     rally_announce: bool,
     clicked_cell: Option<(u16, u16)>,
 ) -> bool {
-    let planning = input.planning.active();
+    let planning = input.planning().active();
     if let Some(runtime) = bus.sim_runtime.runtime() {
         let proposed = !queued.is_empty();
         let sim = &runtime.simulation;

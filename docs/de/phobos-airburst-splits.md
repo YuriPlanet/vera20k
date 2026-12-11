@@ -54,7 +54,7 @@ ClusterScatter.Max=2.0
 
 BallisticScatter.Min=0.0          ; Zellen; nur FlakScatter= und Inviso=
 BallisticScatter.Max=              ; Standard [CombatDamage] BallisticScatter
-Gravity=6.5                       ; Ballistik-Gravitation; bei Phobos aus ignoriert
+Gravity=6.5                       ; Ballistik-Gravitation; nur bei Phobos=no ignoriert
 ```
 
 `ClusterScatter` ersetzt das native `RandomRanged(0x100, 0x200)` nach jedem
@@ -63,13 +63,14 @@ BallisticScatter` der Flak-Platzierung; die native `*2`-Umrechnung gilt weiter
 für beide Grenzen.
 
 `Gravity=` ist eine Phobos-spezifische Überschreibung der
-Projektil-Gravitation. Der Schlüssel wird auch bei ausgeschaltetem Phobos
-gelesen, aber dann läuft der native Pfad über `[General] Gravity=`; die
-Überschreibung gilt nur bei aktivem `rules.phobos()`. Phobos parst den Wert
-über binary32, sodass `1e39` unendlich wird und akzeptiert wird. VERA behält
-diese Autor-Bits für die Konfigurationsidentität, behandelt einen nicht-finiten
-Wert zur Laufzeit aber als nicht gesetzt, weil die deterministische x87-Teilmenge
-keine Unendlichkeit kennt; dann gilt `[General] Gravity=`.
+Projektil-Gravitation. Der Schlüssel schaltet Phobos ein; erst ein explizites
+`[General] Phobos=no` hält es aus, dann läuft der native Pfad über
+`[AudioVisual] Gravity=`. Die Überschreibung gilt nur bei aktivem
+`rules.phobos()`. Phobos parst den Wert über binary32, sodass `1e39` unendlich
+wird und akzeptiert wird. VERA behält diese Autor-Bits für die
+Konfigurationsidentität, behandelt einen nicht-finiten Wert zur Laufzeit aber
+als nicht gesetzt, weil die deterministische x87-Teilmenge keine Unendlichkeit
+kennt; dann gilt `[AudioVisual] Gravity=`.
 
 ## Laser-Tracking
 
@@ -146,6 +147,6 @@ die Detonation zu den Einschlag-Extras (`0x469AA4`).
   Waffenfiltern an; der Shrapnel-Zweig liest nur die Kindwaffe.
 - Ein `Gravity=`, dessen binary32-Cast unendlich ist (etwa `1e39`), wird als
   Autorwert gelesen und gehasht, aber VERA lehnt ihn zur Laufzeit ab und fällt
-  auf `[General] Gravity=` zurück, weil seine finite x87-Teilmenge keine
+  auf `[AudioVisual] Gravity=` zurück, weil seine finite x87-Teilmenge keine
   Unendlichkeit darstellt. Phobos würde die Unendlichkeit in die
   Startberechnung übernehmen.

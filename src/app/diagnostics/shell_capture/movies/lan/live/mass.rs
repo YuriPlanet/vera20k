@@ -40,8 +40,8 @@ impl MassInput {
             battle::combatants_with_keyboard(state)?;
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -50,8 +50,8 @@ impl MassInput {
             self.selected_set = self.selected.iter().copied().collect();
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -163,8 +163,8 @@ impl MassInput {
         if self.pending.is_none() && self.order < 4 {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -558,7 +558,7 @@ fn command_input_context(match_state: &MatchState) -> Result<Value> {
         "network_failure":sim.pending_network_failure(),
         "network_interruption":sim.pending_network_interruption(),
         "chat_editing":match_state.messages.list().editing(),
-        "planning":match_state.input.planning.active()}))
+        "planning":match_state.input.planning().active()}))
 }
 fn simulation(sim_runtime: &SimHost) -> Result<&crate::sim::world::Simulation> {
     Ok(&sim_runtime.runtime().context("mass simulation")?.simulation)

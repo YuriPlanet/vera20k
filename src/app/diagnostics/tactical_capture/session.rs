@@ -221,12 +221,16 @@ impl TacticalCaptureSession {
                 );
                 modal.ares = ares;
                 modal.begin_generate();
-                state.frontend.skirmish_shell_state.random_map_setup_modal = Some(modal);
+                state.frontend.skirmish_shell_state.set_random_map_setup_modal(Some(modal));
                 ensure!(
-                    crate::app::App::start_random_map_generation(
-                        &mut state.frontend,
+                    crate::app::shell_random_map::start_random_map_generation(
+                        &state.frontend.chrome,
+                        &state.frontend.skirmish_shell_state,
+                        &mut state.frontend.skirmish_aux,
+                        &mut state.frontend.multiplayer_shell_runtime,
                         &state.maps,
-                        &mut state.match_state,
+                        &state.match_state.session,
+                        &mut state.match_state.sim_runtime,
                         &mut state.process_assets,
                         &state.random,
                         &options,
@@ -271,7 +275,7 @@ impl TacticalCaptureSession {
             "tactical swapchain lacks COPY_SRC readback usage"
         );
         ensure!(
-            state.match_state.configured_input_delay_ticks
+            state.match_state.control.configured_input_delay_ticks()
                 == u64::from(profile.launch.input_delay_ticks),
             "configured input delay differs from sealed launch"
         );
@@ -374,12 +378,12 @@ impl TacticalCaptureSession {
             "classification": "AcceptedExplicitFixedBattle",
         }));
 
-        state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
-        state.frontend.shell_first_paint_slide = None;
+        state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
+        state.frontend.chrome.set_first_paint_slide(None);
         state.shell_art.clear_map_preview();
         let accepted_random_map = state
             .frontend
-            .random_map_retention
+            .skirmish_aux.random_map_retention_mut()
             .take_acceptance_for_loading(launch.selected_map_file.as_deref());
         let request = crate::app::loading::pump::LoadingRequest::accepted_skirmish(startup)
             .with_accepted_random_map(accepted_random_map);
@@ -414,16 +418,8 @@ impl TacticalCaptureSession {
         }
 
         if self.preparing_random_map {
-            let (_, step) = crate::app::App::poll_random_map_generation(
-                &mut state.frontend,
-                &mut state.match_state.sim_runtime,
-                &mut state.process_assets,
-                &state.random,
-            );
-            if let Some(step) = step {
-                crate::app::App::apply_step(state, step);
-            }
-            if state.frontend.random_map_generation.is_some() {
+            let _ = crate::app::App::poll_random_map_generation(state);
+            if state.frontend.skirmish_aux.random_map_generation().is_some() {
                 return Ok(());
             }
             ensure!(
@@ -431,38 +427,24 @@ impl TacticalCaptureSession {
                     state
                         .frontend
                         .skirmish_shell_state
-                        .random_map_setup_modal
+                        .random_map_setup_modal()
                         .as_ref()
                         .map(|modal| modal.accept()),
                     Some(crate::ui::skirmish_shell::AcceptOutcome::Commit(_))
                 ),
                 "random-map setup did not produce an accepted candidate"
             );
-            crate::app::App::accept_random_map_setup(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
-                &state.process_assets,
-            );
+            crate::app::App::accept_random_map_setup(state);
             self.preparing_random_map = false;
             self.begin_accepted_loading(state)?;
             self.failure_stage = "loading".to_owned();
             return Ok(());
         }
 
-        match state.frontend.screen {
+        match state.frontend.chrome.screen() {
             GameScreen::Loading => return Ok(()),
             GameScreen::InGame => {}
-            GameScreen::MissionResult {
-                ref title,
-                ref detail,
-            } => bail!("{title}: {detail}"),
+            GameScreen::MissionResult { title, detail } => bail!("{title}: {detail}"),
             _ if !self.controller.initialized() => {
                 bail!("tactical startup left Loading before accepted InGame installation")
             }
@@ -475,8 +457,8 @@ impl TacticalCaptureSession {
         if !self.controller.initialized() {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -490,8 +472,8 @@ impl TacticalCaptureSession {
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -798,7 +780,7 @@ impl TacticalCaptureSession {
     ) -> Result<()> {
         let profile = self.request.profile()?;
         ensure!(
-            frontend.screen == GameScreen::InGame,
+            *frontend.chrome.screen() == GameScreen::InGame,
             "Rust L0 is not InGame"
         );
         ensure!(
@@ -886,8 +868,7 @@ impl TacticalCaptureSession {
         );
 
         let loaded = match_state
-            .loaded_map_source
-            .as_ref()
+            .map_meta.source()
             .context("loaded map source evidence is absent")?;
         let (logical_name, source_archive, entry_id, payload_len, payload_sha256) = match loaded {
             crate::map::source::LoadedMapSource::Mix {
@@ -1047,7 +1028,7 @@ impl TacticalCaptureSession {
                 match_state.startup.startup(),
                 match_state.startup.receipt(),
             ),
-            in_game: frontend.screen == GameScreen::InGame,
+            in_game: *frontend.chrome.screen() == GameScreen::InGame,
             local_owner: owner.clone(),
             match_ended,
             entities,
@@ -1088,7 +1069,7 @@ impl TacticalCaptureSession {
             return Ok(false);
         }
         ensure!(
-            frontend.screen == GameScreen::InGame,
+            *frontend.chrome.screen() == GameScreen::InGame,
             "tactical render observation is not InGame"
         );
         let (ready, render_evidence) = if self.request.map_profile().is_some() {
@@ -1208,7 +1189,7 @@ impl TacticalCaptureSession {
         let aperture = crate::app::presentation::sidebar_render::active_minimap_screen_rect(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &match_state.sim_runtime,
             &match_state.match_presentation,
             rules,
@@ -1225,8 +1206,8 @@ impl TacticalCaptureSession {
             aperture,
             insets,
             [
-                renderer.render_width(&frontend.screen),
-                renderer.render_height(&frontend.screen),
+                renderer.render_width(frontend.chrome.screen()),
+                renderer.render_height(frontend.chrome.screen()),
             ],
         )?;
         let sidebar = drawn_sidebar.context("production render emitted no SidebarView")?;
@@ -1235,7 +1216,7 @@ impl TacticalCaptureSession {
         let panel_contains_aperture = aperture.x >= sidebar.panel_rect.x
             && aperture.y >= 0.0
             && aperture.x + aperture.w <= sidebar.panel_rect.x + sidebar.panel_rect.w
-            && aperture.y + aperture.h <= renderer.render_height(&frontend.screen) as f32;
+            && aperture.y + aperture.h <= renderer.render_height(frontend.chrome.screen()) as f32;
         let cursor_id = match_state
             .current_cursor_feedback_kind(
                 platform,

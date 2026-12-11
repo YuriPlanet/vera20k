@@ -63,7 +63,8 @@
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
 //! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
-//! and `OreGathering.FramesPerDir`), and the power plant enhancers (a
+//! and `OreGathering.FramesPerDir`), the per-projectile gravity (a
+//! `[Projectiles]` entry's `Gravity=`), and the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,

@@ -1176,7 +1176,7 @@ pub fn route_mouse_button(
         if routed == ChromeRoute::Consumed {
             match_state
                 .input
-                .tactical_mouse
+                .tactical_mouse_mut()
                 .record_viewer_button(button, pressed);
         }
         if fired.is_some_and(|(node, _)| node == arrow) {

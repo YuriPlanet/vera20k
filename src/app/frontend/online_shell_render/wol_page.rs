@@ -31,7 +31,7 @@ fn side(
     match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<crate::ui::sidebar::SidebarTheme> {
-    (frontend.screen == crate::app::GameScreen::InGame).then(|| {
+    (*frontend.chrome.screen() == crate::app::GameScreen::InGame).then(|| {
         crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules)
     })
 }
@@ -151,7 +151,7 @@ fn paint_surrender_box(
     strings: &Strings,
 ) -> WolLobbyPaint {
     use crate::app::input::surrender::{self, BODY, SurrenderButton};
-    let layout = surrender::layout(renderer, &frontend.screen);
+    let layout = surrender::layout(renderer, frontend.chrome.screen());
     let mut paint = paint_box(shell_art, frontend, match_state, rules, layout.dialog);
     let Some(root) = surrender::root(match_state.match_presentation) else {
         return paint;
@@ -448,7 +448,7 @@ pub(crate) fn surrender_draw(
     }
     let raster = crate::app::presentation::window_ui::dialog_raster(
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         match_state.input,
     );
     let frame_raster = renderer

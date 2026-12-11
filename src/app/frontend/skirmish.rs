@@ -22,7 +22,7 @@ use crate::rules::skirmish_colors::SkirmishColorMode;
 use crate::sim::scenario_bootstrap::normalized_launch_slots;
 use crate::skirmish_launch::SkirmishLaunchSession;
 
-pub(crate) fn house_color_map_for_launch_session(
+pub fn house_color_map_for_launch_session(
     session: &SkirmishLaunchSession,
     house_roster: &HouseRoster,
     schemes: &[ColorSchemeEntry],
@@ -66,18 +66,18 @@ pub(crate) fn house_color_map_for_launch_session(
 
 /// Resident overlay, bridge and radar presentation derived from already-bound
 /// registries and explicit display descriptors. It owns no gameplay frames.
-pub(crate) struct OverlayPresentationAssets {
-    pub(crate) overlay_atlas: Option<OverlayAtlas>,
-    pub(crate) bridge_atlas: Option<BridgeAtlas>,
-    pub(crate) overlay_names: BTreeMap<u8, String>,
-    pub(crate) overlay_radar_colors: HashMap<(u8, u8), [u8; 3]>,
+pub struct OverlayPresentationAssets {
+    pub overlay_atlas: Option<OverlayAtlas>,
+    pub bridge_atlas: Option<BridgeAtlas>,
+    pub overlay_names: BTreeMap<u8, String>,
+    pub overlay_radar_colors: HashMap<(u8, u8), [u8; 3]>,
 }
 
 /// Build resident images from the current world descriptors. Fresh loading
 /// supplies its connected authored overlays; saved loading supplies restored
 /// damage/connectivity bytes unchanged. Neither registry readers nor wall
 /// topology writers run at this asset-only boundary.
-pub(crate) fn build_overlay_presentation(
+pub fn build_overlay_presentation(
     overlays: &[OverlayEntry],
     terrain_objects: &[TerrainObject],
     asset_manager: &AssetManager,
@@ -214,7 +214,7 @@ pub(crate) fn build_overlay_presentation(
     }
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use crate::map::houses::HouseDefinition;

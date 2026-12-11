@@ -977,7 +977,7 @@ pub fn aim_touch(
                 && !ctx
                     .match_state
                     .input
-                    .touch_mapper
+                    .touch_mapper()
                     .tracks_finger(active_capture.id));
         if stale {
             hud(|hud| hud.aim_radar_touch = None);
@@ -1063,8 +1063,8 @@ pub fn aim_touch(
         return output;
     }
     let lone_tracked = !ended
-        && ctx.match_state.input.touch_mapper.tracks_finger(touch_id)
-        && ctx.match_state.input.touch_mapper.tracked_count() == 1;
+        && ctx.match_state.input.touch_mapper().tracks_finger(touch_id)
+        && ctx.match_state.input.touch_mapper().tracked_count() == 1;
     if !lone_tracked {
         drop_aim_clicks(&mut output);
         return output;
@@ -1245,7 +1245,7 @@ fn poll_long_press(ctx: &mut MobileHudCtx<'_>) -> bool {
         return false;
     }
     let now = crate::util::time::Instant::now();
-    let Some(origin) = ctx.match_state.input.touch_mapper.poll_held(now) else {
+    let Some(origin) = ctx.match_state.input.touch_mapper_mut().poll_held(now) else {
         return false;
     };
     ctx.match_state.input.set_cursor_from_window_in_screen(
@@ -1256,14 +1256,14 @@ fn poll_long_press(ctx: &mut MobileHudCtx<'_>) -> bool {
         origin.y as f32,
     );
     if long_press(ctx) {
-        ctx.match_state.input.touch_mapper.end_held();
+        ctx.match_state.input.touch_mapper_mut().end_held();
         return false;
     }
     // The mapper's own events would only move the cursor there and press.
     let _ = ctx
         .match_state
         .input
-        .touch_mapper
+        .touch_mapper_mut()
         .begin_held_box(winit::event::DeviceId::dummy());
     true
 }

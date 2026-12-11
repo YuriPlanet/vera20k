@@ -85,8 +85,7 @@ impl MapPictures {
             None => {
                 let paths = &config.game_config()?.paths;
                 let mod_folder = mods
-                    .active
-                    .as_ref()
+                    .active()
                     .map(|active| paths.mods_dir().join(&active.folder));
                 let folder = super::generation_folder(
                     &paths.map_pictures_dir(),
@@ -114,7 +113,7 @@ impl MapPictures {
         }
         if let Some(map) = map.filter(|_| draw) {
             let mut request = MapPictureRequest::for_menus(map, sha256, output);
-            request.prepared_mod = mods.active.as_ref().and_then(|active| {
+            request.prepared_mod = mods.active().and_then(|active| {
                 active
                     .dir
                     .is_prepared()

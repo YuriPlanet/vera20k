@@ -57,8 +57,8 @@ impl App {
         }
         let mut report = serde_json::to_value(report).expect("launch report serializes");
         report["map"] =
-            serde_json::to_value(&match_state.loaded_map_source).expect("map source serializes");
-        report["map_name"] = json!(match_state.map_basic.name);
+            serde_json::to_value(&match_state.map_meta.source()).expect("map source serializes");
+        report["map_name"] = json!(match_state.map_meta.basic().name);
         report["local_house"] = json!(match_state.local_player_owner());
         report["seed"] = json!(sim.map(|sim| sim.session().seed().to_string()));
         // Null means the native score owner did not finalize a score (e.g.
@@ -115,7 +115,7 @@ impl App {
                     state
                         .external_launch
                         .error()
-                        .or(state.frontend.main_menu_shell_error.as_deref())
+                        .or(state.frontend.main_menu.shell_error())
                 })
             })
             .map(str::to_owned);

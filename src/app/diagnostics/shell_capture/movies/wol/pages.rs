@@ -101,7 +101,7 @@ impl WolCapture {
     /// former pager shortcut must both leave the player in control.
     pub(super) fn ingame_page(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let on_battlefield = |state: &AppState| {
-            state.frontend.screen == GameScreen::InGame
+            *state.frontend.chrome.screen() == GameScreen::InGame
                 && state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Closed
                 && !crate::app::shell_wol::page::open(state.frontend.wol.as_ref())
         };
@@ -411,7 +411,7 @@ impl WolCapture {
         for x in [rect.x + rect.w - 2, rect.x + 3] {
             set_window_pointer_to_rect_center(
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &mut state.match_state.input,
                 RectPx::new(x, rect.y, 1, rect.h),
             );

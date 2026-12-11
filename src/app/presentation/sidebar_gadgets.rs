@@ -117,7 +117,7 @@ pub fn update_sidebar_gadget_state(
     // PlanningMode button on for Planning__StartMode's 0x11C7 and off for
     // EndMode's 0x11C8, so its look follows the PlanMgr owner's mode every
     // frame, whatever ended or started it (hotkey, committed plan, focus loss).
-    let planning = match_state.input.planning.active();
+    let planning = match_state.input.planning().active();
     match_state
         .match_presentation
         .sidebar_mut().gadgets_mut()

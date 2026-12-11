@@ -18,8 +18,8 @@ pub(crate) fn commit_prepared_load(
     crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let frontend_view = state
         .frontend
@@ -39,7 +39,7 @@ pub(crate) fn commit_prepared_load(
         wall_ms,
     );
     crate::app::chrono_screen::retire(
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &mut state.match_state.presentation_mut(),
         &mut state.audio,
         wall_ms,
@@ -71,8 +71,8 @@ pub(crate) fn commit_prepared_load(
     let reset_screen_shake = crate::app::should_reset_scenario_screen_shake(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -95,7 +95,7 @@ pub(crate) fn commit_prepared_load(
     );
     // All preparation has succeeded. Surface allocation and saved camera
     // conversion now use the tactical upscaler dimensions on either route.
-    state.frontend.screen = crate::ui::game_screen::GameScreen::InGame;
+    state.frontend.chrome.set_screen(crate::ui::game_screen::GameScreen::InGame);
     // A validated saved timeline replaces the outgoing fresh-L0 evidence and
     // remains available to the ordinary pump and exact diagnostic stepping.
     state.process_assets.refresh_campaigns_if_available();
@@ -177,8 +177,8 @@ pub(crate) fn commit_prepared_load(
     // Load rearms614; reapply physical audio without a new pause acquisition.
     state
         .match_state
-        .resume_pause(&state.frontend.screen, &mut state.audio, wall_ms);
-    state.match_state.sandbox_full_visibility = false;
+        .resume_pause(state.frontend.chrome.screen(), &mut state.audio, wall_ms);
+    state.match_state.control.set_sandbox_full_visibility(false);
     let runtime = state
         .match_state
         .sim_runtime
@@ -203,8 +203,8 @@ pub(crate) fn commit_prepared_load(
         theater_ext,
     };
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     crate::app::loading::transitions::install_world_presentation(
         &state.platform,
@@ -225,8 +225,8 @@ pub(crate) fn commit_prepared_load(
     // included, so the rebuilt radar starts from the loaded House's radar.
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -244,7 +244,7 @@ pub(crate) fn commit_prepared_load(
     let tactical_w = crate::app::input::camera::tactical_viewport_size(
         &state.platform,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
     )
@@ -252,8 +252,8 @@ pub(crate) fn commit_prepared_load(
     state.match_state.messages.reset_for_restore(tactical_w);
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let mut ctx = state.match_state.message_ctx(
         &state.platform,
@@ -268,8 +268,8 @@ pub(crate) fn commit_prepared_load(
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -408,7 +408,7 @@ pub(crate) fn commit_prepared_load(
     crate::app::input::camera::restore_tactical_view(
         &state.platform,
         &mut state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         input,
         world,
         &state.settings,
@@ -422,8 +422,8 @@ pub(crate) fn commit_prepared_load(
         .network_quality
         .reset(state.platform.frame_pacer.total_render_deferrals());
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let frontend_view = state
         .frontend
@@ -447,7 +447,7 @@ pub(crate) fn commit_prepared_load(
     let power_budget = crate::app::presentation::building_anim::power_bar_budget_px(
         &state.platform,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &state.match_state.match_presentation,
         &state.settings,
     );
@@ -468,7 +468,7 @@ pub(crate) fn commit_prepared_load(
     // match does; `client_on_start` comes with its first frame.
     let ui_sources = match (
         state.process_assets.manager(),
-        state.match_state.loaded_map_source.as_ref(),
+        state.match_state.map_meta.source(),
     ) {
         (Some(assets), Some(map_source)) => crate::app::ui_modules::UiModuleSources::read_restored(
             assets,
@@ -484,8 +484,7 @@ pub(crate) fn commit_prepared_load(
     let mod_key = state
         .frontend
         .mods
-        .active
-        .as_ref()
+        .active()
         .map(|active| crate::app::mods::name_and_version(active.dir.path(), &active.folder).0)
         .unwrap_or_else(|| "RA2".to_owned());
     let frontend = state

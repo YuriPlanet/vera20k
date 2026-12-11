@@ -77,6 +77,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-heal-base-no-scatter.sav` | `524eb5206f` (Phobos crate improvements with `HealBaseNoScatter`) | `skirmish` |
 | `phobos-alternate-flh-and-heal-base.sav` | merged writer (Phobos AlternateFLHs and `HealBaseNoScatter`) | `skirmish` |
 | `phobos-missing-cameo.sav` | `601c371f9b` (Phobos `MissingCameo` runtime switch) | `skirmish` |
+| `phobos-veinhole-weeds.sav` | `abb143b0ea` (Phobos veinhole monsters, weeder harvesting and weeds) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -227,6 +228,12 @@ The `phobos-missing-cameo` writer adds Phobos' retained
 `[AudioVisual] MissingCameo=` name, layout `0xF238D1CA`. Saves from the
 airburst writer and every older writer fill the field with `XXICON.SHP`; an
 empty string would clear the name instead of restoring the stock placeholder.
+
+The `phobos-veinhole-weeds` writer adds the veinhole monster runtime, the cell and
+centre indexes it owns, the per-animation `IsAnimAttached` source flag and the
+attached-vein cell set, layout `0xEF6AD7E4`. Every older world fills no monster,
+empty indexes, `false` and an empty set, which is the state a map without veinholes
+played.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

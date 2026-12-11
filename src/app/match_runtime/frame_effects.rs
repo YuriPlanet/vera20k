@@ -42,13 +42,13 @@ pub(crate) fn apply_deferred_effects(
                     .map(|rt| &rt.resources.rules);
                 // The tick already issued the PLANCOMMIT; without a world
                 // this leaves the mode and queues EndPlanningModeSound only.
-                let input = &mut match_state.input;
-                let _ = input.planning.set_active(
+                let (planning, selection_state) = match_state.input.planning_and_selection_mut();
+                let _ = planning.set_active(
                     false,
                     None,
                     rules,
-                    &mut input.selection_state,
-                    &mut match_state.match_audio.sound_events,
+                    selection_state,
+                    match_state.match_audio.sound_events_mut(),
                 );
             }
             DeferredEffect::ProductionRequestCleared(type_id) => match_state

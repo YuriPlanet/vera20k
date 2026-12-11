@@ -5,11 +5,9 @@
 
 use super::SkirmishShellChromeAtlas;
 use super::chrome::type3_button_frames;
-use super::gui_paint::{ButtonArt, GuiStyle, paint_gui_with};
+use super::gui_paint::{ButtonArt, GuiStyle, POPUP_DEPTHS, paint_gui_with};
 use super::text::button_label_color_for_disabled;
-use super::wol_lobby::POPUP_DEPTHS;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
 use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -18,6 +16,7 @@ use crate::render::hud_paint::Material;
 use crate::render::shell_paint;
 use crate::render::shell_text::ShellTextDraw;
 use crate::ui::shell::controller::DialogController;
+use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::ui::skirmish_shell::game_options::{GameOptionsControl, GameOptionsLayout, sync};
 
 /// The open box's art and controls, then its text, over the page: the
@@ -29,21 +28,20 @@ pub(super) fn push_game_options_box(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    shell: &SkirmishShellState,
     dialogs: &mut DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
     layout: &GameOptionsLayout,
 ) {
-    let shell = &frontend.skirmish_shell_state;
     // The Superweapons page is the top dialog while it is open. Syncing Game
     // Options under it would push Game Options over the page, and the page's
     // own sync would push the page again, on every redraw.
-    if shell.superweapons.is_some() {
+    if shell.superweapons().is_some() {
         return;
     }
-    let Some(open) = shell.game_options else {
+    let Some(open) = shell.game_options() else {
         return;
     };
     let Some(root) = sync(dialogs, &open, layout) else {

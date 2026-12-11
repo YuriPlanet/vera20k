@@ -287,7 +287,7 @@ impl OpeningCapture {
                 installed_campaign_runtime_receipt(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state,
                     &state.settings,
                 )?
@@ -295,7 +295,7 @@ impl OpeningCapture {
                 campaign_runtime_receipt(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.match_state,
                     &state.settings,
                 )?
@@ -329,8 +329,8 @@ impl OpeningCapture {
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -373,7 +373,7 @@ impl OpeningCapture {
         if self.ready(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.match_state,
             &state.settings,
         )? {
@@ -391,8 +391,8 @@ impl OpeningCapture {
         ) && !locked
         {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             self.issue_campaign_encounter_orders(
                 &state.platform,
@@ -410,8 +410,8 @@ impl OpeningCapture {
             && !locked
         {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             self.issue_trace_push_orders(
                 &mut state.match_state,
@@ -430,8 +430,8 @@ impl OpeningCapture {
             self.replay_timer_actions(&mut state.match_state.sim_runtime)?;
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -452,7 +452,7 @@ impl OpeningCapture {
             && mid_pan(&camera::saved_tactical_view(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &state.match_state.input,
                 state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
@@ -465,23 +465,23 @@ impl OpeningCapture {
             let before = camera::saved_tactical_view(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &state.match_state.input,
                 state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
             );
-            let depth = state.match_state.input.cursor_visibility.level();
+            let depth = state.match_state.input.cursor_visibility().level();
             let saved_runtime = installed_campaign_runtime_receipt(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &state.match_state,
                 &state.settings,
             )?;
             let path = crate::app::persistence::commands::save_game(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &mut state.match_state,
                 &state.persistence,
                 &state.settings,
@@ -498,7 +498,7 @@ impl OpeningCapture {
             let after = camera::saved_tactical_view(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &state.match_state.input,
                 state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
@@ -508,13 +508,13 @@ impl OpeningCapture {
                 "ordinary load changed the retained pan trajectory"
             );
             ensure!(
-                state.match_state.input.cursor_visibility.level() == depth,
+                state.match_state.input.cursor_visibility().level() == depth,
                 "ordinary load changed outgoing cursor display depth"
             );
             let loaded_runtime = installed_campaign_runtime_receipt(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &state.match_state,
                 &state.settings,
             )?;
@@ -528,15 +528,15 @@ impl OpeningCapture {
                 "sha256": crate::util::sha256::sha256_hex(&saved_bytes),
                 "view_before": before, "view_after": after,
                 "cursor_depth_before": depth,
-                "cursor_depth_after": state.match_state.input.cursor_visibility.level(),
+                "cursor_depth_after": state.match_state.input.cursor_visibility().level(),
                 "saved_runtime": saved_runtime, "loaded_runtime": loaded_runtime,
                 "rng_limit": "LoadScenario resets Scenario RNG; Main and MapGen are retained by their existing owners",
                 "format": "VERA snapshot; native SAV wire compatibility is not claimed",
             }));
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -593,8 +593,8 @@ impl OpeningCapture {
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -649,7 +649,7 @@ impl OpeningCapture {
         let path = crate::app::persistence::commands::save_game(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &mut state.match_state,
             &state.persistence,
             &state.settings,
@@ -684,8 +684,8 @@ impl OpeningCapture {
             receipt.tick_after,
             &crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -755,7 +755,7 @@ impl OpeningCapture {
             let path = save_game(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &mut state.match_state,
                 &state.persistence,
                 &state.settings,
@@ -774,7 +774,7 @@ impl OpeningCapture {
                 let path = save_game(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.match_state,
                     &state.persistence,
                     &state.settings,
@@ -791,8 +791,8 @@ impl OpeningCapture {
                 self.loaded_frame = Some(installed_frame(&state.match_state.sim_runtime)?);
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -810,13 +810,13 @@ impl OpeningCapture {
             }
             return Ok(());
         };
-        let depth_before = state.match_state.input.cursor_visibility.level();
+        let depth_before = state.match_state.input.cursor_visibility().level();
         if !locked || depth_before >= 0 {
             return Ok(());
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         App::enter_in_game_menu_state(
             &mut state.platform,
@@ -838,8 +838,8 @@ impl OpeningCapture {
         );
         try_load_save_file(state, &unlocked).context("load the unlocked save in the lock")?;
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         App::enter_in_game_menu_state(
             &mut state.platform,
@@ -861,19 +861,19 @@ impl OpeningCapture {
         );
         self.loaded_frame = Some(installed_frame(&state.match_state.sim_runtime)?);
         let locked_after = state.match_state.is_input_locked();
-        let depth_after = state.match_state.input.cursor_visibility.level();
+        let depth_after = state.match_state.input.cursor_visibility().level();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
         let cursor_targets_after = state.match_state.cursor_targets(&state.config, rules);
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         let software_cursor_active = crate::app::state::use_software_cursor(
             &state.platform,
@@ -894,7 +894,7 @@ impl OpeningCapture {
                 &state.config,
                 &state.renderer,
                 software_cursor_active,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &mut state.match_state.presentation_mut(),
                 rules_source,
                 &state.shell_rules,
@@ -915,8 +915,8 @@ impl OpeningCapture {
         }));
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1194,7 +1194,7 @@ impl OpeningCapture {
             camera::center_camera_on_cell(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 input,
                 world,
                 settings,
@@ -1266,7 +1266,7 @@ impl OpeningCapture {
         high_terrain: crate::render::locomotor_visual::HighTerrainLift,
     ) -> Result<Value> {
         ensure!(
-            self.ready(platform, renderer, &frontend.screen, match_state, settings)?,
+            self.ready(platform, renderer, frontend.chrome.screen(), match_state, settings)?,
             "opening readback missed its selected checkpoint"
         );
         Ok(json!({
@@ -1463,11 +1463,11 @@ fn opening_observation(
         "input_locked": sim.session().input_locked(),
         "scenario_timer": sim.session().scenario_timer_view().map(|(remaining, caption)|
             json!({"remaining": remaining, "caption": caption})),
-        "cursor_depth": match_state.input.cursor_visibility.level(),
+        "cursor_depth": match_state.input.cursor_visibility().level(),
         "camera": camera::saved_tactical_view(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &match_state.input,
             match_state.match_presentation.sidebar_layout_spec(),
             settings,
@@ -1495,7 +1495,7 @@ fn opening_observation(
 /// binding is reported rather than invoking its unrelated gameplay command.
 fn probe_arrow_edge(state: &mut AppState, locked: bool) -> Result<Value> {
     let key = Key::Named(NamedKey::ArrowRight);
-    let resolution = state.match_state.input.hotkey_bindings.resolve_event(
+    let resolution = state.match_state.input.hotkey_bindings().resolve_event(
         &key,
         KeyLocation::Standard,
         state.match_state.input.hotkey_modifiers(),
@@ -1538,34 +1538,34 @@ fn probe_arrow_edge(state: &mut AppState, locked: bool) -> Result<Value> {
 fn probe_locked_mouse_edges(state: &mut AppState) -> Result<Value> {
     use crate::app::input_driver::handle_mouse_input;
     ensure!(
-        state.match_state.input.tactical_mouse.left_held(),
+        state.match_state.input.tactical_mouse().left_held(),
         "authored lock discarded the pre-lock physical left press"
     );
     ensure!(
-        !state.match_state.input.tactical_mouse.is_captured()
-            && !state.match_state.input.selection_state.is_band_box_active(),
+        !state.match_state.input.tactical_mouse().is_captured()
+            && !state.match_state.input.selection_state().is_band_box_active(),
         "authored lock retained the pre-lock tactical gesture"
     );
     handle_mouse_input(state, MouseButton::Left, ElementState::Released);
     ensure!(
-        !state.match_state.input.tactical_mouse.left_held(),
+        !state.match_state.input.tactical_mouse().left_held(),
         "physical left release during the input lock was discarded"
     );
     handle_mouse_input(state, MouseButton::Left, ElementState::Pressed);
     ensure!(
-        state.match_state.input.tactical_mouse.left_held()
-            && !state.match_state.input.tactical_mouse.is_captured(),
+        state.match_state.input.tactical_mouse().left_held()
+            && !state.match_state.input.tactical_mouse().is_captured(),
         "locked left press must update physical state without taking capture"
     );
     handle_mouse_input(state, MouseButton::Right, ElementState::Pressed);
     ensure!(
-        state.match_state.input.tactical_mouse.right_held()
-            && !state.match_state.input.tactical_mouse.is_captured(),
+        state.match_state.input.tactical_mouse().right_held()
+            && !state.match_state.input.tactical_mouse().is_captured(),
         "locked right press must update physical state without taking capture"
     );
     handle_mouse_input(state, MouseButton::Right, ElementState::Released);
     ensure!(
-        !state.match_state.input.tactical_mouse.right_held(),
+        !state.match_state.input.tactical_mouse().right_held(),
         "physical right release during the input lock was discarded"
     );
     Ok(
@@ -1591,15 +1591,15 @@ fn probe_right_drag_pans(state: &mut AppState) -> bool {
     state.match_state.input.set_cursor_position(280.0, y);
     handle_cursor_moved_in_game(state);
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let pan = {
         let (input, world) = state.match_state.camera_mut();
         camera::poll_mouse_scroll(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             input,
             world,
             rules_source,
@@ -1617,7 +1617,7 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
     use crate::app::input_driver::handle_cursor_moved_in_game;
     use crate::app::input_driver::handle_mouse_input;
     ensure!(
-        state.match_state.input.tactical_mouse.left_held(),
+        state.match_state.input.tactical_mouse().left_held(),
         "physical left press did not survive until authored unlock"
     );
     let cursor = (
@@ -1631,15 +1631,15 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
     state.match_state.input.set_cursor_position(240.0, y);
     handle_cursor_moved_in_game(state);
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let pan_while_left = {
         let (input, world) = state.match_state.camera_mut();
         camera::poll_mouse_scroll(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             input,
             world,
             rules_source,
@@ -1658,15 +1658,15 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
     state.match_state.input.set_cursor_position(280.0, y);
     handle_cursor_moved_in_game(state);
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let pan = {
         let (input, world) = state.match_state.camera_mut();
         camera::poll_mouse_scroll(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             input,
             world,
             rules_source,
@@ -1680,9 +1680,9 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
     );
     handle_mouse_input(state, MouseButton::Right, ElementState::Released);
     ensure!(
-        !state.match_state.input.tactical_mouse.is_captured()
-            && !state.match_state.input.tactical_mouse.left_held()
-            && !state.match_state.input.tactical_mouse.right_held(),
+        !state.match_state.input.tactical_mouse().is_captured()
+            && !state.match_state.input.tactical_mouse().left_held()
+            && !state.match_state.input.tactical_mouse().right_held(),
         "pointer regression probe retained a physical button or capture"
     );
     state.match_state.input.set_cursor_position(cursor.0, cursor.1);

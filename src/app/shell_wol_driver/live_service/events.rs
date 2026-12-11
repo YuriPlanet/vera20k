@@ -64,8 +64,8 @@ pub(super) fn apply_event(
             let awaited = lobby::awaits_watch(state.frontend.wol.as_ref(), &id);
             if let Err(error) = service.receive_watch_start(&id, awaited, || {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 let start = prepare_watch(
                     &mut state.frontend,
@@ -373,8 +373,8 @@ pub(super) fn apply_event(
             // still waits for the poll, after the lobby's `map_available`.
             if !state.match_state.session.host() {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 poll_maps(
                     &mut state.frontend,
@@ -490,8 +490,8 @@ pub(super) fn apply_event(
                 .as_u64()
                 .ok_or_else(|| anyhow!("missing map length"))?;
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             maps::available(
                 &mut state.frontend,
@@ -530,8 +530,8 @@ pub(super) fn apply_event(
             let options = p.hosted_pairing(&local).and_then(|pairing| {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -664,8 +664,8 @@ pub(super) fn apply_event(
                     // only its match. Never leave the player's current room.
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -757,8 +757,8 @@ pub(super) fn apply_event(
         "error" => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),

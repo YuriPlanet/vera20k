@@ -415,8 +415,8 @@ impl LiveRoundFlow {
             "Network capture heartbeat: phase={:?}, page={page}, presented={rendered:?}, shell_exit={}, pending_requests={pending}, native_frame={native_frame:?}, timing_fps={fps:?}, max_ahead={max_ahead:?}, local_commands={local_commands:?}, live_wait={live_wait:?}, live_phase={live_phase:?}, setup_humans={setup_humans:?}, bound_rows={bound_rows:?}, seed_present={seed_present}, map_capacity={map_capacity:?}, setup_capacity={setup_capacity:?}, selected_map_present={selected_map_present}, local_row={local_row:?}, local_start={local_start:?}, accept_enabled={accept_enabled:?}, desired_start={desired_start:?}, lobby_shown={lobby_shown}, lobby_wait={lobby_wait}, lobby_message={lobby_message}, slide_first_paint={}, active_slide={:?}",
             self.phase,
             frontend.shell_exit.is_some(),
-            frontend.shell_first_paint_slide.is_some(),
-            frontend.shell_slide_active_shell,
+            frontend.chrome.first_paint_slide().is_some(),
+            frontend.chrome.slide_active_shell(),
         );
         if let (Some(sim), Some(live)) = (sim, match_state.live_network.as_ref()) {
             crate::app::match_runtime::network_match::log_live_progress(
@@ -517,8 +517,8 @@ impl LiveRoundFlow {
     ) -> Result<()> {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -651,8 +651,8 @@ impl LiveRoundFlow {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -841,8 +841,8 @@ impl LiveRoundFlow {
                 };
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -974,7 +974,7 @@ impl LiveRoundFlow {
                 }
             }
             RoundPhase::HostReady | RoundPhase::GuestSetup | RoundPhase::QuickMatch
-                if state.frontend.screen == GameScreen::InGame =>
+                if *state.frontend.chrome.screen() == GameScreen::InGame =>
             {
                 ensure!(
                     state.match_state.live_network.is_some(),
@@ -1068,8 +1068,8 @@ impl LiveRoundFlow {
                 if core.failure.as_ref().is_some_and(|failure| failure.armed()) {
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1083,8 +1083,8 @@ impl LiveRoundFlow {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -1096,7 +1096,7 @@ impl LiveRoundFlow {
                         return Ok(());
                     }
                     self.current_round = Some(
-                        json!({"runtime":core.round_receipt(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, state.match_state.sim_runtime.rules()))?}),
+                        json!({"runtime":core.round_receipt(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()), &state.shell_rules, state.match_state.sim_runtime.rules()))?}),
                     );
                     if self.latency_failure.is_none()
                         && let Some(reason) = core
@@ -1232,11 +1232,10 @@ impl LiveRoundFlow {
                     && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::Score)
                     && state
                         .frontend
-                        .score_page
-                        .as_ref()
+                        .scores.score_page()
                         .is_some_and(|page| page.statics.is_terminal()) =>
             {
-                let page = state.frontend.score_page.as_ref().context("score page")?;
+                let page = state.frontend.scores.score_page().context("score page")?;
                 let visible = page.visible_row_texts();
                 let range = page.visible_range();
                 let expected: Vec<[String; 5]> = page.model.rows[range.clone()]
@@ -1269,7 +1268,7 @@ impl LiveRoundFlow {
                     .context("score Next")?;
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         rect,
                     );
@@ -1289,8 +1288,7 @@ impl LiveRoundFlow {
                 );
                 let model = &state
                     .frontend
-                    .score_page
-                    .as_ref()
+                    .scores.score_page()
                     .context("score page")?
                     .model;
                 let score = json!({"game_number":model.game_number,"elapsed_seconds":model.elapsed_seconds,
@@ -1333,7 +1331,7 @@ impl LiveRoundFlow {
                 .context("score action button")?;
                 set_window_pointer_to_rect_center(
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.match_state.input,
                     rect,
                 );
@@ -1365,7 +1363,7 @@ impl LiveRoundFlow {
                     state.frontend.replays.playing() || state.frontend.shell_exit.is_some(),
                     "online results replay closed before playback finished"
                 );
-                if state.frontend.screen == GameScreen::InGame {
+                if *state.frontend.chrome.screen() == GameScreen::InGame {
                     let runtime = state
                         .match_state
                         .sim_runtime
@@ -1386,7 +1384,7 @@ impl LiveRoundFlow {
                         self.record(frame, "Results replay verified through its recorded ending");
                         App::apply_step(
                             state,
-                            crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                            crate::app::online_steps::ClientStep::ReturnToReplays,
                         );
                         MoviesCapture::restore_neutral_pointer(
                             &state.renderer.gpu,
@@ -1401,7 +1399,7 @@ impl LiveRoundFlow {
                     && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::Replays) =>
             {
                 if self.phase == RoundPhase::ReplayReturn {
-                    App::apply_step(state, crate::app::shell_main_menu::ClientStep::CloseReplays);
+                    App::apply_step(state, crate::app::online_steps::ClientStep::CloseReplays);
                     self.phase = RoundPhase::MainReturn;
                 } else {
                     let path = self.replay_path.as_ref().context("online replay path")?;
@@ -1630,8 +1628,8 @@ impl LiveRoundFlow {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -1891,7 +1889,7 @@ fn join_game_row(state: &mut AppState, row: usize) -> Result<bool> {
 fn click(state: &mut AppState, rect: RectPx) {
     set_window_pointer_to_rect_center(
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &mut state.match_state.input,
         rect,
     );

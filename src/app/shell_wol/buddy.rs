@@ -26,7 +26,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
@@ -177,8 +177,8 @@ pub(super) fn open_dialog(
         timer_at: Instant::now() + TIMER_PERIOD,
         refresh_at: None,
     }));
-    frontend.shell_route = ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    frontend.chrome.set_shell_route(ShellRoute::Wol);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
     super::buddies::restart(frontend);
@@ -194,7 +194,7 @@ pub(super) fn dialog_ended(frontend: &mut FrontendState, dialogs: &mut DialogCon
     }
     super::page::close_received(frontend, dialogs);
     super::leaf::free_art(&mut frontend.wol_art, DIALOG);
-    frontend.shell_route = ShellRoute::Wol;
+    frontend.chrome.set_shell_route(ShellRoute::Wol);
 }
 
 /// The stop paths of Create and Join (`0x0079F4D7`), a failed or refused
@@ -214,7 +214,7 @@ pub(crate) fn stopped(
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
-    if frontend.shell_route == ShellRoute::NetworkSetup {
+    if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
         crate::app::shell_network_setup::abandon_for_wol_runner(
             shell_art,
             frontend,
@@ -364,7 +364,7 @@ fn join_selected(
 ) -> Option<ClientStep> {
     dialog_ended(frontend, dialogs);
     let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     let buddies = &frontend.wol_buddies;
     let name = buddies.selected.clone();
     let status = buddies.status(&name);
@@ -745,7 +745,7 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
         &state.strings,
         &state.renderer,
     );
-    state.frontend.shell_status_line.repaint();
+    state.frontend.chrome.status_line_mut().repaint();
     state.platform.window.request_redraw();
 }
 
@@ -825,8 +825,8 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -865,8 +865,8 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -884,8 +884,8 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -906,8 +906,8 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),

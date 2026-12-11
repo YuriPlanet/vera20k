@@ -50,18 +50,19 @@ ClusterScatter.Max=2.0
 
 BallisticScatter.Min=0.0          ; 格；仅 FlakScatter= 且 Inviso=
 BallisticScatter.Max=              ; 默认 [CombatDamage] BallisticScatter
-Gravity=6.5                       ; 弹道重力；Phobos 关闭时忽略
+Gravity=6.5                       ; 弹道重力；仅显式 Phobos=no 时忽略
 ```
 
 `ClusterScatter` 替换每次 Cluster 后的原版 `RandomRanged(0x100, 0x200)`。
 `BallisticScatter` 替换 Fire 的 flak 放置范围 `0..[CombatDamage]
 BallisticScatter`；两个边界之后仍按原版乘 2。
 
-`Gravity=` 是 Phobos 专用的抛射体弹道重力覆盖。Phobos 关闭时该键仍会读入，
-但实际走原版 `[General] Gravity=`；只有 `rules.phobos()` 打开时才应用覆盖值。
-Phobos 会先经 binary32 解析，因此 `1e39` 变成无穷大并被接受。VERA 会为配置
-身份保留该原始位模式，但运行时把非有限值当作未设置，因为确定性的 x87 子集
-没有无穷大；此时回退到原版 `[General] Gravity=`。
+`Gravity=` 是 Phobos 专用的抛射体弹道重力覆盖。该键会打开 Phobos；显式写
+`[General] Phobos=no` 时才关闭，并改走原版 `[AudioVisual] Gravity=`。只有
+`rules.phobos()` 打开时才应用覆盖值。Phobos 会先经 binary32 解析，因此
+`1e39` 变成无穷大并被接受。VERA 会为配置身份保留该原始位模式，但运行时把
+非有限值当作未设置，因为确定性的 x87 子集没有无穷大；此时回退到原版
+`[AudioVisual] Gravity=`。
 
 ## 激光跟踪
 
@@ -128,4 +129,4 @@ Terrain 也走同一分支：它没有 Techno，所以房屋、类别、生命�
   `AA`/`AAOnly`；碎片分支只读子武器。
 - 经 binary32 转换后为无穷大的 `Gravity=`（例如 `1e39`）会按作者值读入并参与
   配置哈希，但 VERA 的有限 x87 子集在运行时拒绝它并回退到
-  `[General] Gravity=`；Phobos 会把该无穷大带入发射计算。
+  `[AudioVisual] Gravity=`；Phobos 会把该无穷大带入发射计算。

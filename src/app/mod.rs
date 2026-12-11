@@ -48,6 +48,7 @@ pub(crate) use vera20k_app_leaf::app::audio_runtime;
 mod browser_lifecycle;
 pub(crate) mod campaign_defeat;
 pub(crate) mod campaign_victory;
+pub(crate) use vera20k_app_frontend::app::campaign_victory_plan;
 pub(crate) mod cheat_panel;
 pub(crate) mod cheat_panel_runtime;
 pub(crate) use vera20k_app_presentation::app::chrono_screen;
@@ -131,7 +132,8 @@ pub(crate) use vera20k_app_leaf::app::movie_playback;
 pub(crate) use vera20k_app_leaf::app::movie_subtitles;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod network_goodbye;
-pub(crate) mod new_mod;
+pub(crate) use vera20k_app_frontend::app::new_mod;
+pub(crate) mod online_steps;
 pub(crate) use vera20k_app_leaf::app::outcome_banner_art;
 pub(crate) mod persistence;
 pub(crate) use vera20k_app_leaf::app::phobos_version;
@@ -150,6 +152,8 @@ pub(crate) use vera20k_app_presentation::app::radar_movie;
 pub(crate) mod random_map_file;
 #[cfg(all(test, tests_app))]
 mod random_map_lifecycle_tests;
+#[cfg(all(test, tests_app))]
+mod random_map_ramp_end_tests;
 use vera20k_app_leaf::app::recent_replays;
 pub(crate) use vera20k_app_leaf::app::renderer_state;
 #[cfg(feature = "video")]
@@ -159,30 +163,32 @@ pub(crate) use vera20k_app_leaf::app::rules_parts;
 use vera20k_app_leaf::app::saved_games_page;
 pub(crate) use vera20k_app_leaf::app::scenario_catalog;
 pub(crate) use vera20k_app_services::app::services_protocol;
-mod shell_campaign;
+pub(crate) use vera20k_app_frontend::app::shell_campaign;
+pub(crate) mod shell_cursor_context;
+pub(crate) mod shell_driver;
 pub(crate) mod shell_lan;
-mod shell_load_saved_game;
-mod shell_main_menu;
-pub(crate) mod shell_maps;
-mod shell_menu;
+pub(crate) use vera20k_app_frontend::app::shell_load_saved_game;
+pub(crate) use vera20k_app_frontend::app::shell_main_menu;
+pub(crate) use vera20k_app_frontend::app::shell_maps;
+pub(crate) use vera20k_app_frontend::app::shell_menu;
 #[cfg(any(
     windows,
     target_os = "macos",
     target_os = "linux",
     target_os = "android"
 ))]
-mod shell_mod_import;
-mod shell_mods;
-mod shell_movies_credits;
+pub(crate) use vera20k_app_frontend::app::shell_mod_import;
+pub(crate) use vera20k_app_frontend::app::shell_mods;
+pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
 pub(crate) mod shell_network_setup;
-mod shell_random_map;
+pub(crate) use vera20k_app_frontend::app::shell_random_map;
 pub(crate) use vera20k_app_leaf::app::shell_route;
 pub(crate) use vera20k_app_leaf::app::shell_rules;
 pub(crate) use vera20k_app_menus::app::shell_saved_games;
-mod shell_saved_seeds;
-mod shell_skirmish;
-mod shell_skirmish_setups;
-mod shell_skirmish_team_menus;
+pub(crate) use vera20k_app_frontend::app::shell_saved_seeds;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish_setups;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish_team_menus;
 pub(crate) mod shell_wol;
 pub(crate) mod shell_wol_driver;
 pub(crate) use vera20k_app_presentation::app::sidebar_projection;
@@ -209,7 +215,7 @@ pub(crate) use vera20k_app_leaf::app::types;
 pub(crate) use vera20k_app_presentation::app::ui_modules;
 pub(crate) use vera20k_app_leaf::app::ui_sound;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) mod updater;
+pub(crate) use vera20k_app_frontend::app::updater;
 pub(crate) use vera20k_app_leaf::app::web_link;
 use vera20k_app_leaf::app::window_icon;
 pub(crate) use vera20k_app_leaf::app::window_ui_surface;

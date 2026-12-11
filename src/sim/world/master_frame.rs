@@ -80,6 +80,8 @@ pub(crate) enum FrameStep {
     IceGrowth,
     /// Ore growth and spread.
     OreGrowth,
+    /// Phobos/TS veinhole growth and shrink, after the tiberium rungs.
+    Veinhole,
     /// The Firestorm ice chain's solidify pass (`Simulation::solidify_ice`),
     /// after the tiberium updates (LogicClass::AI 0x506f84).
     IceSolidify,
@@ -136,7 +138,7 @@ pub(crate) enum FrameStep {
 }
 
 /// The master frame's steps before its tail, in the order they run.
-pub(crate) const LOGIC_STEPS: [FrameStep; 22] = [
+pub(crate) const LOGIC_STEPS: [FrameStep; 23] = [
     FrameStep::SessionCommands,
     FrameStep::AdmitCommands,
     FrameStep::Triggers,
@@ -144,6 +146,7 @@ pub(crate) const LOGIC_STEPS: [FrameStep; 22] = [
     FrameStep::Lighting,
     FrameStep::IceGrowth,
     FrameStep::OreGrowth,
+    FrameStep::Veinhole,
     FrameStep::IceSolidify,
     FrameStep::BombList,
     FrameStep::Kamikaze,
@@ -172,7 +175,9 @@ impl FrameStep {
             Self::Triggers => phase::TRIGGERS,
             Self::Shroud => phase::SHROUD,
             Self::Lighting => phase::LIGHTING,
-            Self::IceGrowth | Self::OreGrowth | Self::IceSolidify => phase::ORE_GROWTH,
+            Self::IceGrowth | Self::OreGrowth | Self::Veinhole | Self::IceSolidify => {
+                phase::ORE_GROWTH
+            }
             Self::BombList => return None,
             // The presentation anims and particle systems, timed with the
             // shared effects the object pass runs.
@@ -608,6 +613,11 @@ impl Simulation {
                 rules,
                 overlay_registry,
             )?,
+            FrameStep::Veinhole => {
+                if let Some(registry) = overlay_registry {
+                    crate::sim::veinhole::tick(self, rules, registry);
+                }
+            }
             FrameStep::IceSolidify => solidify_ice(
                 self.playfield_bounds(),
                 &self.substrate.entities,

@@ -25,6 +25,10 @@ pub struct PhobosClientSettings {
     /// `[Phobos] ShowPowerPlantEnhancerRange=`, default `no`: the client switch
     /// for the placement-time enhancer rings; the rules switch must also be on.
     pub show_power_plant_enhancer_range: bool,
+    /// `[Phobos] ShowWeedsCounter=`, default `yes` (`Phobos.INI.cpp:110` reads
+    /// with `true`; the static initializer at `:71` is overwritten): the
+    /// client half of the sidebar weed total.
+    pub show_weeds_counter: bool,
 }
 
 impl Default for PhobosClientSettings {
@@ -37,6 +41,7 @@ impl Default for PhobosClientSettings {
             superweapon_sidebar_required_significance: 0,
             show_flash_on_selecting: false,
             show_power_plant_enhancer_range: false,
+            show_weeds_counter: true,
         }
     }
 }
@@ -70,6 +75,7 @@ pub fn read(settings_dir: &Path) -> PhobosClientSettings {
             "ShowPowerPlantEnhancerRange",
             defaults.show_power_plant_enhancer_range,
         ),
+        show_weeds_counter: section.read_bool("ShowWeedsCounter", defaults.show_weeds_counter),
     }
 }
 

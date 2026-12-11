@@ -255,7 +255,7 @@ pub fn sidebar_cameo_wheel(
         at_build_limit,
     );
     if matches!(click.order, Some(sidebar_eva::CameoOrder::Abandon { .. })) {
-        match_state.input.build_repeat.stop(&type_id);
+        match_state.input.build_repeat_mut().stop(&type_id);
     }
     let mut sounds = UiSounds::default();
     if click.sound {
@@ -966,7 +966,7 @@ pub fn sidebar_cameo_press(
                 category,
             )
         });
-    let repeat = &mut match_state.input.build_repeat;
+    let repeat = match_state.input.build_repeat_mut();
     if ctrl_repeat && repeat.stop(type_id) {
         sounds.push(UiSound::GuiBuild);
         return;
@@ -1376,7 +1376,7 @@ pub(crate) fn press_super_weapon_slot(
         crate::app::input::superweapon_cameo::SuperWeaponClick::Target => {
             match_state
                 .input
-                .armed_super_weapon_building
+                .armed_super_weapon_building_mut()
                 .arm(section, building_id);
             let mut ctx = match_state.selection_ctx(
                 platform,
@@ -1406,7 +1406,7 @@ pub(crate) fn press_super_weapon_slot(
             }
         }
         crate::app::input::superweapon_cameo::SuperWeaponClick::Launch(sw_type_id) => {
-            match_state.input.armed_super_weapon_building.clear();
+            match_state.input.armed_super_weapon_building_mut().clear();
             if let Some(owner) = preferred_command_owner(&match_state.sim_runtime) {
                 crate::app::input::commands::queue_super_weapon_click_from_building(
                     &mut match_state.sim_runtime,
@@ -1421,7 +1421,7 @@ pub(crate) fn press_super_weapon_slot(
         }
         _ => {
             if right {
-                match_state.input.armed_super_weapon_building.clear();
+                match_state.input.armed_super_weapon_building_mut().clear();
             }
         }
     }

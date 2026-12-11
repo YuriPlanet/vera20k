@@ -74,11 +74,15 @@ fn save_match(state: &mut AppState) -> Option<String> {
         log::error!("Could not finish the movie's frame for the recovery save: {error}");
         return None;
     }
-    let description = App::current_save_description(&state.match_state, &state.strings);
+    let description = crate::app::shell_load_saved_game::current_save_description(
+        state.match_state.session_mode(),
+        &state.match_state.campaign_names,
+        &state.strings,
+    );
     match crate::app::persistence::commands::save_game(
         &state.platform,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &mut state.match_state,
         &state.persistence,
         &state.settings,

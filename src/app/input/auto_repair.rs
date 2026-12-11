@@ -107,7 +107,7 @@ pub fn frame_pass(
     options_profile: &RetailOptionsProfile,
 ) {
     if !options_profile.auto_repair() {
-        input.auto_repair.sent.clear();
+        input.auto_repair_mut().sent.clear();
         return;
     }
     let Some(owner_name) = sim_runtime.local_player_owner().map(str::to_owned) else {
@@ -135,7 +135,7 @@ pub fn frame_pass(
             owner,
         );
         let orders: Vec<_> = input
-            .auto_repair
+            .auto_repair_mut()
             .orders(&wanting, now, until)
             .into_iter()
             .map(|building| (building, start_sounds(sim, rules, building)))
@@ -152,12 +152,12 @@ pub fn frame_pass(
         )
         .is_none()
         {
-            input.auto_repair.not_sent(entity_id);
+            input.auto_repair_mut().not_sent(entity_id);
             continue;
         }
         // The order lands while it holds the building back, or not at all.
         for sound in sounds {
-            match_audio.quiet.expect(sound, now, until);
+            match_audio.quiet_mut().expect(sound, now, until);
         }
     }
 }

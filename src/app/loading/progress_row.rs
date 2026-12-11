@@ -29,10 +29,10 @@ const LABEL_RIGHT_INSET: i32 = 3;
 /// `0x00642E80/0x00642EF0` measure fifteen copies of the original literal
 /// `W` at `0x008258C0`, with the initialized GAME.FNT. This width is used only
 /// when native leaves the explicit row-width override at -1 (campaign).
-pub(crate) const PROGRESS_ROW_MEASURE_TEXT: &str = "WWWWWWWWWWWWWWW";
+pub const PROGRESS_ROW_MEASURE_TEXT: &str = "WWWWWWWWWWWWWWW";
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LoadingProgressParticipant {
+pub struct LoadingProgressParticipant {
     pub label: String,
     pub variant: Option<crate::render::loading_screen_chrome::LoadingArtVariant>,
     /// HouseType array index this row was launched with. `Game_GetFlagSurface @
@@ -44,11 +44,11 @@ pub(crate) struct LoadingProgressParticipant {
     pub ramp: [crate::assets::pal_file::Color; 16],
     /// Local progress belongs to the synchronous loading cursor. Only remote
     /// slots have an independently service-updated progress value.
-    pub remote_progress: Option<super::pump::LoadingProgressState>,
+    pub remote_progress: Option<super::progress_state::LoadingProgressState>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct LoadingProgressRowSnapshot {
+pub struct LoadingProgressRowSnapshot {
     pub participants: Vec<LoadingProgressParticipant>,
     pub local_player_index: usize,
     /// The player-colour conversion this snapshot resolved its participants
@@ -74,16 +74,16 @@ impl LoadingProgressRowSnapshot {
                     variant: if human.is_observer() {
                         Some(crate::render::loading_screen_chrome::LoadingArtVariant::Observer)
                     } else {
-                        super::pump::loading_art_variant_from_launch_country(human.slot.country)
+                        super::progress_state::loading_art_variant_from_launch_country(human.slot.country)
                     },
                     country_index: human.slot.country.raw_index(),
                     color_index: crate::rules::house_colors::HouseColorIndex(
                         skirmish_colors.entry_for_priority(i32::from(human.slot.color_index)) as u8,
                     ),
-                    backing_rgb: super::pump::FALLBACK_BACKING_RGB,
-                    ramp: super::pump::FALLBACK_PROGRESS_RAMP,
+                    backing_rgb: super::progress_state::FALLBACK_BACKING_RGB,
+                    ramp: super::progress_state::FALLBACK_PROGRESS_RAMP,
                     remote_progress: (index != session.local_player_index)
-                        .then(super::pump::LoadingProgressState::standard_skirmish),
+                        .then(super::progress_state::LoadingProgressState::standard_skirmish),
                 })
                 .collect(),
             local_player_index: session.local_player_index,
@@ -115,7 +115,7 @@ impl LoadingProgressRowSnapshot {
             })
     }
     /// Original6433D0 averages every source row, including observers.
-    pub(super) fn total_fraction(&self, local: &super::pump::LoadingProgressState) -> f64 {
+    pub fn total_fraction(&self, local: &super::progress_state::LoadingProgressState) -> f64 {
         self.participants
             .iter()
             .map(|row| {
@@ -129,7 +129,7 @@ impl LoadingProgressRowSnapshot {
             / 100.0
     }
 
-    pub(super) fn incomplete_remote_indices(&self) -> Vec<usize> {
+    pub fn incomplete_remote_indices(&self) -> Vec<usize> {
         self.participants
             .iter()
             .enumerate()
@@ -144,7 +144,7 @@ impl LoadingProgressRowSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LoadingProgressRowLayout {
+pub struct LoadingProgressRowLayout {
     pub bar_origin: [i32; 2],
     pub icon_origin: Option<[i32; 2]>,
     pub label_rect: RectPx,
@@ -154,7 +154,7 @@ impl LoadingProgressRowLayout {
     /// The row a stretched page draws: the authored meter origin, icon anchor and
     /// label box grown by the same scale as the art around them. Identity on the
     /// retail mapping, which is why the centered-origin cases stay exact.
-    pub(crate) fn scaled(self, scale: ShellScale) -> Self {
+    pub fn scaled(self, scale: ShellScale) -> Self {
         Self {
             bar_origin: scale.scale_point(self.bar_origin),
             icon_origin: self.icon_origin.map(|origin| scale.scale_point(origin)),
@@ -166,7 +166,7 @@ impl LoadingProgressRowLayout {
 /// Original meter placement and row-width policy. The campaign point comes
 /// from the already executed `0x00552BE0` layout; it has no width override.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LoadingProgressRowPlacement {
+pub enum LoadingProgressRowPlacement {
     StandardSkirmish {
         render_size: [u32; 2],
         participants: usize,
@@ -184,7 +184,7 @@ pub(crate) enum LoadingProgressRowPlacement {
 /// `scale` is the loading screen's mapping: the standard row is measured in the
 /// authored viewport and grown by it, while the campaign point arrives already in
 /// window pixels from that layout's own owner.
-pub(crate) fn layout_loading_progress_row(
+pub fn layout_loading_progress_row(
     placement: LoadingProgressRowPlacement,
     bar_size: [i32; 2],
     side_icon_size: Option<[i32; 2]>,
@@ -283,7 +283,7 @@ pub(crate) fn layout_loading_progress_row(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 

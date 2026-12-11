@@ -889,7 +889,7 @@ pub(crate) fn view(
             });
         }
     }
-    let bounds = frontend.skirmish_shell_state.trackbar_bounds;
+    let bounds = frontend.skirmish_shell_state.trackbar_bounds();
     let options = &launch.options;
     let trackbars = vec![
         SetupTrackbar {

@@ -14,30 +14,21 @@
 use std::borrow::Cow;
 
 use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
 
 use vera20k_gui::InputEvent;
 
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
-use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
-use crate::app::frontend::state::FrontendState;
-use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use crate::app::input::state::MatchInputState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::startup::Startup;
-pub(crate) use crate::app::startup::{Action, CardUi};
+pub use crate::app::startup::{Action, CardUi};
 use crate::app::strings::Strings;
-use crate::app::{App, AppState, BUILD_STAMP};
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::text_engine::fonts::{BASELINE, CAP_HEIGHT};
 use crate::ui::asset_import::AssetImport;
-use crate::ui::pause_menu::{InGameMenuState, ModalOutcome};
 use crate::ui::shell::geom::RectPx;
 use crate::util::folder_picker::Pick;
 
@@ -63,210 +54,22 @@ fn action_label(action: Action, strings: &Strings) -> Cow<'_, str> {
     strings.label(key, fallback).into()
 }
 
-/// Carry out a pressed button ([`handle_event`]'s [`CardEvent::Pressed`]):
-/// an entry step, since a button can leave the match or its result.
-pub(crate) fn commit_action(action: Action, state: &mut AppState, event_loop: &ActiveEventLoop) {
-    match action {
-        // A startup failure must not write defaults over the retail profile.
-        Action::Quit => event_loop.exit(),
-        Action::BackToMenu => App::leave_mission_result_screen(state),
-        Action::WatchReplay => App::apply_step(
-            state,
-            crate::app::shell_main_menu::ClientStep::WatchReplay(
-                crate::app::frontend::shell_transition::ShellSlideKind::Score,
-            ),
-        ),
-        Action::Resume => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            App::enter_in_game_menu_state(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                InGameMenuState::Closed,
-            )
-        }
-        Action::Abort => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            App::enter_in_game_menu_state(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                InGameMenuState::AbortConfirm,
-            )
-        }
-        Action::Leave => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            App::apply_in_game_modal_outcome(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                ModalOutcome::LeaveMatch { destruct: false },
-            )
-        }
-        // The import dialog is self-contained: it owns the step, and the
-        // picker itself belongs to the platform (`ui::asset_import`).
-        Action::ImportAssets => {
-            state.startup.asset_import_mut().open();
-            state.platform.window.request_redraw();
-        }
-        Action::Choose(pick) => {
-            if !crate::ui::asset_import::choose(pick) {
-                // No system picker opened. Say so on the card: a button
-                // that only writes to the log looks broken.
-                let reason = match pick {
-                    Pick::Folder => "VERA:NoFolderPicker",
-                    Pick::Zip => "VERA:NoZipPicker",
-                };
-                state
-                    .startup
-                    .asset_import_mut()
-                    .fail(crate::i18n::tr(reason));
-            }
-            state.platform.window.request_redraw();
-        }
-        Action::CancelImport => {
-            state.startup.asset_import_mut().press_right();
-            if crate::util::folder_picker::cancel_import() {
-                state.startup.asset_import_mut().cancel_copy();
-            }
-            state.platform.window.request_redraw();
-        }
-        Action::CloseImport => {
-            state.startup.asset_import_mut().close();
-            state.platform.window.request_redraw();
-        }
-        Action::OpenGameFolder => {
-            if let Some(folder) = state.startup.files().copy_game_to() {
-                let folder = folder.to_path_buf();
-                // Made at start only where nothing could ask for a
-                // folder (`app_bundle`), and the player may remove it.
-                if let Err(error) = std::fs::create_dir_all(&folder) {
-                    log::warn!("Cannot create {}: {error}", folder.display());
-                }
-                if !crate::app::web_link::open_folder(&folder) {
-                    state.startup.set_unopened_folder(folder);
-                }
-            }
-            state.platform.window.request_redraw();
-        }
-        // Like Quit, it writes no settings over a failed start. The next
-        // copy looks for the game again before its window opens.
-        Action::TryAgain => {
-            state
-                .exit
-                .ask_restart(crate::app::restart::Restart::GameFolder);
-            event_loop.exit();
-        }
-    }
-}
-
 /// A card's buttons, in click order.
 #[derive(Clone, Copy)]
-pub(crate) struct Buttons(&'static [Action]);
+pub struct Buttons(&'static [Action]);
 
 impl Buttons {
-    pub(crate) const NONE: Self = Self(&[]);
-    pub(crate) const QUIT: Self = Self(&[Action::Quit]);
-    pub(crate) const BACK_TO_MENU: Self = Self(&[Action::BackToMenu]);
-    pub(crate) const MISSING_MENU: Self = Self(&[Action::Resume, Action::Abort]);
-    pub(crate) const ABORT_CONFIRM: Self = Self(&[Action::Leave, Action::Resume]);
+    pub const NONE: Self = Self(&[]);
+    pub const QUIT: Self = Self(&[Action::Quit]);
+    pub const BACK_TO_MENU: Self = Self(&[Action::BackToMenu]);
+    pub const MISSING_MENU: Self = Self(&[Action::Resume, Action::Abort]);
+    pub const ABORT_CONFIRM: Self = Self(&[Action::Leave, Action::Resume]);
 
-    pub(crate) fn for_result(frontend: &FrontendState) -> Self {
-        if frontend.replays.result().is_some() {
+    pub fn for_result(has_replay: bool) -> Self {
+        if has_replay {
             Self(&[Action::WatchReplay, Action::BackToMenu])
         } else {
             Self::BACK_TO_MENU
-        }
-    }
-
-    /// The card that takes input now: render draws the same card from the
-    /// same decision (`input::precedence`).
-    fn for_state<R>(
-        platform: &crate::app::PlatformState,
-        renderer: &RendererState,
-        shell_art: &ShellArt,
-        frontend: &FrontendState,
-        movie_player: &MoviePlayer<R>,
-        movies: &MoviesPage,
-        match_state: &crate::app::match_runtime::state::MatchState,
-        rules: Option<&crate::rules::ruleset::RuleSet>,
-        process_assets: &ProcessAssets,
-        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-        saved_games: &SavedGamesPage,
-        startup: &Startup,
-        exit: &crate::app::process_exit::ProcessExit,
-    ) -> Option<Self> {
-        match crate::app::input::precedence::input_layer(
-            platform,
-            renderer,
-            shell_art,
-            frontend,
-            movie_player,
-            movies,
-            match_state,
-            rules,
-            settings,
-            saved_games,
-            exit,
-        ) {
-            InputLayer::Page(ModalPage::ShellError) => {
-                Some(Self::for_shell_error(startup, process_assets))
-            }
-            InputLayer::Screen(ScreenPage::ResultCard) => Some(Self::for_result(frontend)),
-            InputLayer::Screen(ScreenPage::InGameCard) => Some(
-                if match_state.menus.in_game_menu() == InGameMenuState::AbortConfirm {
-                    Self::ABORT_CONFIRM
-                } else {
-                    Self::MISSING_MENU
-                },
-            ),
-            _ => None,
         }
     }
 
@@ -278,7 +81,7 @@ impl Buttons {
     /// while one is open. Without a loaded installation the import is the way
     /// out that does not need a file browser. The app bundle and the AppImage
     /// without the game show the folder to copy it into, then start again.
-    fn for_shell_error(startup: &Startup, process_assets: &ProcessAssets) -> Self {
+    pub fn for_shell_error(startup: &Startup, process_assets: &ProcessAssets) -> Self {
         use crate::ui::asset_import::ImportStep;
         match startup.asset_import().step() {
             ImportStep::Closed
@@ -305,7 +108,7 @@ impl Buttons {
 
 /// The buttons the startup-failure card shows right now, for the render path
 /// that paints the same decision `handle_event` acts on.
-pub(crate) fn shell_error_buttons(startup: &Startup, process_assets: &ProcessAssets) -> Buttons {
+pub fn shell_error_buttons(startup: &Startup, process_assets: &ProcessAssets) -> Buttons {
     Buttons::for_shell_error(startup, process_assets)
 }
 
@@ -423,59 +226,33 @@ impl CardLayout {
 }
 
 /// What the status card did with a window event.
-pub(crate) enum CardEvent {
+pub enum CardEvent {
     /// No card takes input now: the event goes on.
     Passed,
     /// The card took the event.
     Taken,
     /// The card took the event, which fired these buttons (often none): the
-    /// caller commits them in order ([`Action::commit`]), then redraws.
+    /// caller commits them in order, then redraws.
     Pressed(Vec<Action>),
 }
 
-pub(crate) fn handle_event<R>(
+pub fn handle_event(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
-    shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    screen: &crate::ui::game_screen::GameScreen,
+    input_state: &mut MatchInputState,
     startup: &mut Startup,
-    exit: &crate::app::process_exit::ProcessExit,
+    buttons: Buttons,
     event: &WindowEvent,
 ) -> CardEvent {
-    let Some(buttons) = Buttons::for_state(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-        settings,
-        saved_games,
-        startup,
-        exit,
-    ) else {
-        return CardEvent::Passed;
-    };
     let input = match event {
         WindowEvent::CursorMoved { position, .. } => {
             // Match input keeps source pixels even while a card covers a
             // zoomed match; the card maps back through `window_cursor_position`.
-            crate::app::state::set_cursor_from_window(
+            input_state.set_cursor_from_window_in_screen(
                 platform,
                 renderer,
-                &frontend.screen,
-                &mut match_state.input,
+                screen,
                 position.x as f32,
                 position.y as f32,
             );
@@ -486,9 +263,7 @@ pub(crate) fn handle_event<R>(
             button: MouseButton::Left,
             ..
         } => {
-            let (x, y) = match_state
-                .input
-                .window_cursor_position(renderer.tactical_zoom(&frontend.screen));
+            let (x, y) = input_state.window_cursor_position(renderer.tactical_zoom(screen));
             let (x, y) = (x as i32, y as i32);
             Some(match pressed {
                 ElementState::Pressed => InputEvent::PointerDown {
@@ -519,9 +294,7 @@ pub(crate) fn handle_event<R>(
         _ => return CardEvent::Passed,
     };
     let layout = CardLayout::new(renderer.gpu.config().width, renderer.gpu.config().height);
-    let (x, y) = match_state
-        .input
-        .window_cursor_position(renderer.tactical_zoom(&frontend.screen));
+    let (x, y) = input_state.window_cursor_position(renderer.tactical_zoom(screen));
     let card = startup.status_card_mut();
     sync_card(card, &buttons.actions(), &layout, (x as i32, y as i32));
     CardEvent::Pressed(input.map_or_else(Vec::new, |input| card.input(input)))
@@ -630,12 +403,13 @@ impl CardType {
     }
 }
 
-pub(crate) fn render(
+pub fn render(
     renderer: &RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     input: &MatchInputState,
     strings: &Strings,
     startup: &mut Startup,
+    build_stamp: &str,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     title: &str,
@@ -842,11 +616,11 @@ pub(crate) fn render(
         }
 
         // Build stamp at the bottom right, clear of the frame.
-        let width = stamp.text_width(font, BUILD_STAMP);
+        let width = stamp.text_width(font, build_stamp);
         stamp.push_text(
             font,
             &mut text,
-            BUILD_STAMP,
+            build_stamp,
             layout.width as f32 - layout.pad as f32 - width,
             layout.height as f32 - layout.margin as f32 - (12.0 * layout.scale),
             TEXT_DIM,
@@ -872,7 +646,7 @@ pub(crate) fn render(
     encode_sprite_pass(gpu, batch, encoder, targets, "Utility status card", &draws);
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use vera20k_gui::Key;
@@ -897,7 +671,7 @@ mod tests {
     /// launch the player's own files stopped keeps the plain quit.
     #[test]
     fn a_card_without_the_game_offers_the_own_game_folder_and_a_fresh_start() {
-        use crate::app::initialize::{StartupFiles, StartupProblem};
+        use crate::app::startup::{StartupFiles, StartupProblem};
         use crate::assets::asset_manager::MediaArchiveMode;
         if crate::ui::asset_import::AVAILABLE {
             // Android imports the game instead.

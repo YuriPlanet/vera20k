@@ -867,7 +867,7 @@ fn board_orders(
 fn selected_transports(input: &MatchInputState, sim_runtime: &SimHost) -> Vec<u64> {
     crate::app::match_runtime::sim_host::home_answer(
         sim_runtime,
-        &input.ferry.transports_seen,
+        &input.ferry().transports_seen,
         || find_selected_transports(input, sim_runtime),
     )
 }
@@ -899,11 +899,12 @@ fn find_selected_transports(input: &MatchInputState, sim_runtime: &SimHost) -> V
 /// The Ferry key: arm the drop click when a transport is selected; a second
 /// press drops it again.
 pub fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost) {
-    if input.ferry.disarm() {
+    if input.ferry_mut().disarm() {
         return;
     }
-    input.guard_zone.disarm();
-    input.ferry.armed = !selected_transports(input, sim_runtime).is_empty();
+    input.guard_zone_mut().disarm();
+    let has_transports = !selected_transports(input, sim_runtime).is_empty();
+    input.ferry_mut().armed = has_transports;
 }
 
 /// The Planning Mode key's edge while the drop click is armed: held, clicks
@@ -917,7 +918,7 @@ pub fn via_key_edge(
     physical: winit::keyboard::KeyCode,
     down: bool,
 ) {
-    let ferry = &mut input.ferry;
+    let ferry = input.ferry_mut();
     let changed = if down {
         ferry.press_via_key(physical)
     } else {
@@ -936,7 +937,7 @@ pub fn via_key_edge(
     });
     if let Some(sound_id) = sound {
         match_audio
-            .sound_events
+            .sound_events_mut()
             .push(crate::audio::events::GameSoundEvent::UiSound { sound_id });
     }
 }
@@ -974,7 +975,7 @@ fn route_for(
 pub fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> bool {
     // With the Planning Mode key held, the click is a waypoint and the drop
     // click stays armed.
-    if input.ferry.waypoint_click() {
+    if input.ferry().waypoint_click() {
         let clicked = crate::app::input::camera::screen_point_to_world_cell(
             input,
             sim_runtime,
@@ -983,14 +984,14 @@ pub fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> bool {
         );
         // A cell none of the selected transports can move to is not taken.
         let accepted = armed_preview(input, sim_runtime).is_some_and(|(_, _, accepted)| accepted);
-        let pending = &mut input.ferry.pending_via;
+        let pending = &mut input.ferry_mut().pending_via;
         if accepted && pending.len() < MAX_VIA {
             pending.push(clicked);
         }
         return true;
     }
-    let via = std::mem::take(&mut input.ferry.pending_via);
-    if !input.ferry.disarm() {
+    let via = std::mem::take(&mut input.ferry_mut().pending_via);
+    if !input.ferry_mut().disarm() {
         return false;
     }
     let transports = selected_transports(input, sim_runtime);
@@ -1033,15 +1034,15 @@ pub fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> bool {
             .collect()
     };
     for route in routes {
-        input.guard_zone.end_for(&[route.transport]);
-        input.ferry.add(route);
+        input.guard_zone_mut().end_for(&[route.transport]);
+        input.ferry_mut().add(route);
     }
     true
 }
 
 /// The Stop key ends the selected transports' routes.
 pub fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
-    input.ferry.end_for(selected);
+    input.ferry_mut().end_for(selected);
 }
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames look at the routes
@@ -1052,13 +1053,13 @@ pub fn frame_pass(
     match_diagnostics: &MatchDiagnosticsState,
     live_network: Option<&LiveCommandSession>,
 ) {
-    if input.ferry.routes.is_empty() {
+    if input.ferry().routes.is_empty() {
         return;
     }
     let Some(owner_name) = sim_runtime.local_player_owner().map(str::to_owned) else {
         return;
     };
-    let mut ferry = std::mem::take(&mut input.ferry);
+    let mut ferry = std::mem::take(input.ferry_mut());
     let orders = match sim_runtime.runtime() {
         Some(runtime) => {
             let sim = &runtime.simulation;
@@ -1072,7 +1073,7 @@ pub fn frame_pass(
         }
         None => Vec::new(),
     };
-    input.ferry = ferry;
+    *input.ferry_mut() = ferry;
     for order in orders {
         // An order the queue cannot take now is sent again by a later look.
         let _ = try_schedule_command_parts(
@@ -1094,10 +1095,10 @@ fn armed_preview(
     input: &MatchInputState,
     sim_runtime: &SimHost,
 ) -> Option<(Vec<Cell>, Cell, bool)> {
-    if !input.ferry.armed() {
+    if !input.ferry().armed() {
         return None;
     }
-    crate::app::match_runtime::sim_host::home_answer(sim_runtime, &input.ferry.preview_seen, || {
+    crate::app::match_runtime::sim_host::home_answer(sim_runtime, &input.ferry().preview_seen, || {
         find_armed_preview(input, sim_runtime)
     })
 }
@@ -1128,7 +1129,7 @@ fn find_armed_preview(
     }
     // A waypoint click needs only a cell one of them can move to; the drop
     // click needs a whole route.
-    let waypoint_click = input.ferry.waypoint_click();
+    let waypoint_click = input.ferry().waypoint_click();
     let rules = &runtime.resources.rules;
     let control = sim.control_projection();
     let accepted = transports.iter().any(|&id| {
@@ -1173,7 +1174,7 @@ fn shown_routes(
     is_selected: impl Fn(u64) -> bool,
 ) -> Vec<&FerryRoute> {
     input
-        .ferry
+        .ferry()
         .routes
         .iter()
         .filter(|route| is_selected(route.transport))
@@ -1211,7 +1212,7 @@ pub fn waypoint_paths(
             pending: false,
         })
         .collect();
-    let ferry = &input.ferry;
+    let ferry = input.ferry();
     if ferry.armed && !ferry.pending_via.is_empty() {
         for id in selected_transports(input, sim_runtime) {
             if let Some(pickup) = object_cell(id) {
@@ -1281,7 +1282,7 @@ pub fn marks(
         // With the waypoint key held the click adds a waypoint, not the drop:
         // no drop zone follows the cursor, and a cell no transport can move
         // to is the cursor's to refuse.
-        let waypoint_click = input.ferry.waypoint_click();
+        let waypoint_click = input.ferry().waypoint_click();
         for pickup in pickups {
             rings.push(ring(pickup, false, !accepted && !waypoint_click));
         }

@@ -526,6 +526,18 @@ pub(crate) fn conceal_anim(
     smudge_grid: Option<&SmudgeGrid>,
     stable_id: u64,
 ) -> bool {
+    // `AnimClass::Limbo` clears `Map[PositionCoord].IsAnimAttached` only for
+    // an `IsVeins` type. The flag is one bit on the cell, so any such
+    // animation leaving clears it even when another vein attack remains.
+    if let Some(anim) = substrate.anims.get(stable_id)
+        && anim.runtime().is_veins
+    {
+        let cell = (
+            crate::util::lepton::lepton_to_cell_packed(anim.world_coord().x) as u16,
+            crate::util::lepton::lepton_to_cell_packed(anim.world_coord().y) as u16,
+        );
+        terrain_objects.detach_vein_anim(cell);
+    }
     substrate.display.remove(stable_id);
     substrate.anims.conceal_presentation(stable_id);
     substrate.mark_anim_display(stable_id, false);

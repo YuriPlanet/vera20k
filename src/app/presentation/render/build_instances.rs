@@ -660,7 +660,7 @@ pub(super) fn build_world_instances(
         let hidden_native = match_state
             .ui_modules
             .as_ref()
-            .map_or(0, |ui| ui.status.hidden());
+            .map_or(0, |ui| ui.status_hidden());
         // The text families' built-in templates (`health_templates`) may hide
         // or move them; asked once for the frame.
         let info_shift = crate::app::presentation::health_templates::family(
@@ -1447,7 +1447,7 @@ pub(super) fn build_ui_instances(
     );
     let drag = match match_state.match_presentation.atlases().selection_overlay() {
         Some(o) => o.build_drag_rect_from(
-            match_state.input.selection_state.drag_rect(),
+            match_state.input.selection_state().drag_rect(),
             match_state.input.camera_x(),
             match_state.input.camera_y(),
         ),
@@ -1458,7 +1458,7 @@ pub(super) fn build_ui_instances(
     // ground, with the ferry's circles.
     let mut ground_marks = Vec::new();
     if let (Some(path), Some(palette)) = (
-        match_state.input.formation_line.path(),
+        match_state.input.formation_line().path(),
         match_state
             .match_presentation
             .ensure_surface_palette(process_assets.manager()),
@@ -1503,7 +1503,7 @@ pub(super) fn build_ui_instances(
         .match_presentation
         .frame(match_state.sim_runtime);
     let mut designations = std::collections::HashMap::new();
-    if !match_state.input.planning.active()
+    if !match_state.input.planning().active()
         && let (Some(runtime), Some(frame)) = (
             match_state.sim_runtime.presentation(),
             cached_frame.as_deref(),
@@ -1554,7 +1554,7 @@ pub(super) fn build_ui_instances(
     let action_lines = crate::app::presentation::target_lines::build_target_line_strokes(
         Some(match_state.match_presentation.effects().unit_motion()),
         match_state.match_presentation.effects().target_lines(),
-        match_state.input.planning.active(),
+        match_state.input.planning().active(),
         match_state
             .sim_runtime
             .presentation()
@@ -2227,6 +2227,36 @@ pub(super) fn build_sidebar_instances(
             // The layout's `[Money] Color=`.
             crate::render::sidebar_text::native_outline_from(layout_spec.side_text),
             [match_state.input.camera_x(), match_state.input.camera_y()],
+        );
+    }
+    // Phobos weeds counter: the third branch of the same credits hook. It
+    // draws on the sidebar surface at midpoint+50, row 2, with no label and no
+    // building gate; the House weed store owns the number.
+    if let Some(v) = view
+        && let Some(owner) = crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime)
+        && let Some(sim) = match_state
+            .sim_runtime
+            .presentation()
+            .map(|runtime| &runtime.simulation)
+        && let Some(house) =
+            crate::sim::house_state::house_state_for_owner(sim.houses(), &owner, sim.interner())
+    {
+        let side = house.side_index();
+        let settings = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        )
+        .map_or_else(Default::default, |rules| rules.side_weeds_counter(side));
+        crate::app::presentation::sidebar_text::draw_weeds_counter(
+            &mut huds.status,
+            &renderer.bit_font,
+            v,
+            match_state.match_presentation.weeds_counter_ui.show,
+            match_state.match_presentation.show_weeds_counter,
+            house.economy().weed_storage_total(),
+            settings,
+            crate::render::sidebar_text::native_outline_from(layout_spec.side_text),
         );
     }
     for hud in [&mut huds.status, &mut huds.queue, &mut huds.label] {

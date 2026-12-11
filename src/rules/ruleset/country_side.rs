@@ -630,6 +630,18 @@ impl RuleSet {
             .unwrap_or(index == 0)
     }
 
+    /// Phobos `Sidebar.WeedsCounter.*` for a native side index. A side outside
+    /// `[Sides]` keeps the constructor defaults.
+    pub fn side_weeds_counter(
+        &self,
+        index: i32,
+    ) -> crate::rules::phobos_weeds_counter::WeedsCounterSideSettings {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.side_weeds_counter.get(index).copied())
+            .unwrap_or_default()
+    }
+
     /// Phobos `FlyNoWobbles`, resolved the way the hook at original `0x4CF8B1`
     /// resolves it: the TechnoType's own value, then `[AudioVisual]`, then the
     /// retail rule that branch reads in an unmodified game (`IsDropship`).
