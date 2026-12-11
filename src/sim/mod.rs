@@ -205,6 +205,7 @@ pub mod rocking;
 pub(crate) mod terrain_fire; // Ares terrain fire (Catch_Fire 0x71C5B0, 1004F530)
 pub mod terrain_object;
 pub mod terrain_spawn;
+pub mod veinhole; // Phobos Veinholes & Weeds: TS monster growth, shrink, attack anim
 pub mod tiberium;
 mod tiberium_germinate;
 

@@ -291,6 +291,18 @@ const ON_PARACHUTED: (&str, &[&str]) = ("ObjectFallState", &["on_parachuted"]);
 // gather animation it played. Empty lists are zero bytes and need no fill.
 const PHOBOS_ORE_GATHERING: u32 = 0x9991_E97E;
 const PROCESSED_TYPE_ORE_GATHERING: (&str, &[&str]) = ("ProcessedType", &["ore_gathering"]);
+// The veinhole writer stores the monster runtime on its Terrain instance and
+// the cell/centre indexes on the Terrain store. Every earlier world has no
+// veinhole monster, so all three fields convert absent: `None` and two empty
+// maps.
+const PHOBOS_VEINHOLE: u32 = 0x82D3_AE14;
+const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
+const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
+    "TerrainObjectStore",
+    &["veinhole_cells", "veinhole_centers"],
+);
+const EMPTY_MAP: &[u8] = &[0; 8];
+const NONE_OPTION: &[u8] = &[0];
 
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
 const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
@@ -339,7 +351,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_ORE_GATHERING
+        && snapshot_layout() == PHOBOS_VEINHOLE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2343,7 +2355,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_INSIGNIA
         | PHOBOS_JUMPJET_CLIMB
         | PER_FACTORY_QUEUES
-        | PHOBOS_FALLING_DAMAGE => &[],
+        | PHOBOS_FALLING_DAMAGE
+        | PHOBOS_ORE_GATHERING => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2352,14 +2365,25 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, and none before the harvester-gathering writer
     // stores the `OreGathering.*` lists.
     let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_FALLING_DAMAGE {
-        &[PROCESSED_TYPE_ORE_GATHERING]
+        &[
+            PROCESSED_TYPE_ORE_GATHERING,
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
+        ]
     } else if source == PER_FACTORY_QUEUES {
-        &[ON_PARACHUTED, PROCESSED_TYPE_ORE_GATHERING]
+        &[
+            ON_PARACHUTED,
+            PROCESSED_TYPE_ORE_GATHERING,
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
+        ]
     } else if source == PHOBOS_JUMPJET_CLIMB {
         &[
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
         ]
     } else if source == PHOBOS_INSIGNIA {
         &[
@@ -2367,6 +2391,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
         ]
     } else if source == PHOBOS_PIP_SCALE {
         &[
@@ -2375,6 +2401,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
         ]
     } else if source == PHOBOS_ORE_SPAWNERS {
         &[
@@ -2384,6 +2412,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
         ]
     } else {
         &[
@@ -2394,6 +2424,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
         ]
     };
     Some(save_codec::PreviousLayout {
@@ -2411,6 +2443,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ),
             ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
             ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
+            ("TerrainObjectState", "veinhole", NONE_OPTION),
+            ("TerrainObjectStore", "veinhole_cells", EMPTY_MAP),
+            ("TerrainObjectStore", "veinhole_centers", EMPTY_MAP),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2506,7 +2541,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_ORE_GATHERING {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_VEINHOLE {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2664,7 +2699,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ORE_GATHERING
+            || snapshot_layout() != PHOBOS_VEINHOLE
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2769,7 +2804,26 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_ORE_GATHERING);
+        assert_eq!(snapshot_layout(), PHOBOS_VEINHOLE);
+    }
+
+    #[test]
+    fn the_ore_gathering_writer_gains_empty_veinhole_indexes() {
+        let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
+        assert!(previous.common_absent_fields.contains(&TERRAIN_VEINHOLE));
+        assert!(
+            previous
+                .common_absent_fields
+                .contains(&TERRAIN_VEINHOLE_STORE)
+        );
+        let store = crate::sim::terrain_object::TerrainObjectStore::default();
+        let old = save_codec::serialize_previous(&store, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::terrain_object::TerrainObjectStore, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert!(decoded.veinhole_at((0, 0)).is_none());
+        assert_eq!(missing.len(), 2, "both empty store maps are absent");
     }
 
     #[test]
@@ -2834,6 +2888,8 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                TERRAIN_VEINHOLE,
+                TERRAIN_VEINHOLE_STORE,
             ]
         );
 
@@ -2870,6 +2926,8 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                TERRAIN_VEINHOLE,
+                TERRAIN_VEINHOLE_STORE,
             ]
         );
 
@@ -2896,6 +2954,8 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                TERRAIN_VEINHOLE,
+                TERRAIN_VEINHOLE_STORE,
             ]
         );
     }
@@ -2913,6 +2973,8 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                TERRAIN_VEINHOLE,
+                TERRAIN_VEINHOLE_STORE,
             ]
         );
     }
@@ -2931,6 +2993,8 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                TERRAIN_VEINHOLE,
+                TERRAIN_VEINHOLE_STORE,
             ]
         );
 
@@ -2955,7 +3019,11 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[PROCESSED_TYPE_ORE_GATHERING]
+            &[
+                PROCESSED_TYPE_ORE_GATHERING,
+                TERRAIN_VEINHOLE,
+                TERRAIN_VEINHOLE_STORE,
+            ]
         );
 
         let empty = crate::rules::object_type::PhobosOreGathering::default();
@@ -3525,7 +3593,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_ORE_GATHERING);
+            assert_eq!(migrated.layout, PHOBOS_VEINHOLE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3617,7 +3685,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ORE_GATHERING
+            || snapshot_layout() != PHOBOS_VEINHOLE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

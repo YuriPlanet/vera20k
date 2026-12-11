@@ -45,11 +45,63 @@ ordinary Super with these keys.
 
 ## Veinholes
 
-The overlay registry already recognises `VEINS`, `VEINHOLE` and
-`VEINHOLEDUMMY`, and `[Warhead] Veinhole=`, `[TerrainType] IsVeinhole=` /
-`Strength=` and the `VEIN_PROOF` veteran/elite abilities exist. The following
-keys are **not ported yet**: `VeinholeGrowthRate`, `VeinholeShrinkRate`,
-`MaxVeinholeGrowth`, `VeinDamage`, `VeinholeTypeClass`, `VeinholeWarhead`,
-`VeinAttack` and `ImmuneToVeins`. No system grows or shrinks veins, and no vein
-cell damages a unit; a mod that sets them gets the stock (inert) behaviour.
+One `[TerrainType] IsVeinhole=yes` instance (retail `VEINTREE`) is created for
+every overlay whose `IsVeinholeMonster=yes`, with health from the type's
+`Strength=`. The TS monster is not a Cell occupier: it owns its vein cells
+through a separate index.
+
+`[General]`:
+
+- `VeinholeGrowthRate=` and `VeinholeShrinkRate=` are the base frame intervals;
+  each step resets the timer to the rate plus `Random(0, rate/2)`.
+- `MaxVeinholeGrowth=` caps the recorded growth count and mature vein count,
+  leaving the stock 40/100-cell headroom in the gate.
+- `VeinDamage=` is the damage each eligible cell occupier takes every even
+  scenario frame from the vein attack animation. The TS constructor defaults to
+  `2`; retail `[General]` writes `0`, so only a mod that raises it deals damage.
+- `VeinholeTypeClass=` names the TerrainType backing the monster (default
+  `VEINTREE`).
+
+`[CombatDamage] VeinholeWarhead=` plus `[Warhead] Veinhole=yes` is the only
+damage that can hurt the monster itself. A warhead without `Veinhole=yes` is
+ignored, regardless of `Wood=` or `Immune=`. At zero health `Destroy_Monster`
+turns the centre and its 5x5 box into a plain `VEINS` patch, then builds the
+shrinking queue from the mature cells the monster owns. Growth stops; each
+shrink step removes one stage, cells still connected to a solid neighbour fall
+back to their young connecting frame, and an isolated cell loses its overlay.
+When the queue is exhausted the remaining patch and the centre are cleared.
+
+`[AudioVisual] VeinAttack=` names an animation that must also be listed under
+`[Animations]` and carry `IsVeins=yes`. It is spawned on a mature, flat vein
+cell with a grounded occupier when movement arrives there and when
+`Place_Veins` finishes painting; every eligible occupier gets its own
+animation. Its own AI damages every occupier with `GetHeight() <= 5` on even
+frames. `ImmuneToVeins=yes` or the `VEIN_PROOF` veteran/elite ability skips
+that occupier.
+
+The growth pass starts from authored `IsVeins=yes` cells within the monster's
+5x5 box, claims the connected patch, and thickens young cells or expands into
+`Can_Place_Veins` cells. Each new solid cell recomputes the four-bit
+`Get_Vein_Frame` mask of its cardinal neighbours and paints their young
+connecting frames, so the patch joins up on screen. Flat cells write mature
+data `0x30..0x32`; the four standard direction ramps (`Ramp <= 4`) write
+`2*Ramp + Random&1 + 0x33` and do not paint their neighbours. A map that places
+only the `VEINHOLE` overlay, or only complete veins with no young cell to
+thicken, has nothing to grow from. Retail YR comments out its `VEINS` entry, so
+retail maps stay inert unless a mod restores the three fixed overlay indices
+(126 `VEINS`, 167 `VEINHOLE`, 178 `VEINHOLEDUMMY`). Without `IsVeins=yes` on
+126, VERA leaves that overlay untouched and creates no monster runtime.
+
+Drawing and selection: the monster loads the fixed `VEINHOLE.<theater>` SHP
+(`DisplayClass_ReadIni_LoadVeinholeArt @ 0x4AD097`) and draws it centred 49 px
+above the cell. It is not in any cell occupancy list, but registers its own
+point-pick anchor at `drawpoint.Y + 49` (the cell anchor before the shape's
+lift) (`VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`). A save that
+carries the `VEINHOLE` overlay but no runtime instance gets one rebuilt through
+the same path a fresh map uses.
+
+Residual: the shrink queue orders by squared distance, which preserves native
+farthest-first order for map-sized deltas; `IsAnimAttached` is inferred from a
+live `IsVeins` animation on the cell, which is more conservative than native's
+single byte when several animations are attached.
 
