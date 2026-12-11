@@ -81,6 +81,9 @@ Windows, macOS, Linux용 데스크톱 설치 파일은 계속 이 저장소에�
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="최신 Linux 라이브러리 테스트 실행 결과 (수동 실행)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux 라이브러리 테스트" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="최신 Windows 라이브러리 테스트 실행 결과 (수동 실행)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows 라이브러리 테스트" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Rust 코드 라인 수"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Rust 코드 라인 수" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="AI Rust 코드 건강 등급"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="AI Rust 코드 건강 등급" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="AI 기술 부채 비율"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="AI 기술 부채 비율" height="23" align="middle"></a>
 </p>
 
 다음 항목이 필요합니다.
@@ -185,6 +188,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## 문서
 
 - [문서 아틀라스](https://yuriplanet.github.io/vera20k/atlas/): 브라우저에서 게임플레이, 확장, 빌드, 규칙, 인터페이스, 멀티플레이어 등 주제별로 모든 문서를 찾아보세요.
+- [엔진 통계 및 Rust 코드 건강](https://yuriplanet.github.io/vera20k/stats/): 코드 규모, 150일 추세, AI가 평가한 Rust 코드 품질 및 기술 부채를 확인하세요.
 - [WebAssembly 미리보기](../en/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
 - [모드 제작 가이드](../en/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
 - [INI 프로필](../en/ini-roots.md): 규칙, 아트, AI 파일 선택.

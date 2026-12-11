@@ -84,6 +84,9 @@ The desktop installers for Windows, macOS and Linux are still built here.
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Latest Linux library test run (run manually)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux library tests" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Latest Windows library test run (run manually)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows library tests" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Rust lines of code"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Rust lines of code" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="AI Rust health grade"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="AI Rust health grade" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="AI technical debt"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="AI technical debt" height="23" align="middle"></a>
 </p>
 
 You need:
@@ -214,6 +217,7 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 ## Documentation
 
 - [Documentation Atlas](https://yuriplanet.github.io/vera20k/atlas/): browse all documentation in the browser by topic — gameplay, extensions, build, rules, interface and multiplayer.
+- [Engine Stats & Rust Health](https://yuriplanet.github.io/vera20k/stats/): lines of code, 150-day trends and AI-graded Rust quality and technical debt.
 - [WebAssembly preview](docs/en/wasm.md): an opt-in single-player build that runs in a browser.
 - [Modding guide](docs/en/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
 - [INI profiles](docs/en/ini-roots.md): choosing rules, art and AI files.

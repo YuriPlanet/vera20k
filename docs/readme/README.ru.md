@@ -83,6 +83,9 @@ VERA20K делают игроки для игроков, и последнее �
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Последний запуск тестов библиотеки на Linux (запускаются вручную)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Тесты библиотеки на Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Последний запуск тестов библиотеки на Windows (запускаются вручную)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Тесты библиотеки на Windows" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Строки кода на Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Строки кода на Rust" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="ИИ-оценка качества кода Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="ИИ-оценка качества кода Rust" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="Технический долг (ИИ)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="Технический долг (ИИ)" height="23" align="middle"></a>
 </p>
 
 Понадобится:
@@ -216,6 +219,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Документация
 
 - [Атлас документации](https://yuriplanet.github.io/vera20k/atlas/): просматривайте всю документацию в браузере по темам: геймплей, расширения, сборка, правила, интерфейс и сетевая игра.
+- [Статистика движка и качество кода Rust](https://yuriplanet.github.io/vera20k/stats/): объём кодовой базы, динамика за 150 дней и ИИ-оценка качества Rust и технического долга.
 - [Предварительная версия на WebAssembly](../en/wasm.md): необязательная однопользовательская сборка, которая работает в браузере.
 - [Руководство по созданию модов](../en/modding.md): что моды могут и чего не могут и чем VERA20K отличается от оригинальной игры.
 - [Профили INI](../en/ini-roots.md): выбор файлов правил, графики и ИИ.

@@ -81,6 +81,9 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="آخر تشغيل لاختبارات المكتبة على Linux (تُشغّل يدويًا)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="اختبارات المكتبة على Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="آخر تشغيل لاختبارات المكتبة على Windows (تُشغّل يدويًا)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="اختبارات المكتبة على Windows" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/" title="عدد أسطر كود Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="عدد أسطر كود Rust" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="تقييم جودة كود Rust بالذكاء الاصطناعي"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="تقييم جودة كود Rust بالذكاء الاصطناعي" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="الدين التقني (بالذكاء الاصطناعي)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="الدين التقني (بالذكاء الاصطناعي)" height="23" align="middle"></a>
 </p>
 
 تحتاج إلى:
@@ -212,6 +215,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## التوثيق
 
 - [أطلس التوثيق](https://yuriplanet.github.io/vera20k/atlas/): تصفح جميع الوثائق في المتصفح حسب الموضوع: طريقة اللعب، الإضافات، البناء، القواعد، الواجهة واللعب الجماعي.
+- [إحصائيات المحرك وجودة كود Rust](https://yuriplanet.github.io/vera20k/stats/): حجم الشيفرة البرمجية، اتجاهات آخر 150 يومًا، وتقييم جودة كود Rust والدين التقني بالذكاء الاصطناعي.
 - [معاينة WebAssembly](../en/wasm.md): بنية اختيارية للعب الفردي تعمل في المتصفح.
 - [دليل التعديلات](../en/modding.md): ما تستطيع التعديلات فعله وما لا تستطيعه، وكيف يختلف VERA20K عن اللعبة الأصلية.
 - [ملفات تعريف INI](../en/ini-roots.md): اختيار ملفات القواعد والرسوم والذكاء الاصطناعي.

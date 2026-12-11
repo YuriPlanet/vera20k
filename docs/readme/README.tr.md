@@ -84,6 +84,9 @@ Windows, macOS ve Linux masaüstü yükleyicileri hâlâ burada derlenir.
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Son Linux kütüphane testi çalıştırması (elle başlatılır)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux kütüphane testleri" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Son Windows kütüphane testi çalıştırması (elle başlatılır)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows kütüphane testleri" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Rust kod satırı sayısı"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Rust kod satırı sayısı" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="YZ Rust kod sağlığı notu"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="YZ Rust kod sağlığı notu" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="Teknik borç (YZ)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="Teknik borç (YZ)" height="23" align="middle"></a>
 </p>
 
 Gerekenler:
@@ -219,6 +222,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Belgeler
 
 - [Belge Atlası](https://yuriplanet.github.io/vera20k/atlas/): tüm belgelere tarayıcıda oynanış, eklentiler, derleme, kurallar, arayüz ve çok oyunculu oyun gibi konulara göre göz atın.
+- [Motor İstatistikleri ve Rust Kod Sağlığı](https://yuriplanet.github.io/vera20k/stats/): kod satırı sayısı, 150 günlük eğilimler ve yapay zekâ tarafından değerlendirilen Rust kalitesi ile teknik borç.
 - [WebAssembly önizlemesi](../en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
 - [Mod yapım kılavuzu](../en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
 - [INI profilleri](../en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.

@@ -85,6 +85,9 @@ Los instaladores de escritorio para Windows, macOS y Linux se siguen compilando 
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Última ejecución de las pruebas de la biblioteca en Linux (se inicia manualmente)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Pruebas de la biblioteca en Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Última ejecución de las pruebas de la biblioteca en Windows (se inicia manualmente)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Pruebas de la biblioteca en Windows" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Líneas de código Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Líneas de código Rust" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="Calificación IA de salud de código Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="Calificación IA de salud de código Rust" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="Deuda técnica (IA)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="Deuda técnica (IA)" height="23" align="middle"></a>
 </p>
 
 Necesitas:
@@ -218,6 +221,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Documentación
 
 - [Atlas de documentación](https://yuriplanet.github.io/vera20k/atlas/): explora toda la documentación en el navegador por tema: jugabilidad, extensiones, compilación, reglas, interfaz y multijugador.
+- [Estadísticas del motor y salud del código Rust](https://yuriplanet.github.io/vera20k/stats/): líneas de código, tendencias de 150 días y calidad de Rust y deuda técnica evaluadas con IA.
 - [Vista previa en WebAssembly](../en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
 - [Guía de modding](../en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
 - [Perfiles INI](../en/ini-roots.md): elegir los archivos de reglas, arte e IA.

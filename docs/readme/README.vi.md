@@ -84,6 +84,9 @@ Bộ cài đặt máy tính cho Windows, macOS và Linux vẫn được build t�
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Lần chạy gần nhất của bài kiểm thử thư viện trên Linux (chạy thủ công)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Kiểm thử thư viện trên Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Lần chạy gần nhất của bài kiểm thử thư viện trên Windows (chạy thủ công)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Kiểm thử thư viện trên Windows" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Số dòng mã Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Số dòng mã Rust" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="Điểm sức khỏe mã Rust (AI)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="Điểm sức khỏe mã Rust (AI)" height="23" align="middle"></a>
+  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="Nợ kỹ thuật (AI)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="Nợ kỹ thuật (AI)" height="23" align="middle"></a>
 </p>
 
 Bạn cần:
@@ -216,6 +219,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 ## Tài liệu
 
 - [Bản đồ tài liệu](https://yuriplanet.github.io/vera20k/atlas/): duyệt toàn bộ tài liệu trong trình duyệt theo chủ đề: lối chơi, phần mở rộng, xây dựng, quy tắc, giao diện và nhiều người chơi.
+- [Thống kê Engine & Sức khỏe mã Rust](https://yuriplanet.github.io/vera20k/stats/): quy mô mã nguồn, xu hướng 150 ngày cùng đánh giá chất lượng Rust và nợ kỹ thuật bằng AI.
 - [Bản xem trước WebAssembly](../en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
 - [Hướng dẫn modding](../en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
 - [Hồ sơ INI](../en/ini-roots.md): chọn các tệp rules, art và AI.
