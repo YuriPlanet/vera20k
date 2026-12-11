@@ -16,13 +16,7 @@ use crate::skirmish_launch::LaunchTeam;
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::wol_chat;
 
-/// One server user record of the game channel at OnGameStart. `flags` bit0
-/// marks the channel owner (`0x794F6F..`: the first such row decides).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolStartUser {
-    pub(crate) name: String,
-    pub(crate) flags: u32,
-}
+pub(crate) use crate::app::match_protocol::network_setup::WolStartUser;
 
 /// The WOL host publishes whatever `g_RngSeed` (`0xA8ED94`) holds: no WOL
 /// writer exists (C2 draws nothing, `0x797276` is unreferenced debug code).
@@ -173,11 +167,11 @@ pub(crate) fn user_joined(state: &mut AppState, name: String) -> anyhow::Result<
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -222,11 +216,11 @@ fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> any
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -253,11 +247,11 @@ fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> any
         let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         service::tell_room(
             &state.renderer,
@@ -560,11 +554,11 @@ pub(crate) fn user_kicked(state: &mut AppState, name: &str, line: String) -> any
     if !full {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         crate::app::shell_lan::append_room_chat(
             &state.renderer,
@@ -602,11 +596,11 @@ pub(crate) fn local_left(state: &mut AppState) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -899,15 +893,15 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
     };
     let events = verify.pointer(&layout, ok, at, down);
     let mut sounds = UiSounds::default();
-    let events = App::take_page_cues(&mut sounds, events, false);
+    let events = crate::app::shell_main_menu::take_page_cues(&mut sounds, events, false);
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,

@@ -1,8 +1,10 @@
-//! Opt-in local developer trainer, adapted from @1372704087's PR #2083.
+//! Opt-in offline trainer, adapted from @1372704087's PR #2083.
 //!
-//! This intentionally changes gameplay, is absent without `debug-tools`, and
-//! is never saved as control state. The app must explicitly admit an offline
-//! session; construction, load, replay, and network contexts deny all writes.
+//! This intentionally changes gameplay only when the app explicitly admits an
+//! offline session (Skirmish or Campaign with Allow cheat codes enabled, or an
+//! active `debug-tools` session). Construction, load, replay, and network
+//! contexts deny all writes, and trainer state is never saved as control state.
+//! Per-entity event logging remains behind `debug-tools`.
 //! Effects use their existing owners. In particular invincibility never
 //! rewrites Iron Curtain timers, and power keeps its real assessed totals.
 
@@ -11,6 +13,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
+#[cfg(feature = "debug-tools")]
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::entities_mut_and_interner;
@@ -63,7 +66,9 @@ impl CheatFlags {
 pub enum TrainerAction {
     HealAll,
     VeteranAll,
+    PromoteSelected,
     SuperweaponsReady,
+    RevealMapOnce,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -83,8 +88,8 @@ pub enum DebugToolsError {
     NoLocalHouse,
 }
 
-/// The opt-in trainer's state in a `debug-tools` build. Its fields stay
-/// private: the crates above the world only hand it back to the build checks
+/// The opt-in offline trainer's state. Its fields stay private: the crates
+/// above the world only hand it back to the build checks
 /// (`can_build`, `can_place_building_at`) through `Simulation::debug_tools`.
 #[derive(Debug, Clone, Default)]
 pub struct DebugToolsState {
@@ -92,13 +97,19 @@ pub struct DebugToolsState {
     flags: CheatFlags,
     owner: Option<InternedId>,
     pending: u8,
+    #[cfg(feature = "debug-tools")]
     event_logging: bool,
     modified: bool,
     replay_locked: bool,
+    #[cfg(feature = "debug-tools")]
     logged_entities: Vec<u64>,
 }
 
 impl Simulation {
+    pub fn debug_session_context(&self) -> DebugSessionContext {
+        self.debug_tools.context
+    }
+
     /// Trusted runtime admission. Changing context drops all transient controls
     /// and hooks; repeating it does no work. It does not make a modified match
     /// suitable for deterministic recording again.
@@ -121,6 +132,7 @@ impl Simulation {
             .filter(|_| self.debug_tools.flags.tech_all || self.debug_tools.flags.tech_boost);
         let modified = self.debug_tools.modified;
         let replay_locked = self.debug_tools.replay_locked;
+        #[cfg(feature = "debug-tools")]
         let logged = std::mem::take(&mut self.debug_tools.logged_entities);
         self.debug_tools = DebugToolsState {
             modified,
@@ -138,6 +150,7 @@ impl Simulation {
         if let Some(owner) = old_tech_owner {
             self.houses.request_house_tech_tree_recheck(owner);
         }
+        #[cfg(feature = "debug-tools")]
         for id in logged {
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 entity.set_debug_logging(false);
@@ -154,11 +167,16 @@ pub fn trainer_modified(debug_tools: &DebugTools) -> bool {
     debug_tools.modified
 }
 
+fn is_non_observer_house(session: &ScenarioSession, owner: InternedId) -> bool {
+    !session.is_observer_house(owner)
+}
+
 fn debug_local_owner(session: &ScenarioSession, houses: &Houses) -> Option<InternedId> {
     session.current_house().filter(|owner| {
-        houses.get(owner).is_some_and(|house| {
-            !house.is_defeated() && house.is_controlled_by_human(session.rule_policy())
-        })
+        is_non_observer_house(session, *owner)
+            && houses.get(owner).is_some_and(|house| {
+                !house.is_defeated() && house.is_controlled_by_human(session.rule_policy())
+            })
     })
 }
 
@@ -167,7 +185,9 @@ fn trainer_write_owner(
     debug_tools: &DebugTools,
     houses: &Houses,
 ) -> Result<InternedId, DebugToolsError> {
-    if debug_tools.context != DebugSessionContext::Offline {
+    if debug_tools.context != DebugSessionContext::Offline
+        || session.execution_topology().is_lockstep()
+    {
         return Err(DebugToolsError::Unavailable);
     }
     debug_local_owner(session, houses).ok_or(DebugToolsError::NoLocalHouse)
@@ -196,6 +216,9 @@ pub fn trainer_unavailable_reason(
         DebugSessionContext::Disabled => Some("No offline debug session is active"),
         DebugSessionContext::Network => Some("Trainer is disabled in network sessions"),
         DebugSessionContext::Replay => Some("Trainer is disabled during replay"),
+        DebugSessionContext::Offline if session.execution_topology().is_lockstep() => {
+            Some("Trainer is disabled in network sessions")
+        }
         DebugSessionContext::Offline if debug_local_owner(session, houses).is_none() => {
             Some("No living local human house")
         }
@@ -268,14 +291,110 @@ impl Simulation {
             TrainerAction::HealAll => 1,
             TrainerAction::VeteranAll => 2,
             TrainerAction::SuperweaponsReady => 4,
+            TrainerAction::PromoteSelected => 8,
+            TrainerAction::RevealMapOnce => 16,
         };
         self.debug_tools.modified = true;
         Ok(())
     }
 
+    /// Add `amount` credits to the living local house in an admitted offline
+    /// session (Skirmish or Campaign), clamping safely against `MAX_MONEY_TARGET`.
+    pub fn trainer_add_credits(&mut self, amount: i32) -> Result<i32, DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        self.debug_tools.owner = Some(owner);
+        self.debug_tools.modified = true;
+        self.note_revision();
+        let current = self.houses[&owner].economy().credits();
+        let delta = if amount >= 0 {
+            let room = MAX_MONEY_TARGET.saturating_sub(current).max(0);
+            amount.min(room)
+        } else {
+            let floor = current.saturating_neg().min(0);
+            amount.max(floor)
+        };
+        if delta != 0 {
+            crate::sim::credit_income::add_credits(&mut self.houses, owner, delta);
+        }
+        Ok(self.houses[&owner].economy().credits())
+    }
+
+    /// Set the living local house's credit balance to `target` (clamped to
+    /// `0..=MAX_MONEY_TARGET`) in an admitted offline session.
+    pub fn trainer_set_credits(&mut self, target: i32) -> Result<i32, DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        self.debug_tools.owner = Some(owner);
+        self.debug_tools.modified = true;
+        self.note_revision();
+        let clamped = target.clamp(0, MAX_MONEY_TARGET);
+        let current = self.houses[&owner].economy().credits();
+        let delta = clamped.wrapping_sub(current);
+        if delta != 0 {
+            crate::sim::credit_income::add_credits(&mut self.houses, owner, delta);
+        }
+        Ok(self.houses[&owner].economy().credits())
+    }
+
+    fn resolve_trainer_spawn_houses(
+        &self,
+        target_house: Option<&str>,
+    ) -> Result<(InternedId, InternedId), &'static str> {
+        let local_owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)
+            .map_err(|_| "VERA:CheatUnavailable")?;
+        let recipient = match target_house.map(str::trim).filter(|name| !name.is_empty()) {
+            Some(name) => {
+                let Some(id) = self.interner.get(name) else {
+                    return Err("VERA:CheatUnavailable");
+                };
+                if !self.houses.get(&id).is_some_and(|house| !house.is_defeated())
+                    || !is_non_observer_house(&self.session, id)
+                {
+                    return Err("VERA:CheatUnavailable");
+                }
+                id
+            }
+            None => local_owner,
+        };
+        Ok((local_owner, recipient))
+    }
+
+    /// Read-only pre-check for [`Self::trainer_spawn_units`], so callers can
+    /// reject invalid types, bounds, or missing base anchors before closing
+    /// replay recording or taking a mutable simulation handle.
+    pub fn can_trainer_spawn_units(
+        &self,
+        type_id: &str,
+        count: u16,
+        at: Option<(u16, u16)>,
+        target_house: Option<&str>,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<(), &'static str> {
+        let (_local_owner, recipient) = self.resolve_trainer_spawn_houses(target_house)?;
+        self.validate_skirmish_spawn_plan(recipient, type_id, count, at, rules)?;
+        Ok(())
+    }
+
+    /// Spawn units for the living local house (or another non-observer house
+    /// when `target_house` is given) in an admitted offline session (both
+    /// offline Skirmish and Campaign), reusing the skirmish spawn placer.
+    pub fn trainer_spawn_units(
+        &mut self,
+        type_id: &str,
+        count: u16,
+        at: Option<(u16, u16)>,
+        target_house: Option<&str>,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<crate::sim::skirmish_cheats::CheatEffect, &'static str> {
+        let (local_owner, recipient) = self.resolve_trainer_spawn_houses(target_house)?;
+        self.validate_skirmish_spawn_plan(recipient, type_id, count, at, rules)?;
+        self.debug_tools.owner = Some(local_owner);
+        self.debug_tools.modified = true;
+        self.spawn_skirmish_units(recipient, type_id, count, at, rules)
+    }
+
     /// At the existing master-frame boundary; queued actions are consumed once.
     pub fn apply_debug_tools(&mut self, rules: &crate::rules::ruleset::RuleSet) {
-        self.note_revision();
+        #[cfg(feature = "debug-tools")]
         Self::refresh_debug_event_selection(&mut self.debug_tools, &mut self.substrate);
         let Ok(owner) = trainer_write_owner(&self.session, &self.debug_tools, &self.houses) else {
             if self.debug_tools.owner.is_some() || self.debug_tools.pending != 0 {
@@ -289,6 +408,10 @@ impl Simulation {
         }
         let flags = self.debug_tools.flags;
         let pending = std::mem::take(&mut self.debug_tools.pending);
+        if !flags.active() && pending == 0 {
+            return;
+        }
+        self.note_revision();
         if flags.infinite_money
             && let Some(house) = self.houses.get_mut(&owner)
             && house.economy().credits() < flags.money_target
@@ -344,6 +467,21 @@ impl Simulation {
                 }
             }
         }
+        if pending & 8 != 0 {
+            for entity in self.substrate.entities.values_mut() {
+                if entity.owner() == owner
+                    && entity.lifecycle.object_alive()
+                    && !entity.death.is_dying()
+                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && entity.seldom.selection.is_selected()
+                {
+                    entity.veterancy.set_elite();
+                }
+            }
+        }
+        if pending & 16 != 0 {
+            self.reveal_map_for_owner(owner, rules);
+        }
     }
 }
 
@@ -390,16 +528,19 @@ pub(crate) fn debug_damage_event(
     Some(event)
 }
 
+#[cfg(feature = "debug-tools")]
 impl Simulation {
     pub fn debug_event_logging(&self) -> bool {
         debug_event_logging(&self.debug_tools)
     }
 }
 
+#[cfg(feature = "debug-tools")]
 pub fn debug_event_logging(debug_tools: &DebugTools) -> bool {
     debug_tools.event_logging
 }
 
+#[cfg(feature = "debug-tools")]
 impl Simulation {
     pub fn set_debug_event_logging(&mut self, enabled: bool) {
         set_debug_event_logging(
@@ -412,6 +553,7 @@ impl Simulation {
     }
 }
 
+#[cfg(feature = "debug-tools")]
 pub fn set_debug_event_logging(
     substrate: &mut ObjectSubstrate,
     session: &ScenarioSession,
@@ -423,6 +565,7 @@ pub fn set_debug_event_logging(
     Simulation::refresh_debug_event_selection(&mut *debug_tools, &mut *substrate);
 }
 
+#[cfg(feature = "debug-tools")]
 impl Simulation {
     fn refresh_debug_event_selection(
         debug_tools: &mut DebugToolsState,
@@ -505,6 +648,7 @@ mod tests {
         let hash = sim.state_hash();
         let before = crate::util::save_codec::serialize(&sim).unwrap();
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
+        #[cfg(feature = "debug-tools")]
         set_debug_event_logging(
             &mut sim.substrate,
             &sim.session,
@@ -513,6 +657,7 @@ mod tests {
             true,
         );
         sim.apply_debug_tools(crate::rules::ruleset::RuleSet::empty_for_test());
+        #[cfg(feature = "debug-tools")]
         assert!(sim.entities().get(1).unwrap().debug_log().is_some());
         assert_eq!(sim.state_hash(), hash);
         assert_eq!(crate::util::save_codec::serialize(&sim).unwrap(), before);
@@ -522,8 +667,10 @@ mod tests {
             &restored.debug_tools,
             &restored.houses
         ));
+        #[cfg(feature = "debug-tools")]
         assert!(!debug_event_logging(&restored.debug_tools));
         assert!(!trainer_modified(&restored.debug_tools));
+        #[cfg(feature = "debug-tools")]
         assert!(restored.entities().get(1).unwrap().debug_log().is_none());
     }
 
@@ -627,6 +774,7 @@ mod tests {
         sim.set_debug_session_context(DebugSessionContext::Replay);
         sim.clear_debug_tools();
         sim.set_debug_session_context(DebugSessionContext::Offline);
+        #[cfg(feature = "debug-tools")]
         set_debug_event_logging(
             &mut sim.substrate,
             &sim.session,
@@ -639,6 +787,7 @@ mod tests {
             &sim.debug_tools,
             &sim.houses
         ));
+        #[cfg(feature = "debug-tools")]
         assert!(!debug_event_logging(&sim.debug_tools));
         assert_eq!(
             sim.request_trainer_action(TrainerAction::HealAll),
@@ -783,5 +932,246 @@ mod tests {
             sim.clear_debug_tools();
             assert!(!sim.houses[&owner].tech_recheck_pending());
         }
+    }
+
+    #[test]
+    fn promote_selected_promotes_only_selected_friendly_non_structures() {
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        let (mut sim, owner) = offline();
+        let enemy = sim.interner.intern("Enemy");
+        let inf = sim.interner.intern("E1");
+        let bld = sim.interner.intern("GAPOWR");
+        for (id, house, ty, cat, selected) in [
+            (1, owner, inf, crate::map::entities::EntityCategory::Infantry, true),
+            (2, owner, inf, crate::map::entities::EntityCategory::Infantry, false),
+            (3, enemy, inf, crate::map::entities::EntityCategory::Infantry, true),
+            (4, owner, bld, crate::map::entities::EntityCategory::Structure, true),
+        ] {
+            let mut entity = GameEntity::new_at_frame_zero_for_test(
+                id,
+                1,
+                1,
+                0,
+                0,
+                house,
+                crate::sim::combat::Health::new(100),
+                ty,
+                cat,
+                0,
+                1,
+                false,
+            );
+            if selected {
+                entity.seldom.selection.set_selected_for_test(true);
+            }
+            sim.substrate.entities.insert(entity);
+        }
+        sim.request_trainer_action(TrainerAction::PromoteSelected)
+            .unwrap();
+        sim.apply_debug_tools(rules);
+        assert_eq!(sim.entities().get(1).unwrap().veterancy.rank(), 200);
+        assert_eq!(sim.entities().get(2).unwrap().veterancy.rank(), 0);
+        assert_eq!(sim.entities().get(3).unwrap().veterancy.rank(), 0);
+        assert_eq!(sim.entities().get(4).unwrap().veterancy.rank(), 0);
+    }
+
+    #[test]
+    fn trainer_credit_helpers_clamp_and_require_offline_context() {
+        let (mut sim, owner) = offline();
+        assert_eq!(sim.trainer_add_credits(10_000), Ok(10_500));
+        assert_eq!(sim.houses[&owner].economy().credits(), 10_500);
+        assert_eq!(sim.trainer_set_credits(2_500), Ok(2_500));
+        assert_eq!(sim.houses[&owner].economy().credits(), 2_500);
+        assert_eq!(sim.trainer_set_credits(i32::MAX), Ok(MAX_MONEY_TARGET));
+        assert_eq!(sim.trainer_add_credits(50_000), Ok(MAX_MONEY_TARGET));
+
+        sim.set_debug_session_context(DebugSessionContext::Network);
+        assert_eq!(sim.debug_session_context(), DebugSessionContext::Network);
+        assert_eq!(
+            sim.trainer_add_credits(1_000),
+            Err(DebugToolsError::Unavailable)
+        );
+        assert_eq!(
+            sim.trainer_set_credits(1_000),
+            Err(DebugToolsError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn observer_house_is_rejected_even_in_offline_context() {
+        let (mut sim, owner) = offline();
+        sim.session.install_multiplayer_house_identity(
+            crate::skirmish_modes::MpModeClass::Battle,
+            vec![owner],
+        );
+        assert!(!sim.trainer_available());
+        assert_eq!(
+            sim.set_cheat_flags(CheatFlags {
+                reveal_map: true,
+                ..Default::default()
+            }),
+            Err(DebugToolsError::NoLocalHouse)
+        );
+        assert_eq!(
+            sim.trainer_add_credits(1_000),
+            Err(DebugToolsError::NoLocalHouse)
+        );
+        assert_eq!(
+            sim.trainer_set_credits(1_000),
+            Err(DebugToolsError::NoLocalHouse)
+        );
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(
+            sim.trainer_spawn_units("E1", 1, None, None, rules),
+            Err("VERA:CheatUnavailable")
+        );
+    }
+
+    #[test]
+    fn lockstep_topology_is_rejected_even_in_offline_context() {
+        let (mut sim, _owner) = offline();
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        assert!(!sim.trainer_available());
+        assert_eq!(
+            trainer_unavailable_reason(&sim.session, &sim.debug_tools, &sim.houses),
+            Some("Trainer is disabled in network sessions")
+        );
+        assert_eq!(
+            sim.set_cheat_flags(CheatFlags {
+                instant_build: true,
+                ..Default::default()
+            }),
+            Err(DebugToolsError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn trainer_add_credits_negative_from_i32_min_does_not_overflow() {
+        let (mut sim, owner) = offline();
+        let current = sim.houses[&owner].economy().credits();
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .add_credits(i32::MIN.wrapping_sub(current));
+        assert_eq!(sim.houses[&owner].economy().credits(), i32::MIN);
+        assert_eq!(sim.trainer_add_credits(-100), Ok(i32::MIN));
+        assert_eq!(sim.trainer_add_credits(100), Ok(i32::MIN + 100));
+    }
+
+    #[test]
+    fn trainer_spawn_units_validates_target_house_and_accepts_up_to_2000() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n\
+                 Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+                 [Clear]\nTrack=100%\n",
+            ),
+        )
+        .unwrap();
+        assert!(crate::sim::skirmish_cheats::skirmish_spawn_type(&rules, "MTNK", 2_000).is_ok());
+        assert_eq!(
+            crate::sim::skirmish_cheats::skirmish_spawn_type(&rules, "MTNK", 2_001).err(),
+            Some("VERA:CheatUsage")
+        );
+
+        let (mut sim, owner) = offline();
+        let enemy = sim.interner.intern("Soviet");
+        let obs = sim.interner.intern("Observer");
+        sim.houses
+            .register(HouseState::new(enemy, 1, None, false, 500, 10));
+        sim.houses
+            .register(HouseState::new(obs, 2, None, false, 0, 10));
+        sim.session.install_multiplayer_house_identity(
+            crate::skirmish_modes::MpModeClass::Battle,
+            vec![obs],
+        );
+
+        // Unknown, observer, and defeated target houses are rejected without
+        // marking the simulation trainer-modified.
+        assert_eq!(
+            sim.can_trainer_spawn_units("MTNK", 10, None, Some("DoesNotExist"), &rules),
+            Err("VERA:CheatUnavailable")
+        );
+        assert_eq!(
+            sim.trainer_spawn_units("MTNK", 10, None, Some("DoesNotExist"), &rules),
+            Err("VERA:CheatUnavailable")
+        );
+        assert_eq!(
+            sim.trainer_spawn_units("MTNK", 10, None, Some("Observer"), &rules),
+            Err("VERA:CheatUnavailable")
+        );
+        // Valid living enemy house passes recipient validation (only fails on empty map bounds)
+        // and STILL leaves `trainer_modified()` false because nothing executed.
+        assert_eq!(
+            sim.can_trainer_spawn_units("MTNK", 2_000, None, Some("Soviet"), &rules),
+            Err("VERA:CheatNoBase")
+        );
+        assert_eq!(
+            sim.trainer_spawn_units("MTNK", 2_000, None, Some("Soviet"), &rules),
+            Err("VERA:CheatNoBase")
+        );
+        assert_eq!(
+            sim.trainer_spawn_units("MTNK", 10, Some((5, 5)), Some("Soviet"), &rules),
+            Err("VERA:CheatPointAtMap")
+        );
+        sim.houses.get_mut(&enemy).unwrap().mark_defeated();
+        assert_eq!(
+            sim.trainer_spawn_units("MTNK", 10, None, Some("Soviet"), &rules),
+            Err("VERA:CheatUnavailable")
+        );
+        assert!(!sim.trainer_modified());
+        assert_eq!(sim.debug_tools.owner, None);
+        let _ = owner;
+    }
+
+    #[test]
+    fn trainer_spawn_units_assigns_non_local_house_and_places_over_1000_units() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n\
+                 Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+                 [Clear]\nTrack=100%\n",
+            ),
+        )
+        .unwrap();
+        let (mut sim, owner) = offline();
+        let enemy = sim.interner.intern("Soviet");
+        sim.houses
+            .register(HouseState::new(enemy, 1, None, false, 500, 10));
+        let terrain = crate::map::resolved_terrain::test_retail_clear_grid(128, 128);
+        sim.install_resolved_terrain_for_new_map(terrain);
+        sim.set_playfield_bounds_for_test(Some(
+            crate::map::playfield::PlayfieldBounds::from_normalized_local_size(64, 2, 2, 60, 60),
+        ));
+
+        let effect = sim
+            .trainer_spawn_units("MTNK", 1_100, Some((64, 64)), Some("Soviet"), &rules)
+            .expect("should spawn 1,100 vehicles for target house");
+        assert_eq!(
+            effect,
+            crate::sim::skirmish_cheats::CheatEffect::Spawned {
+                placed: 1_100,
+                requested: 1_100,
+                type_id: "MTNK".to_owned(),
+            }
+        );
+        assert!(sim.trainer_modified());
+        assert_eq!(sim.debug_tools.owner, Some(owner));
+        let enemy_units = sim
+            .entities()
+            .values()
+            .filter(|e| e.owner() == enemy && e.is_live_on_map())
+            .count();
+        let local_units = sim
+            .entities()
+            .values()
+            .filter(|e| e.owner() == owner && e.is_live_on_map())
+            .count();
+        assert_eq!(enemy_units, 1_100);
+        assert_eq!(local_units, 0);
     }
 }

@@ -3,12 +3,12 @@
 //! These helpers build shell chrome, owner-draw button art, bevels, and
 //! low-level sprite rectangles without changing render behavior.
 
-use crate::app::frontend::shell_transition::{ColumnDraw, PanelArt};
+use crate::ui::shell::slide::{ColumnDraw, PanelArt};
 use crate::render::batch::SpriteInstance;
 use crate::render::shell_paint::{
     paint_wide_lower_strip, push_column_frames, push_panel_art, push_right_panel_column,
 };
-pub(super) use crate::render::shell_paint::{
+pub use crate::render::shell_paint::{
     push_entry, push_entry_fitted, push_entry_grown, push_entry_native, push_entry_sized,
     push_entry_sized_alpha, push_entry_top_clipped, push_entry_wrapped_centered,
     push_flag_entry_clipped_centered, push_tinted_entry,
@@ -32,7 +32,7 @@ const RIGHT_PANEL_BOTTOM_DEPTH: f32 = 0.00078;
 
 /// Native612B70 type3: MNBTTN0 released,1 held,2 timer highlight.
 /// Disabled ordinary controls retain released art; text has a separate gate.
-pub(crate) fn type3_button_frames(
+pub fn type3_button_frames(
     atlas: &SkirmishShellChromeAtlas,
 ) -> crate::render::shell_paint::ModalButtonFrames {
     let frames = [
@@ -49,22 +49,22 @@ pub(crate) fn type3_button_frames(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ButtonPiece {
+pub enum ButtonPiece {
     Left,
     Middle,
     Right,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct ButtonSegment {
-    pub(super) piece: ButtonPiece,
-    pub(super) x: f32,
-    pub(super) width: f32,
-    pub(super) uv_x_ratio: f32,
-    pub(super) uv_width_ratio: f32,
+pub struct ButtonSegment {
+    pub piece: ButtonPiece,
+    pub x: f32,
+    pub width: f32,
+    pub uv_x_ratio: f32,
+    pub uv_width_ratio: f32,
 }
 
-pub(super) fn build_button_segments(
+pub fn build_button_segments(
     rect: RectPx,
     left_w: f32,
     mid_w: f32,
@@ -112,14 +112,14 @@ pub(super) fn build_button_segments(
     segments
 }
 
-pub(super) fn button_segment_sprite_size(
+pub fn button_segment_sprite_size(
     entry: SkirmishShellChromeEntry,
     segment: ButtonSegment,
 ) -> [f32; 2] {
     [segment.width, entry.pixel_size[1]]
 }
 
-pub(super) fn button_art_y(rect: RectPx, art_h: f32, pressed: bool, disabled: bool) -> f32 {
+pub fn button_art_y(rect: RectPx, art_h: f32, pressed: bool, disabled: bool) -> f32 {
     let art_h = art_h.round() as i32;
     let pressed_offset = if pressed && !disabled {
         PRESSED_BUTTON_CONTENT_OFFSET_Y
@@ -129,7 +129,7 @@ pub(super) fn button_art_y(rect: RectPx, art_h: f32, pressed: bool, disabled: bo
     (rect.y + (rect.h - art_h) / 2 + pressed_offset) as f32
 }
 
-pub(super) fn button_entries(
+pub fn button_entries(
     atlas: &SkirmishShellChromeAtlas,
     pressed: bool,
 ) -> Option<(
@@ -152,7 +152,7 @@ pub(super) fn button_entries(
     }
 }
 
-pub(super) fn push_button_30(
+pub fn push_button_30(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     rect: RectPx,
@@ -195,7 +195,7 @@ pub(super) fn push_button_30(
 }
 
 /// Returns whether the selected frame uses the standard SDBTNANM canvas.
-pub(super) fn push_right_panel_button_shp(
+pub fn push_right_panel_button_shp(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     rect: RectPx,
@@ -231,7 +231,7 @@ pub(super) fn push_right_panel_button_shp(
     }
 }
 
-pub(super) fn right_panel_button_sdbtnanm_frame_index(
+pub fn right_panel_button_sdbtnanm_frame_index(
     visual: impl Into<vera20k_gui::shell::button::ButtonVisual>,
     disabled: bool,
 ) -> usize {
@@ -245,7 +245,7 @@ pub(super) fn right_panel_button_sdbtnanm_frame_index(
     }
 }
 
-pub(super) fn push_solid_rect_px(
+pub fn push_solid_rect_px(
     out: &mut Vec<SpriteInstance>,
     white_pixel: Option<SkirmishShellChromeEntry>,
     rect: RectPx,
@@ -258,7 +258,7 @@ pub(super) fn push_solid_rect_px(
     push_tinted_entry(out, pixel, rect, tint, depth);
 }
 
-pub(super) fn push_solid_rect(
+pub fn push_solid_rect(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     rect: RectPx,
@@ -268,7 +268,7 @@ pub(super) fn push_solid_rect(
     push_solid_rect_px(out, atlas.white_pixel, rect, tint, depth);
 }
 
-pub(super) fn push_rect_outline(
+pub fn push_rect_outline(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     rect: RectPx,
@@ -280,7 +280,7 @@ pub(super) fn push_rect_outline(
 
 /// [`push_rect_outline`] from the white pixel alone: top, bottom, left,
 /// right.
-pub(super) fn push_rect_outline_px(
+pub fn push_rect_outline_px(
     out: &mut Vec<SpriteInstance>,
     white_pixel: Option<SkirmishShellChromeEntry>,
     rect: RectPx,
@@ -292,7 +292,7 @@ pub(super) fn push_rect_outline_px(
     }
 }
 
-pub(super) fn push_bevel_ring_px(
+pub fn push_bevel_ring_px(
     out: &mut Vec<SpriteInstance>,
     white_pixel: Option<SkirmishShellChromeEntry>,
     rect: RectPx,
@@ -337,7 +337,7 @@ pub(super) fn push_bevel_ring_px(
     }
 }
 
-pub(super) fn push_ownerdraw_two_pixel_bevel_frame_px(
+pub fn push_ownerdraw_two_pixel_bevel_frame_px(
     out: &mut Vec<SpriteInstance>,
     white_pixel: Option<SkirmishShellChromeEntry>,
     rect: RectPx,
@@ -363,7 +363,7 @@ pub(super) fn push_ownerdraw_two_pixel_bevel_frame_px(
     }
 }
 
-pub(super) fn push_ownerdraw_two_pixel_bevel_frame(
+pub fn push_ownerdraw_two_pixel_bevel_frame(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     rect: RectPx,
@@ -372,7 +372,7 @@ pub(super) fn push_ownerdraw_two_pixel_bevel_frame(
     push_ownerdraw_two_pixel_bevel_frame_px(out, atlas.white_pixel, rect, depth);
 }
 
-pub(super) fn lower_strip_entry(
+pub fn lower_strip_entry(
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
 ) -> Option<SkirmishShellChromeEntry> {
@@ -382,11 +382,11 @@ pub(super) fn lower_strip_entry(
     }
 }
 
-pub(super) fn common_shell_origin(layout: &SkirmishShellLayout) -> (i32, i32) {
+pub fn common_shell_origin(layout: &SkirmishShellLayout) -> (i32, i32) {
     layout.shell_origin()
 }
 
-pub(super) fn lower_strip_rect(
+pub fn lower_strip_rect(
     layout: &SkirmishShellLayout,
     entry: SkirmishShellChromeEntry,
 ) -> RectPx {
@@ -398,7 +398,7 @@ pub(super) fn lower_strip_rect(
     RectPx::new(origin_x, origin_y + layout.shell_height() - h, w, h)
 }
 
-pub(super) fn sdmpbtn_rect(
+pub fn sdmpbtn_rect(
     layout: &SkirmishShellLayout,
     entry: SkirmishShellChromeEntry,
 ) -> RectPx {
@@ -409,7 +409,7 @@ pub(super) fn sdmpbtn_rect(
     RectPx::new(x, y, w, h)
 }
 
-pub(super) fn push_right_panel_base_instances(
+pub fn push_right_panel_base_instances(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
@@ -432,7 +432,7 @@ pub(super) fn push_right_panel_base_instances(
     push_right_panel_column(out, layout.right_panel, column, depths);
 }
 
-pub(super) fn push_lower_strip_instance(
+pub fn push_lower_strip_instance(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
@@ -452,7 +452,7 @@ pub(super) fn push_lower_strip_instance(
 }
 
 /// A wide page's lower strip, across the window up to `layout`'s docked panel.
-pub(super) fn push_wide_lower_strip_instances(
+pub fn push_wide_lower_strip_instances(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
@@ -469,7 +469,7 @@ pub(super) fn push_wide_lower_strip_instances(
     }
 }
 
-pub(super) fn push_steady_optional_chrome_instances(
+pub fn push_steady_optional_chrome_instances(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
@@ -503,7 +503,7 @@ pub(super) fn push_steady_optional_chrome_instances(
 /// order (later on top), in place of the steady top highlight and map button:
 /// SDTP and the warning display at the panel top, the map button where it
 /// steadily sits.
-pub(super) fn push_slide_panel_art(
+pub fn push_slide_panel_art(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
@@ -533,7 +533,7 @@ pub(super) fn push_slide_panel_art(
 
 /// The slide engine's SDBTNANM draws of one tick: each frame right-aligned
 /// over its tile row, in draw order (later on top), in place of the buttons.
-pub(super) fn push_slide_column(
+pub fn push_slide_column(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
@@ -544,7 +544,7 @@ pub(super) fn push_slide_column(
     push_column_frames(out, layout.right_panel, frames, draws, depth);
 }
 
-pub(super) fn right_panel_frame10_overlay_active(_shell: &SkirmishShellState) -> bool {
+pub fn right_panel_frame10_overlay_active(_shell: &SkirmishShellState) -> bool {
     // Verified standard offline Skirmish first paint leaves the dialog gate at
     // zero, and that gate makes RightPanel__Draw skip the frame-10 overlay.
     false

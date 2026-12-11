@@ -527,6 +527,30 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // A chunk landing in water below the deck: `Wake=` and the first
     // `SplashList=` entry (`AnimClass::AI 0x00423D46..0x00423DDD`).
     insert(&rules.general.wake.name);
+    // Phobos wake chains: a type's own `Wake`, `Wake.Grapple` and
+    // `Wake.Sinking`, and the two `[General]` fallbacks, are ordinary
+    // AnimType constructors even when no other producer names them. The
+    // keys are ignored while Phobos is off, so their art stays unbound then.
+    if rules.phobos() {
+        for name in [
+            rules.general.wake_grapple.as_deref(),
+            rules.general.wake_sinking.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            insert(name);
+        }
+        for object in rules.all_objects() {
+            for name in [
+                object.wake_name(rules),
+                object.grapple_wake_name(rules),
+                object.sinking_wake_name(rules),
+            ] {
+                insert(name);
+            }
+        }
+    }
     for name in &rules.combat_damage.splash_list {
         insert(name);
     }

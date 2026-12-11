@@ -661,7 +661,7 @@ pub(super) fn manage_mcv(
     tuning: &BrainTuning,
     dangers: Option<&Dangers>,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     enemy_home: Option<(u16, u16)>,
     raided: bool,
     alarms_empty: bool,

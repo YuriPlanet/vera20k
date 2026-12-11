@@ -11,14 +11,13 @@
 
 use std::collections::HashMap;
 
+use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::super_timer_groups::{TeamKey, TeamSuperRow, grouped_super_rows};
 use crate::app::presentation::text_hud::{self, TextHud};
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::assets::csf_file::type_ui_name;
 use crate::map::houses::is_allied_with;
@@ -330,7 +329,7 @@ impl TimerDock {
         *self = Self::default();
     }
 
-    fn clear_hits(&mut self) {
+    pub(crate) fn clear_hits(&mut self) {
         self.toggle_rect = None;
         self.scroll_rows.clear();
     }
@@ -458,7 +457,7 @@ pub(crate) fn cursor_in_view(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
     let (x, y) = match_state.input.cursor_px();
@@ -466,7 +465,7 @@ pub(crate) fn cursor_in_view(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        match_state.match_presentation,
         settings,
         crate::ui::field_layout::FieldPart::Timers,
     );
@@ -475,18 +474,19 @@ pub(crate) fn cursor_in_view(
 
 /// Consume wheel messages only over the expanded timer ink, before world zoom
 /// or sidebar scrolling. Empty space around the rows stays interactive terrain.
-pub(crate) fn wheel(
+pub fn wheel(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     settings: &RetailOptionsProfile,
     delta: f32,
 ) -> bool {
-    let (x, y) = cursor_in_view(platform, renderer, screen, match_state, settings);
+    let (x, y) = cursor_in_view(platform, renderer, screen, match_state.as_view(), settings);
     match_state
         .match_presentation
-        .super_timer_dock
+        .super_timers_mut()
+        .dock_mut()
         .wheel(x, y, delta)
 }
 
@@ -525,32 +525,25 @@ pub(crate) fn update_super_timers(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
-    match_state
-        .match_presentation
-        .super_timer_frame
-        .texts
-        .clear();
-    match_state.match_presentation.super_timer_frame.toggle = None;
-    match_state.match_presentation.super_timer_dock.clear_hits();
-    match_state.match_presentation.super_timer_next_flip_ms = None;
+    match_state.match_presentation.super_timers_mut().begin_frame();
     use crate::app::presentation::field_parts;
     use crate::ui::field_layout::FieldPart;
     // A layout that leaves the timers out draws none and keeps no hit area.
-    if frontend.screen != GameScreen::InGame
-        || !field_parts::shows(&match_state.match_presentation, FieldPart::Timers)
+    if *screen != GameScreen::InGame
+        || !field_parts::shows(match_state.match_presentation, FieldPart::Timers)
     {
         return;
     }
     let (Some(runtime), Some(rules)) = (
         match_state.sim_runtime.presentation(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     ) else {
         return;
     };
@@ -683,7 +676,7 @@ pub(crate) fn update_super_timers(
     // "are we allies right now" even though it must never decide grouping.
     // Under the team-colours toggle an enemy team takes the colour the map
     // gives it, so the timers agree with the units and the radar.
-    let team_colours = match_state.match_presentation.team_colors;
+    let team_colours = match_state.match_presentation.colors().team_colors_enabled();
     let alliances = sim.house_alliances();
     let local_name = local.map(|house| sim.interner().resolve(house));
     let team_rgb = |row: &TeamSuperRow| {
@@ -748,13 +741,13 @@ pub(crate) fn update_super_timers(
         })
         .collect();
     let blink_rgb = blink_rgb(rules);
-    let now_ms = crate::app::input::tooltips::now_ms(diag, match_state);
+    let now_ms = crate::app::input::tooltips::now_ms(diag, match_state.as_view());
     // The dock stacks up from the bottom right of its box, the battlefield
     // in the original interface, and works in the box's own pixels.
     let field = field_parts::rect(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation,
         settings,
         FieldPart::Timers,
@@ -762,8 +755,8 @@ pub(crate) fn update_super_timers(
     // The lines end at the open drawer's left edge, else at the bottom dock's
     // right edge, else at the safe area's right edge, and stack above the open
     // drawer's bottom, the bottom dock's top, or the safe area's bottom.
-    let frame_w = renderer.render_size(&frontend.screen).0.max(1) as f32;
-    let frame_h = renderer.render_size(&frontend.screen).1.max(1) as f32;
+    let frame_w = renderer.render_size(screen).0.max(1) as f32;
+    let frame_h = renderer.render_size(screen).1.max(1) as f32;
     #[cfg(any(
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -774,13 +767,14 @@ pub(crate) fn update_super_timers(
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     )))]
     let hud_active = false;
-    let touch_rects = hud_active.then_some(match_state.match_presentation.touch_hud_rects);
+    let touch_rects =
+        hud_active.then_some(*match_state.match_presentation.sidebar().touch_hud_rects());
     #[cfg(any(
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
     let fallback_dock_inset = if touch_rects.is_some_and(|rects| rects.is_empty()) {
-        crate::app::mobile_hud::dock_bottom_inset(platform, renderer, &frontend.screen) as i32
+        crate::app::mobile_hud::dock_bottom_inset(platform, renderer, screen) as i32
     } else {
         0
     };
@@ -795,7 +789,8 @@ pub(crate) fn update_super_timers(
     let timer_lines: Vec<_> = lines.iter().map(|(line, _, _)| *line).collect();
     // The grouped lines are few; they replace the compact dock's paging.
     let compact = settings.compact_super_timers() && !grouped;
-    let dock = &mut match_state.match_presentation.super_timer_dock;
+    let (blinks, next_flip_slot, dock, timer_frame) =
+        match_state.match_presentation.super_timers_mut().update_parts_mut();
     let rows = dock.rows(
         &timer_lines,
         local,
@@ -810,7 +805,6 @@ pub(crate) fn update_super_timers(
             positions[*i] = Some(position);
         }
     }
-    let blinks = &mut match_state.match_presentation.super_timer_blinks;
     let mut shown = Vec::with_capacity(2 * lines.len());
     let mut next_flip_ms: Option<u64> = None;
     for (index, (line, label, rgb)) in lines.iter().enumerate() {
@@ -857,10 +851,9 @@ pub(crate) fn update_super_timers(
         shown.push((time, time_at, time_rgb));
     }
     let toggle = dock.toggle_rect.map(|rect| (rect, dock.expanded));
-    let presentation = &mut match_state.match_presentation;
-    presentation.super_timer_next_flip_ms = next_flip_ms;
-    presentation.super_timer_frame.texts = shown;
-    presentation.super_timer_frame.toggle = toggle;
+    *next_flip_slot = next_flip_ms;
+    timer_frame.texts = shown;
+    timer_frame.toggle = toggle;
 }
 
 /// The timer lines as UI sprites, from what [`update_super_timers`] worked
@@ -870,13 +863,13 @@ pub(crate) fn build_super_timer_instances(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     hud: &mut TextHud,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     use crate::app::presentation::field_parts;
     use crate::ui::field_layout::FieldPart;
-    let frame = &match_state.match_presentation.super_timer_frame;
+    let frame = match_state.match_presentation.super_timers().frame();
     // Screen-space lanes add back the world camera the UI shader subtracts,
     // and the box's corner.
     let camera = if frame.texts.is_empty() {
@@ -948,10 +941,11 @@ fn draw_timer_frame(
 
 /// Whether a 0 s Super line's blink flips on the next timer draw
 /// (`0x006D4C75..0x006D4CDF`): its deadline has passed on the same clock.
-pub(crate) fn blink_due(diag: &DiagnosticsState, match_state: &MatchState) -> bool {
+pub fn blink_due(diag: &DiagnosticsState, match_state: PresentationMatch<'_>) -> bool {
     match_state
         .match_presentation
-        .super_timer_next_flip_ms
+        .super_timers()
+        .next_flip_ms()
         .is_some_and(|next| crate::app::input::tooltips::now_ms(diag, match_state) >= next)
 }
 

@@ -26,7 +26,7 @@ fn weapon_wave_visible(
         return false;
     };
     wave.visible_through_fog(
-        sim.session().game_options().fog_of_war,
+        sim.effective_fog_of_war(Some(observer)),
         !sim.fog().is_cell_revealed(observer, sx, sy),
         !sim.fog().is_cell_revealed(observer, tx, ty),
     )

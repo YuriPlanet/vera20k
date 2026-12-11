@@ -3865,7 +3865,6 @@ dependencies = [
  "console_log",
  "getrandom 0.3.4",
  "glam",
- "icu_plurals",
  "image",
  "js-sys",
  "libc",
@@ -3888,8 +3887,14 @@ dependencies = [
  "swash",
  "tempfile",
  "thiserror 2.0.18",
- "tungstenite",
  "ureq",
+ "vera20k-app-frontend",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-app-menus",
+ "vera20k-app-presentation",
+ "vera20k-app-services",
  "vera20k-asset-tools",
  "vera20k-audio",
  "vera20k-core",
@@ -3902,7 +3907,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-rayon",
  "web-sys",
- "webpki-roots",
  "wgpu",
  "windows",
  "windows-sys 0.61.2",
@@ -3923,6 +3927,190 @@ dependencies = [
  "ndk-context",
  "vera20k",
  "winit",
+]
+
+[[package]]
+name = "vera20k-app-frontend"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytemuck",
+ "getrandom 0.3.4",
+ "log",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "ureq",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-app-menus",
+ "vera20k-app-presentation",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-app-input"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-app-leaf"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "bytemuck",
+ "getrandom 0.3.4",
+ "glam",
+ "image",
+ "js-sys",
+ "libc",
+ "log",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "rayon",
+ "rodio",
+ "serde",
+ "serde_json",
+ "sha1 0.10.6",
+ "tempfile",
+ "thiserror 2.0.18",
+ "ureq",
+ "vera20k-asset-tools",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+ "windows",
+ "windows-sys 0.61.2",
+ "winit",
+ "x11-dl",
+]
+
+[[package]]
+name = "vera20k-app-match"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "vera20k-app-leaf",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+]
+
+[[package]]
+name = "vera20k-app-menus"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde_json",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-app-presentation",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-app-presentation"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "image",
+ "log",
+ "serde",
+ "serde_json",
+ "smol_str",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+ "vera20k-wasm-ext",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-app-services"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "icu_plurals",
+ "js-sys",
+ "log",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tungstenite",
+ "ureq",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-core",
+ "vera20k-i18n",
+ "vera20k-ui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -4055,6 +4243,7 @@ dependencies = [
  "vera20k-sim-base",
  "vera20k-sim-commander",
  "vera20k-sim-ext",
+ "vera20k-sim-teams",
  "vera20k-skirmish-launch",
  "vera20k-util",
  "vera20k-wasm-ext",
@@ -4228,6 +4417,7 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
+ "smallvec",
  "tempfile",
  "thiserror 2.0.18",
  "vera20k-assets",
@@ -4317,6 +4507,25 @@ dependencies = [
  "vera20k-rules",
  "vera20k-sim-base",
  "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-teams"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rayon",
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+ "vera20k-wasm-ext-abi",
 ]
 
 [[package]]

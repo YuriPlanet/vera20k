@@ -124,6 +124,26 @@ mod tests {
         assert!(!ground.fly_no_wobbles_for(ground.object("TEST").expect("TEST")));
     }
 
+    /// The page says one key alone turns Phobos on for its game; this is the
+    /// `[AudioVisual]` half of that (the type key is the test above). Without
+    /// the key's read in the Phobos scope, `phobos()` stays off and the
+    /// aircraft keeps the retail wobble.
+    #[test]
+    fn the_audio_visual_key_alone_turns_phobos_on() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[AudioVisual]\nFlyNoWobbles=yes\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [ORCA]\nStrength=200\n",
+        ))
+        .expect("global key only");
+
+        assert!(
+            rules.phobos(),
+            "the [AudioVisual] key is what switches Phobos on"
+        );
+        assert!(rules.fly_no_wobbles_for(rules.object("ORCA").expect("ORCA")));
+    }
+
     #[test]
     fn a_dropship_wobbles_when_the_global_key_says_no() {
         let rules = RuleSet::from_ini(&IniFile::from_str(

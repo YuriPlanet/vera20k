@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer - reads sim state but never mutates it.
 
+pub use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
@@ -15,11 +16,7 @@ use crate::render::surface_line::{StoreGate, SurfaceStroke};
 use crate::rules::house_colors::{HouseColorRamps, NO_REMAP};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
-use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
-
-/// How long selected action lines remain visible after a command is issued.
-const DURATION_TICKS: i32 = 25;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ScreenPoint {
@@ -71,61 +68,20 @@ struct ProjectedActionLine {
     kind: SelectedLineKind,
 }
 
-/// Global selected action line state stored on `AppState`.
-#[derive(Debug, Clone)]
-pub(crate) struct TargetLineState {
-    timer: CdTimer,
-    unit_action_lines_enabled: bool,
-}
-
-impl Default for TargetLineState {
-    fn default() -> Self {
-        Self {
-            timer: CdTimer::default(),
-            unit_action_lines_enabled: true,
-        }
-    }
-}
-
-impl TargetLineState {
-    /// Foot4DC089..4DC0AD uses signed wrapping elapsed and a positive
-    /// remainder, including the native paused sentinel. It is not !expired.
-    pub(crate) fn is_selected_action_active(&self, binary_frame: u32) -> bool {
-        self.unit_action_lines_enabled && self.remaining_frames(binary_frame) > 0
-    }
-
-    /// Countdown observation for sealed input/capture receipts, independent
-    /// of the option gate. Reading it cannot advance or restart the timer.
-    pub(crate) fn remaining_frames(&self, binary_frame: u32) -> i32 {
-        self.timer.remaining(binary_frame as i32)
-    }
-
-    pub(crate) fn set_unit_action_lines_enabled(&mut self, enabled: bool) {
-        self.unit_action_lines_enabled = enabled;
-    }
-
-    pub(crate) fn unit_action_lines_enabled(&self) -> bool {
-        self.unit_action_lines_enabled
-    }
-
-    /// Open the action-line window.
-    ///
-    /// The original's start-timer helper has four unconditional callers and
-    /// three of them are selection events — band-box release, click-select and
-    /// control-group recall — with order dispatch the fourth. So selecting a
-    /// group flashes what it is already doing; the lines are not an order-only
-    /// cue.
-    pub(crate) fn start_timer(&mut self, binary_frame: u32) {
-        // Original70D150. No RNG draw or simulation mutation.
-        self.timer.start(binary_frame as i32, DURATION_TICKS);
-    }
-
-    /// Successful load685167..6851A1 preserves the remaining countdown at
-    /// the restored frame, then reanchors it. It never restarts25 here.
-    pub(crate) fn reanchor_after_load(&mut self, binary_frame: u32) {
-        let frame = binary_frame as i32;
-        self.timer.start(frame, self.timer.remaining(frame));
-    }
+/// Project the two boot/live boolean gates with existing presentation owners.
+///
+/// Retail provenance: the tail of `OptionsClass__ReadFromINI @ 0x005FA620`
+/// synchronizes the action-line option, and
+/// `OptionsClass__ApplyFromInGameDialog @ 0x004E1DE0` reapplies accepted
+/// controls at the dialog boundary. Tooltip enablement is the Rust-native
+/// consumer of the same retained `ToolTips` field.
+pub fn apply_presentation_option_gates(
+    target_lines: &mut TargetLineState,
+    tooltips: &mut crate::ui::tooltips::TooltipService,
+    options: &crate::ui::shell::in_game_options_state::InGameOptionsState,
+) {
+    target_lines.set_unit_action_lines_enabled(options.unit_action_lines);
+    tooltips.set_enabled(options.tooltips);
 }
 
 /// Build selected unit action-line strokes from live simulation state.
@@ -872,6 +828,38 @@ mod tests {
         assert!(state.is_selected_action_active(100));
         assert!(state.is_selected_action_active(124));
         assert!(!state.is_selected_action_active(125));
+    }
+
+    #[test]
+    fn boot_and_live_presentation_gates_follow_the_profile_projection() {
+        let mut target_lines = TargetLineState::default();
+        let mut tooltips = crate::ui::tooltips::TooltipService::new();
+        assert!(tooltips.register(crate::ui::tooltips::TipRegion {
+            id: 7,
+            rect: crate::ui::tooltips::TipRect::new(0, 0, 10, 10),
+            text: "profile tip".to_string(),
+        }));
+
+        let disabled = crate::ui::shell::in_game_options_state::InGameOptionsState {
+            unit_action_lines: false,
+            tooltips: false,
+            ..Default::default()
+        };
+        apply_presentation_option_gates(&mut target_lines, &mut tooltips, &disabled);
+        assert!(!target_lines.unit_action_lines_enabled());
+        tooltips.on_mouse_move(5, 5, 0);
+        tooltips.poll(crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        assert!(
+            tooltips.active().is_none(),
+            "disabled profile gate must win at boot"
+        );
+
+        let enabled = crate::ui::shell::in_game_options_state::InGameOptionsState::default();
+        apply_presentation_option_gates(&mut target_lines, &mut tooltips, &enabled);
+        assert!(target_lines.unit_action_lines_enabled());
+        tooltips.on_mouse_move(5, 5, 2_000);
+        tooltips.poll(2_000 + crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        assert_eq!(tooltips.active().map(|tip| tip.id), Some(7));
     }
 }
 

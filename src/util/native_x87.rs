@@ -54,6 +54,11 @@ impl NativeF64Bits {
     pub const fn bits(self) -> u64 {
         self.0
     }
+
+    /// IEEE binary64 infinity or NaN, which the finite x87 subset refuses.
+    pub const fn is_finite(self) -> bool {
+        (self.0 >> 52) & 0x7ff != 0x7ff
+    }
 }
 
 const ADJUST_FOR_Z_THRESHOLD_LEPTONS: i32 = 728;

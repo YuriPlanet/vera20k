@@ -16,7 +16,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::ui_sound::UiSounds;
 use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
@@ -70,7 +70,10 @@ pub(super) fn open(
     options_profile: &RetailOptionsProfile,
 ) {
     let remembered = super::live_service::remembered_name(
-        frontend.wol.as_ref(),
+        frontend
+            .wol
+            .as_ref()
+            .and_then(|visit| visit.live_service.as_ref()),
         &frontend.launcher_sign_in,
         game_config,
     );
@@ -96,7 +99,7 @@ pub(super) fn open(
         super::login_info::refresh(&mut frontend.login_info);
     }
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     sync(frontend, dialogs, renderer);
 }
 

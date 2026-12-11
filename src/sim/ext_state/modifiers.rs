@@ -108,9 +108,11 @@
 //! operands are `fixed`; `Add` and `Override` operands are in the
 //! property's own unit (`fixed`, leptons or a flag).
 //!
-//! Handles share the objects' creation counter (`allocate_stable_id`), as
-//! the appendix's references ask, so a modifier handle is a kind-0
-//! reference that never names an object.
+//! Handles come from the module handle band
+//! ([`super::MODULE_HANDLE_BIT`], `Simulation::allocate_module_handle`),
+//! never from the objects' creation counter, so a modifier handle is a
+//! kind-0 reference that never names an object and adding one renumbers
+//! no object.
 //!
 //! Modifier events (appendix 4.3), bound to the target object:
 //! `ModifierStart` after a modifier is added (`value` its property, `other`
@@ -720,6 +722,14 @@ impl ModifierStore {
         self.modifiers.range(after..).map(|(handle, _)| *handle)
     }
 
+    /// The highest live handle in `range`.
+    pub(super) fn last_handle_in(&self, range: std::ops::RangeInclusive<u64>) -> Option<u64> {
+        self.modifiers
+            .range(range)
+            .next_back()
+            .map(|(handle, _)| *handle)
+    }
+
     /// Every modifier with its handle, in insertion order.
     pub(super) fn iter(&self) -> impl Iterator<Item = (u64, &Modifier)> + '_ {
         self.modifiers.iter().map(|(handle, m)| (*handle, m))
@@ -1109,8 +1119,9 @@ impl Simulation {
     /// refreshes the rates it and the modifiers of its group it replaced
     /// touch. Then `ModifierExpired` for those, `ModifierStart`, and
     /// `ModifierStacks` from the group as the start's triggers left it.
-    /// `None` when the store refuses it (its origin holds too many); the
-    /// handle is drawn either way.
+    /// `None` when the store refuses it (its origin holds too many; the
+    /// handle is drawn either way) or the frame has no handle left
+    /// ([`Simulation::allocate_module_handle`]).
     pub fn add_module_modifier(
         &mut self,
         rules: &RuleSet,
@@ -1119,7 +1130,7 @@ impl Simulation {
     ) -> Option<u64> {
         let (target, group) = (modifier.target, modifier.group);
         let before = self.ext_modules.modifiers().group_count(target, group);
-        let handle = self.substrate.allocate_stable_id();
+        let handle = self.allocate_module_handle()?;
         let replaced = self.ext_modules.modifiers_mut().insert(
             &mut self.substrate.entities,
             &mut self.houses,

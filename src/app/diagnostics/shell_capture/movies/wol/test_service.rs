@@ -22,11 +22,11 @@ impl WolCapture {
         let (index, human) = guest(state).context("the stand-in guest did not join")?;
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup_view(
             &state.renderer,
@@ -133,11 +133,11 @@ impl WolCapture {
                 let open_observer = state.match_state.session.network_free_row(true);
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
                     open_observer == Some(7),
@@ -213,11 +213,11 @@ impl WolCapture {
                 // Nobody adds an AI while anyone watches.
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let listed: Vec<_> = setup_view(
                     &state.renderer,
@@ -255,11 +255,11 @@ impl WolCapture {
                 // as the guest's own side pick would.
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let control = row_combo(
                     &setup_view(
@@ -310,11 +310,11 @@ impl WolCapture {
                 );
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let labelled = row_combo(
                     &setup_view(
@@ -353,8 +353,8 @@ impl WolCapture {
                 session.choose_network_row_kind(1, NetworkRowKind::Open)?;
                 setup_requests(&mut state.frontend.network_setup_protocol);
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 crate::app::shell_network_setup::poll(
                     &state.config,
@@ -405,11 +405,11 @@ impl WolCapture {
                 );
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let view = setup_view(
                     &state.renderer,
@@ -431,11 +431,11 @@ impl WolCapture {
                     .and_then(|icon| icon.badge);
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let rect = crate::app::input::multiplayer_setup::layout(
                     &state.renderer,
@@ -452,7 +452,7 @@ impl WolCapture {
                 .context("the guest's name")?;
                 set_window_pointer_to_rect_center(
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.match_state.input,
                     rect,
                 );
@@ -552,11 +552,11 @@ impl WolCapture {
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup_view(
             &state.renderer,
@@ -590,11 +590,11 @@ impl WolCapture {
         let capacity = session.network_setup_capacity();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup_view(
             &state.renderer,
@@ -675,8 +675,7 @@ impl WolCapture {
                 let modal = state
                     .frontend
                     .skirmish_shell_state
-                    .choose_map_modal
-                    .as_ref()
+                    .choose_map_modal()
                     .context("the chooser")?;
                 let modes = state.maps.modes();
                 let listed: Vec<_> = modal
@@ -719,11 +718,11 @@ impl WolCapture {
         let map = launch.selected_map_file.clone();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup_view(
             &state.renderer,

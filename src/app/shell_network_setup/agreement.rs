@@ -9,31 +9,21 @@ use crate::util::config::GameConfig;
 use anyhow::{Result, anyhow};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MultiplayerAgreement {
+pub struct MultiplayerAgreement {
     pub version: String,
     pub rules_digest: String,
 }
 
-/// The build two games must share to play together: the package version and
-/// build.rs's hash of the sources and enabled Cargo features
-/// (docs/en/Networking.md, "Build check").
-pub(crate) fn version() -> String {
-    concat!(
-        env!("CARGO_PKG_VERSION"),
-        ":",
-        env!("VERA20K_NETWORK_BUILD")
-    )
-    .to_owned()
-}
-
-pub(crate) fn local(
+/// Compute this game's multiplayer rules agreement for `build_version`.
+pub fn local(
+    build_version: &str,
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &mut ProcessAssets,
 ) -> Result<MultiplayerAgreement> {
     if !process_assets.sync_room_inis(session.room_ini_inputs())? {
         return Ok(MultiplayerAgreement {
-            version: version(),
+            version: build_version.to_owned(),
             rules_digest: "0".repeat(64),
         });
     }
@@ -50,7 +40,7 @@ pub(crate) fn local(
             .multiplayer_match_rules_digest("", seats_computers)
             .map_err(anyhow::Error::msg)?;
         return Ok(MultiplayerAgreement {
-            version: version(),
+            version: build_version.to_owned(),
             rules_digest,
         });
     }
@@ -100,14 +90,14 @@ pub(crate) fn local(
         None => digest,
     };
     Ok(MultiplayerAgreement {
-        version: version(),
+        version: build_version.to_owned(),
         rules_digest: digest,
     })
 }
 
 /// VERA: log the match's rules in parts (`app::rules_parts`), so a refused
 /// start can be read against another player's log.
-pub(crate) fn log_rules_parts(session: &MatchSession, process_assets: &ProcessAssets) {
+pub fn log_rules_parts(session: &MatchSession, process_assets: &ProcessAssets) {
     let Some(mode) = session
         .network_setup()
         .map(|setup| setup.mode.override_file.as_str())
@@ -124,30 +114,20 @@ pub(crate) fn log_rules_parts(session: &MatchSession, process_assets: &ProcessAs
     }
 }
 
-/// `{files}` in a box naming the changed game files: the body is a few
-/// lines, so it names the first three files and counts the rest, which the
-/// startup log lists, as `(+2)`, which needs no translation.
-pub(crate) fn changed_files_text(files: &[String]) -> String {
-    const NAMED: usize = 3;
-    let named = files[..files.len().min(NAMED)].join(", ");
-    match files.len().saturating_sub(NAMED) {
-        0 => named,
-        more => format!("{named} (+{more})"),
-    }
-}
+pub use crate::app::mod_files::changed_files_text;
 
 /// VERA: what a refused join or start says when the players' rules differ.
 /// Each game knows only its own files, so it names what it changes from the
 /// original game ([`own_changes_text`]), or says it plays the original, so
 /// the change is in another player's.
-pub(crate) fn rules_differ_text(mods: &Mods, process_assets: &ProcessAssets) -> String {
+pub fn rules_differ_text(mods: &Mods, process_assets: &ProcessAssets) -> String {
     let own = own_changes_text(mods, process_assets)
         .unwrap_or_else(|| crate::i18n::tr("VERA:RulesDifferOriginal"));
     format!("{} {own}", crate::i18n::tr("VERA:RulesDiffer"))
 }
 
 /// A published online ruleset replaces these loose gameplay INIs before play.
-pub(crate) fn online_original_game_changes<'a>(
+pub fn online_original_game_changes<'a>(
     mod_title: Option<&'a str>,
     assets: &'a ProcessAssets,
 ) -> Vec<OriginalGameChange<'a>> {
@@ -164,7 +144,7 @@ pub(crate) fn online_original_game_changes<'a>(
 /// One way this game changes the original game, which other players'
 /// games must change the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OriginalGameChange<'a> {
+pub enum OriginalGameChange<'a> {
     /// The mod in use, by its title.
     Mod(&'a str),
     /// RA2 Mode is on (`util::ra2_launch`, docs/en/ra2-mode.md).
@@ -202,7 +182,7 @@ pub(crate) enum OriginalGameChange<'a> {
 /// (`MatchSession::network_personal_rules`). Nor does the Ares setting Off
 /// without a mod whose `ares.mix` it leaves out, or On with one: each opens
 /// the game Auto opens.
-pub(crate) fn original_game_changes<'a>(
+pub fn original_game_changes<'a>(
     mod_title: Option<&'a str>,
     assets: &'a crate::app::process_assets::ProcessAssets,
 ) -> Vec<OriginalGameChange<'a>> {
@@ -243,7 +223,7 @@ pub(crate) fn original_game_changes<'a>(
 /// (`LobbyNoChangesNamed`), and this game's own text names it. Texts keep to
 /// the lobby's 64 bytes of whole characters without control characters, and
 /// the files to the lobby's first 32 names.
-pub(crate) fn changes_header(changes: &[OriginalGameChange]) -> String {
+pub fn changes_header(changes: &[OriginalGameChange]) -> String {
     use crate::util::ares_launch::AresSetting;
     use serde_json::{Map, Value};
     const FILES: usize = 32;
@@ -310,7 +290,7 @@ pub(crate) fn changes_header(changes: &[OriginalGameChange]) -> String {
 
 /// The text naming each of this game's [`original_game_changes`]; `None`
 /// when it plays the original.
-pub(crate) fn own_changes_text(mods: &Mods, process_assets: &ProcessAssets) -> Option<String> {
+pub fn own_changes_text(mods: &Mods, process_assets: &ProcessAssets) -> Option<String> {
     changes_text(original_game_changes(mods.title(), process_assets))
 }
 
@@ -323,7 +303,7 @@ pub(crate) fn own_changes_text(mods: &Mods, process_assets: &ProcessAssets) -> O
 /// and only when the match's mode or map holds one of their keys, which the
 /// room's digest cannot know (`ProcessAssets::agreed_ares_setting`). All add
 /// nothing to a match of the original game on its own terrain.
-pub(crate) fn start_rules(
+pub fn start_rules(
     mut rules_digest: String,
     terrain: Option<&str>,
     rules: &crate::rules::ruleset::RuleSet,
@@ -360,7 +340,7 @@ pub(crate) fn start_rules(
 /// loaded match (`RuleSet::ares_kept_off`): its rules or map hold an Ares key.
 /// No room compares that and the rules parts leave it out; the match's start
 /// does ([`start_rules`]).
-pub(crate) fn match_keeps_ares_off(sim_runtime: &SimHost) -> bool {
+pub fn match_keeps_ares_off(sim_runtime: &SimHost) -> bool {
     sim_runtime
         .runtime()
         .is_some_and(|runtime| runtime.resources.rules.ares_kept_off())
@@ -371,7 +351,7 @@ pub(crate) fn match_keeps_ares_off(sim_runtime: &SimHost) -> bool {
 /// (`RuleSet::file_input_folder_files`), which its start certifies and no
 /// room compares. A selected mod's own files are left out: the rules digest
 /// compares them with the mod.
-pub(crate) fn match_picture_files(
+pub fn match_picture_files(
     sim_runtime: &SimHost,
     process_assets: &ProcessAssets,
 ) -> Vec<String> {
@@ -417,7 +397,7 @@ fn start_files(changed: &[String], read: impl IntoIterator<Item = String>) -> Op
 /// compares either, it is named as the setting. Kratos and Phobos loaded by
 /// the mode or map are named where the startup rules did not already name
 /// them.
-pub(crate) fn start_changes_text(
+pub fn start_changes_text(
     mods: &Mods,
     sim_runtime: &SimHost,
     process_assets: &ProcessAssets,
@@ -515,7 +495,7 @@ fn changes_text(changes: Vec<OriginalGameChange<'_>>) -> Option<String> {
 /// (`ProcessAssets::original_files`): every other change is one the player
 /// made and knows, but these come with the installation. `None` for a game
 /// that has none of them.
-pub(crate) fn original_files_notice(process_assets: &ProcessAssets) -> Option<String> {
+pub fn original_files_notice(process_assets: &ProcessAssets) -> Option<String> {
     use crate::i18n::{tr, tr_fill};
     let original = process_assets.original_files();
     let mut text = Vec::new();
@@ -531,7 +511,7 @@ pub(crate) fn original_files_notice(process_assets: &ProcessAssets) -> Option<St
     (!text.is_empty()).then(|| text.join(" "))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
     use crate::util::ares_launch::AresSetting;

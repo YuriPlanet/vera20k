@@ -163,6 +163,12 @@ impl<'a> SimView<'a> {
         &self.simulation.houses
     }
 
+    /// Whether `FogOfWar` concealment applies to `viewer` (false for defeated
+    /// houses and seated observers).
+    pub fn effective_fog_of_war(&self, viewer: Option<crate::sim::intern::InternedId>) -> bool {
+        self.simulation.effective_fog_of_war(viewer)
+    }
+
     pub fn resolved_terrain(
         &self,
     ) -> Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid> {

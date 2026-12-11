@@ -68,8 +68,8 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                     lobby.step = Step::Ready;
                     close_wait(&mut state.frontend, &mut state.dialogs);
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     let step = super::buddy::game_listed(
                         &mut state.shell_art,
@@ -220,8 +220,8 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
         }
         WolServiceEvent::ChannelLeft if awaiting_room(&state.match_state.session) => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             room_not_returned(
                 &mut state.frontend,
@@ -280,11 +280,11 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 .matches = matches;
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             check_next_room(
                 &mut state.frontend,
@@ -313,7 +313,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
 /// or with Quick Match's setup under `0x117`.
 pub(super) fn in_setup_channel(frontend: &FrontendState) -> bool {
     // A visitor's room goes on while the lobby page shows.
-    (frontend.shell_route == ShellRoute::NetworkSetup
+    (frontend.chrome.shell_route() == ShellRoute::NetworkSetup
         || setup::quick_match(frontend.network_setup_protocol.as_ref())
         || visiting(frontend.wol.as_ref()))
         && lobby(frontend.wol.as_ref())
@@ -428,7 +428,7 @@ pub(in crate::app::shell_wol) fn message_received(
         return;
     }
     let room = !visit
-        && (frontend.shell_route == ShellRoute::NetworkSetup || visiting(frontend.wol.as_ref()));
+        && (frontend.chrome.shell_route() == ShellRoute::NetworkSetup || visiting(frontend.wol.as_ref()));
     let in_game = frontend.wol.as_ref().is_none_or(|visit| visit.in_game);
     if ansi && !action && !in_game && super::quick_match::mode_active(frontend.wol.as_ref()) {
         let text = String::from_utf16_lossy(&text);
@@ -693,29 +693,31 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         }
         let mut sounds = UiSounds::default();
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
-        crate::app::input::messages::post_wol_connection_lost(
+        let mut ctx = state.match_state.message_ctx(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
+            &state.settings,
+        );
+        crate::app::input::messages::post_wol_connection_lost(
+            &mut ctx,
             &state.strings,
             &mut sounds,
-            &state.settings,
         );
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -749,7 +751,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         // The Buddy List runner's pump takes event 0: 0x116 ends without a
         // slide and TXT_YOURE_DISCON shows before the welcome. Over C2/C9
         // the setup is dropped first, as for the lobby.
-        if state.frontend.shell_route == ShellRoute::NetworkSetup {
+        if state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
             crate::app::shell_network_setup::abandon_for_wol_runner(
                 &mut state.shell_art,
                 &mut state.frontend,
@@ -769,7 +771,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         );
         return;
     }
-    if state.frontend.shell_route == ShellRoute::NetworkSetup {
+    if state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
         crate::app::shell_network_setup::abandon_for_wol_runner(
             &mut state.shell_art,
             &mut state.frontend,
@@ -777,7 +779,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
             &state.maps,
             &mut state.match_state,
         );
-        state.frontend.shell_route = ShellRoute::WolLobby;
+        state.frontend.chrome.set_shell_route(ShellRoute::WolLobby);
         if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
             lobby.shown = true;
             lobby.covered = false;
@@ -846,8 +848,8 @@ pub(in crate::app::shell_wol) fn kicked(
                 &[CsfArg::Str(&channel.name), CsfArg::Str(&by.name)],
             );
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             visit_settles(
                 &mut state.shell_art,
@@ -865,7 +867,7 @@ pub(in crate::app::shell_wol) fn kicked(
             );
             return;
         }
-        if state.frontend.shell_route != ShellRoute::NetworkSetup
+        if state.frontend.chrome.shell_route() != ShellRoute::NetworkSetup
             && !visiting(state.frontend.wol.as_ref())
         {
             return;
@@ -878,11 +880,11 @@ pub(in crate::app::shell_wol) fn kicked(
             );
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::shell_lan::append_wol_lobby_chat(
                 &state.renderer,
@@ -942,11 +944,11 @@ pub(in crate::app::shell_wol) fn kicked(
         );
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         message_line(
             &mut state.frontend,
@@ -1042,7 +1044,7 @@ pub(in crate::app::shell_wol) fn page_received(
             frontend,
             &from,
             &text,
-            frontend.shell_route == ShellRoute::NetworkSetup,
+            frontend.chrome.shell_route() == ShellRoute::NetworkSetup,
         )
     {
         return;
@@ -1060,24 +1062,21 @@ pub(in crate::app::shell_wol) fn page_received(
     };
     if in_game {
         let row = String::from_utf16_lossy(&line.text);
-        crate::app::input::messages::post_wol_row(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            &row,
         );
+        crate::app::input::messages::post_wol_row(&mut ctx, sounds, &row);
     } else {
         super::page::append_page_line(frontend, dialogs, renderer, line.clone());
         // The walk down the stack stops at the first `0x53F`: the lobby's
         // (also while Options `0x2BC` hides it), C2/C9's, or `0x11E`'s.
-        let route = frontend.shell_route;
+        let route = frontend.chrome.shell_route();
         let transcript = super::page::page_received(frontend.wol.as_ref()).is_none()
             && (route == ShellRoute::NetworkSetup
                 || lobby_dialog(frontend.wol.as_ref()).is_some()
@@ -1093,7 +1092,7 @@ pub(in crate::app::shell_wol) fn page_received(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,

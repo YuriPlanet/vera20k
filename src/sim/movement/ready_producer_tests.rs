@@ -173,8 +173,11 @@ fn retained_motion_and_walk_readiness_match_original_queries() {
                 )
             }
             LocomotorKind::Walk => {
-                let LocomotorRuntimePayload::Walk(state) =
-                    entity.locomotor.as_mut().unwrap().runtime_payload_mut()
+                let LocomotorRuntimePayload::Walk(state) = entity
+                    .locomotor
+                    .as_mut()
+                    .unwrap()
+                    .runtime_payload_mut_for_test()
                 else {
                     unreachable!()
                 };

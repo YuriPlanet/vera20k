@@ -21,89 +21,7 @@ use crate::ui::shell::modal::ShellBox;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 
-/// A host's full options as `0x005E3D10`'s default (digit-led) arm decodes
-/// them: from the host, or in Quick Match from the matchbot's `Start`
-/// (`[0xB73714]`), which the host applies too (`0x007A6DE2..0x007A6DF3`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HostOptions {
-    pub(crate) launch: SkirmishLaunchSession,
-    pub(crate) map_metadata: crate::app::match_runtime::session::NetworkMapMetadata,
-    pub(crate) vacancies: [NetworkVacancy; crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT],
-    pub(crate) observer_row: Option<u8>,
-    pub(crate) cooperative_difficulty: i32,
-    pub(crate) seed: Option<u32>,
-}
-
-pub(crate) enum NetworkSetupEvent {
-    ParticipantJoined(SkirmishHumanSlot),
-    ParticipantLeft {
-        index: usize,
-    },
-    /// A guest's `R` to the host: WOL's `0x007A8260`, LAN's Type18
-    /// (`0x005E0D1C`).
-    PlayerChoices {
-        index: usize,
-        choices: SkirmishLocalSlot,
-        observer: bool,
-    },
-    /// The VERA lobby's answer to the host's `/balance`: each participant
-    /// (by index) that moves to another team, and that team.
-    Teams(Vec<(usize, u8)>),
-    PlayerReady {
-        index: usize,
-        accepted: bool,
-    },
-    MapStatus {
-        index: usize,
-        status: u8,
-    },
-    HostSetup(HostOptions),
-    CampaignHostSetup {
-        options: HostOptions,
-        room: campaign_room::CampaignRoom,
-    },
-    StartPrompt,
-    /// Accepted LAN protocol timing, independent of local input-delay settings.
-    Timing {
-        protocol: i32,
-        response_times: [u32; 2],
-    },
-    /// The host's `C0` campaign text (packet `0x17` at `+0x2F`).
-    CooperativeCampaign(String),
-    HostGo {
-        agreed_seed: u32,
-        max_ahead_frames: i32,
-    },
-    GoCompleted,
-    /// Explicit capture input, never emitted by the physical transport.
-    ControlledGoCompleted,
-    /// Type13 from a participant in the host's current GO reply wait.
-    GoAcknowledged {
-        source_index: usize,
-    },
-    HostLeft,
-    Kicked,
-    /// WOL OnGameStart (`CChatEventSink+0x5C`, `0x7A7C80`) with the server's
-    /// user list and the ping table `0xB7790C` the timing block reads.
-    GameStarted {
-        users: Vec<super::WolStartUser>,
-        pings: Vec<i32>,
-    },
-    /// WOL Start Game Now's verify `0x7947B0` began; with connection pairs
-    /// it checks node 0 (`0x00794809`).
-    VerifyStarted {
-        pairs: bool,
-    },
-    /// A peer's verify reply (`0x00793D20`): `node` in the start order.
-    PeerConnected {
-        node: usize,
-    },
-    /// The scenario negotiation `0x795CD0`'s result: 0 goes on to the
-    /// match, 1 aborts silently, 2 aborts behind "Scenarios don't match".
-    Negotiated {
-        result: u8,
-    },
-}
+pub(crate) use crate::app::match_protocol::network_setup::{HostOptions, NetworkSetupEvent};
 
 /// A LAN guest's room closed because its host left or stopped answering.
 pub(crate) const HOST_LEFT_LABEL: &str = "VERA:HostLeftRoomClosed";
@@ -113,7 +31,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
     // drops the setup protocol: later setup packets have no receiver. VERA:
     // a lobby visitor's room goes on hidden behind the lobby page.
     anyhow::ensure!(
-        (state.frontend.shell_route == ShellRoute::NetworkSetup
+        (state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup
             || crate::app::shell_wol::lobby::visiting(state.frontend.wol.as_ref())
             || super::quick_match(state.frontend.network_setup_protocol.as_ref())
             || super::external(state.frontend.network_setup_protocol.as_ref()))
@@ -174,11 +92,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             state.match_state.session.add_network_participant(human)?;
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             tell_joined(
                 &state.renderer,
@@ -203,11 +121,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -233,8 +151,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 // 0x7A6E5A: 0x5E2FA0, the mode's +94 (Cooperative's C0)
                 // before the observer row, names and options.
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 super::cooperative::guest_joined(
                     &state.renderer,
@@ -283,11 +201,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 );
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 super::bans::admit_slot(&state.match_state, rules, &mut human.slot);
             }
@@ -295,11 +213,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             state.match_state.session.add_network_participant(human)?;
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             tell_joined(
                 &state.renderer,
@@ -320,11 +238,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -342,8 +260,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     .expect("setup owns protocol");
                 protocol.republish_setup();
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 super::cooperative::guest_joined(
                     &state.renderer,
@@ -377,11 +295,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 tell_room(
                     &state.renderer,
@@ -428,11 +346,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -458,8 +376,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     .session
                     .admit_network_team(index, &mut choices, &mut observer);
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             let mut change = accept_peer_choices(
                 &state.frontend,
@@ -485,8 +403,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             let mut result = Ok(());
             for (index, team) in moves {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 match move_team(
                     &state.frontend,
@@ -562,11 +480,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     .to_owned();
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 super::chat_notice(
                     &state.renderer,
@@ -623,8 +541,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 log::info!("Online campaign files refused: {error:#}");
             }
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             campaign_room::report_local_files(
                 &state.renderer,
@@ -757,11 +675,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             if !dialog.host {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 tell_moved(
                     &state.renderer,
@@ -788,8 +706,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             }
             if let Some(admission) = map_admission {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 apply_local_map_admission(
                     &state.renderer,
@@ -900,11 +818,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     .label("GUI:HostGameStartJoiner", "GUI:HostGameStartJoiner");
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 crate::app::shell_lan::append_room_chat(
                     &state.renderer,
@@ -1055,11 +973,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                         let mut sounds = UiSounds::default();
                         let rules = crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         crate::app::shell_lan::report_error(
                             &state.renderer,
@@ -1077,11 +995,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                         play_ui_sounds(
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
@@ -1095,11 +1013,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             let mut sounds = UiSounds::default();
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::shell_lan::report_error(
                 &state.renderer,
@@ -1117,11 +1035,11 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1172,7 +1090,7 @@ fn accept_peer_choices(
 ) -> anyhow::Result<PeerChoicesChange> {
     super::bans::admit_slot(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &mut choices,
     );
     if !super::dialog(frontend, shell_layout, match_state).wol() {
@@ -1355,7 +1273,10 @@ fn tell_moved(
         .network_setup_protocol
         .as_ref()
         .and_then(|protocol| protocol.wol_host.clone())
-        .or_else(|| crate::app::lan_service::admitted_host_room(match_state).map(|(name, _)| name))
+        .or_else(|| {
+            crate::app::lan_service::admitted_host_room(match_state.lan_service.as_ref())
+                .map(|(name, _)| name)
+        })
         .or_else(|| {
             launch
                 .humans
@@ -1524,8 +1445,8 @@ pub(crate) fn fail_go_handoff(state: &mut AppState) {
 
 /// GO's delivery failed: the step that fails the handoff with the
 /// not-responding notice.
-pub(crate) fn fail_go_delivery() -> crate::app::shell_main_menu::ClientStep {
-    crate::app::shell_main_menu::ClientStep::Now(Box::new(|state: &mut AppState| {
+pub(crate) fn fail_go_delivery() -> crate::app::online_steps::ClientStep {
+    crate::app::online_steps::ClientStep::Now(Box::new(|state: &mut AppState| {
         fail_go_handoff_with_notice(
             state,
             "TXT_SYSTEM_NOT_RESPONDING",
@@ -1724,7 +1645,7 @@ fn apply_local_map_admission(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -1959,7 +1880,7 @@ pub(crate) fn poll(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     );
@@ -2091,7 +2012,7 @@ fn point_out_briefing(
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
-    if frontend.shell_route != ShellRoute::NetworkSetup
+    if frontend.chrome.shell_route() != ShellRoute::NetworkSetup
         || !super::dialog(frontend, shell_layout, match_state).modern
         || super::quick_match(frontend.network_setup_protocol.as_ref())
         || super::external(frontend.network_setup_protocol.as_ref())

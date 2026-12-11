@@ -12,16 +12,16 @@ use super::helpers::{
     compute_sprite_depth_params_lifted, depth_axis, ground_sort_row, in_view, lifted_z_adjust,
     tactical_entity_admission,
 };
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedBuildingPieceInstance,
     PlannedObjects,
 };
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
+use crate::ui::game_screen::GameScreen;
 use crate::map::entities::EntityCategory;
 use crate::render::batch::{DepthAxis, SpriteInstance};
 use crate::render::draw_state::DrawState;
@@ -116,8 +116,9 @@ fn shp_body_tint(
 pub(crate) fn shp_inputs<'a>(
     platform: &PlatformState,
     renderer: &'a RendererState,
-    frontend: &'a FrontendState,
-    match_state: &'a MatchState,
+    screen: &'a GameScreen,
+    match_state: PresentationMatch<'a>,
+    frame: &'a crate::app::presentation::frame::PresentationFrame,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     process_assets: &'a ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -125,30 +126,30 @@ pub(crate) fn shp_inputs<'a>(
 ) -> Option<ShpInputs<'a>> {
     let runtime = match_state.sim_runtime.presentation()?;
     let presentation = &match_state.match_presentation;
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let building_viewport = crate::app::presentation::render::tactical_world_view(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         match_state,
         settings,
     );
     Some(ShpInputs {
         motion: presentation
-            .unit_motion
+            .effects().unit_motion()
             .sampling()
-            .then_some(&presentation.unit_motion),
+            .then_some(presentation.effects().unit_motion()),
         diagnostics: match_state
             .match_diagnostics
             .traces_actor_draws()
             .then_some(&match_state.match_diagnostics),
         runtime,
-        frame: match_state.sim_runtime.frame()?,
-        atlas: presentation.sprite_atlas.as_ref(),
-        overlay_atlas: presentation.overlay_atlas.as_ref(),
-        unit_atlas: presentation.unit_atlas.as_ref(),
-        voxel_images: &presentation.voxel_images,
-        zshape_skips: &presentation.zshape_skips,
+        frame,
+        atlas: presentation.atlases().sprite_atlas(),
+        overlay_atlas: presentation.atlases().overlay_atlas(),
+        unit_atlas: presentation.atlases().unit_atlas(),
+        voxel_images: presentation.voxel_images_cell(),
+        zshape_skips: presentation.zshape_skips_cell(),
         depth_tested_images: super::units::DepthTestedImages::of(
             renderer.unit_frame.poses(),
             rules,
@@ -156,19 +157,18 @@ pub(crate) fn shp_inputs<'a>(
         ),
         camera,
         render_size: [
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.render_width(screen),
+            renderer.render_height(screen),
         ],
-        zoom: match_state.input.zoom_level,
+        zoom: match_state.input.zoom_level(),
         building_viewport,
         axis: depth_axis(&match_state.match_presentation),
         local_owner,
-        ignore_visibility: match_state.sandbox_full_visibility,
-        lighting: presentation.lighting.grid(),
+        ignore_visibility: match_state.sandbox_full_visibility(),
+        lighting: presentation.effects().lighting().grid(),
         house_colors: presentation.effective_house_color_map(),
         building_zshape: presentation
-            .building_zshape
-            .as_ref()
+            .atlases().building_zshape()
             .map(|zshape| zshape.frame_offset),
         model_frame: Some(renderer.unit_frame.models()),
     })
@@ -305,8 +305,8 @@ impl ShpInputs<'_> {
                 entity.pose.screen[1] - entity.pose.visual_lift,
             ];
             diagnostics.record_actor_draw(
-                &self.runtime.simulation,
-                entity,
+                entity.stable_id(),
+                || entity.actor_motion_observation(&self.runtime.simulation),
                 self.runtime.simulation.session().binary_frame(),
                 point,
                 native,
@@ -607,7 +607,7 @@ pub(crate) fn shp_visitor<'a>(
                 entity,
                 local_owner_id,
                 sim.fog(),
-                ignore_visibility,
+                ignore_visibility || sim.viewer_is_defeated(local_owner_id),
                 sim.session().binary_frame(),
                 remap_row,
                 observer,
@@ -2447,8 +2447,8 @@ fn building_slot_window(
 
 pub(crate) fn build_building_anim_instances(
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     admission: super::helpers::TacticalAdmission,
     objects: &mut PlannedObjects,
@@ -2456,17 +2456,20 @@ pub(crate) fn build_building_anim_instances(
 ) {
     let (Some(runtime), Some(atlas), Some(rules)) = (
         match_state.sim_runtime.presentation(),
-        match_state.match_presentation.sprite_atlas.as_ref(),
+        match_state.match_presentation.atlases().sprite_atlas(),
         rules,
     ) else {
         return;
     };
     let sim = &runtime.simulation;
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return;
     };
-    let grid = match_state.match_presentation.lighting.grid();
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let grid = match_state.match_presentation.effects().lighting().grid();
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner
         .as_deref()
         .and_then(|name| sim.interner().get(name));
@@ -2474,7 +2477,7 @@ pub(crate) fn build_building_anim_instances(
         .resolved_terrain()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     let shrouded = |cell| {
-        !match_state.sandbox_full_visibility
+        !match_state.sandbox_full_visibility()
             && local_owner_id
                 .zip(cells.as_ref())
                 .is_some_and(|(viewer, cells)| {
@@ -2482,14 +2485,14 @@ pub(crate) fn build_building_anim_instances(
                 })
     };
     let axis = depth_axis(&match_state.match_presentation);
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     let viewport = [
-        match_state.input.camera_x,
-        match_state.input.camera_y,
-        renderer.render_width(&frontend.screen) as f32 / zoom,
-        renderer.render_height(&frontend.screen) as f32 / zoom,
+        match_state.input.camera_x(),
+        match_state.input.camera_y(),
+        renderer.render_width(screen) as f32 / zoom,
+        renderer.render_height(screen) as f32 / zoom,
     ];
-    let admitted_slots = |building| admitted_slot_anims(sim, frame, building, admission);
+    let admitted_slots = |building| admitted_slot_anims(sim, &frame, building, admission);
     // A slot Anim stands on or beside its building, so a building far off
     // the view has none to admit: its cell passes it by before any slot is
     // projected. The window is the slot admission's box
@@ -2562,18 +2565,18 @@ pub(crate) fn build_building_anim_instances(
             grid,
             cell,
             sim,
-            frame,
+            &frame,
             local_owner_id,
             building,
             &slot_anims,
             &mut anim_types,
-            &|id| anim_colour_word(Some(rules), sim, frame, cells.as_ref(), &shrouded, id),
+            &|id| anim_colour_word(Some(rules), sim, &frame, cells.as_ref(), &shrouded, id),
             axis.origin_y,
             axis.world_height,
             viewport,
             draw_state,
             fade_ramp,
-            match_state.match_presentation.in_game_options.detail_level as i32,
+            match_state.match_presentation.in_game_options().detail_level as i32,
         );
     }
 }
@@ -3067,8 +3070,8 @@ fn emit_unit_terrain_body(
     output.object(parent, pieces.into_iter().flatten());
 }
 
-pub(crate) fn resolve_object_shp_frame(
-    match_state: &MatchState,
+pub fn resolve_object_shp_frame(
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     type_id: &str,
     entity: &crate::app::presentation::frame::ObjectRecord,

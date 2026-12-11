@@ -405,7 +405,14 @@ fn think(
         ));
     }
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-        .with_commander_control(tuning.commander_control);
+        .with_commander_control(tuning.commander_control)
+        .with_structure_avoidance(army::StructureAvoidance::new(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+        ));
     if controls_forces {
         army::think(
             sim,
@@ -421,6 +428,7 @@ fn think(
             &mut log,
         );
     }
+    let orders = orders.without_structure_avoidance();
     if state.army.explore_again {
         state.army.explore_again = false;
         state.army.explore_frame = frame;

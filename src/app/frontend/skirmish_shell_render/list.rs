@@ -14,7 +14,7 @@ fn tone_rgb(tone: ListFrameTone) -> [f32; 3] {
 
 /// The list's two frame rings around `window`, for a list and for a box
 /// that sits against one.
-pub(crate) fn paint_list_frame(
+pub fn paint_list_frame(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     window: RectPx,
@@ -23,7 +23,7 @@ pub(crate) fn paint_list_frame(
 }
 
 /// [`paint_list_frame`] with the atlas's white pixel.
-pub(crate) fn paint_list_frame_px(
+pub fn paint_list_frame_px(
     out: &mut Vec<SpriteInstance>,
     white_pixel: Option<SkirmishShellChromeEntry>,
     window: RectPx,
@@ -45,7 +45,7 @@ pub(crate) fn paint_list_frame_px(
 /// list also darkens the background under its rows by one RGB565 unit; that
 /// is not drawn here. `solid_fill` backs the rows and the scrollbar's track
 /// with the panel color, for a list that no art backs.
-pub(crate) fn paint_list(
+pub fn paint_list(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     geometry: ShellListGeometry,

@@ -9,10 +9,10 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::state::PlatformState;
+use crate::app::presentation::world::PresentationMatchMut;
 use crate::rules::ini_parser::IniFile;
 use crate::ui::match_layout::{FILE_NAME, MatchLayoutFile};
 
@@ -49,7 +49,7 @@ pub(crate) fn write(
     let Some(path) = path(platform, config) else {
         return;
     };
-    let text = &presentation.player_layout_text;
+    let text = presentation.sidebar().player_layout_text();
     if text.iter().all(u8::is_ascii_whitespace) {
         match crate::util::file_system::remove_file(&path) {
             Ok(()) => log::info!("Interface layout reset: removed {}", path.display()),
@@ -76,20 +76,20 @@ pub(crate) fn write(
 
 /// A new match's layouts: the mod's file as the loader parsed it, and the
 /// player's own from the VERA20k folder.
-pub(crate) fn install(
+pub fn install(
     platform: &PlatformState,
     config: &crate::app::config::Config,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     mod_file: Option<IniFile>,
 ) {
     let player = read(platform, config);
-    let presentation = &mut match_state.match_presentation;
-    presentation.mod_layout_ini = mod_file;
-    presentation.player_layout_text = player;
-    presentation.layout_edit = None;
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .install_layout_sources(mod_file, player);
     rebuild(
         platform,
         match_state,
@@ -105,15 +105,15 @@ pub(crate) fn install(
 /// match does once.
 pub(crate) fn rebuild(
     platform: &PlatformState,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     log: bool,
 ) {
-    let presentation = &match_state.match_presentation;
+    let sidebar = match_state.match_presentation.sidebar();
     // `LoadFromStraw` drops a last line that has no line break.
-    let mut text = presentation.player_layout_text.clone();
+    let mut text = sidebar.player_layout_text().to_vec();
     let player = (!text.is_empty())
         .then(|| {
             text.push(b'\n');
@@ -121,7 +121,7 @@ pub(crate) fn rebuild(
         })
         .flatten();
     let mut layouts =
-        MatchLayoutFile::from_layers(presentation.mod_layout_ini.as_ref(), player.as_ref());
+        MatchLayoutFile::from_layers(sidebar.mod_layout_ini(), player.as_ref());
     // The browser's touch HUD plays under its own layout (`app::mobile_hud`).
     #[cfg(any(
         target_os = "android",
@@ -134,10 +134,10 @@ pub(crate) fn rebuild(
     layouts.check_commands(|name| {
         crate::app::presentation::layout_parts::command_named(name).is_some()
     });
-    if log && (presentation.mod_layout_ini.is_some() || player.is_some()) {
+    if log && (sidebar.mod_layout_ini().is_some() || player.is_some()) {
         log::info!(
             "Interface layouts read from {FILE_NAME} (the mod's: {}, the player's: {}), {} line(s) refused",
-            presentation.mod_layout_ini.is_some(),
+            sidebar.mod_layout_ini().is_some(),
             player.is_some(),
             layouts.problems().len()
         );
@@ -145,18 +145,24 @@ pub(crate) fn rebuild(
             log::warn!("{FILE_NAME} {problem}");
         }
     }
-    match_state.match_presentation.match_layouts = layouts;
-    match_state.match_presentation.sidebar_layout_spec =
-        crate::app::presentation::sidebar_render::sidebar_layout_spec(
-            platform,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                &match_state.sim_runtime,
-            ),
-            settings,
-        );
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .set_match_layouts(layouts);
+    let spec = crate::app::presentation::sidebar_render::sidebar_layout_spec(
+        platform,
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        settings,
+    );
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .set_layout_spec(spec);
     crate::app::presentation::sidebar_render::refresh_added_parts(
         platform,
         match_state,

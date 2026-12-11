@@ -68,6 +68,8 @@ mod quiet_units;
 mod quiet_units_tests;
 mod sinking;
 mod steady_ai;
+#[cfg(any(test, feature = "test-support"))]
+pub use steady_ai::serial_target_check_for_test;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod steady_ai_tests;
 mod terrain_deformation;
@@ -124,8 +126,6 @@ mod aircraft_move;
 pub(crate) use aircraft_move::tests::fixture as aircraft_search_fixture;
 mod building_working_sound;
 pub use building_working_sound::working_sound_building;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod civilian_evacuation_tests;
 pub(crate) mod damage_consequences;
 pub mod display_layers;
 mod display_registry;
@@ -281,8 +281,8 @@ pub use lifecycle_tests::common_raw_terrain_cell as common_raw_test_terrain_cell
 mod overlay_explodes_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod team_entries_tests;
-#[cfg(all(test, tests_sim_world_t_z))]
-mod team_script_vm_tests;
+#[cfg(any(test, feature = "test-support"))]
+mod test_hooks;
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_trigger)))]
 pub(in crate::sim) mod voxel_meteor_tests;
 pub(crate) use crash::CrashLatch;
@@ -613,7 +613,6 @@ pub(crate) use alpha_shape::update_alpha_shape;
 pub(crate) use building_upgrade_art::set_building_upgrade_art_name;
 pub(crate) use camera_home::home_camera_coordinate;
 pub(crate) use camera_home::opening_view_on_player_technos;
-#[cfg(feature = "phobos")]
 pub(crate) use cell_content::cell_has_bridge_head;
 pub use cell_content::cell_objects;
 pub use cell_content::cell_overlay;
@@ -812,7 +811,9 @@ pub(crate) use sim_state_access::bomb_attach_for_test;
 pub(crate) use sim_state_access::bomb_defuse_for_test;
 pub use sim_state_access::control_scope_for_source;
 pub(crate) use sim_state_access::crate_slot_updates;
+pub use sim_state_access::effective_fog_of_war;
 pub use sim_state_access::effective_shared_cell_dummy;
+pub use sim_state_access::viewer_is_defeated;
 #[cfg(test)]
 pub(crate) use sim_state_access::initialize_random_number_system;
 pub(crate) use sim_state_access::install_bridge_runtime;
@@ -1195,9 +1196,10 @@ pub struct Simulation {
     /// the render-side fire-event approximation.
     #[serde(default)]
     pub(crate) projectiles: crate::sim::projectile::ProjectileStore,
-    /// Phobos per-warhead-type animation creation counters.
-    #[cfg_attr(feature = "phobos", serde(default))]
-    #[cfg_attr(not(feature = "phobos"), serde(skip))]
+    /// Phobos per-warhead-type animation creation counters. Transient across a
+    /// save, like `Seldom::wh_anim_remaining_creation_interval`: a load
+    /// restarts the gate.
+    #[serde(skip)]
     pub(crate) warhead_anim_runtime: gated::WarheadAnimRuntime,
     /// Persistent WaveClass registrations. They have their own logic lifetime;
     /// this is not a one-frame weapon-fire presentation list.
@@ -1922,9 +1924,6 @@ mod slave_manager_oracle_tests;
 #[path = "slave_manager_cycle_tests.rs"]
 mod slave_manager_cycle_tests;
 
-#[cfg(all(test, tests_sim_world_p_s))]
-mod slave_manager_reentrancy_tests;
-
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "building_sale_oracle_tests.rs"]
 mod building_sale_oracle_tests;
@@ -1952,10 +1951,6 @@ mod cmin_dock_oracle_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "cmin_dock_cycle_tests.rs"]
 mod cmin_dock_cycle_tests;
-
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "passenger_escape_oracle_tests.rs"]
-mod passenger_escape_oracle_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "vehicle_passenger_escape_oracle_tests.rs"]
@@ -2007,41 +2002,65 @@ mod bridge_parity_harness_tests;
 /// (0x004B0823 region: `PUSH 0x600`).
 const WAKE_DRAW_FLAGS: u32 = 0x600;
 
-/// The wake gate for one unit this frame. Only three locomotors read
-/// `Rules->Wake` while moving, each in its own process: Drive (`0x004B078F`)
-/// and Hover (`0x00514A24`) every 10th frame, Ship (`0x0069FE3C`) every 8th
-/// frame and not for an `Underwater=` type (`underwater`, TechnoType+0xD69 at
-/// `0x0069FE6E`). Each asks its own `Is_Moving_Now` first, then wants the
-/// owner off a bridge (`+0x8C`) on a cell whose `CellClass+0xEC` mirror is
-/// Water. The wake is anchored at the unit's Location, a Hover's altitude
-/// included. A Jumpjet or Fly flier over water leaves none.
-pub(crate) fn wake_anchor_for(
+/// Stock, only three locomotors read `Rules->Wake` while moving, each in its
+/// own process: Drive (`0x004B078F`) and Hover (`0x00514A24`) every 10th
+/// frame, Ship (`0x0069FE3C`) every 8th frame and not for an `Underwater=`
+/// type (`underwater`, TechnoType+0xD69 at `0x0069FE6E`). Each asks its own
+/// `Is_Moving_Now` first, then wants the owner off a bridge (`+0x8C`) on a
+/// cell whose `CellClass+0xEC` mirror is Water. The wake is anchored at the
+/// unit's Location, a Hover's altitude included. A Jumpjet or Fly flier over
+/// water leaves none.
+///
+/// Phobos adds four gates and a type override. The Drive/Hover/Ship hooks
+/// (`0x4B079D`, `0x514A32`, `0x69FE4A`) read `TechnoTypeExt::MakesWake` with
+/// the matching `[AudioVisual]` switch as its default; Walk's new tail
+/// (`0x75AC93`) does the same with `WalkLocomotorMakesWake=no` and asks
+/// `Is_Really_Moving_Now` (`0x0075CB20`) instead. Each selected wake uses
+/// `TechnoTypeExt::Wake`, else `[General] Wake`.
+pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
-    rules: crate::sim::movement::SpeedRules<'_>,
+    object: &'a crate::rules::object_type::ObjectType,
+    rules: &'a RuleSet,
+    rules_context: crate::sim::movement::SpeedRules<'_>,
     underwater: bool,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
-) -> Option<crate::sim::anim_class::AnimWorldCoord> {
+) -> Option<(crate::sim::anim_class::AnimWorldCoord, &'a str)> {
     // Foot4DA81A bypasses the locomotor (and its movement-wake producer)
     // while sinking. Unit AI owns that hull's separate jittered wake.
     if entity.sinking.is_active() {
         return None;
     }
-    let on_cadence = match entity.locomotor.as_ref().map(|loco| loco.active_kind()) {
-        Some(crate::rules::locomotor_type::LocomotorKind::Drive) => binary_frame.is_multiple_of(10),
+    let locomotor = entity.locomotor.as_ref().map(|loco| loco.active_kind())?;
+    let on_cadence = match locomotor {
+        crate::rules::locomotor_type::LocomotorKind::Drive => binary_frame.is_multiple_of(10),
         // Hover Process 514705..514717 exits before its wake on entering
         // a tube. The Drive/Ship tails have no such check.
-        Some(crate::rules::locomotor_type::LocomotorKind::Hover) => {
+        crate::rules::locomotor_type::LocomotorKind::Hover => {
             binary_frame.is_multiple_of(10) && entity.active_tube().is_none()
         }
-        Some(crate::rules::locomotor_type::LocomotorKind::Ship) => {
+        crate::rules::locomotor_type::LocomotorKind::Ship => {
             binary_frame.is_multiple_of(8) && !underwater
         }
+        // Phobos WalkLocomotionClass_Process_Wake 0x75AC93: every 10th frame;
+        // its own `Is_Really_Moving_Now`, bridge and water checks follow.
+        crate::rules::locomotor_type::LocomotorKind::Walk => binary_frame.is_multiple_of(10),
         _ => false,
     };
-    if !on_cadence
-        || !crate::sim::movement::motion_query::is_moving_now(entity, rules, binary_frame)
-    {
+    if !on_cadence || !object.makes_wake(locomotor, rules) {
+        return None;
+    }
+    let moving = match locomotor {
+        crate::rules::locomotor_type::LocomotorKind::Walk => {
+            crate::sim::movement::motion_query::is_really_moving_now(
+                entity,
+                rules_context,
+                binary_frame,
+            )
+        }
+        _ => crate::sim::movement::motion_query::is_moving_now(entity, rules_context, binary_frame),
+    };
+    if !moving {
         return None;
     }
     if entity.on_bridge() {
@@ -2051,7 +2070,10 @@ pub(crate) fn wake_anchor_for(
     if cell.land_type != crate::rules::terrain_rules::LandType::Water.as_index() {
         return None;
     }
-    Some(crate::sim::movement::ground_pose::object_location(entity, terrain).into())
+    Some((
+        crate::sim::movement::ground_pose::object_location(entity, terrain).into(),
+        object.wake_name(rules),
+    ))
 }
 
 #[cfg(all(test, tests_sim_world_t_z))]
@@ -2249,7 +2271,8 @@ impl Simulation {
     /// (`vera20k_core::attach_sim_drivers`, the headless scenario loader),
     /// so this is a bug: a debug build stops, a release build logs it once
     /// per world. Only this crate's own tests, which cannot link the
-    /// commander crate above it, run commanders idle.
+    /// commander crate above it, and a test above it that says so
+    /// ([`Self::run_commanders_idle_for_test`]) run commanders idle.
     #[cold]
     fn commanders_without_driver(&mut self) {
         let commanded = self.houses.order().iter().any(|owner| {
@@ -2263,7 +2286,11 @@ impl Simulation {
         const MISSING: &str = "a house plays a VERA AI commander, but no vera20k-sim-commander \
                                driver is attached (vera20k_core::attach_sim_drivers): it never \
                                thinks";
-        if cfg!(all(debug_assertions, not(test))) {
+        #[cfg(any(test, feature = "test-support"))]
+        let stop = !self.commander_driver.idle_on_purpose();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let stop = true;
+        if cfg!(all(debug_assertions, not(test))) && stop {
             panic!("{MISSING}");
         }
         log::error!("{MISSING}");

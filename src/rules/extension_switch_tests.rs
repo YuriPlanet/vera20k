@@ -64,6 +64,42 @@ fn the_enemy_insignia_switch_is_shared_but_draw_insignia_is_phobos() {
     assert!(draw.phobos(), "DrawInsignia.OnlyOnSelected turns Phobos on");
 }
 
+/// `[AudioVisual] MissingCameo=` is a Phobos key: it selects Phobos and keeps
+/// its name with the processed rules, while `none` returns the stock
+/// `XXICON.SHP` fallback and an empty read keeps the constructor value.
+#[test]
+fn missing_cameo_is_a_phobos_key_with_the_stock_default() {
+    let types = "[BuildingTypes]\n0=TEST\n[TEST]\nStrength=1000\n";
+    let stock = rules_with(&format!("[AudioVisual]\n{types}"));
+    assert_eq!(stock.missing_cameo(), "XXICON.SHP");
+    assert!(!stock.phobos());
+
+    let configured = rules_with(&format!("[AudioVisual]\nMissingCameo=MISSING.SHP\n{types}"));
+    assert!(configured.phobos(), "MissingCameo is Phobos' own key");
+    assert_eq!(configured.missing_cameo(), "MISSING.SHP");
+
+    let cleared = rules_with(&format!("[AudioVisual]\nMissingCameo=none\n{types}"));
+    assert!(cleared.phobos());
+    assert_eq!(cleared.missing_cameo(), "");
+
+    let empty = rules_with(&format!("[AudioVisual]\nMissingCameo=\n{types}"));
+    assert_eq!(empty.missing_cameo(), "XXICON.SHP");
+}
+
+/// The launch setting is the outer answer: an Off setting keeps Phobos off
+/// even when the mod sets `MissingCameo`, so the renderer draws the stock
+/// placeholder rather than the configured file.
+#[test]
+fn the_phobos_setting_keeps_missing_cameo_from_playing_when_off() {
+    let rules = rules_with_phobos(
+        "[AudioVisual]\nMissingCameo=MISSING.SHP\n\
+         [BuildingTypes]\n0=TEST\n[TEST]\nStrength=1000\n",
+        PhobosSetting::Off,
+    );
+    assert!(!rules.phobos());
+    assert_eq!(rules.missing_cameo(), "MISSING.SHP");
+}
+
 /// The three `OreGathering.*` lists are UnitTypeExt keys: a VehicleType key
 /// alone selects Phobos, the rules projection retains the lists, and the
 /// gather-overlay asset preload follows the runtime switch rather than a build

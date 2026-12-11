@@ -10,7 +10,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::Simulation;
 
-pub const MAX_SPAWN_COUNT: u16 = 1_000;
+pub const MAX_SPAWN_COUNT: u16 = 2_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,14 +122,14 @@ impl Simulation {
         }
     }
 
-    fn spawn_skirmish_units(
-        &mut self,
+    pub(crate) fn validate_skirmish_spawn_plan<'a>(
+        &self,
         owner: InternedId,
         type_id: &str,
         count: u16,
         at: Option<(u16, u16)>,
-        rules: &RuleSet,
-    ) -> Result<CheatEffect, &'static str> {
+        rules: &'a RuleSet,
+    ) -> Result<(&'a crate::rules::object_type::ObjectType, (u16, u16)), &'static str> {
         let object = skirmish_spawn_type(rules, type_id, count)?;
         let bounds = self.playfield_bounds().ok_or(if at.is_some() {
             "VERA:CheatPointAtMap"
@@ -144,7 +144,7 @@ impl Simulation {
                 cell.slope_type,
             )
         };
-        let (cx, cy) = match at {
+        let anchor = match at {
             Some((x, y)) => {
                 if !self
                     .resolved_terrain()
@@ -167,6 +167,32 @@ impl Simulation {
                 })
                 .ok_or("VERA:CheatNoBase")?,
         };
+        Ok((object, anchor))
+    }
+
+    pub(crate) fn spawn_skirmish_units(
+        &mut self,
+        owner: InternedId,
+        type_id: &str,
+        count: u16,
+        at: Option<(u16, u16)>,
+        rules: &RuleSet,
+    ) -> Result<CheatEffect, &'static str> {
+        let (object, (cx, cy)) =
+            self.validate_skirmish_spawn_plan(owner, type_id, count, at, rules)?;
+        let bounds = self.playfield_bounds().ok_or(if at.is_some() {
+            "VERA:CheatPointAtMap"
+        } else {
+            "VERA:CheatNoBase"
+        })?;
+        let in_playfield = |cell: &crate::map::resolved_terrain::ResolvedTerrainCell| {
+            bounds.contains_height_aware_packed(
+                i32::from(cell.rx),
+                i32::from(cell.ry),
+                cell.level as i8,
+                cell.slope_type,
+            )
+        };
         let center = (i32::from(cx), i32::from(cy));
         let passability = CellPassabilityArgs {
             speed_type: object.speed_type,
@@ -179,7 +205,12 @@ impl Simulation {
         };
         self.note_revision();
         let mut placed = 0;
-        let rings = (1..=i32::from(RADIUS_HARD_CAP)).flat_map(|r| square_ring_cells(center, r));
+        let max_radius = if count > 1_000 {
+            i32::from(RADIUS_HARD_CAP).max(64)
+        } else {
+            i32::from(RADIUS_HARD_CAP)
+        };
+        let rings = (1..=max_radius).flat_map(|r| square_ring_cells(center, r));
         for (x, y) in std::iter::once(center).chain(rings) {
             let (Ok(rx), Ok(ry)) = (u16::try_from(x), u16::try_from(y)) else {
                 continue;

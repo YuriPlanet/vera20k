@@ -6,9 +6,10 @@ releases lack) and a Mac disk image each for Apple Silicon and Intel Macs
 (`macos-x64`, which releases before 0.2.4 lack). After a stable release is published,
 `downloads.yml` runs `publish-r2.sh` to mirror those exact files to Cloudflare
 R2. It never rebuilds or uploads game data. The desktop launcher's three
-installers (`vera20k-launcher-*`), which the release also holds, stay on
-GitHub: the publisher accepts a release with all three or none of them, and
-neither mirrors them nor lists them in the manifest.
+installers (`vera20k-launcher-*`), from the first release built with them (all
+three or none), are attested and mirrored to immutable R2 keys beside the game's
+and listed under `launcher_files` in `manifest.json`, keeping `files` unchanged
+for every game client and website route.
 
 The publisher verifies the release tag, GitHub size/SHA-256 and the build
 attestation. It uploads immutable `releases/v<version>/<filename>` objects,

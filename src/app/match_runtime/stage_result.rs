@@ -26,10 +26,14 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         abort(state, Some("VERA:CampaignStageUnavailable"));
         return;
     }
-    let _ = super::sim_tick::flush_replay_log(state);
-    App::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-    state.frontend.screen = GameScreen::MainMenu;
-    state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
+    let _ = super::sim_tick_driver::flush_replay_log(state);
+    crate::app::shell_movies_credits::destroy_current_shell_dialog(
+        &mut state.frontend.chrome,
+        &mut state.frontend.main_menu,
+        &mut state.dialogs,
+    );
+    state.frontend.chrome.set_screen(GameScreen::MainMenu);
+    state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
     let initial = usize::from(
         outcome == HouseOutcomeKind::Victory
             && state
@@ -109,11 +113,11 @@ fn present(
             String::new()
         },
     );
-    App::open_shell_message_box(
+    crate::app::shell_main_menu::open_shell_message_box(
         window,
         renderer,
         shell_art,
-        frontend,
+        &mut frontend.main_menu,
         dialogs,
         process_assets,
         options_profile,
@@ -157,11 +161,11 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
                 String::new(),
                 String::new(),
             );
-            App::open_shell_message_box(
+            crate::app::shell_main_menu::open_shell_message_box(
                 &state.platform.window,
                 &state.renderer,
                 &mut state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.main_menu,
                 &mut state.dialogs,
                 &state.process_assets,
                 &state.settings,
@@ -179,7 +183,10 @@ pub(crate) fn receive(
     signal: Signal,
     receipt: Option<GlobalMessage>,
 ) {
-    let from_host = crate::app::lan_service::campaign_host_source(match_state) == Some(source);
+    let from_host = crate::app::lan_service::campaign_host_source(
+        match_state.lan_service.as_ref(),
+        &match_state.session,
+    ) == Some(source);
     let relay_retry_delta = relay_retry_delta(
         match_state.session.network_return_context(),
         match_state.live_network.as_ref(),
@@ -275,7 +282,13 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         return;
     }
     if let Some(CampaignControlSend::Queued(batch)) =
-        crate::app::lan_service::send_campaign_control(&mut state.match_state, &peers, signal)
+        crate::app::lan_service::send_campaign_control(
+            state.match_state.lan_service.as_mut(),
+            state.match_state.live_network.as_mut(),
+            &state.match_state.session,
+            &peers,
+            signal,
+        )
     {
         state
             .match_state
@@ -297,7 +310,10 @@ fn recipients(
             .filter(|&source| source != local)
             .collect()
     } else {
-        crate::app::lan_service::campaign_host_source(match_state)
+        crate::app::lan_service::campaign_host_source(
+            match_state.lan_service.as_ref(),
+            &match_state.session,
+        )
             .into_iter()
             .collect()
     }
@@ -307,19 +323,24 @@ fn abort(state: &mut AppState, notice: Option<&str>) {
     if let Some(local) = super::network_match::local_source(&state.match_state.session) {
         let peers = recipients(&state.match_state, local);
         let _ = crate::app::lan_service::send_campaign_control(
-            &mut state.match_state,
+            state.match_state.lan_service.as_mut(),
+            state.match_state.live_network.as_mut(),
+            &state.match_state.session,
             &peers,
             Signal::StageAbort,
         );
     }
-    App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
+    crate::app::shell_main_menu::close_shell_message_box_from_controller(
+        &mut state.frontend.main_menu,
+        &mut state.dialogs,
+    );
     App::return_to_main_menu(state);
     if let Some(notice) = notice {
-        App::open_shell_notice(
+        crate::app::shell_main_menu::open_shell_notice(
             &state.platform.window,
             &state.renderer,
             &mut state.shell_art,
-            &mut state.frontend,
+            &mut state.frontend.main_menu,
             &mut state.dialogs,
             &state.process_assets,
             &state.strings,
@@ -335,9 +356,11 @@ fn commit(state: &mut AppState, now_ms: u64) {
             .match_state
             .session
             .take_campaign_stage_receipts(now_ms);
-        if let Err(error) =
-            crate::app::lan_service::advance_campaign_transport(&mut state.match_state, receipts)
-        {
+        if let Err(error) = crate::app::lan_service::advance_campaign_transport(
+            state.match_state.lan_service.as_mut(),
+            &mut state.match_state.live_network,
+            receipts,
+        ) {
             log::warn!("Cannot advance LAN campaign transport: {error:#}");
             abort(state, Some("VERA:CampaignStageUnavailable"));
             return;
@@ -345,7 +368,10 @@ fn commit(state: &mut AppState, now_ms: u64) {
     }
     match state.match_state.session.commit_campaign_stage(now_ms) {
         Ok(StageHandoff::Lan(startup)) => {
-            App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
+            crate::app::shell_main_menu::close_shell_message_box_from_controller(
+                &mut state.frontend.main_menu,
+                &mut state.dialogs,
+            );
             App::retire_finished_scenario(state);
             crate::app::loading::pump::begin_loading(
                 state,
@@ -353,7 +379,10 @@ fn commit(state: &mut AppState, now_ms: u64) {
             );
         }
         Ok(StageHandoff::Wol) => {
-            App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
+            crate::app::shell_main_menu::close_shell_message_box_from_controller(
+                &mut state.frontend.main_menu,
+                &mut state.dialogs,
+            );
             App::retire_finished_scenario(state);
             App::resume_shell_after_match(state);
         }
@@ -364,7 +393,7 @@ fn commit(state: &mut AppState, now_ms: u64) {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
     use crate::net::live_commands::{LiveCommandMode, StartupAgreement};

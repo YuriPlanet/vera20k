@@ -117,6 +117,27 @@ impl Economy {
         *stored = stored.saturating_add(add);
     }
 
+    /// `StorageClass::RemoveAmount` on the House weed store: remove up to
+    /// `amount` units, earliest slot first, and answer how many were removed.
+    /// A non-positive request removes nothing.
+    pub(crate) fn take_weed(&mut self, amount: i32) -> i32 {
+        if amount <= 0 {
+            return 0;
+        }
+        let mut left = i64::from(amount);
+        let mut removed = 0_i64;
+        for slot in &mut self.weed_storage {
+            if left == 0 {
+                break;
+            }
+            let take = (*slot).min(left);
+            *slot -= take;
+            left -= take;
+            removed += take;
+        }
+        removed as i32
+    }
+
     /// Ares' tiberium storage (`sim::ares_tiberium_storage`), empty unless
     /// the money takes its Ares form.
     pub(crate) fn ares_storage(&self) -> &AresTiberiumStorage {
@@ -447,5 +468,24 @@ mod tests {
         let empty = Economy::new(0);
         assert_eq!(empty.weed_storage_percentage(0), 0.0);
         assert_eq!(empty.weed_storage_percentage(-1), 0.0);
+    }
+
+    #[test]
+    fn take_weed_removes_earliest_slots_first_and_stops_at_the_total() {
+        let mut wallet = Economy::new(0);
+        wallet.give_weed(10, 0, 56);
+        wallet.give_weed(20, 1, 56);
+
+        assert_eq!(wallet.take_weed(0), 0);
+        assert_eq!(wallet.take_weed(-3), 0);
+        assert_eq!(wallet.weed_storage_total(), 30);
+
+        assert_eq!(wallet.take_weed(12), 12);
+        assert_eq!(wallet.weed_storage[0], 0);
+        assert_eq!(wallet.weed_storage[1], 18);
+
+        assert_eq!(wallet.take_weed(100), 18);
+        assert_eq!(wallet.weed_storage_total(), 0);
+        assert_eq!(wallet.take_weed(1), 0);
     }
 }

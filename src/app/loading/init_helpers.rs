@@ -70,29 +70,7 @@ pub(crate) fn maybe_export_sidebar_cameo_debug(asset_manager: &AssetManager, rul
     );
 }
 
-/// Init_Game `0x0052BA60` converts CAMEO.PAL like every palette load; the
-/// later names are VERA fallbacks for installs without it.
-pub(crate) fn load_sidebar_cameo_palette(asset_manager: &AssetManager) -> Option<Palette> {
-    let palette_names = [
-        "cameo.pal",
-        "cameomd.pal",
-        "mousepal.pal",
-        "anim.pal",
-        "unittem.pal",
-        "unit.pal",
-        "temperat.pal",
-    ];
-    for name in palette_names {
-        if let Some(palette) =
-            crate::render::sidebar_cameo_atlas::load_cameo_palette(asset_manager, name)
-        {
-            log::info!("Sidebar cameos using palette {}", name);
-            return Some(palette);
-        }
-    }
-    log::warn!("Sidebar cameo palette not found");
-    None
-}
+pub(crate) use crate::app::presentation::sidebar_surface::load_sidebar_cameo_palette;
 
 /// `RA2_DEBUG_SPAWN_UNITS` owner: the scenario's current House (`A83D4C`), so
 /// every run spawns for the local player. A world without one has no player to
@@ -587,6 +565,10 @@ pub(crate) fn finish_presentation_assets(
         .as_ref()
         .map(crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::from_ini)
         .unwrap_or_default();
+    let weeds_counter_ui = uimd
+        .as_ref()
+        .map(crate::rules::phobos_weeds_counter::WeedsCounterUi::from_ini)
+        .unwrap_or_default();
     if !rules.phobos() {
         sw_sidebar_ui.enabled = false;
     }
@@ -633,7 +615,7 @@ pub(crate) fn finish_presentation_assets(
             .side_graphical_text(simulation.session().scenario_side())
             .unwrap_or((None, None));
         if image.is_some() || palette.is_some() {
-            crate::app::presentation::outcome_banner::OutcomeBannerArt::build_for_side(
+            crate::app::outcome_banner_art::OutcomeBannerArt::build_for_side(
                 gpu,
                 batch,
                 asset_manager,
@@ -725,6 +707,7 @@ pub(crate) fn finish_presentation_assets(
         sidebar_chrome,
         match_layout_ini,
         sw_sidebar_ui,
+        weeds_counter_ui,
         center_pause_menu_background,
         sw_sidebar_art,
         outcome_banner_side_art,

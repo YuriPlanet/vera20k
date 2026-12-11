@@ -17,13 +17,13 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
+use crate::ui::game_screen::GameScreen;
 
 /// `MeasureText(.., 200)` (`0x004303CE`) and DrawText's width (`0x0043054E`).
 const WRAP_PX: u32 = 200;
@@ -101,8 +101,8 @@ pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> (
@@ -119,22 +119,22 @@ pub(crate) fn instances(
     let Some(offset) = family(Mark::BeaconLabel) else {
         return (fills, outlines, texts);
     };
-    let presentation = &match_state.match_presentation;
-    let editing = presentation.message_list.editing();
+    let presentation = match_state.match_presentation;
+    let editing = match_state.messages.editing();
     let now_ms = crate::app::input::tooltips::now_ms(diag, match_state);
     let font = &renderer.bit_font;
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
-    let zoom = match_state.input.zoom_level;
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+    let zoom = match_state.input.zoom_level();
     let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
+        screen,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let bounds = [left as i32, top as i32, width as i32, height as i32];
     let rgb565 = crate::render::native_surface_format::RGB565;
-    for (house, _, beacon) in presentation.beacons.iter() {
+    for (house, _, beacon) in presentation.beacons().iter() {
         // 0x004302FB..0x00430309: a record with no label draws no box.
         if beacon.label().is_empty()
             || !crate::app::match_runtime::beacons::visible_to_player(
@@ -171,8 +171,13 @@ pub(crate) fn instances(
         let Some(clipped) = intersect(rect, bounds) else {
             continue;
         };
-        let rgb = crate::app::input::messages::player_line_rgb(match_state, rules, owner)
-            .map(|channel| (channel * 255.0).round() as u8);
+        let rgb = crate::app::input::messages::player_line_rgb(
+            &match_state.sim_runtime,
+            match_state.match_presentation.house_color_map(),
+            rules,
+            owner,
+        )
+        .map(|channel| (channel * 255.0).round() as u8);
         let tint = rgb565
             .unpack_rgb8(rgb565.pack_rgb8(rgb))
             .map(|channel| f32::from(channel) / 255.0);

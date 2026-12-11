@@ -256,7 +256,7 @@ fn run(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 

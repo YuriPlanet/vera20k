@@ -280,6 +280,13 @@ impl Simulation {
             None,
         )
         .unwrap_or(0);
+        // Phobos `0x7365AD` (Unit AI) and `0x737F05` (ReceiveDamage) read the
+        // sinking hull's `Wake_Sinking`, else `[General] Wake.Sinking`, else
+        // its `Wake`, else `[General] Wake`. The Aircraft sink suffix at
+        // `0x414DB6` is outside those UnitClass hooks and keeps the general
+        // animation.
+        let wake_type = entity.type_ref();
+        let wake_is_unit = entity.category() == EntityCategory::Unit;
         coord.z = coord.z.wrapping_sub(5);
         // Unit7364E3/Aircraft414DF8 call vt+1B4, Foot SetLocation4DB810. The fatal
         // receiver's Mark(UP) makes its unmarked arm4DB868 applicable; a
@@ -332,7 +339,15 @@ impl Simulation {
                 y: coord.y.wrapping_add(y),
                 z: floor,
             };
-            let type_id = self.interner.intern(&rules.general.wake.name);
+            let wake_name = if wake_is_unit {
+                self.interner
+                    .object_type(wake_type, rules)
+                    .map(|object| object.sinking_wake_name(rules).to_owned())
+                    .unwrap_or_else(|| rules.general.wake.name.clone())
+            } else {
+                rules.general.wake.name.clone()
+            };
+            let type_id = self.interner.intern(&wake_name);
             let (rx, ry, sub_x, sub_y, z) = wake.to_cell_sub_z();
             let descriptor = AnimClassSpawnDescriptor {
                 draw_flags: 0x600,
@@ -362,10 +377,7 @@ impl Simulation {
                 descriptor,
                 wake,
             ) {
-                log::debug!(
-                    "sinking wake [{}] did not construct: {error}",
-                    rules.general.wake.name
-                );
+                log::debug!("sinking wake [{wake_name}] did not construct: {error}");
             }
         }
         false

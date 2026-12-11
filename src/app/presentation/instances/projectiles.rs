@@ -3,14 +3,14 @@
 //! read-only adapter resolves the current bridge surface and emits draw pieces.
 
 use super::helpers::{TacticalAdmission, projection_admitted};
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::render::batch::{DepthAxis, SpriteInstance};
 use crate::render::palette_light::PaletteLight;
@@ -75,14 +75,16 @@ pub(crate) fn projectile_visitor<'a>(
     config: &'a crate::app::config::Config,
     renderer: &'a RendererState,
     screen: &'a GameScreen,
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     process_assets: &'a ProcessAssets,
     settings: &'a RetailOptionsProfile,
     order: &'a NativeDisplayOrder,
 ) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
     let rt = match_state.sim_runtime.presentation()?;
-    let frame = match_state.sim_runtime.frame()?;
-    let atlas = match_state.match_presentation.sprite_atlas.as_ref();
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)?;
+    let atlas = match_state.match_presentation.atlases().sprite_atlas();
     let assets = process_assets.manager();
     let sim = &rt.simulation;
     let terrain = sim.resolved_terrain()?;
@@ -93,7 +95,7 @@ pub(crate) fn projectile_visitor<'a>(
     // Bullet468090's FirersPalette arm (`0x004683A1..0x004683D1`): the
     // retained +114 House's scheme, else the local player's.
     let house_colors = match_state.match_presentation.effective_house_color_map();
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_scheme = local_owner
         .as_deref()
         .and_then(|owner| house_colors.get(owner).copied())
@@ -103,7 +105,7 @@ pub(crate) fn projectile_visitor<'a>(
         .and_then(|name| sim.interner().get(name));
     let scheme_rgb = match_state
         .match_presentation
-        .lighting
+        .effects().lighting()
         .grid()
         .color_scheme_rgb();
     // Each firer's scheme, looked up once per draw.
@@ -140,15 +142,15 @@ pub(crate) fn projectile_visitor<'a>(
         // an unseen firing position. Superweapon impact visuals are separate
         // effect owners and stay visible.
         if config.translucent_fog_enabled()
-            && !match_state.sandbox_full_visibility
+            && !match_state.sandbox_full_visibility()
             && super::helpers::translucent_fog_conceals_bullet(
                 sim,
-                frame,
+                &frame,
                 projectile,
                 [position.x, position.y, position.z],
                 local_owner.as_deref(),
                 viewer,
-                sim.session().game_options().fog_of_war,
+                super::helpers::effective_fog_of_war(sim, viewer),
             )
         {
             return;
@@ -185,7 +187,7 @@ pub(crate) fn projectile_visitor<'a>(
                         kind.color_scheme(),
                     );
                 }
-                let mut images = match_state.match_presentation.voxel_images.borrow_mut();
+                let mut images = match_state.match_presentation.voxel_images_mut();
                 let mut cache = renderer.unit_frame.poses().borrow_mut();
                 let mut render = |depth_tested, depth| {
                     cache.render_matrix(

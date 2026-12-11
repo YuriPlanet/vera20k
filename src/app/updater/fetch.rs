@@ -26,7 +26,9 @@ const PUBLIC_KEY: &str = match option_env!("VERA20K_UPDATE_KEY") {
     None => include_str!("../../../.github/release/update-key.pub"),
 };
 
-const USER_AGENT: &str = concat!("VERA20k/", env!("CARGO_PKG_VERSION"), " updater");
+fn user_agent() -> String {
+    format!("VERA20k/{} updater", crate::util::version::GAME_VERSION)
+}
 
 /// `latest.json` is under 1 KiB and a signature 88 bytes.
 const MAX_POINTER_BYTES: u64 = 64 * 1024;
@@ -83,7 +85,8 @@ fn agent(roots: RootCerts) -> ureq::Agent {
 }
 
 fn get(agents: &Agents, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
-    let call = |agent: &ureq::Agent| agent.get(url).header("User-Agent", USER_AGENT).call();
+    let ua = user_agent();
+    let call = |agent: &ureq::Agent| agent.get(url).header("User-Agent", &ua).call();
     let response = match call(&agents.system) {
         // Only after a TLS failure: the network or the server would fail both.
         Err(error) if is_tls(&error) => {
@@ -221,7 +224,7 @@ fn save_to(
         .with_context(|| format!("cannot write {}", path.display()))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -328,5 +331,13 @@ UfvWNHIPedtHqL1okYOx6aPtsftpmcRpBJgMK4txTACVw669msIaMMm4
         release.size += 1;
         assert!(save(&installer[..], &release, &folder, &Progress::default()).is_err());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn user_agent_uses_game_package_version() {
+        assert_eq!(
+            user_agent(),
+            format!("VERA20k/{} updater", crate::util::version::GAME_VERSION)
+        );
     }
 }

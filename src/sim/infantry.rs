@@ -230,7 +230,7 @@ impl InfantryRuntime {
 
     /// Install a fixture's failed-path answer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_cell_entry_blocked_for_test(&mut self, blocked: bool) {
+    pub fn set_cell_entry_blocked_for_test(&mut self, blocked: bool) {
         self.cell_entry_blocked = blocked;
     }
 

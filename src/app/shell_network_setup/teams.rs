@@ -152,7 +152,7 @@ pub(super) fn team_starts(
     let Some(map) = view::local_map_index(frontend, maps, session) else {
         return Ok(false);
     };
-    let starts = App::map_start_cells(frontend, maps, map);
+    let starts = crate::app::shell_skirmish::map_start_cells(&frontend.skirmish_aux, maps, map);
     if starts.len() < 2 {
         return Ok(false);
     }
@@ -204,7 +204,13 @@ pub(super) fn team_starts(
             fit_picks(&teams, &people, &kept, bases)
         })
         .flatten();
-    let drive = App::map_drive_distances(game_config, maps.catalog(), process_assets, map, &starts);
+    let drive = crate::app::shell_skirmish::map_drive_distances(
+        game_config,
+        maps.catalog(),
+        process_assets,
+        map,
+        &starts,
+    );
     let given = if let Some((base_of, bases)) = shared {
         let (base_teams, fixed): (Vec<i32>, Vec<Option<usize>>) = bases.into_iter().unzip();
         let given = crate::ui::skirmish_shell::starts_by_team(
@@ -447,39 +453,7 @@ fn fit_picks(
     }
 }
 
-/// A room needs a start per playing participant, or one per playing team
-/// plus a start per unteamed participant when the room shares bases.
-pub(crate) fn starts_needed(
-    launch: &SkirmishLaunchSession,
-    shared: bool,
-    flavor: SetupFlavor,
-) -> i32 {
-    let people = launch.humans.iter().filter(|human| !human.is_observer());
-    if !shared {
-        let ai = match flavor {
-            SetupFlavor::Wol => launch.opponents.len() as i32,
-            SetupFlavor::Lan => launch.ai_player_count,
-        };
-        return people.count() as i32 + ai;
-    }
-    // Online the lobby counts every published player. LAN shares bases among
-    // the people bound to rows; a node awaiting its row occupies no base yet.
-    let people =
-        people.filter(|human| flavor == SetupFlavor::Wol || human.raw_slot_index.is_some());
-    let mut teams = Vec::new();
-    let mut alone = 0;
-    for team in people
-        .map(|human| human.slot.team)
-        .chain(launch.opponents.iter().map(|ai| ai.team))
-    {
-        match team {
-            LaunchTeam::Team(team) if !teams.contains(&team) => teams.push(team),
-            LaunchTeam::Team(_) => {}
-            LaunchTeam::None => alone += 1,
-        }
-    }
-    (teams.len() + alone) as i32
-}
+pub(crate) use crate::app::match_protocol::network_setup::starts_needed;
 
 /// The rows that play, in row order, with their teams and starts: the
 /// seated people and the AI.
@@ -515,7 +489,7 @@ pub(super) fn team_colors(
         return Ok(false);
     };
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return Ok(false);
     };

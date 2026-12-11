@@ -11,20 +11,24 @@ use crate::rules::ini_parser::IniFile;
 
 /// The `[Phobos]` client switches this build reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PhobosClientSettings {
+pub struct PhobosClientSettings {
     /// `[Phobos] ShowPlacementPreview=`, source default `yes` (b36 key; the
     /// old `ShowBuildingPlacementPreview` is not read).
-    pub(crate) show_placement_preview: bool,
+    pub show_placement_preview: bool,
     /// `[Phobos] DigitalDisplay.Enable=`, default `no`.
-    pub(crate) digital_display_enabled: bool,
+    pub digital_display_enabled: bool,
     /// `[Phobos] SuperWeaponSidebar.RequiredSignificance=`, default `0`.
-    pub(crate) superweapon_sidebar_required_significance: i32,
+    pub superweapon_sidebar_required_significance: i32,
     /// `[Phobos] ShowFlashOnSelecting=`, default `no`: the client switch for
     /// `[AudioVisual] SelectionFlashDuration`.
-    pub(crate) show_flash_on_selecting: bool,
+    pub show_flash_on_selecting: bool,
     /// `[Phobos] ShowPowerPlantEnhancerRange=`, default `no`: the client switch
     /// for the placement-time enhancer rings; the rules switch must also be on.
-    pub(crate) show_power_plant_enhancer_range: bool,
+    pub show_power_plant_enhancer_range: bool,
+    /// `[Phobos] ShowWeedsCounter=`, default `yes` (`Phobos.INI.cpp:110` reads
+    /// with `true`; the static initializer at `:71` is overwritten): the
+    /// client half of the sidebar weed total.
+    pub show_weeds_counter: bool,
 }
 
 impl Default for PhobosClientSettings {
@@ -37,12 +41,13 @@ impl Default for PhobosClientSettings {
             superweapon_sidebar_required_significance: 0,
             show_flash_on_selecting: false,
             show_power_plant_enhancer_range: false,
+            show_weeds_counter: true,
         }
     }
 }
 
 /// Read the switches from the profile in `settings_dir`.
-pub(crate) fn read(settings_dir: &Path) -> PhobosClientSettings {
+pub fn read(settings_dir: &Path) -> PhobosClientSettings {
     let defaults = PhobosClientSettings::default();
     let path = super::profile_file::path(settings_dir);
     let Ok(bytes) = std::fs::read(&path) else {
@@ -70,10 +75,11 @@ pub(crate) fn read(settings_dir: &Path) -> PhobosClientSettings {
             "ShowPowerPlantEnhancerRange",
             defaults.show_power_plant_enhancer_range,
         ),
+        show_weeds_counter: section.read_bool("ShowWeedsCounter", defaults.show_weeds_counter),
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

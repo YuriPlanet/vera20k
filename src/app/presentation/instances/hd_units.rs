@@ -16,40 +16,41 @@
 
 use smol_str::SmolStr;
 
-use crate::app::AppState;
 use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, ObjectTexture};
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
 use crate::render::batch::SpriteInstance;
 use crate::render::hd_voxel::HdVoxels;
 use crate::render::sprite_atlas::ShpSpriteEntry;
 use crate::render::tactical_draw_plan::RenderZPolicy;
+use crate::rules::object_type::ObjectType;
 use crate::rules::voxel_asset_catalog::{LoadedVoxelModel, VoxelPart};
 use crate::rules::voxel_frame_catalog::NO_SPAWN_ALT_SUFFIX;
 
 /// The frame's hook for the pictures (`SpriteAtlas::bind_hd_voxels`), before
 /// the world's instances are built. `camera_zoom` is the world camera's.
-pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: bool) {
-    let Some(mut atlas) = state.match_state.match_presentation.sprite_atlas.take() else {
+pub(crate) fn load_hd_voxels(
+    renderer: &RendererState,
+    sprite_atlas: &mut Option<crate::render::sprite_atlas::SpriteAtlas>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &ProcessAssets,
+    camera_zoom: f32,
+    hd_art_on: bool,
+) {
+    let Some(mut atlas) = sprite_atlas.take() else {
         return;
     };
-    let gpu = &state.renderer.gpu;
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
-        &state.match_state.sim_runtime,
-    );
-    let assets = state.process_assets.manager();
+    let gpu = &renderer.gpu;
+    let assets = process_assets.manager();
     atlas.bind_hd_voxels(
         gpu.device(),
         gpu.queue(),
-        &state.renderer.batch_renderer,
+        &renderer.batch_renderer,
         crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
         |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
     );
-    state.match_state.match_presentation.sprite_atlas = Some(atlas);
+    *sprite_atlas = Some(atlas);
 }
 
 /// `part`'s VXL image stem.
@@ -60,44 +61,51 @@ fn image_name(part: &VoxelPart) -> SmolStr {
 /// The body VXL image stem that `type_id` draws.
 ///
 /// Ordinary types resolve through `rules.loaded_voxel_model(type_id)`. A
-/// `NoSpawnAlt=yes` unit with its spawns away draws `<ID>WO`, which has no
-/// rules section of its own: the unit atlas loads that VXL by name, whatever
-/// the base type's `Image=` (`voxel_frame_catalog::unit_atlas_variants`), and
-/// so does its picture. Ares `WaterImage=` variants without a rules section of
-/// their own also resolve by name.
-fn body_image_for(rules: &crate::rules::ruleset::RuleSet, type_id: &str) -> Option<SmolStr> {
+/// `NoSpawnAlt=yes` unit with its spawns away draws `<Image>WO`, which has no
+/// rules section of its own: the unit atlas loads that VXL by name
+/// (`voxel_frame_catalog::unit_atlas_variants`), and so does its picture. A
+/// type that reuses another's art through `Image=` therefore draws the donor's
+/// `WO` art, the pair the loaders format from ImageFile (`0x005F8110`).
+/// `object` is the drawn unit's own record, whose `NoSpawnAlt=` picks the
+/// pair: after the pair is named from `Image=` its stripped base is the donor,
+/// which need not be a `NoSpawnAlt` type itself. Ares `WaterImage=` variants
+/// without a rules section of their own also resolve by name.
+fn body_image_for(
+    rules: &crate::rules::ruleset::RuleSet,
+    type_id: &str,
+    object: Option<&ObjectType>,
+) -> Option<SmolStr> {
     if let Some(voxel) = rules.loaded_voxel_model(type_id) {
         return Some(image_name(voxel.main()?));
     }
-    if let Some(base) = type_id
+    let variant = type_id
         .len()
         .checked_sub(NO_SPAWN_ALT_SUFFIX.len())
-        .and_then(|split| {
-            let (base, suffix) = (type_id.get(..split)?, type_id.get(split..)?);
-            suffix
-                .eq_ignore_ascii_case(NO_SPAWN_ALT_SUFFIX)
-                .then_some(base)
-        })
-        && rules
-            .object(base)
-            .is_some_and(|object| object.no_spawn_alt())
+        .and_then(|split| type_id.get(split..))
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(NO_SPAWN_ALT_SUFFIX));
+    if variant
+        && let Some(object) = object.filter(|object| object.no_spawn_alt())
     {
-        return Some(
-            crate::rules::voxel_frame_catalog::voxel_image_id(type_id, Some(rules)).into(),
-        );
+        let expected =
+            crate::rules::voxel_frame_catalog::object_no_spawn_alt_variant_id(object, Some(rules));
+        if type_id.eq_ignore_ascii_case(&expected) {
+            return Some(expected.into());
+        }
     }
     rules
         .ares()
         .then(|| SmolStr::from(type_id.trim().to_ascii_uppercase()))
 }
 
-/// The pictures of `type_id`'s body, for [`HdVoxels::entry`].
+/// The pictures of `type_id`'s body, for [`HdVoxels::entry`]. See
+/// [`body_image_for`] for `object`.
 pub(super) fn body_pictures_for(
     hd: &HdVoxels,
     rules: &crate::rules::ruleset::RuleSet,
     type_id: &str,
+    object: Option<&ObjectType>,
 ) -> Option<usize> {
-    hd.model([body_image_for(rules, type_id)?, SmolStr::default()])
+    hd.model([body_image_for(rules, type_id, object)?, SmolStr::default()])
 }
 
 /// What a turreted voxel model needs from HD art for its gun layers.
@@ -240,6 +248,9 @@ mod tests {
 1=VLAD
 2=DEST
 3=HTNK
+4=DRED
+5=CLONE
+6=BEAG
 [V3]
 NoSpawnAlt=yes
 Turret=no
@@ -253,16 +264,52 @@ Turret=yes
 [HTNK]
 NoSpawnAlt=no
 Turret=yes
+[DRED]
+NoSpawnAlt=yes
+Turret=no
+[CLONE]
+Image=BEAG
+NoSpawnAlt=yes
+Turret=no
+[BEAG]
+NoSpawnAlt=no
+Turret=no
 ",
         ))
         .expect("rules for NoSpawnAlt HD picture lookup");
 
-        assert_eq!(body_image_for(&rules, "V3WO").as_deref(), Some("V3WO"));
-        assert_eq!(body_image_for(&rules, "v3wo").as_deref(), Some("V3WO"));
-        // The atlas draws VLADWO.VXL whatever VLAD's `Image=`; so does HD art.
-        assert_eq!(body_image_for(&rules, "VLADWO").as_deref(), Some("VLADWO"));
-        assert_eq!(body_image_for(&rules, "DESTWO").as_deref(), Some("DESTWO"));
-        assert_eq!(body_image_for(&rules, "HTNKWO"), None);
+        let object = |id| rules.object(id);
+        assert_eq!(
+            body_image_for(&rules, "V3WO", object("V3")).as_deref(),
+            Some("V3WO")
+        );
+        assert_eq!(
+            body_image_for(&rules, "v3wo", object("V3")).as_deref(),
+            Some("V3WO")
+        );
+        // VLAD reuses DRED's art, so its `WO` pair is DREDWO, the file the
+        // loaders format from ImageFile; VLADWO is not a name anything loads.
+        assert_eq!(
+            body_image_for(&rules, "DREDWO", object("VLAD")).as_deref(),
+            Some("DREDWO")
+        );
+        assert_eq!(body_image_for(&rules, "VLADWO", object("VLAD")), None);
+        assert_eq!(
+            body_image_for(&rules, "DESTWO", object("DEST")).as_deref(),
+            Some("DESTWO")
+        );
+        assert_eq!(body_image_for(&rules, "HTNKWO", object("HTNK")), None);
+        // The pair's stripped base is the donor, which need not be a
+        // `NoSpawnAlt` type: CLONE's own flag admits the picture of BEAGWO.
+        assert_eq!(
+            body_image_for(&rules, "BEAGWO", object("CLONE")).as_deref(),
+            Some("BEAGWO")
+        );
+        // The atlas seeds the same name the draw asks for, or the empty rack
+        // draws nothing (the `unit_body_draw_tests` seed invariant).
+        let vlad = crate::rules::voxel_frame_catalog::unit_atlas_variants("VLAD", Some(&rules));
+        assert!(vlad.contains(&"DREDWO".to_string()), "{vlad:?}");
+        assert!(!vlad.contains(&"VLADWO".to_string()), "{vlad:?}");
     }
 
     #[test]

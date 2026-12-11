@@ -4,12 +4,12 @@
 
 use super::FrameClientBoundary;
 use crate::app::input::planning_mode::PlanningInputState;
+use crate::app::input::state::BandBoxState;
 use crate::audio::events::SoundEventQueue;
 use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
 use crate::sim::runtime::{SimResources, SimRuntime};
-use crate::sim::selection::SelectionState;
 use crate::sim::world::{
     ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, SimSoundEvent, Simulation,
     SoundBoundary, TickLane, UninitContext,
@@ -125,7 +125,7 @@ fn retail_local_defeat_leaves_planning_in_the_same_house_frame() {
         pixel_conversion_bounds: rt.simulation.session().pixel_conversion_bounds(),
     });
     let mut planning = PlanningInputState::default();
-    let mut selection = SelectionState::new();
+    let mut selection = BandBoxState::new();
     let mut sounds = SoundEventQueue::new();
     assert!(
         planning
@@ -269,7 +269,7 @@ fn retail_inactive_and_nonlocal_defeat_do_not_leave_the_local_planner() {
         let mut planning = PlanningInputState::default();
         planning.restore_active(active);
         planning.node_deleted(0, Some(73));
-        let mut selection = SelectionState::new();
+        let mut selection = BandBoxState::new();
         let mut sounds = SoundEventQueue::new();
         rt.simulation
             .uninit_with_context(yards[losing_house], UninitContext::new(&rt.resources.rules));

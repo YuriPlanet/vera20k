@@ -136,29 +136,6 @@ fn order_plant(sim: &mut Simulation, owner: &str, attacker_id: u64, target_build
     ));
 }
 
-/// Steps until `building` holds a charge, for at most 300 frames. Answers
-/// the frame the plant ran on.
-fn step_until_planted(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    grid: &PathGrid,
-    building: u64,
-) -> u32 {
-    for _ in 0..300 {
-        let frame = sim.session.binary_frame();
-        step(sim, rules, grid);
-        if sim
-            .substrate
-            .entities
-            .get(building)
-            .is_some_and(|building| building.building.pending_c4_detonation.pending().is_some())
-        {
-            return frame;
-        }
-    }
-    panic!("no charge was planted");
-}
-
 /// Stands `id` on the building's anchor cell on Sabotage, heading for the
 /// building, as a Walk arrival leaves it for Per_Cell_Process: the Walk
 /// still holds that cell as its destination (`0x0075BE3C` runs before
@@ -278,98 +255,6 @@ fn a_hunting_demolition_man_whose_scan_finds_a_building_sabotages_it() {
         entity.mission.current() == SABOTAGE || entity.mission.queued() == SABOTAGE,
         "{:?}",
         entity.mission
-    );
-}
-
-/// A player's Sabotage order walks a Tanya into the building. On the cell
-/// it reaches, the building takes a 26-frame charge and a 13-frame flash,
-/// and the planter stops and rearms. Its Scatter refuses it, as the Walk
-/// still heads for the building's centre, so the plant draws for the rearm
-/// alone. That walk's next cell is the building's, which the planter may no
-/// longer enter: the Walk's blocked arm puts her on Attack against the
-/// building, and Mission_Attack's C4 arm sends her back in on Sabotage. The
-/// charge goes off on its 26th frame.
-#[test]
-fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
-    let rules = rules();
-    let (mut sim, grid) = arena(&rules);
-    crate::sim::team_script_vm::attach(&mut sim);
-    let building = spawn(&mut sim, &rules, "GAPILE", "Russians", 16, 10);
-    let tanya = spawn(&mut sim, &rules, "TANY", "Americans", 10, 10);
-    order_plant(&mut sim, "Americans", tanya, building);
-
-    let (planted, draws) =
-        crate::sim::rng::trace_draws(|| step_until_planted(&mut sim, &rules, &grid, building));
-
-    let plant_draws: Vec<&str> = draws
-        .iter()
-        .filter_map(|draw| draw["callers"].as_str())
-        .filter(|callers| callers.contains("infantry_per_cell_c4"))
-        .collect();
-    assert!(!plant_draws.is_empty(), "the plant draws for its rearm");
-    assert!(
-        plant_draws
-            .iter()
-            .all(|callers| callers.contains("rearm_c4_planter")
-                && !callers.contains("scatter_from_building")),
-        "only the rearm draws at the plant"
-    );
-    let pending = sim
-        .substrate
-        .entities
-        .get(building)
-        .unwrap()
-        .building
-        .pending_c4_detonation
-        .pending()
-        .unwrap();
-    assert_eq!(pending.source_entity_id, Some(tanya));
-    assert_eq!(
-        (pending.timer.start_frame(), pending.timer.duration()),
-        (planted as i32, 26)
-    );
-    let flash = sim.substrate.entities.flashing(building).unwrap().frames();
-    assert!((12..=13).contains(&flash), "flash {flash}");
-    let planter = sim.substrate.entities.get(tanya).unwrap();
-    assert_eq!(planter.seldom.rearm_timer.start_frame(), planted as i32);
-    assert!((3..=5).contains(&planter.seldom.rearm_timer.duration()));
-    assert_eq!(planter.navigation.nav_com(), None, "the planter stopped");
-    assert!(
-        (16..18).contains(&planter.position.rx()) && (10..12).contains(&planter.position.ry()),
-        "the planter did not scatter at the plant"
-    );
-
-    let attack = MissionId::from_known(MissionType::Attack);
-    let (mut overridden, mut sent_back) = (false, false);
-    loop {
-        let frame = sim.session.binary_frame();
-        step(&mut sim, &rules, &grid);
-        let planter = sim.substrate.entities.get(tanya).unwrap();
-        let on_building = planter
-            .attack_target
-            .target()
-            .is_some_and(|attack| attack == crate::sim::combat::TargetKind::Entity(building));
-        overridden |= planter.mission.current() == attack && on_building;
-        sent_back |= overridden
-            && planter.mission.current() == SABOTAGE
-            && planter.navigation.nav_com() == Some(NavTargetRef::object(building));
-        let gone = sim
-            .substrate
-            .entities
-            .get(building)
-            .is_none_or(|building| building.death.is_dying());
-        if gone {
-            assert_eq!(frame, planted + 26);
-            break;
-        }
-        assert!(frame < planted + 26, "the charge went off late");
-    }
-    assert!(overridden && sent_back, "blocked, the planter goes back in");
-    assert!(
-        sim.substrate
-            .entities
-            .get(tanya)
-            .is_some_and(|tanya| !tanya.death.is_dying())
     );
 }
 

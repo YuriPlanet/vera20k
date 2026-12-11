@@ -9,6 +9,7 @@ pub(super) fn service() -> LanService {
             alternate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
         },
         &[],
+        "test-build".into(),
     )
     .unwrap();
     service.setup_scope = Some(SessionScope {
@@ -277,6 +278,7 @@ fn setup_back_ends_admission_but_only_a_fresh_visit_resets_transport_history() {
             alternate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
         },
         &[],
+        "test-build".into(),
     )
     .unwrap();
     let host = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 32100);
@@ -286,7 +288,7 @@ fn setup_back_ends_admission_but_only_a_fresh_visit_resets_transport_history() {
     service.selected_game = Some(endpoint_id(host));
     service
         .deferred_setup
-        .push_back(super::super::shell_network_setup::NetworkSetupRequest::RequestAcceptance);
+        .push_back(crate::app::match_protocol::network_setup::NetworkSetupRequest::RequestAcceptance);
     assert!(service.send(b"old options", direct(host), true));
 
     service.clear_setup();

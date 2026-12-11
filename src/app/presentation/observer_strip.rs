@@ -13,94 +13,15 @@
 //! too, with the time counter, in the place of the player it last followed,
 //! who stays listed ([`shows_observer_sidebar`]).
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::state::MatchPresentationState;
+pub(crate) use crate::app::match_runtime::tactical_queries::{
+    ObserverHouse, observer_houses, shows_observer_sidebar,
+};
 use crate::app::strings::Strings;
 use crate::assets::csf_file::{CsfArg, format_csf};
-use crate::sim::intern::InternedId;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::Simulation;
 use crate::ui::sidebar::ObserverEntry;
-
-/// `Sidebar+0x53AC` holds eight Houses (`0x006A55B7..0x006A581A`).
-const OBSERVER_HOUSES: usize = 8;
-
-/// One listed House and the values `StripClass::AI @ 0x006A8B30` keeps for
-/// it each frame (`0x006A903E..0x006A9235`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ObserverHouse {
-    pub(crate) house: InternedId,
-    /// The Kills total (`0x00658330`), counting every victim House.
-    pub(crate) kills: i32,
-    /// [`crate::sim::house_tracking::HouseTracking::observer_units`].
-    pub(crate) units: i32,
-    /// Available money, a negative balance shown as 0.
-    pub(crate) credits: i32,
-    /// `+0x1F5`, which greys the House's lines.
-    pub(crate) defeated: bool,
-}
-
-/// Show the observer's sidebar for an observer House, a live watcher in
-/// observer mode, or a replay opened by the game shell.
-pub(crate) fn shows_observer_sidebar(sim: &Simulation, local: InternedId) -> bool {
-    let session = sim.session();
-    session.is_observer_house(local) || session.watcher_observes() || session.replay_observer()
-}
-
-/// The observer strip lists participating Houses in House order. Live LAN
-/// and online matches list up to eight human players (`SidebarClass::Init`
-/// at `0x006A5310`, with the list at `0x006A55B7..`). Replay playback lists
-/// the full roster, including computer players in skirmish. VERA: so does a
-/// match where only AI play, which gamemd never starts (VERA's rooms, and
-/// Skirmish's Observer offline): its strip lists the computers.
-pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec<ObserverHouse>> {
-    let session = sim.session();
-    let replay = session.replay_observer();
-    if !shows_observer_sidebar(sim, local) {
-        return None;
-    }
-    let only_ai = !sim.houses().order().iter().any(|&id| {
-        !session.is_observer_house(id)
-            && sim.houses().get(&id).is_some_and(|house| house.is_human())
-    });
-    let roster = replay || only_ai;
-    if !roster
-        && !matches!(
-            session.game_mode(),
-            ScenarioGameMode::Lan | ScenarioGameMode::Wol
-        )
-    {
-        return Some(Vec::new());
-    }
-    let limit = if roster {
-        sim.houses().order().len()
-    } else {
-        OBSERVER_HOUSES
-    };
-    Some(
-        sim.houses()
-            .order()
-            .iter()
-            .filter_map(|&id| {
-                let house = sim.houses().get(&id)?;
-                ((roster || house.is_human())
-                    && !house.multiplay_passive()
-                    && !session.is_observer_house(id))
-                    .then(|| ObserverHouse {
-                        house: id,
-                        kills: house.stats().kills() as i32,
-                        units: house.tracking().observer_units(),
-                        credits: crate::sim::production::credits_for_owner(
-                            sim,
-                            sim.interner().resolve(id),
-                        )
-                        .max(0),
-                        defeated: house.is_defeated(),
-                    })
-            })
-            .take(limit)
-            .collect(),
-    )
-}
 
 /// The strip's texts for `houses`: the House's UI name in its colour
 /// (StripClass::AI's colour, `0x006A9142..0x006A9185`: "Grey" once
@@ -110,7 +31,7 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
 /// only online and VERA keeps no ladder rank, so it is always
 /// `TXT_UNRANKED`.
 pub(crate) fn observer_entries(
-    match_state: &MatchState,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     sim: &Simulation,
@@ -120,8 +41,8 @@ pub(crate) fn observer_entries(
         return Vec::new();
     };
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        presentation.house_color_map(),
         Some(rules),
         strings.table(),
         &computer,
@@ -173,6 +94,8 @@ pub(crate) fn observer_entries(
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
+    use crate::app::match_runtime::tactical_queries::OBSERVER_HOUSES;
+    use crate::sim::intern::InternedId;
 
     /// Two humans, an observer, a passive civilian and a computer, in that
     /// House order, with the observer the local player.

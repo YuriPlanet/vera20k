@@ -36,213 +36,12 @@ use crate::app::match_runtime::sim_host::SimWrite;
 use std::collections::VecDeque;
 
 use super::{App, AppState};
-use crate::app::match_bootstrap::PreparedCampaignStartup;
-use crate::rules::ini_parser::IniFile;
-
-/// `CCINIClass::ReadString` into a CString (`0x00528C00`) reads through a
-/// 0x400-byte buffer.
-const MAP_SELECT_VALUE_CAPACITY: usize = 0x400;
-
-/// gamemd GameExit::Victory @0x00685670,685915..685960: Play_Movie_ByIndex
-/// 5BF260 reads Scenario+143C before SkipScore is tested. ReadMovie4757D0
-/// resolves against the fixed ART registry; SetDefaults6837F4 supplies -1.
-/// The existing movie owner returns to the retained outcome on every exit.
-pub(crate) fn win_movie<'a>(
-    destination: &super::match_runtime::scenario_exit::ScenarioExitDestination,
-    basic: &crate::map::basic::BasicSection,
-    movies: &'a crate::rules::movies::MovieRegistry,
-) -> Option<&'a str> {
-    use super::match_runtime::scenario_exit::ScenarioExitDestination;
-    if !matches!(
-        destination,
-        ScenarioExitDestination::CampaignScore { .. }
-            | ScenarioExitDestination::CampaignVictoryContinue
-    ) {
-        return None;
-    }
-    movies.name(movies.find_index(basic.win.as_deref()?))
-}
-
-/// What a won campaign mission does once its score dialog returns.
-#[derive(Debug)]
-pub(crate) struct CampaignVictory {
-    /// Play_Movie calls still to run, in native order.
-    movies: VecDeque<String>,
-    then: VictoryEnd,
-}
-
-#[derive(Debug)]
-enum VictoryEnd {
-    /// OneTimeOnly, or a map VERA cannot continue: the shell resumes.
-    Shell,
-    /// EndOfGame: Show_Credits, then the shell.
-    Credits,
-    /// Start_Scenario with the next map.
-    NextMission {
-        startup: Box<PreparedCampaignStartup>,
-        rearm_initial_save: bool,
-    },
-    /// FUN_005ADD10's failed Init: acknowledge before retrying this map.
-    MapSelectFailed(Box<PreparedCampaignStartup>),
-}
-
-/// MapSelect's result for Scenario+0x125C.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum MapSelectPick {
-    /// The chosen stage's `Scenario=` replaces the map.
-    Next { scenario: String, stage: u16 },
-    /// Scenario+0x125C keeps the current map, which Start_Scenario replays.
-    KeepCurrent,
-    /// Init5AE220 failed. Wrapper5ADD10 shows MSG:UnableMapSelect; victory
-    /// ignores its return and reloads the current map without rearming ABCE08.
-    InitFailed,
-    /// SkipMapSelect found the saved stage but no matching destination after
-    /// clearing Scenario+125C (5AE013). Show the notice, then attempt that name.
-    DestinationMissing,
-    /// SetNextScenario dereferences a missing choice after successful Init.
-    Fault(&'static str),
-}
-
-/// The stage sections MapSel init (`0x005CEEF0`) lists for one side: the
-/// side section's keys `1`, `2`, ... up to the first absent one
-/// (`0x005CEF98..0x005CF073`).
-fn map_select_stages(mapsel: &IniFile, side: &str) -> Vec<String> {
-    let Some(section) = mapsel.section(side) else {
-        return Vec::new();
-    };
-    (1..=100)
-        .map(|stage: u32| section.read_string(&stage.to_string(), "", MAP_SELECT_VALUE_CAPACITY))
-        .take_while(|name| !name.is_empty())
-        .collect()
-}
-
-/// The index of `side`'s MAPSELMD stage whose `Scenario=` is `scenario`, as
-/// `0x005CF760` finds the current stage.
-pub(crate) fn map_select_stage_of(mapsel: &IniFile, side: &str, scenario: &str) -> Option<u16> {
-    map_select_stages(mapsel, side)
-        .iter()
-        .position(|stage| {
-            map_select_value(mapsel, stage, "Scenario").eq_ignore_ascii_case(scenario)
-        })
-        .and_then(|index| u16::try_from(index).ok())
-}
-
-fn map_select_value(mapsel: &IniFile, section: &str, key: &str) -> String {
-    mapsel
-        .section(section)
-        .map(|section| section.read_string(key, "", MAP_SELECT_VALUE_CAPACITY))
-        .unwrap_or_default()
-}
-
-/// MapSelect without SkipMapSelect (`0x005ADD10` -> `0x005AE100`); it shows
-/// no selection dialog. Failed Init shows the wrapper's message box. `side`
-/// is the ID of the player House type's side
-/// (`Scenario+0x1C74` -> `HouseType+0xBC`, `0x005ADF40..0x005ADF5B`).
-pub(crate) fn map_select(
-    mapsel: Option<&IniFile>,
-    side: Option<&str>,
-    current: &str,
-    skip: Option<(u16, &str)>,
-) -> MapSelectPick {
-    // FUN_005ADF20 rejects an empty NextScenario before opening MAPSELMD.
-    if skip.is_some_and(|(_, next)| next.is_empty()) {
-        return MapSelectPick::InitFailed;
-    }
-    let stages = match (mapsel, side) {
-        (Some(mapsel), Some(side)) => map_select_stages(mapsel, side),
-        _ => Vec::new(),
-    };
-    // Init `0x005AE220` fails without the file, a side or any stage.
-    let Some(mapsel) = mapsel.filter(|_| !stages.is_empty()) else {
-        return MapSelectPick::InitFailed;
-    };
-    // `0x005CF760`: the stage whose Scenario equals the current map, both
-    // uppercased (`0x007B5B30`).
-    let stage = match skip {
-        // 5CF810 masks the saved word and indexes the loaded vector.
-        Some((index, _)) => stages.get(usize::from(index)),
-        None => stages.iter().find(|stage| {
-            map_select_value(mapsel, stage, "Scenario").eq_ignore_ascii_case(current)
-        }),
-    };
-    let Some(stage) = stage else {
-        // gamemd FUN_005AE220 @0x005AE220,5AE31C..5AE369 rejects the
-        // current stage before SetNextScenario5AE126 rearms the save latch.
-        return MapSelectPick::InitFailed;
-    };
-    // `0x005AE15C`: only a stage with a MapVQ chooses.
-    if skip.is_none() && map_select_value(mapsel, stage, "MapVQ").is_empty() {
-        return MapSelectPick::KeepCurrent;
-    }
-    // Choices are keys `0..=255`, lowest first (`0x005CFF81..0x005D0040`);
-    // `0x005AE188` takes the first.
-    let choices = (0..=255u32)
-        .map(|key| map_select_value(mapsel, stage, &key.to_string()))
-        .filter(|choice| !choice.is_empty());
-    for choice in choices {
-        // 5CF6B0 finds the stage; 5CF830 -> vtable5D11D0 returns its index.
-        let Some((index, next)) = stages
-            .iter()
-            .enumerate()
-            .find(|(_, stage)| stage.eq_ignore_ascii_case(&choice))
-        else {
-            return MapSelectPick::Fault("the MAPSELMD choice is no stage");
-        };
-        let scenario = map_select_value(mapsel, next, "Scenario");
-        if let Some((_, desired)) = skip {
-            // 5AE025..5AE096 compares lowercased scenario strings, visiting
-            // every authored choice, independently of MapVQ.
-            if !scenario.eq_ignore_ascii_case(desired) {
-                continue;
-            }
-        } else if scenario.is_empty() {
-            return MapSelectPick::KeepCurrent;
-        }
-        return MapSelectPick::Next {
-            scenario,
-            stage: index as u16,
-        };
-    }
-    if skip.is_some() {
-        MapSelectPick::DestinationMissing
-    } else {
-        MapSelectPick::Fault("the current MAPSELMD stage has no choice")
-    }
-}
-
-/// GameExit::Victory's branch once the score has returned.
-#[derive(Debug, PartialEq, Eq)]
-enum VictoryBranch {
-    /// OneTimeOnly (`0x006859B9`).
-    Shell,
-    /// EndOfGame (`0x006859C7`).
-    Credits,
-    /// MapSelect, then Start_Scenario.
-    MapSelect,
-}
-
-/// The movies and branch the finished map's `[Basic]` selects
-/// (`0x00685965..0x00685A63`). `movie` resolves a catalog name; `final_movie`
-/// is the campaign's FinalMovie when it is not -1 (`0x006859C9`).
-fn victory_plan(
-    basic: &crate::map::basic::BasicSection,
-    movie: impl Fn(&str) -> Option<String>,
-    final_movie: Option<String>,
-) -> (VecDeque<String>, VictoryBranch) {
-    let mut movies: VecDeque<String> = [&basic.post_score, &basic.pre_map_select]
-        .into_iter()
-        .filter_map(|name| movie(name.as_deref()?))
-        .collect();
-    let branch = if basic.one_time_only.unwrap_or(false) {
-        VictoryBranch::Shell
-    } else if basic.end_of_game.unwrap_or(false) {
-        movies.extend(final_movie);
-        VictoryBranch::Credits
-    } else {
-        VictoryBranch::MapSelect
-    };
-    (movies, branch)
-}
+pub(crate) use crate::app::campaign_victory_plan::{
+    CampaignVictory, MapSelectPick, map_select, map_select_stage_of, win_movie,
+};
+use crate::app::campaign_victory_plan::{
+    VictoryBranch, VictoryEnd, skip_map_select_destination, victory_plan,
+};
 
 impl App {
     /// Read everything the victory tail needs while the won Simulation is
@@ -264,7 +63,7 @@ impl App {
         }
         let movies = process_assets.native_rules().map(|rules| rules.movies());
         let (queue, branch) = victory_plan(
-            &match_state.map_basic,
+            match_state.map_meta.basic(),
             |name| {
                 let movies = movies?;
                 movies.name(movies.find_index(name)).map(str::to_owned)
@@ -294,9 +93,9 @@ impl App {
                             ))
                     });
                 let current = sim.session().map_name();
-                let skip = match_state.map_basic.skip_map_select.unwrap_or(false);
+                let skip = match_state.map_meta.basic().skip_map_select.unwrap_or(false);
                 let next =
-                    skip_map_select_destination(&match_state.map_basic, &sim.global_variables());
+                    skip_map_select_destination(match_state.map_meta.basic(), &sim.global_variables());
                 let pick = map_select(
                     mapsel.as_ref().map(|selected| &selected.ini),
                     side,
@@ -356,14 +155,18 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::shell_movies_credits::MovieReturn::CampaignVictory(Box::new(victory)),
+                crate::app::shell_driver::MovieReturn::CampaignVictory(Box::new(victory)),
             );
             return;
         }
         match victory.then {
             VictoryEnd::Shell => {
-                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-                state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                );
+                state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
                 Self::resume_shell_after_match(state);
             }
             VictoryEnd::Credits => Self::start_credits_roll(
@@ -379,13 +182,17 @@ impl App {
                     crate::ui::main_menu_dialogs::map_select_failure(&|key, fallback| {
                         state.strings.label(key, fallback)
                     });
-                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-                state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
-                Self::open_shell_message_box(
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                );
+                state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
+                super::shell_main_menu::open_shell_message_box(
                     &state.platform.window,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &mut state.frontend.main_menu,
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.settings,
@@ -416,248 +223,5 @@ impl App {
                 );
             }
         }
-    }
-}
-
-/// `GameExit::Victory @ 0x00685A38..0x00685A5C`: with `[Basic]
-/// SkipMapSelect=yes`, global variable 1 picks AltNextScenario (`+0x108`),
-/// otherwise NextScenario (`+0x4`). The byte tested at `0x00685A42` is
-/// Scenario+0x1CD9: GetGlobalVariable `0x00689760` reads the value of global
-/// `index` at `+0x1CB0 + 41 * index`, so +0x1CD9 is global 1.
-fn skip_map_select_destination<'a>(
-    basic: &'a crate::map::basic::BasicSection,
-    globals: &[bool; crate::sim::trigger_runtime::SCENARIO_GLOBAL_COUNT],
-) -> &'a str {
-    if globals[1] {
-        basic.alt_next_scenario.as_deref()
-    } else {
-        basic.next_scenario.as_deref()
-    }
-    .unwrap_or("")
-}
-
-#[cfg(all(test, tests_app))]
-mod tests {
-    use super::*;
-
-    const MAPSEL: &str = "\
-[GDI]
-1=ALL01
-2=ALL02
-3=ALL03
-[ALL01]
-Scenario=ALL01umd.MAP
-MapVQ=GDIMAP01.VQA
-2=ALL02
-[ALL02]
-Scenario=ALL02umd.MAP
-MapVQ=GDIMAP01.VQA
-5=ALL01
-3=ALL03
-[ALL03]
-Scenario=ALL03umd.MAP
-";
-
-    fn pick(text: &str, side: &str, current: &str) -> MapSelectPick {
-        map_select(Some(&IniFile::from_str(text)), Some(side), current, None)
-    }
-
-    #[test]
-    fn the_stage_after_the_current_map_names_the_next_scenario() {
-        assert_eq!(
-            pick(MAPSEL, "GDI", "all01UMD.map"),
-            MapSelectPick::Next {
-                scenario: "ALL02umd.MAP".into(),
-                stage: 1
-            }
-        );
-        // The lowest-numbered choice wins, not the first written.
-        assert_eq!(
-            pick(MAPSEL, "GDI", "ALL02umd.MAP"),
-            MapSelectPick::Next {
-                scenario: "ALL03umd.MAP".into(),
-                stage: 2
-            }
-        );
-    }
-
-    #[test]
-    fn skip_map_select_destination_reads_global_one() {
-        let basic =
-            basic("SkipMapSelect=yes\nNextScenario=all02UMD.map\nAltNextScenario=all03UMD.map");
-        let mut globals = [false; crate::sim::trigger_runtime::SCENARIO_GLOBAL_COUNT];
-        globals[0] = true;
-        assert_eq!(
-            skip_map_select_destination(&basic, &globals),
-            "all02UMD.map"
-        );
-        globals[1] = true;
-        assert_eq!(
-            skip_map_select_destination(&basic, &globals),
-            "all03UMD.map"
-        );
-    }
-
-    #[test]
-    fn skip_map_select_uses_saved_stage_and_retained_destinations() {
-        let previous = basic("NextScenario=all02UMD.map\nAltNextScenario=all03UMD.map");
-        let mut basic = basic("SkipMapSelect=yes");
-        basic.resolve_retained_destinations(&previous);
-        let mapsel = IniFile::from_str(MAPSEL);
-        // The saved stage wins over the current filename. Neither MapVQ nor
-        // the normal first-choice rule gates the explicit destination search.
-        assert_eq!(
-            map_select(
-                Some(&mapsel),
-                Some("GDI"),
-                "ALL03umd.MAP",
-                Some((0, basic.next_scenario.as_deref().unwrap()))
-            ),
-            MapSelectPick::Next {
-                scenario: "ALL02umd.MAP".into(),
-                stage: 1
-            }
-        );
-        assert_eq!(
-            map_select(
-                Some(&mapsel),
-                Some("GDI"),
-                "ALL01umd.MAP",
-                Some((1, basic.alt_next_scenario.as_deref().unwrap()))
-            ),
-            MapSelectPick::Next {
-                scenario: "ALL03umd.MAP".into(),
-                stage: 2
-            }
-        );
-        assert_eq!(
-            map_select(
-                Some(&mapsel),
-                Some("GDI"),
-                "ALL01umd.MAP",
-                Some((u16::MAX, "ALL02umd.MAP"))
-            ),
-            MapSelectPick::InitFailed
-        );
-        assert_eq!(
-            map_select(Some(&mapsel), Some("GDI"), "ALL01umd.MAP", Some((0, ""))),
-            MapSelectPick::InitFailed
-        );
-        assert_eq!(
-            map_select(
-                Some(&mapsel),
-                Some("GDI"),
-                "ALL01umd.MAP",
-                Some((0, "ALL03umd.MAP"))
-            ),
-            MapSelectPick::DestinationMissing
-        );
-    }
-
-    #[test]
-    fn next_scenario_readers_keep_native_capacity_and_fresh_defaults() {
-        let parsed = basic(&format!(
-            "NextScenario={}\nAltNextScenario=alt.MAP",
-            "x".repeat(300)
-        ));
-        assert_eq!(parsed.next_scenario.as_ref().unwrap().len(), 259);
-        assert_eq!(parsed.alt_next_scenario.as_deref(), Some("alt.MAP"));
-        let defaults = basic("");
-        assert_eq!(defaults.next_scenario, None);
-        assert_eq!(defaults.alt_next_scenario, None);
-    }
-
-    #[test]
-    fn failed_initialization_requires_a_notice_but_a_stage_without_vq_succeeds() {
-        assert_eq!(
-            pick(MAPSEL, "Nod", "ALL01umd.MAP"),
-            MapSelectPick::InitFailed
-        );
-        assert_eq!(
-            map_select(None, Some("GDI"), "ALL01umd.MAP", None),
-            MapSelectPick::InitFailed
-        );
-        assert_eq!(pick(MAPSEL, "GDI", "OTHER.MAP"), MapSelectPick::InitFailed);
-        let no_vq = MAPSEL.replace("MapVQ=GDIMAP01.VQA\n2=ALL02", "2=ALL02");
-        assert_eq!(
-            pick(&no_vq, "GDI", "ALL01umd.MAP"),
-            MapSelectPick::KeepCurrent
-        );
-    }
-
-    fn basic(text: &str) -> crate::map::basic::BasicSection {
-        crate::map::basic::parse_basic_section(&IniFile::from_str(&format!("[Basic]\n{text}")))
-    }
-
-    fn catalog(name: &str) -> Option<String> {
-        (!name.eq_ignore_ascii_case("<none>")).then(|| name.to_owned())
-    }
-
-    #[test]
-    fn win_movie_uses_the_fixed_catalog_and_saved_basic_reader() {
-        let Some(art) = crate::rules::retail_ini_fixture::retail_ini("artmd.ini") else {
-            return;
-        };
-        let rules = crate::rules::process_owner::NativeRulesProcessOwner::from_cold_start_sources(
-            IniFile::empty(),
-            None,
-            art,
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
-        let movie = rules.movies().name(0).expect("retail movie catalog");
-        let basic = basic(&format!(
-            "Win={}\nSkipScore=yes",
-            movie.to_ascii_lowercase()
-        ));
-        // SavedMapMetadata serializes this same BasicSection with save_codec;
-        // its layout digest automatically changes when the field is added.
-        let bytes = crate::util::save_codec::serialize(&basic).unwrap();
-        let restored = crate::util::save_codec::deserialize(&bytes).unwrap();
-        use crate::app::match_runtime::scenario_exit::ScenarioExitDestination;
-        assert_eq!(
-            win_movie(
-                &ScenarioExitDestination::CampaignVictoryContinue,
-                &restored,
-                rules.movies()
-            ),
-            Some(movie),
-            "SkipScore bypasses the dialog, not Win"
-        );
-        assert_eq!(
-            win_movie(
-                &ScenarioExitDestination::CampaignDefeat,
-                &restored,
-                rules.movies()
-            ),
-            None
-        );
-        assert_eq!(
-            win_movie(
-                &ScenarioExitDestination::CampaignVictoryContinue,
-                &crate::map::basic::BasicSection::default(),
-                rules.movies()
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn the_basic_flags_pick_the_victory_branch_after_the_movies() {
-        let plan = |text: &str| victory_plan(&basic(text), catalog, Some("FINALE".into()));
-        let (movies, branch) =
-            plan("PostScore=A08_F00e\nPreMapSelect=PRE\nEndOfGame=yes\nOneTimeOnly=no");
-        assert_eq!(Vec::from(movies), ["A08_F00e", "PRE", "FINALE"]);
-        assert_eq!(branch, VictoryBranch::Credits);
-        // OneTimeOnly is tested before EndOfGame (`0x006859B1`).
-        let (movies, branch) = plan("PostScore=<none>\nEndOfGame=yes\nOneTimeOnly=yes");
-        assert!(movies.is_empty());
-        assert_eq!(branch, VictoryBranch::Shell);
-        assert_eq!(plan("SkipMapSelect=yes").1, VictoryBranch::MapSelect);
-        assert_eq!(
-            plan("SkipMapSelect=no\nEndOfGame=no").1,
-            VictoryBranch::MapSelect
-        );
     }
 }

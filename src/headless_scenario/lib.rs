@@ -5,8 +5,9 @@
 //! VERA20k headless scenario loading with the simulation modules and drivers,
 //! and the tests that need them (`vera20k-headless`).
 //!
-//! Sits above `vera20k-sim`, `vera20k-sim-commander` and `vera20k-sim-ext`
-//! without depending on `vera20k-net`, `vera20k-play-cli`, or `app`.
+//! Sits above `vera20k-sim`, `vera20k-sim-commander`, `vera20k-sim-ext` and
+//! `vera20k-sim-teams` without depending on `vera20k-net`, `vera20k-play-cli`,
+//! or `app`.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -36,6 +37,8 @@ pub(crate) mod sim {
     pub use vera20k_sim::sim::*;
     #[cfg(test)]
     pub use vera20k_sim_ext::sim::ext_modules;
+    #[cfg(test)]
+    pub use vera20k_sim_teams::sim::team_script_vm;
 }
 #[cfg(test)]
 use vera20k_skirmish_launch::bot_files;

@@ -65,7 +65,7 @@ impl WolCapture {
                 .context("Pages")?;
                 set_window_pointer_to_rect_center(
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.match_state.input,
                     rect,
                 );
@@ -91,7 +91,7 @@ impl WolCapture {
                 let rect = layout.checkbox_rect(MUSIC).context("Play Music")?;
                 set_window_pointer_to_rect_center(
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.match_state.input,
                     rect,
                 );
@@ -328,7 +328,7 @@ impl WolCapture {
                     .context("the translation list did not open")?;
             set_window_pointer_to_rect_center(
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &mut state.match_state.input,
                 row,
             );
@@ -338,7 +338,7 @@ impl WolCapture {
                 .context("the translation list")?;
             set_window_pointer_to_rect_center(
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &mut state.match_state.input,
                 list,
             );

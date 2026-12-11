@@ -27,7 +27,7 @@ const ICON_SOURCES: [&str; 2] = ["GAME.EXE", "RA2.EXE"];
 const VERA_ICON_PNG: &[u8] = include_bytes!("vera_icon.png");
 
 /// The window, taskbar and Dock icon: Red Alert 2's red star or VERA's artwork.
-pub(super) struct WindowIcon {
+pub struct WindowIcon {
     /// The icon as an image file: the red star's icon group as an `.ico`, or
     /// VERA's PNG. macOS takes every entry and picks its own resolution.
     #[cfg_attr(
@@ -42,7 +42,7 @@ pub(super) struct WindowIcon {
 impl WindowIcon {
     /// The icon the VERA Icon box picks: VERA's artwork when it is ticked,
     /// otherwise the red star from the retail install at `ra2_dir`.
-    pub(super) fn chosen(vera_icon: bool, ra2_dir: Option<&Path>) -> Option<Self> {
+    pub fn chosen(vera_icon: bool, ra2_dir: Option<&Path>) -> Option<Self> {
         // A browser page has no window icon (winit sets none there), so the
         // browser build reads neither source and leaves the artwork out.
         if cfg!(all(
@@ -99,7 +99,7 @@ impl WindowIcon {
 
     /// The window icon, and on Windows the taskbar icon. winit ignores both on
     /// macOS; see [`Self::set_dock_icon`].
-    pub(super) fn apply(&self, attributes: WindowAttributes) -> WindowAttributes {
+    pub fn apply(&self, attributes: WindowAttributes) -> WindowAttributes {
         let Some(icon) = self.icon() else {
             return attributes;
         };
@@ -113,7 +113,7 @@ impl WindowIcon {
 
     /// [`Self::apply`] and [`Self::set_dock_icon`] for a window that is already
     /// open: the VERA Icon box changes the icon at once.
-    pub(super) fn show_on(&self, window: &crate::app::state::PlatformWindow) {
+    pub fn show_on(&self, window: &crate::app::state::PlatformWindow) {
         if let Some(icon) = self.icon() {
             #[cfg(windows)]
             if let Some(window) = window.as_winit() {
@@ -129,7 +129,7 @@ impl WindowIcon {
     /// macOS has no per-window icon: the Dock and app switcher show the
     /// application's icon image. Call on the main thread once the window exists.
     #[cfg(target_os = "macos")]
-    pub(super) fn set_dock_icon(&self) {
+    pub fn set_dock_icon(&self) {
         use objc2::{AllocAnyThread, MainThreadMarker};
         use objc2_app_kit::{NSApplication, NSImage};
         use objc2_foundation::NSData;
@@ -326,7 +326,7 @@ impl<'a> Resources<'a> {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use image::ImageEncoder;

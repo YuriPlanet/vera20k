@@ -80,6 +80,8 @@ pub(crate) enum FrameStep {
     IceGrowth,
     /// Ore growth and spread.
     OreGrowth,
+    /// Phobos/TS veinhole growth and shrink, after the tiberium rungs.
+    Veinhole,
     /// The Firestorm ice chain's solidify pass (`Simulation::solidify_ice`),
     /// after the tiberium updates (LogicClass::AI 0x506f84).
     IceSolidify,
@@ -136,7 +138,7 @@ pub(crate) enum FrameStep {
 }
 
 /// The master frame's steps before its tail, in the order they run.
-pub(crate) const LOGIC_STEPS: [FrameStep; 22] = [
+pub(crate) const LOGIC_STEPS: [FrameStep; 23] = [
     FrameStep::SessionCommands,
     FrameStep::AdmitCommands,
     FrameStep::Triggers,
@@ -144,6 +146,7 @@ pub(crate) const LOGIC_STEPS: [FrameStep; 22] = [
     FrameStep::Lighting,
     FrameStep::IceGrowth,
     FrameStep::OreGrowth,
+    FrameStep::Veinhole,
     FrameStep::IceSolidify,
     FrameStep::BombList,
     FrameStep::Kamikaze,
@@ -172,7 +175,9 @@ impl FrameStep {
             Self::Triggers => phase::TRIGGERS,
             Self::Shroud => phase::SHROUD,
             Self::Lighting => phase::LIGHTING,
-            Self::IceGrowth | Self::OreGrowth | Self::IceSolidify => phase::ORE_GROWTH,
+            Self::IceGrowth | Self::OreGrowth | Self::Veinhole | Self::IceSolidify => {
+                phase::ORE_GROWTH
+            }
             Self::BombList => return None,
             // The presentation anims and particle systems, timed with the
             // shared effects the object pass runs.
@@ -268,6 +273,29 @@ pub(crate) fn take_frame_step_trace(frame_step_trace: &mut FrameStepTrace) -> Ve
 }
 
 impl Simulation {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance_master_frame_for_test(
+        &mut self,
+        commands: &[CommandEnvelope],
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        tick_ms: u32,
+        lane: TickLane,
+        poll_triggers: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<(), FrameAdvanceError> {
+        self.advance_master_frame(
+            commands,
+            rules,
+            overlay_registry,
+            tick_ms,
+            lane,
+            poll_triggers,
+            effects,
+        )
+        .map(|_| ())
+    }
+
     /// Advance exactly one authoritative simulation frame.
     ///
     /// This is the sole Main_Tick-shaped entry point, reached in production
@@ -320,7 +348,6 @@ impl Simulation {
         let frame_clock = self
             .frame_profiling
             .then(crate::sim::frame_profile::FrameClock::start);
-        #[cfg(feature = "debug-tools")]
         self.apply_debug_tools(rules);
         let mut inputs = FrameInputs::new(rules, overlay_registry, tick_ms, effects.reborrow());
         // A failed earlier frame never reached collection; drop its value.
@@ -586,6 +613,11 @@ impl Simulation {
                 rules,
                 overlay_registry,
             )?,
+            FrameStep::Veinhole => {
+                if let Some(registry) = overlay_registry {
+                    crate::sim::veinhole::tick(self, rules, registry);
+                }
+            }
             FrameStep::IceSolidify => solidify_ice(
                 self.playfield_bounds(),
                 &self.substrate.entities,

@@ -39,9 +39,11 @@ mod strikes;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
 mod bridges;
 pub(crate) mod expand;
+pub(crate) mod obstacles;
 mod scouting;
 mod superweapons;
 pub(super) mod tactics;
+pub(crate) use obstacles::StructureAvoidance;
 use scouting::{ore_fields, scout};
 pub(crate) use bridges::{blew, hut_given_up};
 #[cfg(all(test, tests_sim_commander))]
@@ -252,32 +254,75 @@ fn explore_again(state: &mut ArmyState, frame: u32) {
 }
 
 /// The orders of one think.
-pub(crate) struct Orders {
+pub(crate) struct Orders<'a> {
     owner: InternedId,
     tick: u64,
     frame: u32,
     commander_control: bool,
+    avoid: Option<StructureAvoidance<'a>>,
     pub groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
     hold: BTreeSet<u64>,
 }
 
-impl Orders {
+impl Orders<'static> {
     pub(crate) fn new(owner: InternedId, tick: u64, frame: u32) -> Self {
         Self {
             owner,
             tick,
             frame,
             commander_control: true,
+            avoid: None,
             groups: Vec::new(),
             hold: BTreeSet::new(),
         }
     }
+}
 
+impl<'a> Orders<'a> {
     pub(crate) fn with_commander_control(mut self, enabled: bool) -> Self {
         self.commander_control = enabled;
         self
+    }
+
+    pub(crate) fn with_structure_avoidance<'b>(
+        self,
+        avoid: StructureAvoidance<'b>,
+    ) -> Orders<'b> {
+        Orders {
+            owner: self.owner,
+            tick: self.tick,
+            frame: self.frame,
+            commander_control: self.commander_control,
+            avoid: Some(avoid),
+            groups: self.groups,
+            hold: self.hold,
+        }
+    }
+
+    pub(crate) fn without_structure_avoidance(self) -> Orders<'static> {
+        Orders {
+            owner: self.owner,
+            tick: self.tick,
+            frame: self.frame,
+            commander_control: self.commander_control,
+            avoid: None,
+            groups: self.groups,
+            hold: self.hold,
+        }
+    }
+
+    pub(crate) fn blocks_ground_cell(&self, cell: (u16, u16), infantry: bool) -> bool {
+        self.avoid
+            .as_ref()
+            .is_some_and(|avoid| avoid.cell_blocks_ground_move(cell, infantry))
+    }
+
+    pub(crate) fn snap_rally_cell(&self, cell: (u16, u16), home_reach: Option<Reach>) -> (u16, u16) {
+        self.avoid
+            .as_ref()
+            .map_or(cell, |avoid| avoid.snap_rally_cell(cell, home_reach))
     }
 
     /// The units of `units` that need the order (`kind`, `target`): it is
@@ -290,6 +335,7 @@ impl Orders {
         target: u64,
         destination: Option<(u16, u16)>,
     ) -> Vec<u64> {
+        const PASSIVE_BREAKOUT_COOLDOWN: u32 = 30;
         let mut ids = Vec::new();
         for unit in units {
             if unit.docked || self.hold.contains(&unit.id) {
@@ -308,6 +354,19 @@ impl Orders {
                 );
                 continue;
             }
+            let last_order = state.orders.get(&unit.id).copied();
+            // A ground unit that latched onto a neutral building/bunker via
+            // `Override(Attack)` (`Can_Enter_Cell == 5`) or after an evacuated
+            // garrison reverted to Neutral has `MissionType::Attack` despite
+            // never being ordered to attack it. Re-issue its movement order
+            // (rate-limited) so it stops shooting the passive structure.
+            let stuck_on_passive = matches!(kind, MOVE | ATTACK_MOVE)
+                && !unit.deployed
+                && !last_order.is_some_and(|last| last.kind == ATTACK)
+                && self
+                    .avoid
+                    .as_ref()
+                    .is_some_and(|avoid| avoid.unit_attacking_passive_structure(unit.id));
             let idle = !unit.deployed
                 && (matches!(
                     unit.mission,
@@ -324,18 +383,22 @@ impl Orders {
                         Some(MissionType::Rescue | MissionType::Hunt)
                     )));
             let away = destination.is_none_or(|cell| distance_sq(cell, unit.cell) > 9);
-            let fresh = state
-                .orders
-                .get(&unit.id)
+            let fresh = last_order
                 .is_some_and(|last| last.kind == kind && last.target == target && (!idle || !away));
-            let stale = state.orders.get(&unit.id).is_some_and(|last| {
+            let stale = last_order.is_some_and(|last| {
                 last.kind == kind
                     && last.target == target
                     && idle
                     && away
                     && self.frame.saturating_sub(last.frame) > 150
             });
-            if !fresh || stale {
+            let breakout = stuck_on_passive
+                && !last_order.is_some_and(|last| {
+                    last.kind == kind
+                        && last.target == target
+                        && self.frame.saturating_sub(last.frame) < PASSIVE_BREAKOUT_COOLDOWN
+                });
+            if !fresh || stale || breakout {
                 ids.push(unit.id);
                 state.orders.insert(
                     unit.id,
@@ -362,30 +425,54 @@ impl Orders {
         );
     }
 
+    fn group_by_snapped_cell<'u>(
+        &self,
+        units: &[&'u Own],
+        cell: (u16, u16),
+    ) -> BTreeMap<(u16, u16), Vec<&'u Own>> {
+        let mut by_dest: BTreeMap<(u16, u16), Vec<&'u Own>> = BTreeMap::new();
+        let Some(avoid) = self.avoid.as_ref() else {
+            if !units.is_empty() {
+                by_dest.insert(cell, units.to_vec());
+            }
+            return by_dest;
+        };
+        for &unit in units {
+            if let Some(dest) = avoid.snap_cell_for_unit(unit, cell) {
+                by_dest.entry(dest).or_default().push(unit);
+            }
+        }
+        by_dest
+    }
+
     pub(crate) fn attack_move(&mut self, state: &mut ArmyState, units: &[&Own], cell: (u16, u16)) {
-        let ids = self.needing(state, units, ATTACK_MOVE, cell_key(cell), Some(cell));
-        self.push(
-            ids.into_iter()
-                .map(|entity_id| Command::AttackMove {
-                    entity_id,
-                    target: None,
-                    destination: Some(TargetKind::Cell(cell.0, cell.1)),
-                })
-                .collect(),
-        );
+        for (dest, group) in self.group_by_snapped_cell(units, cell) {
+            let ids = self.needing(state, &group, ATTACK_MOVE, cell_key(dest), Some(dest));
+            self.push(
+                ids.into_iter()
+                    .map(|entity_id| Command::AttackMove {
+                        entity_id,
+                        target: None,
+                        destination: Some(TargetKind::Cell(dest.0, dest.1)),
+                    })
+                    .collect(),
+            );
+        }
     }
 
     pub(crate) fn move_to(&mut self, state: &mut ArmyState, units: &[&Own], cell: (u16, u16)) {
-        let ids = self.needing(state, units, MOVE, cell_key(cell), Some(cell));
-        self.push(
-            ids.into_iter()
-                .map(|entity_id| Command::Move {
-                    entity_id,
-                    target_rx: cell.0,
-                    target_ry: cell.1,
-                })
-                .collect(),
-        );
+        for (dest, group) in self.group_by_snapped_cell(units, cell) {
+            let ids = self.needing(state, &group, MOVE, cell_key(dest), Some(dest));
+            self.push(
+                ids.into_iter()
+                    .map(|entity_id| Command::Move {
+                        entity_id,
+                        target_rx: dest.0,
+                        target_ry: dest.1,
+                    })
+                    .collect(),
+            );
+        }
     }
 
     pub(crate) fn attack(&mut self, state: &mut ArmyState, units: &[&Own], enemy: &Seen) {
@@ -573,6 +660,13 @@ impl Orders {
         if producers.is_empty() {
             return;
         }
+        let cell = self.avoid.as_ref().map_or(cell, |avoid| {
+            if avoid.all_land_producers(&producers) {
+                avoid.snap_rally_cell(cell, None)
+            } else {
+                cell
+            }
+        });
         self.push(vec![Command::SetRally {
             rx: cell.0,
             ry: cell.1,
@@ -614,8 +708,16 @@ pub(crate) struct Reach {
 }
 
 impl Reach {
+    pub(crate) fn new(zone: MovementZone, component: ZoneId) -> Self {
+        Self { zone, component }
+    }
+
     pub(crate) fn zone(self) -> MovementZone {
         self.zone
+    }
+
+    pub(crate) fn component(self) -> ZoneId {
+        self.component
     }
 
     /// Whether a unit of this reach stands on `cell` of `map` (its zone's),
@@ -913,7 +1015,7 @@ fn man_bunkers(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     walkers: &[&Own],
     home_radius: i32,
     log: &mut Vec<String>,
@@ -1428,7 +1530,7 @@ pub(crate) fn think(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     destroyed_at: &[(u16, u16)],
     dice: &mut Dice,
     log: &mut Vec<String>,
@@ -1740,7 +1842,8 @@ pub(crate) fn think(
     let rally = home_reach
         .and_then(|reach| reach_cell(sim, reach, rally_goal, 6))
         .unwrap_or(rally_goal);
-    if distance_sq(rally, state.rally) > 16 {
+    let rally = orders.snap_rally_cell(rally, home_reach);
+    if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true) {
         state.rally = rally;
     }
     let producers: Vec<u64> = view
@@ -2653,7 +2756,7 @@ fn hold_elsewhere(
     sim: &Simulation,
     profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     units: &[&Own],
     tuning: &BrainTuning,
 ) {
@@ -2681,7 +2784,7 @@ fn gather(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     main: &[&Own],
     bands: &[Band<'_>],
     fliers: &[&Own],
@@ -3222,7 +3325,7 @@ fn advance(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     main: &[&Own],
     bands: &[Band<'_>],
     fliers: &[&Own],
@@ -3882,7 +3985,7 @@ fn post_pickets(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     land: &[&Own],
     home_radius: i32,
     log: &mut Vec<String>,
@@ -4256,7 +4359,7 @@ fn fill_carriers(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     free: &[&Own],
     army_force: &Force,
     barracks: bool,
@@ -4518,7 +4621,7 @@ fn repair_vehicles(
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     units: &[&Own],
     main: &[&Own],
     log: &mut Vec<String>,
@@ -4624,7 +4727,7 @@ fn deploy_infantry(
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     log: &mut Vec<String>,
 ) {
     if state.mode == Mode::Retreat {

@@ -71,6 +71,5 @@ pub mod sim {
     pub mod touch_log;
     pub use touch_log::{Touched, live_read_check_enabled};
     pub mod type_handle_table;
-    #[cfg(feature = "phobos")]
     pub mod warhead_anim;
 }

@@ -303,8 +303,8 @@ impl RuleSet {
         #[cfg(feature = "phobos")]
         {
             rules.general.timer_blink_color_scheme = processed.timer_blink_color_scheme();
-            rules.general.missing_cameo = processed.missing_cameo().to_owned();
         }
+        rules.general.missing_cameo = processed.missing_cameo().to_owned();
         let (drop_zone_anim, drop_zone_radius) = processed.drop_zone_controls();
         rules.general.drop_zone_anim = drop_zone_anim.map(str::to_owned);
         rules.general.drop_zone_radius = drop_zone_radius;
@@ -1076,6 +1076,15 @@ impl RuleSet {
         self.general.enter_grinder_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "EnterGrinderSound", None));
+        self.general.psychic_dominator_activate_sound = ini.section("AudioVisual").and_then(
+            |section| sounds.read_rules_reference(section, "PsychicDominatorActivateSound", None),
+        );
+        self.general.genetic_mutator_activate_sound = ini.section("AudioVisual").and_then(
+            |section| sounds.read_rules_reference(section, "GeneticMutatorActivateSound", None),
+        );
+        self.general.slaves_free_sound = ini
+            .section("AudioVisual")
+            .and_then(|section| sounds.read_rules_reference(section, "SlavesFreeSound", None));
         self.general.sinking_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "SinkingSound", None));
@@ -1678,6 +1687,18 @@ impl RuleSet {
                 })
             })
             .collect();
+        let side_weeds_counter: Vec<crate::rules::phobos_weeds_counter::WeedsCounterSideSettings> =
+            country_side_registry
+                .side_ids
+                .iter()
+                .map(|name| {
+                    ini.section(name)
+                    .map(
+                        crate::rules::phobos_weeds_counter::WeedsCounterSideSettings::from_section,
+                    )
+                    .unwrap_or_default()
+                })
+                .collect();
         let sw_sidebar = crate::rules::phobos_sw_sidebar::SuperWeaponSidebarGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
         let selection_flash =
@@ -1688,8 +1709,8 @@ impl RuleSet {
         });
         let power_plant_enhancer =
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
-        #[cfg(feature = "phobos")]
         let phobos_airburst = crate::rules::phobos_airburst::PhobosAirburstGlobals::from_ini(ini);
+        let phobos_globals = crate::rules::phobos_globals::PhobosGlobals::from_ini(ini);
         let side_sw_sidebar_art: Vec<
             crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt,
         > = country_side_registry
@@ -2093,13 +2114,14 @@ impl RuleSet {
             ),
             #[cfg(feature = "phobos")]
             side_gdi_positions,
+            side_weeds_counter,
             sw_sidebar,
             #[cfg(feature = "phobos")]
             selection_flash,
             fly_no_wobbles,
             power_plant_enhancer,
-            #[cfg(feature = "phobos")]
             phobos_airburst,
+            phobos_globals,
             side_sw_sidebar_art,
             side_extensions: country_side_registry.side_extensions,
             side_indices: country_side_registry.side_indices,
@@ -2194,7 +2216,6 @@ impl RuleSet {
             #[cfg(feature = "phobos")]
             invulnerability_globals:
                 crate::rules::invulnerability_rules::InvulnerabilityGlobals::from_ini(ini),
-            #[cfg(feature = "phobos")]
             phobos_warhead_anim:
                 crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals::from_ini(ini),
             digital_display_types,

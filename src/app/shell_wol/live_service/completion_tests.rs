@@ -42,6 +42,7 @@ pub(super) fn control_service(
     let (output, responses) = mpsc::channel();
     let mut service = LiveService::with_worker(
         "https://lobby.test".into(),
+        "test-build".into(),
         Arc::new(AtomicBool::new(false)),
         requests,
         responses,

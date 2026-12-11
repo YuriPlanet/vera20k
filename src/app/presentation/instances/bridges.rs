@@ -12,11 +12,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
+use crate::ui::game_screen::GameScreen;
 use crate::map::lighting::CellLightGrid;
 use crate::map::overlay::OverlayEntry;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
@@ -207,7 +207,7 @@ pub(crate) fn build_bridge_body_instances_inner(
 /// Thin `MatchState` wrapper around `build_bridge_body_instances_inner`. Pulls
 /// the live fields the inner function needs out of `match_state` and forwards.
 pub(crate) fn build_bridge_body_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     sw: f32,
     sh: f32,
     out: &mut Vec<CellBody>,
@@ -222,25 +222,24 @@ pub(crate) fn build_bridge_body_instances(
     let Some(terrain) = sim.resolved_terrain() else {
         return;
     };
-    let Some(atlas) = match_state.match_presentation.bridge_atlas.as_ref() else {
+    let Some(atlas) = match_state.match_presentation.atlases().bridge_atlas() else {
         return;
     };
     let (origin_y, world_height) = match_state
         .match_presentation
-        .terrain_grid
-        .as_ref()
+        .map_view().terrain_grid()
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
     build_bridge_body_instances_inner(
         terrain,
         sim.overlay_grid(),
         atlas,
-        &match_state.match_presentation.overlay_names,
-        match_state.match_presentation.lighting.grid(),
+        match_state.match_presentation.map_view().overlay_names(),
+        match_state.match_presentation.effects().lighting().grid(),
         origin_y,
         world_height,
-        match_state.input.camera_x,
-        match_state.input.camera_y,
+        match_state.input.camera_x(),
+        match_state.input.camera_y(),
         sw,
         sh,
         out,
@@ -465,8 +464,8 @@ pub(crate) fn build_bridge_shadow_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
@@ -482,38 +481,39 @@ pub(crate) fn build_bridge_shadow_instances(
     let Some(terrain) = sim.resolved_terrain() else {
         return;
     };
-    let Some(atlas) = match_state.match_presentation.bridge_atlas.as_ref() else {
+    let Some(atlas) = match_state.match_presentation.atlases().bridge_atlas() else {
         return;
     };
     let (origin_y, world_height) = match_state
         .match_presentation
-        .terrain_grid
-        .as_ref()
+        .map_view().terrain_grid()
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
-    let (cam_x, cam_y) = (match_state.input.camera_x, match_state.input.camera_y);
+    let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
     // The shadow window is cut from the camera, the frame's corner, so it
     // takes the centring size: the battlefield and its offset on both sides.
     let (width, height) = crate::app::input::camera::tactical_centring_size(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
+        screen,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
-    let zoom = match_state.input.zoom_level.max(f32::EPSILON);
+    let zoom = match_state.input.zoom_level().max(f32::EPSILON);
     let (sw, sh) = (width as f32 / zoom, height as f32 / zoom);
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
     // Translucent fog: the shadow sweep is a second overlay pass, so it needs
     // the same wall-cell concealment as the body sweep.
-    let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
+    let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility())
         .then(|| {
-            (
-                crate::app::input::commands::preferred_local_owner_name(match_state)
+            let viewer =
+                crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
                     .as_deref()
-                    .and_then(|name| sim.interner().get(name)),
+                    .and_then(|name| sim.interner().get(name));
+            (
+                viewer,
                 overlay_registry,
-                sim.session().game_options().fog_of_war,
+                super::helpers::effective_fog_of_war(sim, viewer),
             )
         });
     let shown = |entry: &&OverlayEntry| {
@@ -539,13 +539,13 @@ pub(crate) fn build_bridge_shadow_instances(
                 Some(terrain),
             ))
     };
-    let overlays = &match_state.match_presentation.overlays;
+    let overlays = match_state.match_presentation.map_view().overlays();
     let build = |window: CellWindow, entries: &[OverlayEntry], out: &mut Vec<SpriteInstance>| {
         build_bridge_shadow_instances_inner(
             window,
             terrain,
             atlas,
-            &match_state.match_presentation.overlay_names,
+            match_state.match_presentation.map_view().overlay_names(),
             entries,
             sim.overlay_grid(),
             overlay_registry,

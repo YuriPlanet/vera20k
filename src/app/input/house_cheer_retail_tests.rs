@@ -137,7 +137,7 @@ fn actual_local_loss_refuses_eligible_cheer_without_consuming_the_input_clock() 
             "admit the natural rate boundary, not a cooldown refusal"
         );
         assert_eq!(
-            input.hotkey_bindings.resolve_event(
+            input.hotkey_bindings().resolve_event(
                 &Key::Character("c".into()),
                 KeyLocation::Standard,
                 ModifiersState::empty(),

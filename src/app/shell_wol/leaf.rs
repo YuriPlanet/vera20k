@@ -13,7 +13,7 @@ use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -224,7 +224,7 @@ pub(super) fn pointer(
     at: Pointer,
 ) -> Vec<PageEvent> {
     let events = pointer_quiet(dialogs, window, match_state, sounds, at);
-    frontend.shell_status_line.repaint();
+    frontend.chrome.status_line_mut().repaint();
     events
 }
 
@@ -246,7 +246,7 @@ pub(super) fn pointer_quiet(
             controller.on_pointer_up(x, y);
         }
     }
-    let events = App::shell_page_events(dialogs, sounds, false);
+    let events = crate::app::shell_main_menu::shell_page_events(dialogs, sounds, false);
     window.request_redraw();
     events
 }

@@ -93,12 +93,12 @@ pub(crate) fn mission_ended(
         .cooperative_score_rows()
         .into_iter()
         .map(|row| CooperativeMissionRow {
-            name: crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            name: crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 row.owner,
@@ -129,17 +129,19 @@ pub(crate) fn mission_ended(
                 .multiplayer_shell_runtime
                 .record_cooperative_win(rows, elapsed_ticks, house)
         {
-            crate::app::input::messages::post_cooperative_save_result(
+            let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_cooperative_save_result(
+                &mut ctx,
                 strings,
                 sounds,
-                settings,
                 saved,
             );
         }
@@ -225,11 +227,11 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         .stop_buckets(crate::app::match_runtime::frame_pacer::wall_clock_ms());
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let Some(model) = build_model(
         &state.frontend,
@@ -265,11 +267,11 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         .then(|| {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             build_campaign_end(
                 &state.frontend,
@@ -282,7 +284,12 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         .flatten();
     // BC6 keeps the match's route; the shared teardown then finds no match
     // transport to return.
-    crate::app::lan_service::hold_transport_for_continuation(&mut state.match_state);
+    let mode = state.match_state.session_mode();
+    crate::app::lan_service::hold_transport_for_continuation(
+        state.match_state.lan_service.as_mut(),
+        &mut state.match_state.live_network,
+        mode,
+    );
     App::retire_finished_scenario(state);
     if let Err(error) = state.match_state.session.enter_cooperative_round(
         next_map,
@@ -304,26 +311,26 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         log::warn!("co-op round countries: {error:#}");
     }
     // 0x0072D300 (Scenario+0x34B8's palette) and 0x0060CF00's SCRBK.
-    App::prepare_campaign_score_art(
+    crate::app::shell_main_menu::prepare_campaign_score_art(
         &state.renderer,
-        &mut state.frontend,
+        &mut state.frontend.scores,
         &state.shell_layout,
         &state.process_assets,
         model.side,
     );
-    state.frontend.score_page = None;
-    state.frontend.score_art = None;
-    state.frontend.campaign_score_page = None;
-    state.frontend.coop_score_page = Some(CoopScorePage {
+    state.frontend.scores.set_score_page(None);
+    state.frontend.scores.set_score_art(None);
+    state.frontend.scores.set_campaign_score_page(None);
+    state.frontend.scores.set_coop_score_page(Some(CoopScorePage {
         model,
         ui: Default::default(),
         victory,
         campaign_end,
-    });
-    state.frontend.screen = GameScreen::MissionResult {
+    }));
+    state.frontend.chrome.set_screen(GameScreen::MissionResult {
         title: String::new(),
         detail: String::new(),
-    };
+    });
     state
         .dialogs
         .reset_to(crate::ui::coop_score_shell::COOP_SCORE_DIALOG);
@@ -344,8 +351,8 @@ fn build_model(
 ) -> Option<CoopScoreModel> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        match_state.match_presentation.house_color_map(),
         rules,
         strings.table(),
         &computer,
@@ -354,8 +361,8 @@ fn build_model(
         .cooperative_score_rows()
         .into_iter()
         .map(|row| crate::ui::score_shell::ScoreRow {
-            name: crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            name: crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 rules,
                 strings,
                 row.owner,
@@ -376,7 +383,7 @@ fn build_model(
     };
     let time =
         crate::ui::score_shell::format_elapsed(&time_model, &strings.text("TXT_TIME_FORMAT_HOURS"));
-    let side = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let side = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner))
         .and_then(|owner| sim.houses().get(&owner))
@@ -442,8 +449,8 @@ fn build_campaign_end(
     use crate::assets::csf_file::{CsfArg, format_csf};
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        match_state.match_presentation.house_color_map(),
         rules,
         strings.table(),
         &computer,
@@ -454,8 +461,8 @@ fn build_campaign_end(
         .take(2)
         .map(|row| {
             (
-                crate::app::presentation::house_ui::house_ui_name(
-                    match_state,
+                crate::app::match_protocol::house_ui::house_ui_name(
+                    &match_state.sim_runtime,
                     rules,
                     strings,
                     row.owner,
@@ -709,8 +716,8 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
             // Native cannot fail here. A refused assignment has sent no
             // begin; leaving with `0x24` returns every peer's Quit.
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             match assign(
                 &mut state.frontend,
@@ -772,11 +779,11 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
             let text = state.strings.text("TXT_SYSTEM_NOT_RESPONDING");
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::shell_lan::append_chat(
                 &state.renderer,
@@ -837,7 +844,7 @@ fn assign(
         .clone();
     let banned = crate::app::shell_network_setup::bans::banned_countries(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         launch.options.bans,
     );
     let resolved = frontend
@@ -860,7 +867,7 @@ fn assign(
 /// PreMapSelect after a victory, Lose after a defeat, then Intro/Brief and
 /// Action on a victory) have no owner. No retail co-op map sets them.
 fn begin_next_mission(state: &mut AppState) {
-    state.frontend.coop_score_page = None;
+    state.frontend.scores.set_coop_score_page(None);
     let game_speed = state
         .match_state
         .session
@@ -869,7 +876,7 @@ fn begin_next_mission(state: &mut AppState) {
     // LAN has no writer of the ping table 0xB7790C: every ping reads 0.
     let (max_ahead, latency_fudge) =
         crate::net::lockstep::cooperative_continuation_timing(game_speed, &[]);
-    state.frontend.campaign_score_art = None;
+    state.frontend.scores.set_campaign_score_art(None);
     match state
         .match_state
         .session
@@ -896,15 +903,27 @@ fn begin_next_mission(state: &mut AppState) {
 fn finish(state: &mut AppState) {
     let campaign_end = state
         .frontend
-        .coop_score_page
-        .take()
+        .scores.take_coop_score_page()
         .and_then(|page| page.campaign_end);
     match campaign_end {
         Some(model) => {
-            crate::app::lan_service::cooperative::release_transport(state);
-            App::open_campaign_end_page(
+            let fallback_name = state
+                .frontend
+                .multiplayer_shell_runtime
+                .local_participant()
+                .name;
+            crate::app::lan_service::cooperative::release_transport(
+                state.platform.focus.window_hidden(),
+                state.match_state.lan_service.as_mut(),
+                state.match_state.live_network.as_mut(),
+                &mut state.match_state.session,
+                &mut state.match_state.sim_runtime,
+                &fallback_name,
+            );
+            crate::app::shell_main_menu::open_campaign_end_page(
                 &state.renderer,
-                &mut state.frontend,
+                &mut state.frontend.chrome,
+                &mut state.frontend.scores,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.process_assets,
@@ -919,21 +938,33 @@ fn finish(state: &mut AppState) {
 /// Main_Game's return after GameExit: the session toggles persist, then
 /// the mode's shell (LAN: a new BB).
 fn return_to_shell(state: &mut AppState) {
-    crate::app::lan_service::cooperative::release_transport(state);
+    let fallback_name = state
+        .frontend
+        .multiplayer_shell_runtime
+        .local_participant()
+        .name;
+    crate::app::lan_service::cooperative::release_transport(
+        state.platform.focus.window_hidden(),
+        state.match_state.lan_service.as_mut(),
+        state.match_state.live_network.as_mut(),
+        &mut state.match_state.session,
+        &mut state.match_state.sim_runtime,
+        &fallback_name,
+    );
     leave_result(state);
 }
 
 /// `0xBC7`'s Continue (`0x6D1`, result 1) after its slide: the shell.
 pub(crate) fn campaign_end_continue(state: &mut AppState) {
-    state.frontend.campaign_score_page = None;
+    state.frontend.scores.set_campaign_score_page(None);
     leave_result(state);
 }
 
 fn leave_result(state: &mut AppState) {
-    state.frontend.coop_score_page = None;
-    state.frontend.campaign_score_art = None;
+    state.frontend.scores.set_coop_score_page(None);
+    state.frontend.scores.set_campaign_score_art(None);
     App::persist_returned_session_toggles(&mut state.frontend, &state.match_state);
-    state.frontend.screen = GameScreen::MainMenu;
+    state.frontend.chrome.set_screen(GameScreen::MainMenu);
     App::resume_shell_after_match(state);
 }
 
@@ -990,7 +1021,7 @@ fn append_line(
         .expect("BC6 lays out its chat list");
     let scale = layout.page.scale;
     let font = &renderer.bit_font;
-    let Some(page) = frontend.coop_score_page.as_mut() else {
+    let Some(page) = frontend.scores.coop_score_page_mut() else {
         return;
     };
     let controller = dialogs;

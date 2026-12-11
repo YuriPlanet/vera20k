@@ -380,7 +380,7 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod tests {
     use crate::sim::team_script_vm::passes::SimTeamActions;
     use crate::sim::team_script_vm::passes::SimTeamAi;

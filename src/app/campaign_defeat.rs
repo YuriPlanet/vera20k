@@ -39,7 +39,7 @@ impl App {
             Self::prepare_campaign_restart(&state.match_state, &state.settings).map(Box::new);
         let movie = state
             .match_state
-            .map_basic
+            .map_meta.basic()
             .lose
             .as_deref()
             .and_then(|name| {
@@ -52,7 +52,7 @@ impl App {
             Some(movie) => Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::shell_movies_credits::MovieReturn::CampaignDefeat(Box::new(defeat)),
+                crate::app::shell_driver::MovieReturn::CampaignDefeat(Box::new(defeat)),
             ),
             None => Self::open_campaign_replay_prompt(
                 &state.platform.window,
@@ -82,13 +82,17 @@ impl App {
     ) {
         let csf = |key: &str, fallback: &str| strings.label(key, fallback);
         let shell_box = crate::ui::main_menu_dialogs::campaign_replay(&csf);
-        Self::destroy_current_shell_dialog(frontend, dialogs);
-        frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
-        Self::open_shell_message_box(
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut frontend.chrome,
+            &mut frontend.main_menu,
+            dialogs,
+        );
+        frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
+        super::shell_main_menu::open_shell_message_box(
             window,
             renderer,
             shell_art,
-            frontend,
+            &mut frontend.main_menu,
             dialogs,
             process_assets,
             options_profile,
@@ -123,8 +127,12 @@ impl App {
 
     /// `0x006863C3` clears g_GameActive; PrepareSession rebuilds the shell.
     fn resume_shell_after_campaign_defeat(state: &mut AppState) {
-        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-        state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
+            &mut state.dialogs,
+        );
+        state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
         Self::resume_shell_after_match(state);
     }
 }

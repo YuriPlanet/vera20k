@@ -577,8 +577,6 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
     owner_house: Option<InternedId>,
     keeps: bool,
 ) -> Option<AnimId> {
-    #[cfg(not(feature = "phobos"))]
-    let _ = houses;
     let descriptor = AnimClassSpawnDescriptor {
         delay: 0,
         loop_count: 1,
@@ -627,8 +625,7 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
                 // `SetAnimOwnerHouseKind` updates LightConvert only for a
                 // `MakeInfantry=` type or a `CreateUnit=` type with
                 // `CreateUnit.RemapAnim=`, and not for a defeated House.
-                #[cfg(feature = "phobos")]
-                {
+                if rules.phobos() {
                     let (make_infantry, create_unit) = {
                         let name = interner.resolve(type_name);
                         rules
@@ -1577,6 +1574,7 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
             constructor_reverse: descriptor.reverse,
             inactive: false,
             paused: false,
+            is_veins: config.is_veins,
             temporal_paused: false,
         },
         draw_runtime: descriptor.draw_runtime,

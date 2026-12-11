@@ -292,14 +292,20 @@ impl RulesPassProcessor {
             if bullet.read_int("ROT", 0) == 0 {
                 // Phobos `WeaponTypeClass_SetSpeed_ApplyGravity` 0x772A0A
                 // selects the type's own `Gravity` over the current Rules one.
-                #[cfg(feature = "phobos")]
-                let gravity = crate::rules::projectile_type::read_phobos_gravity(bullet).map_or(
-                    crate::util::native_ballistics::BallisticGravity::Rules(self.rules_gravity),
-                    crate::util::native_ballistics::BallisticGravity::Value,
-                );
-                #[cfg(not(feature = "phobos"))]
-                let gravity =
-                    crate::util::native_ballistics::BallisticGravity::Rules(self.rules_gravity);
+                // The effective switch was fixed before the passes so an
+                // authored key can participate without a build feature.
+                let gravity = if self.phobos_art_image_swap {
+                    crate::rules::projectile_type::read_phobos_gravity(bullet)
+                        .filter(|bits| bits.is_finite())
+                        .map_or(
+                            crate::util::native_ballistics::BallisticGravity::Rules(
+                                self.rules_gravity,
+                            ),
+                            crate::util::native_ballistics::BallisticGravity::Value,
+                        )
+                } else {
+                    crate::util::native_ballistics::BallisticGravity::Rules(self.rules_gravity)
+                };
                 let speed = crate::util::native_ballistics::ballistic_launch_speed(
                     state.range_leptons,
                     gravity,

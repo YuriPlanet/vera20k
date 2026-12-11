@@ -399,17 +399,17 @@ impl WolCapture {
     /// guest then joins and accepts, and the start runs to the loading
     /// screen.
     fn qm_host(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let options = crate::app::shell_wol::test_service_matchbot_options(
+        let options = crate::app::shell_wol_driver::test_service_matchbot_options(
             &state.frontend,
             &state.maps,
             state.config.game_config(),
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.process_assets,
             NICKNAME,
@@ -472,7 +472,7 @@ impl WolCapture {
                 state.frontend.network_setup_protocol.as_ref()
             ) && state.match_state.session.host()
                 && qm::dialog(state.frontend.wol.as_ref()).is_some()
-                && state.frontend.shell_route != ShellRoute::NetworkSetup,
+                && state.frontend.chrome.shell_route() != ShellRoute::NetworkSetup,
             "the create did not run the host's nodes headless under 0x117"
         );
         if self.target == WolTarget::QmHostWaiting {
@@ -654,17 +654,17 @@ impl WolCapture {
     /// `Start` naming the user as guest: the host's game listed, joined,
     /// then the host's options accepted at once (`A1`).
     fn qm_guest(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let mut options = crate::app::shell_wol::test_service_matchbot_options(
+        let mut options = crate::app::shell_wol_driver::test_service_matchbot_options(
             &state.frontend,
             &state.maps,
             state.config.game_config(),
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.process_assets,
             PEER,
@@ -749,7 +749,7 @@ impl WolCapture {
                 )
                 && !state.match_state.session.host()
                 && qm::dialog(state.frontend.wol.as_ref()).is_some()
-                && state.frontend.shell_route != ShellRoute::NetworkSetup,
+                && state.frontend.chrome.shell_route() != ShellRoute::NetworkSetup,
             "the join did not run the guest's nodes headless under 0x117 at stage 9"
         );
         let opened = setup_requests(&mut state.frontend.network_setup_protocol);

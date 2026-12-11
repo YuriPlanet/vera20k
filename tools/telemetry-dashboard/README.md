@@ -236,11 +236,9 @@ half a minute in.
 
 `RA2_QUICKPLAY_AI_COUNT=N` turns the quickplay shortcut into an AI-only match:
 the local slot is a non-playing observer with no base and no starting forces.
-That observer owns no vision — its fog grid reveals nothing — and only a
-dashboard draws the map without shroud, so an observer match is watchable
-through a dashboard and nowhere else: without `VERA_TELEMETRY_ADDR` in a
-`telemetry-dashboard` build the picture stays black (the launch says so in
-`logs/ra2.log`).
+Use `N >= 2` so at least two computer houses fight; on frame 1 the observer
+enters native spectator mode (revealing the full map and enabling tactical
+radar), and the match runs until one AI side remains.
 
 ### Examples
 

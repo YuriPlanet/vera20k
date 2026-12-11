@@ -2188,22 +2188,63 @@ describe('Frontend regression suite', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('bundles all 14 commander avatars and updates header, leaderboard, and persisted config via the Settings portrait picker', async () => {
+  it('bundles all 21 commander avatars and updates header, leaderboard, and persisted config via the Profile portrait picker', async () => {
+    const readJpegDimensions = (filePath: string): { width: number; height: number } => {
+      const buf = fs.readFileSync(filePath);
+      expect(buf[0], `${filePath} JPEG SOI byte 0`).toBe(0xff);
+      expect(buf[1], `${filePath} JPEG SOI byte 1`).toBe(0xd8);
+      let offset = 2;
+      while (offset + 4 < buf.length) {
+        if (buf[offset] !== 0xff) break;
+        const marker = buf[offset + 1];
+        if (marker === 0xd9 || marker === 0xda) break;
+        const len = buf.readUInt16BE(offset + 2);
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+          return {
+            height: buf.readUInt16BE(offset + 5),
+            width: buf.readUInt16BE(offset + 7),
+          };
+        }
+        offset += 2 + len;
+      }
+      throw new Error(`No JPEG SOF marker found in ${filePath}`);
+    };
+
     const publicDir = path.resolve(process.cwd(), 'public');
     const seenIds = new Set<string>();
-    expect(COMMANDER_AVATARS.length).toBe(14);
+    const referencedFiles = new Set<string>();
+    expect(COMMANDER_AVATARS.length).toBe(21);
     for (const av of COMMANDER_AVATARS) {
+      expect(av.id).toMatch(/^[a-z0-9-]{1,32}$/);
       expect(seenIds.has(av.id)).toBe(false);
       seenIds.add(av.id);
       const diskPath = path.join(publicDir, av.src.replace(/^\/+/, ''));
       expect(fs.existsSync(diskPath), `Missing avatar asset ${diskPath}`).toBe(true);
+      const dims = readJpegDimensions(diskPath);
+      expect(dims.width, `${av.id} must be square`).toBe(dims.height);
+      if (av.src.startsWith('/assets/avatars/')) {
+        expect(dims.width, `${av.id} must be 256x256`).toBe(256);
+        referencedFiles.add(path.basename(diskPath));
+      } else {
+        expect(dims.width, `${av.id} default portrait size`).toBeGreaterThanOrEqual(128);
+      }
     }
+    const diskAvatarFiles = fs
+      .readdirSync(path.join(publicDir, 'assets/avatars'))
+      .filter((f) => !f.startsWith('.'))
+      .sort();
+    expect(diskAvatarFiles).toEqual([...referencedFiles].sort());
 
     expect(normalizeAvatarId('WAR-BEAR')).toBe('war-bear');
     expect(normalizeAvatarId('  sonar-dolphin  ')).toBe('sonar-dolphin');
+    expect(normalizeAvatarId('  YURI-PRIME  ')).toBe('yuri-prime');
     expect(normalizeAvatarId('unknown-id')).toBe(DEFAULT_AVATAR_ID);
     expect(normalizeAvatarId(null)).toBe(DEFAULT_AVATAR_ID);
     expect(resolveAvatarUrl('tesla-coil')).toBe('/assets/avatars/tesla-coil.jpg');
+    expect(resolveAvatarUrl('tanya')).toBe('/assets/avatars/tanya.jpg');
+    expect(resolveAvatarUrl('red-commissar')).toBe('/assets/avatars/red-commissar.jpg');
+    expect(resolveAvatarUrl('desolator')).toBe('/assets/avatars/desolator.jpg');
+    expect(resolveAvatarUrl('yuri-prime')).toBe('/assets/avatars/yuri-prime.jpg');
     expect(resolveAvatarUrl('invalid')).toBe('/assets/avatar.jpg');
 
     app.state.user.avatarId = DEFAULT_AVATAR_ID;
@@ -2220,7 +2261,7 @@ describe('Frontend regression suite', () => {
     expect(app.state.subTab).toBe('profile');
 
     const tiles = document.querySelectorAll<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar]');
-    expect(tiles.length).toBe(14);
+    expect(tiles.length).toBe(21);
     assertNoDuplicateIds('profile avatar picker');
 
     const warBearBtn = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="war-bear"]')!;
@@ -2245,6 +2286,28 @@ describe('Frontend regression suite', () => {
     );
     expect(mocks.saveConfig).toHaveBeenCalledWith(
       expect.objectContaining({ avatarId: 'war-bear' })
+    );
+
+    // Selecting one of the new RA2/YR character portraits updates UI and persists cleanly
+    document.getElementById('lb-self-avatar-btn')!.click();
+    const yuriPrimeBtn = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="yuri-prime"]')!;
+    expect(yuriPrimeBtn).not.toBeNull();
+    yuriPrimeBtn.click();
+    await flushAsync();
+    expect(app.state.user.avatarId).toBe('yuri-prime');
+    expect(document.querySelector<HTMLImageElement>('#prof-avatar-toggle img')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    expect(document.getElementById('prof-avatar-name')!.textContent).toBe('Yuri Prime');
+    expect(document.getElementById('account-top-avatar')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    app.setTopSection('multiplayer', 'leaderboard');
+    expect(document.querySelector<HTMLImageElement>('#lb-self-avatar-btn img')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    expect(mocks.saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ avatarId: 'yuri-prime' })
     );
 
     app.state.online.profileAvatarPickerOpen = false;
@@ -4668,7 +4731,7 @@ describe('Frontend regression suite', () => {
     );
 
     // A game that cannot play the room leaves its player unready.
-    const tooOld = 'This VERA20k build cannot play VERA 20 000 Online rooms: update the game.';
+    const tooOld = 'This VERA20k build cannot play VERA 20000 Online rooms: update the game.';
     mocks.probeRoomMap.mockRejectedValueOnce(new Error(tooOld));
     mocks.sendLobbyCommand.mockClear();
     const richer = { ...options, launch: { ...launch, options: { starting_credits: 5000 } } };
@@ -5218,7 +5281,9 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('prof-badge-inspector')).toBeNull();
     expect(document.querySelector('#main-stage .rank-badge-hero')).toBeNull();
     document.getElementById('prof-signin-btn')!.click();
-    expect(document.querySelector('#modal-root #auth-cover-art')).not.toBeNull();
+    expect(document.querySelector('#modal-root #auth-signin-form')).not.toBeNull();
+    expect(document.querySelector('#modal-root #auth-cover-art')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
     app.closeModal();
     app.setTopSection('multiplayer', 'quickmatch');
     expect(document.getElementById('main-stage')!.querySelector('[data-rank-badge]')).toBeNull();
@@ -6012,21 +6077,29 @@ describe('Frontend regression suite', () => {
     app.closeModal();
     app.openOnlineAuthModal('signin');
     expect(document.getElementById('modal-root')!.textContent).toContain('Protokoll v4');
-    const authCoverDe = document.getElementById('auth-cover-art') as HTMLImageElement | null;
-    expect(authCoverDe).not.toBeNull();
-    expect(authCoverDe?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
-    expect(authCoverDe?.getAttribute('draggable')).toBe('false');
-    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — Titelbild für VERA 20 000 Online');
-    expect(document.getElementById('auth-cover-caption')?.textContent?.trim()).toBe(
-      'Rangliste · Globale Lobbys · Live-Relay'
-    );
-    expect(document.getElementById('auth-cover-status-dot')).toBeNull();
+    expect(document.getElementById('auth-cover-art')).toBeNull();
+    expect(document.getElementById('auth-cover-caption')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+    expect(document.getElementById('auth-pass')).not.toBeNull();
     expect(document.getElementById('modal-root')?.textContent).not.toContain('VERA ONLINE');
-    document.querySelector<HTMLButtonElement>('[data-auth-tab="manage"]')?.click();
-    expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
+    for (const [authTab, expectedFormId] of [
+      ['register', 'auth-reg-form'],
+      ['forgot', 'auth-forgot-form'],
+      ['manage', 'auth-rename-form'],
+    ] as const) {
+      const tabBtn = document.querySelector<HTMLButtonElement>(`[data-auth-tab="${authTab}"]`);
+      expect(tabBtn, `auth tab ${authTab} should exist`).not.toBeNull();
+      tabBtn!.click();
+      expect(document.getElementById(expectedFormId), `${expectedFormId} should render on ${authTab}`).not.toBeNull();
+      expect(document.getElementById('auth-cover-art')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
+    }
     app.state.online.connected = true;
     app.openOnlineAuthModal('signin');
-    expect(document.getElementById('auth-cover-status-dot')).toBeNull();
+    expect(document.getElementById('auth-cover-art')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
     app.state.online.connected = false;
     app.closeModal();
 
@@ -7720,7 +7793,7 @@ describe('Frontend regression suite', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('uses VERA 20 000 LAUNCHER across window config, HTML title, document.title, and Updates Center while preserving bundle identifier', () => {
+  it('uses VERA 20000 LAUNCHER across window config, HTML title, document.title, and Updates Center while preserving bundle identifier', () => {
     const tauriConf = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8')
     ) as {
@@ -7729,20 +7802,20 @@ describe('Frontend regression suite', () => {
       app: { windows: Array<{ title: string }> };
       plugins?: { 'deep-link'?: { desktop?: { schemes?: string[] } } };
     };
-    expect(tauriConf.productName).toBe('VERA 20 000 LAUNCHER');
-    expect(tauriConf.app.windows[0]?.title).toBe('VERA 20 000 LAUNCHER');
+    expect(tauriConf.productName).toBe('VERA 20000 LAUNCHER');
+    expect(tauriConf.app.windows[0]?.title).toBe('VERA 20000 LAUNCHER');
     expect(tauriConf.identifier).toBe('org.yuriplanet.vera20k.desktop-launcher');
     expect(tauriConf.plugins?.['deep-link']?.desktop?.schemes).toEqual(['vera20k']);
 
     const titleMatch = indexHtml.match(/<title>([^<]+)<\/title>/i);
-    expect(titleMatch?.[1]).toBe('VERA 20 000 LAUNCHER');
+    expect(titleMatch?.[1]).toBe('VERA 20000 LAUNCHER');
 
     for (const lang of ['en', 'de'] as const) {
       app.setUiLang(lang);
-      expect(document.title).toBe('VERA 20 000 LAUNCHER');
+      expect(document.title).toBe('VERA 20000 LAUNCHER');
       app.openUpdatesCenter();
       const modalText = document.getElementById('modal-root')?.textContent ?? '';
-      expect(modalText).toContain('VERA 20 000 LAUNCHER');
+      expect(modalText).toContain('VERA 20000 LAUNCHER');
       app.closeModal();
     }
     app.setUiLang('en');
@@ -8165,7 +8238,7 @@ describe('Frontend regression suite', () => {
     app.closeModal();
   });
 
-  it('renders clean VERA 20 000 Online signed-out login screen with Tanya cover art and hides it once signed in', () => {
+  it('renders clean VERA 20000 Online signed-out login screen with Tanya cover art and hides it once signed in', () => {
     const prevTauri = mocks.isTauriRuntime();
     try {
       mocks.isTauriRuntime.mockReturnValue(true);
@@ -8194,11 +8267,24 @@ describe('Frontend regression suite', () => {
       expect(loginCoverEn).not.toBeNull();
       expect(loginCoverEn?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
       expect(loginCoverEn?.getAttribute('draggable')).toBe('false');
-      expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20 000 Online cover art');
-      expect(document.getElementById('online-login-cover-caption')?.textContent?.trim()).toBe(
+      expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20000 Online cover art');
+      const loginLogoEn = document.getElementById('online-login-cover-logo') as HTMLImageElement | null;
+      expect(loginLogoEn).not.toBeNull();
+      expect(loginLogoEn?.getAttribute('src')).toBe('/assets/vera-online-logo.png');
+      expect(loginLogoEn?.getAttribute('draggable')).toBe('false');
+      const loginLegalEn = document.getElementById('online-login-cover-legal');
+      expect(loginLegalEn?.textContent).toContain('VERA20K © 2026 VERA20K contributors. All Rights Reserved.');
+      expect(loginLegalEn?.textContent).toContain('You may share it under the GNU GPL v3. It has no warranty.');
+      expect(loginLegalEn?.textContent).toContain('License and source: github.com/YuriPlanet/vera20k');
+      expect(loginLegalEn?.classList.contains('vera-online-cover-legal')).toBe(true);
+      expect(loginLegalEn?.classList.contains('text-[11px]')).toBe(false);
+      const loginCaptionEn = document.getElementById('online-login-cover-caption');
+      expect(loginCaptionEn?.textContent?.trim()).toBe(
         'Ranked Ladder · Global Lobbies · Live Relay'
       );
-      expect(loginScreen?.querySelector('h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(loginCaptionEn?.classList.contains('vera-online-cover-caption')).toBe(true);
+      expect(loginCaptionEn?.classList.contains('text-[11px]')).toBe(false);
+      expect(loginScreen?.querySelector('h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       expect(document.getElementById('online-login-cover-status-dot')).toBeNull();
       expect(loginScreen?.textContent).not.toContain('VERA ONLINE');
       expect(document.getElementById('empty-lobby-refresh')).toBeNull();
@@ -8207,11 +8293,14 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('empty-lobby-signin')).not.toBeNull();
       expect(document.getElementById('empty-lobby-guest')).not.toBeNull();
 
-      // Opening the Sign In modal on top keeps all cover DOM IDs unique
+      // Opening the Sign In / password modal keeps the cover art only on the signed-out login prompt (omitted from the password dialog)
       document.getElementById('empty-lobby-signin')!.click();
       expect(document.querySelectorAll('#online-login-cover-art')).toHaveLength(1);
-      expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
-      expect(document.getElementById('modal-root')?.textContent).toContain('VERA 20 000 Online');
+      expect(document.getElementById('auth-cover-art')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
+      expect(document.getElementById('auth-pass')).not.toBeNull();
+      expect(document.getElementById('modal-root')?.textContent).toContain('VERA 20000 Online');
       app.closeModal();
 
       // Connecting state (no public stats yet) renders maintenance alert cleanly,
@@ -8236,27 +8325,51 @@ describe('Frontend regression suite', () => {
       app.state.online.liveChannels = [];
       app.state.online.liveMatches = [];
 
-      // Localizes cover alt cleanly across de, zh-CN, th, vi while keeping "VERA 20 000 Online" heading without "Join"
+      // Localizes cover alt cleanly across de, zh-CN, th, vi while keeping "VERA 20000 Online" heading without "Join"
       app.setUiLang('de');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'Spezialagentin Tanya — Titelbild für VERA 20 000 Online'
+        'Spezialagentin Tanya — Titelbild für VERA 20000 Online'
       );
-      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 die Mitwirkenden an VERA20K. Alle Rechte vorbehalten.'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'Lizenz und Quellcode: github.com/YuriPlanet/vera20k'
+      );
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('zh-CN');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        '谭雅特工 — VERA 20 000 Online 封面插画'
+        '谭雅特工 — VERA 20000 Online 封面插画'
       );
-      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 VERA20K 贡献者。保留所有权利。'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        '许可证和源代码：github.com/YuriPlanet/vera20k'
+      );
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('th');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'สายลับพิเศษทันย่า — ภาพปก VERA 20 000 Online'
+        'สายลับพิเศษทันย่า — ภาพปก VERA 20000 Online'
       );
-      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 ผู้ร่วมพัฒนา VERA20K สงวนลิขสิทธิ์'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'สัญญาอนุญาตและซอร์สโค้ด: github.com/YuriPlanet/vera20k'
+      );
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('vi');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'Đặc vụ Tanya — Ảnh bìa VERA 20 000 Online'
+        'Đặc vụ Tanya — Ảnh bìa VERA 20000 Online'
       );
-      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 Các cộng tác viên VERA20K. Bảo lưu mọi quyền.'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'Giấy phép và mã nguồn: github.com/YuriPlanet/vera20k'
+      );
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('en');
 
       // Once signed in with 0 real open lobbies, the signed-out login cover disappears and 1 standing VeraBOT lobby appears

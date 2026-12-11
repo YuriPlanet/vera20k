@@ -145,7 +145,7 @@ fn crash_message(
 }
 
 /// Tell the player why startup failed, before the process exits.
-pub(crate) fn report_startup_failure(error: &anyhow::Error) {
+pub fn report_startup_failure(error: &anyhow::Error) {
     if error
         .downcast_ref::<crate::render::gpu::GraphicsUnavailable>()
         .is_some()
@@ -175,7 +175,7 @@ pub(crate) fn report_startup_failure(error: &anyhow::Error) {
 /// Tell the player that the game draws with the processor, on the system's
 /// software renderer `adapter` (`GpuContext::software_renderer`), and what to
 /// do about it. The start goes on while the box shows.
-pub(crate) fn report_software_renderer(adapter: &str) {
+pub fn report_software_renderer(adapter: &str) {
     if FATAL_MESSAGES.load(Ordering::Acquire) {
         let (title, message) = software_renderer_message(adapter);
         show_warning_beside(title, message);
@@ -199,7 +199,7 @@ fn software_renderer_message(adapter: &str) -> (String, String) {
 /// (`named`) found no adapter or could not start here, that the game draws
 /// through `used` instead, and which line to remove. The start goes on while
 /// the box shows.
-pub(crate) fn report_graphics_api_refused(named: wgpu::Backend, used: wgpu::Backend) {
+pub fn report_graphics_api_refused(named: wgpu::Backend, used: wgpu::Backend) {
     if FATAL_MESSAGES.load(Ordering::Acquire) {
         let (title, message) = graphics_api_refused_message(named, used);
         show_warning_beside(title, message);
@@ -224,19 +224,19 @@ fn graphics_api_refused_message(named: wgpu::Backend, used: wgpu::Backend) -> (S
 
 /// Why the game closed after its graphics device was lost
 /// (`App::close_after_graphics_loss`).
-pub(crate) struct GraphicsLost {
+pub struct GraphicsLost {
     /// What the driver said (`GpuContext::device_lost`).
-    pub(crate) error: String,
+    pub error: String,
     /// The description the single-player match was saved under.
-    pub(crate) saved: Option<String>,
+    pub saved: Option<String>,
     /// The API the next start draws through instead, when the loss came
     /// before startup finished (`persistence::startup_backend::record_loss`).
-    pub(crate) retry: Option<wgpu::Backend>,
+    pub retry: Option<wgpu::Backend>,
 }
 
 /// Tell the player that the graphics driver stopped, what was saved and
 /// where the log is. The game has left the screen by then.
-pub(crate) fn report_graphics_lost(lost: &GraphicsLost) {
+pub fn report_graphics_lost(lost: &GraphicsLost) {
     let (title, message) = graphics_lost_message(lost);
     show_fatal(&title, &message);
 }
@@ -333,7 +333,7 @@ fn show_error(title: &str, message: &str) {
 /// Run an alert modally and return the button the player chose; no
 /// `buttons` gives AppKit's own OK.
 #[cfg(target_os = "macos")]
-pub(crate) fn alert(
+pub fn alert(
     mtm: objc2::MainThreadMarker,
     style: objc2_app_kit::NSAlertStyle,
     title: &str,
@@ -466,7 +466,7 @@ fn show_warning_beside(title: String, message: String) {
 /// (KDE), run as a child process.
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy)]
-pub(crate) enum DialogTool {
+pub enum DialogTool {
     Zenity,
     Kdialog,
 }
@@ -475,7 +475,7 @@ pub(crate) enum DialogTool {
 impl DialogTool {
     /// The installed tool that suits this desktop: kdialog on KDE, else
     /// zenity, else kdialog.
-    pub(crate) fn installed() -> Option<Self> {
+    pub fn installed() -> Option<Self> {
         let installed = |program: &str| {
             std::env::var_os("PATH").is_some_and(|path| {
                 std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
@@ -495,7 +495,7 @@ impl DialogTool {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

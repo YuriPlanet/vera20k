@@ -55,6 +55,31 @@ pub struct GeneralRules {
     /// A Weeder building's Tiberium pip maximum
     /// (`BuildingTypeClass::GetPipMax @ 0x0045ECE0`).
     pub weed_capacity: i32,
+    /// `[General] VeinholeGrowthRate=`: frames between growth steps
+    /// (`VeinholeMonsterClass::AI`). The VERA cold default is 100; retail sets
+    /// 300.
+    pub veinhole_growth_rate: i32,
+    /// `[General] VeinholeShrinkRate=`: frames between shrink steps after
+    /// the monster's health reaches zero.
+    pub veinhole_shrink_rate: i32,
+    /// `[General] MaxVeinholeGrowth=`: maximum recorded growth count and the
+    /// mature-vein cap the growth gate leaves 100 cells of headroom below.
+    pub max_veinhole_growth: i32,
+    /// `[General] VeinDamage=`: damage each eligible cell occupier takes from
+    /// an `IsVeins=` animation every even scenario frame
+    /// (`AnimExt::VeinAttackAI`). The constructor default is 2; retail
+    /// `[General]` overrides it with 0.
+    pub vein_damage: i32,
+    /// `[General] VeinholeTypeClass=`: the TerrainType backing each veinhole
+    /// monster (retail `VEINTREE`). Empty falls back to `VEINTREE`.
+    pub veinhole_type_class: String,
+    /// `[CombatDamage] VeinholeWarhead=`: warhead used by the animation
+    /// attack. `None` leaves the animation attack inert.
+    pub veinhole_warhead: Option<String>,
+    /// `[AudioVisual] VeinAttack=`: animation spawned on a fully grown weed
+    /// cell with an eligible occupier. `None` leaves cells without an attack
+    /// animation.
+    pub vein_attack: Option<String>,
     /// `[General] RadarCombatFlashTime=`, Rules `+0x8C`: the constructor's 21
     /// (`0x0066571B`), read by ReadInteger at `0x006719A1` without a clamp.
     /// ReceiveDamage starts each Techno's radar combat flash with it.
@@ -641,6 +666,20 @@ pub struct GeneralRules {
     pub chrono_sparkle1: AnimRef,
     /// Wake animation spawned behind ships moving on water (Wake= in [General]).
     pub wake: AnimRef,
+    /// Phobos `[General] Wake.Grapple=`: the parasite wake used when a type
+    /// sets no `Wake.Grapple`; unset means that type's `Wake`.
+    pub wake_grapple: Option<String>,
+    /// Phobos `[General] Wake.Sinking=`: the sinking wake used when a type
+    /// sets no `Wake.Sinking`; unset means that type's `Wake`.
+    pub wake_sinking: Option<String>,
+    /// Phobos `[AudioVisual] WalkLocomotorMakesWake=`.
+    pub walk_locomotor_makes_wake: bool,
+    /// Phobos `[AudioVisual] HoverLocomotorMakesWake=`.
+    pub hover_locomotor_makes_wake: bool,
+    /// Phobos `[AudioVisual] DriveLocomotorMakesWake=`.
+    pub drive_locomotor_makes_wake: bool,
+    /// Phobos `[AudioVisual] ShipLocomotorMakesWake=`.
+    pub ship_locomotor_makes_wake: bool,
     /// Multiplayer move-command feedback animation (MoveFlash= in [General]).
     pub move_flash: AnimRef,
     /// `[General] Behind=` (`Rules+0xB8`): the indicator Anim a Techno
@@ -1978,7 +2017,6 @@ pub struct GeneralRules {
     /// a cameo with no art falls back to. The extension selects the loader —
     /// Phobos replaces the type's loaded `XXICON.SHP` handle when the name is
     /// a `.shp`, and blits a `.pcx` at draw time.
-    #[cfg(feature = "phobos")]
     pub missing_cameo: String,
     /// Whether `[AudioVisual] AmbientChangeRate=` passes the native ordered,
     /// nonzero gate before conversion. A nonzero mod value can chop to a
@@ -2114,8 +2152,7 @@ pub const DEFAULT_SURVIVOR_DIVISORS: [i32; 3] = [200, 100, 300];
 pub const DEFAULT_MAXIMUM_CHEER_RATE: i32 = 1;
 /// Phobos `RulesExt`'s `MissingCameo` constructor value: the stock
 /// `XXICON.SHP` a type with no cameo art falls back to.
-#[cfg(feature = "phobos")]
-pub(crate) const DEFAULT_MISSING_CAMEO: &str = "XXICON.SHP";
+pub const DEFAULT_MISSING_CAMEO: &str = "XXICON.SHP";
 /// RulesClass665650's literal AmbientChangeRate (0.2) and AmbientChangeStep
 /// (0.1) doubles, before the AudioVisual authored reads.
 pub const DEFAULT_AMBIENT_CHANGE_RATE: NativeF64Bits =
@@ -2135,7 +2172,6 @@ pub const fn default_shroud_rate() -> NativeF64Bits {
 
 /// Serde-only placeholder for the Phobos `MissingCameo` retained string: a
 /// saved state written without the key reads back as the constructor value.
-#[cfg(feature = "phobos")]
 pub(crate) fn default_missing_cameo() -> String {
     DEFAULT_MISSING_CAMEO.to_owned()
 }
@@ -2156,6 +2192,13 @@ impl Default for GeneralRules {
             talk_bubble_time: 300,
             flash_frame_time: 7,
             weed_capacity: 0,
+            veinhole_growth_rate: 100,
+            veinhole_shrink_rate: 100,
+            max_veinhole_growth: 1000,
+            vein_damage: 2,
+            veinhole_type_class: "VEINTREE".to_owned(),
+            veinhole_warhead: None,
+            vein_attack: None,
             radar_combat_flash_time: 21,
             crater_level: 4,
             detail: DetailRules::default(),
@@ -2312,6 +2355,12 @@ impl Default for GeneralRules {
             wake: AnimRef {
                 name: String::new(),
             },
+            wake_grapple: None,
+            wake_sinking: None,
+            walk_locomotor_makes_wake: false,
+            hover_locomotor_makes_wake: true,
+            drive_locomotor_makes_wake: true,
+            ship_locomotor_makes_wake: true,
             move_flash: AnimRef {
                 name: String::new(),
             },
@@ -2632,7 +2681,6 @@ impl Default for GeneralRules {
             lightning_warhead: String::new(),
             weather_con_bolt_explosion: String::new(),
             weapon_nullify_anim: String::new(),
-            #[cfg(feature = "phobos")]
             missing_cameo: DEFAULT_MISSING_CAMEO.to_owned(),
             ambient_change_rate_nonzero,
             ambient_change_interval_frames,
@@ -3228,6 +3276,30 @@ impl GeneralRules {
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),
             flash_frame_time: general.read_int("FlashFrameTime", defaults.flash_frame_time),
             weed_capacity: general.read_int("WeedCapacity", defaults.weed_capacity),
+            veinhole_growth_rate: general
+                .read_int("VeinholeGrowthRate", defaults.veinhole_growth_rate),
+            veinhole_shrink_rate: general
+                .read_int("VeinholeShrinkRate", defaults.veinhole_shrink_rate),
+            max_veinhole_growth: general
+                .read_int("MaxVeinholeGrowth", defaults.max_veinhole_growth),
+            vein_damage: general.read_int("VeinDamage", defaults.vein_damage),
+            veinhole_type_class: {
+                let name =
+                    general.read_string("VeinholeTypeClass", &defaults.veinhole_type_class, 0x100);
+                if name.is_empty() {
+                    defaults.veinhole_type_class.clone()
+                } else {
+                    name
+                }
+            },
+            veinhole_warhead: {
+                let name = combat_damage.read_string("VeinholeWarhead", "", 0x100);
+                (!name.is_empty()).then_some(name)
+            },
+            vein_attack: {
+                let name = audio_visual.read_string("VeinAttack", "", 0x100);
+                (!name.is_empty()).then_some(name)
+            },
             radar_combat_flash_time: general
                 .read_int("RadarCombatFlashTime", defaults.radar_combat_flash_time),
             crater_level: general.read_int("CraterLevel", defaults.crater_level),
@@ -3776,6 +3848,38 @@ impl GeneralRules {
             warp_away: defaults.warp_away.clone(),
             chrono_sparkle1: defaults.chrono_sparkle1.clone(),
             wake: defaults.wake.clone(),
+            wake_grapple: phobos_read(|| {
+                general.read_phobos_nullable_with(
+                    "Wake.Grapple",
+                    defaults.wake_grapple.clone(),
+                    |raw| Some(raw.to_owned()),
+                )
+            }),
+            wake_sinking: phobos_read(|| {
+                general.read_phobos_nullable_with(
+                    "Wake.Sinking",
+                    defaults.wake_sinking.clone(),
+                    |raw| Some(raw.to_owned()),
+                )
+            }),
+            walk_locomotor_makes_wake: phobos_read(|| {
+                audio_visual.read_bool("WalkLocomotorMakesWake", defaults.walk_locomotor_makes_wake)
+            }),
+            hover_locomotor_makes_wake: phobos_read(|| {
+                audio_visual.read_bool(
+                    "HoverLocomotorMakesWake",
+                    defaults.hover_locomotor_makes_wake,
+                )
+            }),
+            drive_locomotor_makes_wake: phobos_read(|| {
+                audio_visual.read_bool(
+                    "DriveLocomotorMakesWake",
+                    defaults.drive_locomotor_makes_wake,
+                )
+            }),
+            ship_locomotor_makes_wake: phobos_read(|| {
+                audio_visual.read_bool("ShipLocomotorMakesWake", defaults.ship_locomotor_makes_wake)
+            }),
             move_flash: defaults.move_flash.clone(),
             behind: defaults.behind,
             infantry_death_anims,
@@ -3952,9 +4056,9 @@ impl GeneralRules {
             building_start_facing_random: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("BuildingStartFacing.Random", false)
             }),
-            disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(
-                || general.read_bool("DisableOveroptimizationInTargeting", false),
-            ),
+            disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("DisableOveroptimizationInTargeting", false)
+            }),
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
                 combat_damage.read_ares_partial_int_pair(
@@ -4090,7 +4194,6 @@ impl GeneralRules {
             // The compatibility projection drops keys no native reader takes,
             // so the Phobos read reaches `GeneralRules` through the retained
             // Rules scalar instead (`from_processed_rules`).
-            #[cfg(feature = "phobos")]
             missing_cameo: defaults.missing_cameo.clone(),
         }
     }

@@ -1084,6 +1084,74 @@ fn loading_timeout_retires_only_live_peer_and_flags_existing_house_before_instal
     assert!(apply_network_loading_disconnects(&mut session, &mut result, &[1]).is_empty());
 }
 
+#[test]
+fn accept_network_loading_progress_row_latches_terminal_percent_against_delayed_lower_report() {
+    use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+
+    let mut session = MatchSession::default();
+    session.enter_network(NetworkReturnContext::LanLobby);
+    let base = test_launch_session(LaunchCountry::America);
+    let launch = SkirmishLaunchSession::from_rows(
+        base.mode,
+        base.selected_map_file,
+        vec![
+            base.humans[0].clone(),
+            crate::skirmish_launch::SkirmishHumanSlot {
+                raw_slot_index: Some(1),
+                name: "Guest".to_string(),
+                slot: SkirmishLocalSlot {
+                    country: LaunchCountry::Russia,
+                    country_random: false,
+                    color_index: 1,
+                    color_random: false,
+                    start_position: LaunchStartPosition::Position(1),
+                    team: LaunchTeam::None,
+                },
+                role: crate::skirmish_launch::LaunchHumanRole::from_observer(false),
+            },
+        ],
+        1,
+        vec![],
+        SkirmishLaunchOptions::default(),
+    );
+    session
+        .accept_network_setup(launch, false, Some(7), false)
+        .unwrap();
+    session.set_network_start_seed(77).unwrap();
+    session.prepare_network_timing(2, || 0).unwrap();
+    session.freeze_network_start(77, None).unwrap();
+    let mut rows = LoadingProgressRowSnapshot::from_launch_session(
+        session.network_setup().unwrap(),
+        crate::rules::skirmish_colors::SkirmishColorMode::VANILLA,
+    );
+    assert!(accept_network_loading_progress_row(&session, &mut rows, 0, 100));
+    assert_eq!(
+        rows.participants[0]
+            .remote_progress
+            .as_ref()
+            .unwrap()
+            .current_percent(),
+        100.0
+    );
+    assert!(!accept_network_loading_progress_row(&session, &mut rows, 0, 98));
+    assert_eq!(
+        rows.participants[0]
+            .remote_progress
+            .as_ref()
+            .unwrap()
+            .current_percent(),
+        100.0
+    );
+    let mut fresh = LoadingProgressRowSnapshot::from_launch_session(
+        session.network_setup().unwrap(),
+        crate::rules::skirmish_colors::SkirmishColorMode::VANILLA,
+    );
+    assert!(
+        accept_network_loading_progress_row(&session, &mut fresh, 0, 98),
+        "new attempt resets terminal state"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[path = "campaign_miner_tests.rs"]
 mod campaign_miner;

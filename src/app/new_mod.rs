@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// The files New Mod copies, by the names the game reads them under: the
 /// rules, the art, the AI, the sounds, EVA's voice and the music.
-pub(crate) const COPIED: [&str; 6] = [
+pub const COPIED: [&str; 6] = [
     "rulesmd.ini",
     "artmd.ini",
     "aimd.ini",
@@ -68,12 +68,12 @@ const MOST_OF_A_NAME: u32 = 99;
 
 /// The folder New Mod made.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Made {
+pub struct Made {
     /// Its name in `Mods`.
-    pub(crate) folder: String,
-    pub(crate) dir: PathBuf,
+    pub folder: String,
+    pub dir: PathBuf,
     /// The files of [`COPIED`] that the game gave.
-    pub(crate) copied: Vec<&'static str>,
+    pub copied: Vec<&'static str>,
 }
 
 /// Make a folder in `mods_dir` named `name`, or `name 2`, `name 3` and on
@@ -81,7 +81,7 @@ pub(crate) struct Made {
 /// [`COPIED`] that `original` gives, with the [`STARTERS`] to fill in. Never writes
 /// into a folder or over a file that was there; on a failure it takes away
 /// what it wrote.
-pub(crate) fn make(
+pub fn make(
     mods_dir: &Path,
     name: &str,
     original: impl Fn(&str) -> Option<Vec<u8>>,
@@ -143,7 +143,7 @@ pub(crate) fn make(
 
 /// `name` when it can be one folder's name on every system, else
 /// [`FALLBACK_NAME`].
-pub(crate) fn plain_name(name: &str) -> &str {
+pub fn plain_name(name: &str) -> &str {
     let name = name.trim();
     let plain = !name.is_empty()
         && !name.starts_with('.')
@@ -160,7 +160,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .write_all(bytes)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 

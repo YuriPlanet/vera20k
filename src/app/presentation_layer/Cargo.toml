@@ -1,0 +1,137 @@
+[package]
+name = "vera20k-app-presentation"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k client presentation layer: in-game render pipeline, entity instance builders, sidebar projection and rendering, HUD overlays, UI extension modules, radar movie, chrono screen, commander feedback, mobile HUD, presentation chrome/tooltip/layout input, debug overlays, and MatchPresentationState"
+publish = false
+# The manifest sits in `src/app/presentation_layer/` and declares each
+# presentation-layer module at its original `src/app/...` path so rustc names
+# every file and test identically to when they lived in `vera20k`.
+build = "../../app_presentation_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+app-presentation-chrome = ["app"]
+app-presentation = ["app::presentation"]
+app-presentation-instances = ["app::presentation::instances"]
+app-presentation-render = ["app::presentation::render"]
+
+[features]
+wasm = [
+    "vera20k-core/wasm",
+    "vera20k-i18n/wasm",
+    "vera20k-ui/wasm",
+    "vera20k-audio/wasm",
+    "vera20k-render/wasm",
+    "vera20k-app-leaf/wasm",
+    "vera20k-app-match/wasm",
+    "vera20k-app-input/wasm",
+]
+wasm-threads = [
+    "wasm",
+    "vera20k-core/wasm-threads",
+    "vera20k-render/wasm-threads",
+    "vera20k-app-leaf/wasm-threads",
+    "vera20k-app-match/wasm-threads",
+    "vera20k-app-input/wasm-threads",
+]
+dev-overlays = [
+    "vera20k-core/dev-overlays",
+    "vera20k-app-leaf/dev-overlays",
+    "vera20k-app-match/dev-overlays",
+    "vera20k-app-input/dev-overlays",
+]
+video = [
+    "vera20k-audio/video",
+    "vera20k-app-leaf/video",
+    "vera20k-app-input/video",
+]
+telemetry-dashboard = [
+    "vera20k-core/telemetry",
+    "vera20k-app-leaf/telemetry-dashboard",
+    "vera20k-app-match/telemetry-dashboard",
+    "vera20k-app-input/telemetry-dashboard",
+]
+debug-tools = [
+    "telemetry-dashboard",
+    "dev-overlays",
+    "vera20k-core/debug-tools",
+    "vera20k-app-leaf/debug-tools",
+    "vera20k-app-match/debug-tools",
+    "vera20k-app-input/debug-tools",
+]
+perf = [
+    "vera20k-core/telemetry",
+    "vera20k-render/perf",
+    "vera20k-app-leaf/perf",
+    "vera20k-app-match/perf",
+    "vera20k-app-input/perf",
+]
+# Test helpers higher client crates' tests use; their dev-dependencies enable it.
+test-support = [
+    "vera20k-core/test-support",
+    "vera20k-i18n/test-support",
+    "vera20k-ui/test-support",
+    "vera20k-audio/test-support",
+    "vera20k-render/test-support",
+    "vera20k-app-leaf/test-support",
+    "vera20k-app-match/test-support",
+    "vera20k-app-input/test-support",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-app-presentation-chrome = []
+tests-app-presentation = []
+tests-app-presentation-instances = []
+tests-app-presentation-render = []
+
+[dependencies]
+vera20k-core = { path = "../.." }
+vera20k-gui = { path = "../../../crates/gui" }
+vera20k-wasm-ext = { path = "../../../crates/wasm-ext" }
+vera20k-i18n = { path = "../../i18n" }
+vera20k-ui = { path = "../../ui" }
+vera20k-audio = { path = "../../audio" }
+vera20k-render = { path = "../../render" }
+vera20k-app-leaf = { path = "../leaf" }
+vera20k-app-match = { path = "../match_layer" }
+vera20k-app-input = { path = "../input_layer" }
+
+anyhow = { workspace = true }
+bytemuck = { version = "1", features = ["derive"] }
+glam = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+smol_str = "0.2"
+wgpu = { workspace = true }
+winit = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wgpu = { workspace = true, features = ["webgl"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-game-activity"] }
+
+[dev-dependencies]
+vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
+vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
+vera20k-ui = { path = "../../ui", features = ["test-support"] }
+vera20k-audio = { path = "../../audio", features = ["test-support"] }
+vera20k-render = { path = "../../render", features = ["test-support"] }
+vera20k-app-leaf = { path = "../leaf", features = ["test-support"] }
+vera20k-app-match = { path = "../match_layer", features = ["test-support"] }
+vera20k-app-input = { path = "../input_layer", features = ["test-support"] }
+
+[lints]
+workspace = true

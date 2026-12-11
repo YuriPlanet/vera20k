@@ -203,7 +203,7 @@ impl SlaveNode {
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn slave(&self) -> Option<u64> {
+    pub const fn slave(&self) -> Option<u64> {
         self.slave
     }
 
@@ -711,6 +711,7 @@ impl Simulation {
                     &self.ares_firestorm,
                     rules,
                     registry,
+                    crate::sim::miner::ore_scan::HarvestField::Ore,
                     slave,
                     range,
                 )?;
@@ -1114,6 +1115,7 @@ impl Simulation {
                     &self.ares_firestorm,
                     rules,
                     registry,
+                    crate::sim::miner::ore_scan::HarvestField::Ore,
                     master,
                     range,
                 )?;
@@ -1254,6 +1256,7 @@ impl Simulation {
                     &self.ares_firestorm,
                     rules,
                     registry,
+                    crate::sim::miner::ore_scan::HarvestField::Ore,
                     master,
                     short,
                 )?;
@@ -1299,6 +1302,7 @@ impl Simulation {
                         &self.ares_firestorm,
                         rules,
                         registry,
+                        crate::sim::miner::ore_scan::HarvestField::Ore,
                         master,
                         long,
                     )?;
@@ -1634,6 +1638,7 @@ pub(crate) fn should_recall_slaves(
                 ares_firestorm,
                 rules,
                 registry,
+                crate::sim::miner::ore_scan::HarvestField::Ore,
                 master,
                 range,
             )?,

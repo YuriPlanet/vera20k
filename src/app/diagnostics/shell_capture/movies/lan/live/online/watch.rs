@@ -7,7 +7,6 @@
 //! usual message, which `LiveLanCapture::after_present` fails on.
 
 use super::*;
-use crate::app::match_runtime::watching;
 use winit::event::MouseButton;
 
 /// Frames the watcher must play once it has caught up.
@@ -112,8 +111,8 @@ impl LiveRoundFlow {
             }
             Step::Playing => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 self.play_watched_match(
                     &mut run,
@@ -130,8 +129,8 @@ impl LiveRoundFlow {
             }
             Step::Panning => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 self.pan_watched_view(
                     &mut run,
@@ -147,8 +146,8 @@ impl LiveRoundFlow {
             }
             Step::Followed => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 self.leave_watched_match(
                     &mut run,
@@ -242,7 +241,7 @@ impl LiveRoundFlow {
         {
             bail!("the watch did not start: {}", message.body);
         }
-        if frontend.screen != GameScreen::InGame {
+        if *frontend.chrome.screen() != GameScreen::InGame {
             return Ok(());
         }
         let delay = match_state
@@ -259,7 +258,7 @@ impl LiveRoundFlow {
             "the watched match started as a player's world"
         );
         ensure!(
-            !match_state.sandbox_full_visibility,
+            !match_state.control.sandbox_full_visibility(),
             "the watched match started on the whole map, not its followed player's sight"
         );
         let native = native_frame(&match_state.sim_runtime)?;
@@ -292,7 +291,7 @@ impl LiveRoundFlow {
         frame: u32,
     ) -> Result<()> {
         ensure!(
-            frontend.screen == GameScreen::InGame && watching::active(match_state),
+            *frontend.chrome.screen() == GameScreen::InGame && match_state.is_watching(),
             "the watched match ended {} frames after its catch-up, before {FRAMES_AFTER_CATCH_UP}",
             run.frames_after
         );
@@ -310,7 +309,7 @@ impl LiveRoundFlow {
             );
         }
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
-        if watching::catching_up(match_state, now_ms) {
+        if match_state.watcher_catching_up(now_ms) {
             if !run.catch_up_seen || run.caught_up_frame.is_some() {
                 self.record(frame, &format!("Catching up at native frame {native}"));
             }
@@ -366,7 +365,7 @@ impl LiveRoundFlow {
             );
             // Only the observer's sidebar sees the whole map; a player's view
             // sees what that player sees.
-            let whole = match_state.sandbox_full_visibility;
+            let whole = match_state.control.sandbox_full_visibility();
             ensure!(
                 whole == (view == OBSERVER_VIEW),
                 "{view} {} the whole map",
@@ -422,7 +421,7 @@ impl LiveRoundFlow {
         frame: u32,
     ) -> Result<()> {
         let from = run.pan_from.context("right drag start")?;
-        let camera = (match_state.input.camera_x, match_state.input.camera_y);
+        let camera = (match_state.input.camera_x(), match_state.input.camera_y());
         if camera == from {
             let waited = run.since.elapsed();
             ensure!(
@@ -431,12 +430,15 @@ impl LiveRoundFlow {
                 PAN_WAIT.as_secs()
             );
             if waited >= PAN_WAIT / 2 && !run.pan_turned {
-                match_state.input.cursor_x -= 2.0 * PAN_PIXELS;
+                let (x, y) = match_state.input.cursor_position();
+                match_state
+                    .input
+                    .set_cursor_position(x - 2.0 * PAN_PIXELS, y);
                 run.pan_turned = true;
             }
             return Ok(());
         }
-        watching::mouse(
+        crate::app::input_driver::watching_mouse(
             platform,
             renderer,
             frontend,
@@ -608,14 +610,15 @@ fn begin_pan(
         crate::app::input::camera::cursor_over_battlefield(
             platform,
             renderer,
-            &frontend.screen,
-            match_state,
-            settings
+            frontend.chrome.screen(),
+            &match_state.input,
+            match_state.match_presentation.sidebar_layout_spec(),
+            settings,
         ),
         "the resting pointer is off the battlefield"
     );
-    let from = (match_state.input.camera_x, match_state.input.camera_y);
-    watching::mouse(
+    let from = (match_state.input.camera_x(), match_state.input.camera_y());
+    crate::app::input_driver::watching_mouse(
         platform,
         renderer,
         frontend,
@@ -626,7 +629,8 @@ fn begin_pan(
         MouseButton::Right,
         true,
     );
-    match_state.input.cursor_x += PAN_PIXELS;
+    let (x, y) = match_state.input.cursor_position();
+    match_state.input.set_cursor_position(x + PAN_PIXELS, y);
     Ok(from)
 }
 
@@ -642,12 +646,12 @@ fn press(
     code: KeyCode,
 ) -> Result<()> {
     ensure!(
-        frontend.screen == GameScreen::InGame && watching::active(match_state),
+        *frontend.chrome.screen() == GameScreen::InGame && match_state.is_watching(),
         "{code:?} reached no watched match"
     );
     for pressed in [true, false] {
         ensure!(
-            watching::key(
+            crate::app::input_driver::watching_key(
                 platform,
                 match_state,
                 rules_source,

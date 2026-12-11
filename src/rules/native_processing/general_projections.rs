@@ -306,7 +306,6 @@ impl ProcessedRulesLayers {
 
     /// Phobos `[AudioVisual] MissingCameo=`, retained with the Rules scalars
     /// rather than read from the compatibility projection.
-    #[cfg(feature = "phobos")]
     pub fn missing_cameo(&self) -> &str {
         &self
             .native_type_construction_trace

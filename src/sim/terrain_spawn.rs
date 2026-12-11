@@ -718,6 +718,13 @@ pub fn construct_terrain_objects_with_rules(
                 .adjust_dummy_neighbors(sim.map.resolved_terrain.as_ref(), true);
         }
     }
+    let overlay_registry = match mode {
+        TerrainConstructionMode::Authored(registry) => registry,
+        TerrainConstructionMode::Compatibility | TerrainConstructionMode::Generated => {
+            rules.rules().overlay_registry()
+        }
+    };
+    crate::sim::veinhole::construct_monsters(sim, rules.rules(), overlay_registry, snow_theater);
     Ok(constructed)
 }
 

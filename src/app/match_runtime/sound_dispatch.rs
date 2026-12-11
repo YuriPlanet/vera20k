@@ -13,22 +13,10 @@ use crate::sim::world::{ClientWorld, SimSoundEvent, Simulation};
 #[path = "bridge_child_sound_tests.rs"]
 mod bridge_child_sound_tests;
 
-#[cfg(all(test, tests_app_match))]
-#[path = "selection_voice_tests.rs"]
-mod selection_voice_tests;
-
-#[cfg(all(test, tests_app_match))]
-#[path = "sound_boundary_tests.rs"]
-mod sound_boundary_tests;
-
-#[cfg(all(test, tests_app_match))]
-#[path = "building_death_sound_tests.rs"]
-mod building_death_sound_tests;
-
 /// Adapt the Simulation-owned normal Select voice request to the existing
 /// audio event queue. Its Main RNG admission and draw belong to Simulation;
 /// device playback and pending voice replacement remain in audio.
-pub(crate) fn selection_voice_event(
+pub fn selection_voice_event(
     sim: &mut Simulation,
     rules: &RuleSet,
     entity_id: u64,
@@ -44,7 +32,7 @@ pub(crate) fn selection_voice_event(
 /// QueueMegaMission6FFD42's default command acknowledgement. Simulation
 /// owns the ordered-list Main draw and QueueVoice708D90 admission; the
 /// existing unit voice queue owns pending replacement and eventual playback.
-pub(crate) fn default_order_voice_event(
+pub fn default_order_voice_event(
     sim: &mut Simulation,
     rules: &RuleSet,
     entity_id: u64,
@@ -63,7 +51,7 @@ pub(crate) fn default_order_voice_event(
 /// `0x00459C20` included). A Building's garrison or absorber self-unload
 /// reaches it too (`BuildingClass::ClickedAction_Object @ 0x004434F2..
 /// 0x00443562`); its factory arm queues an event instead and stays silent.
-pub(crate) fn deploy_order_voice_event(
+pub fn deploy_order_voice_event(
     sim: &mut Simulation,
     rules: &RuleSet,
     entity_id: u64,
@@ -86,12 +74,12 @@ pub(crate) fn deploy_order_voice_event(
 /// is the sim's resolved object type, never a lookup or a guess. A disabled
 /// switch passes `None`, so no row and no name lookup follows.
 fn collect_eva_object(
-    hud_text: &mut Option<&mut Vec<crate::app::input::messages::HudMessage>>,
+    hud_text: &mut Option<&mut Vec<crate::app::match_runtime::hud_message::HudMessage>>,
     label: &'static str,
     type_id: crate::sim::intern::InternedId,
 ) {
     if let Some(messages) = hud_text.as_deref_mut() {
-        messages.push(crate::app::input::messages::HudMessage::EvaObjectLine { label, type_id });
+        messages.push(crate::app::match_runtime::hud_message::HudMessage::EvaObjectLine { label, type_id });
     }
 }
 
@@ -100,11 +88,11 @@ fn collect_eva_object(
 /// attack, infiltration). Same gate: a disabled switch passes `None`, so no
 /// row is collected at all.
 fn collect_eva_text(
-    hud_text: &mut Option<&mut Vec<crate::app::input::messages::HudMessage>>,
+    hud_text: &mut Option<&mut Vec<crate::app::match_runtime::hud_message::HudMessage>>,
     label: &'static str,
 ) {
     if let Some(messages) = hud_text.as_deref_mut() {
-        messages.push(crate::app::input::messages::HudMessage::EvaTextLine { label });
+        messages.push(crate::app::match_runtime::hud_message::HudMessage::EvaTextLine { label });
     }
 }
 
@@ -142,14 +130,14 @@ fn collect_eva_text(
 /// `hud_text` collects VERA's optional detailed EVA text rows on the same
 /// arms that admit the voice, so text and voice share every gate; `None`
 /// (the switch off, tests, child bridges) builds no row.
-pub(super) fn dispatch_sim_sound_events(
+pub fn dispatch_sim_sound_events(
     events: impl IntoIterator<Item = SimSoundEvent>,
     sim: ClientWorld<'_>,
     rules: &RuleSet,
     local_owner_name: Option<&str>,
     admit_radar: &mut dyn FnMut(crate::sim::radar::RadarEventRequest) -> bool,
     output: &mut SoundEventQueue,
-    mut hud_text: Option<&mut Vec<crate::app::input::messages::HudMessage>>,
+    mut hud_text: Option<&mut Vec<crate::app::match_runtime::hud_message::HudMessage>>,
 ) {
     // The superweapons' Ares arms and the slam sound follow how the Rules
     // were read.
@@ -365,13 +353,40 @@ pub(super) fn dispatch_sim_sound_events(
                 world_z_leptons,
             } => {
                 // `HouseClass::IsHumanPlayer @ 0x0050B6F0` at every producer
-                // (capture `0x00469267` / `0x004692FC`, bomb `0x00438FE6`,
-                // airstrike abort `0x0041D5A5`, crate `0x004822A2`, repair
-                // click `0x004470CF`, sale `0x0044A7AF`): the sound plays only
-                // when a human player owns one of its houses.
+                // (bomb `0x00438FE6`, airstrike abort `0x0041D5A5`, crate
+                // `0x004822A2`, repair click `0x004470CF`, sale `0x0044A7AF`):
+                // the sound plays only when a human player owns one of its
+                // houses.
                 if let Some(houses) = audible_to
                     && !houses.iter().any(|&house| sim.house_is_human_player(house))
                 {
+                    continue;
+                }
+                let (sx, sy) = crate::util::lepton::lepton_to_screen_exact_z(
+                    rx,
+                    ry,
+                    sub_x,
+                    sub_y,
+                    world_z_leptons,
+                );
+                GameSoundEvent::VocAt {
+                    sound_id,
+                    source: Some(SoundSource::new((sx, sy), (rx, ry))),
+                }
+            }
+            SimSoundEvent::TacticalVocAt {
+                sound_id,
+                audible_to,
+                rx,
+                ry,
+                sub_x,
+                sub_y,
+                world_z_leptons,
+            } => {
+                // Capture `0x00469267` / NPatch release `0x004692FC`: plays
+                // for involved human players, delegated tactical partners, and
+                // observer/spectator views.
+                if !tactical_voc_at_audible_to_listener(sim, local_owner_name, &audible_to) {
                     continue;
                 }
                 let (sx, sy) = crate::util::lepton::lepton_to_screen_exact_z(
@@ -1218,12 +1233,12 @@ fn super_weapon_detection_admitted(
 /// old owner is the player (`HouseClass::Player` outside a campaign), then
 /// `Message.Capture` when the new owner is; an empty label prints nothing.
 /// The sim fills these labels only when Ares plays (`RuleSet::ares`).
-pub(super) fn ares_tech_capture_messages(
+pub fn ares_tech_capture_messages(
     events: &[SimSoundEvent],
     sim: &crate::sim::world::Simulation,
     local_owner_name: Option<&str>,
-) -> Vec<crate::app::input::messages::HudMessage> {
-    use crate::app::input::messages::HudMessage;
+) -> Vec<crate::app::match_runtime::hud_message::HudMessage> {
+    use crate::app::match_runtime::hud_message::HudMessage;
     let local = local_owner_name.and_then(|name| sim.interner().get(name));
     let mut lines = Vec::new();
     for event in events {
@@ -1260,13 +1275,13 @@ pub(super) fn ares_tech_capture_messages(
 /// 10032ED0, firer the owner) and `Message.Activate` when UnitDelivery's
 /// deferment ends (10075DE0, firer the owner). The caller asks for them only
 /// when the Rules were read the Ares way (`RuleSet::ares_form`).
-pub(super) fn ares_superweapon_messages(
+pub fn ares_superweapon_messages(
     events: &[SimSoundEvent],
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     local_owner_name: Option<&str>,
-) -> Vec<crate::app::input::messages::HudMessage> {
-    use crate::app::input::messages::HudMessage;
+) -> Vec<crate::app::match_runtime::hud_message::HudMessage> {
+    use crate::app::match_runtime::hud_message::HudMessage;
     use crate::rules::superweapon_type::AresSuperWeaponMessage as M;
     let interner = sim.interner();
     let local = local_owner_name.and_then(|name| interner.get(name));
@@ -1417,6 +1432,50 @@ fn launch_drops_ready_line(
     }
 }
 
+/// Whether a tactical two-party `SimSoundEvent::TacticalVocAt` cue
+/// (`YuriMindControlSound`, NPatch `MindClearedSound`) is audible to the local
+/// listener:
+/// - the local viewer is observing via live watcher observer view
+///   (`watcher_observes`), replay observer view (`replay_observer`), or a
+///   seated lobby observer house (`is_observer_house`);
+/// - the local viewer is watching a running non-campaign match in unseated
+///   All-view (`local_owner_name` and `current_house` both `None`); or
+/// - any involved house passes native `HouseClass::IsHumanPlayer @ 0x0050B6F0`
+///   or delegated tactical control (`ControlProjection::can_order`).
+fn tactical_voc_at_audible_to_listener(
+    sim: ClientWorld<'_>,
+    local_owner_name: Option<&str>,
+    houses: &[crate::sim::intern::InternedId],
+) -> bool {
+    let session = sim.session();
+    if session.watcher_observes() || session.replay_observer() {
+        return true;
+    }
+    let listener = match local_owner_name {
+        Some(name) => sim
+            .houses()
+            .order()
+            .iter()
+            .copied()
+            .find(|&house| sim.interner().resolve(house).eq_ignore_ascii_case(name)),
+        None => session.current_house(),
+    };
+    if listener.is_some_and(|owner| session.is_observer_house(owner)) {
+        return true;
+    }
+    if local_owner_name.is_none()
+        && listener.is_none()
+        && session.started()
+        && session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Campaign
+    {
+        return true;
+    }
+    let control = sim.control_projection();
+    houses
+        .iter()
+        .any(|&house| sim.house_is_human_player(house) || control.can_order(house))
+}
+
 /// The PlayerPtr test (`[0x00A83D4C]` compared inline, or the owned-by-player
 /// byte `Techno+0x41A`): the owner is the local player, the scenario's current
 /// house. Arms whose native sites call `HouseClass::IsHumanPlayer @
@@ -1434,7 +1493,7 @@ fn owner_is_local(
 /// `EVA_YouAreVictorious` (`0x00824C2C`) and `Flag_To_Lose 0x004FCDA1`
 /// `EVA_YouHaveLost` (`0x00824C08`), both with `EDX = -1` (the entry's own
 /// type; stock rows are STANDARD NORMAL). The side column is the consumer's.
-pub(crate) fn outcome_eva_event(
+pub fn outcome_eva_event(
     kind: crate::sim::house_state::HouseOutcomeKind,
     campaign: bool,
 ) -> &'static str {
@@ -1448,7 +1507,7 @@ pub(crate) fn outcome_eva_event(
     }
 }
 
-pub(crate) fn anim_world_sound_source(
+pub fn anim_world_sound_source(
     world: crate::sim::anim_class::AnimWorldCoord,
 ) -> SoundSource {
     let (rx, ry, sub_x, sub_y, _) = world.to_cell_sub_z();
@@ -1458,7 +1517,7 @@ pub(crate) fn anim_world_sound_source(
 
 /// What one superweapon `Type=` case plays when it fires.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct SuperWeaponLaunchCue<'a> {
+pub struct SuperWeaponLaunchCue<'a> {
     /// `[AudioVisual]` (or the type's own `StartSound=`) cue name, if any.
     pub sound_id: Option<&'a str>,
     /// `true` when the cue plays at the target coordinate. Every launch cue
@@ -1498,7 +1557,7 @@ pub(crate) struct SuperWeaponLaunchCue<'a> {
 /// `0x00A8B538` is the client-side defeated/spectating flag
 /// (`HouseClass::MPlayer_Defeated @ 0x004FC205` sets it to 1); the dispatch
 /// reads it as [`crate::sim::world::Simulation::local_player_defeated`].
-pub(crate) fn superweapon_launch_cue<'a>(
+pub fn superweapon_launch_cue<'a>(
     kind: crate::rules::superweapon_type::SuperWeaponKind,
     general: &'a crate::rules::ruleset::GeneralRules,
     start_sound: Option<&'a str>,
@@ -1586,12 +1645,12 @@ pub(crate) fn superweapon_launch_cue<'a>(
 /// `Msg:LightningStormActive` (`LightningStorm::PrintMessage @ 0x0053AE00`)
 /// or `Msg:DominatorActive` (`PsyDom::PrintMessage @ 0x0053B410`).
 /// House4F8D5C posts low power only for its local owner, after EVA4F8D14.
-pub(super) fn hud_messages(
+pub fn hud_messages(
     events: &[SimSoundEvent],
     interner: &crate::sim::intern::StringInterner,
     local_owner_name: Option<&str>,
-) -> Vec<crate::app::input::messages::HudMessage> {
-    use crate::app::input::messages::HudMessage;
+) -> Vec<crate::app::match_runtime::hud_message::HudMessage> {
+    use crate::app::match_runtime::hud_message::HudMessage;
     events
         .iter()
         .filter_map(|event| match *event {
@@ -1664,7 +1723,7 @@ fn cloak_sound_for_app(
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
-    use crate::app::input::messages::HudMessage;
+    use crate::app::match_runtime::hud_message::HudMessage;
     use crate::util::fixed_math::SimFixed;
 
     fn dispatch_rules() -> RuleSet {
@@ -2314,5 +2373,168 @@ mod tests {
             ],
             "House4F8D14's admitted EVA also posts4F8D5C's localized row"
         );
+    }
+
+    #[test]
+    fn yuri_mind_control_tactical_voc_at_plays_for_players_observers_spectators_and_delegates() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::control_authority::{ControlGrant, ControlGrantLevel};
+        use crate::sim::house_state::HouseState;
+        use crate::sim::scenario_session::ScenarioGameMode;
+
+        let rules = RuleSet::from_ini_with_sounds_for_test(
+            &IniFile::from_str(
+                "[AudioVisual]\nYuriMindControlSound=YuriMindControl\nGenericClick=MenuClick\n",
+            ),
+            &["YuriMindControl", "MenuClick"],
+        )
+        .unwrap();
+        let mut sim = Simulation::with_seed(42);
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+        let yuri = sim.intern("Yuri");
+        let victim = sim.intern("Allies");
+        let bystander = sim.intern("Soviets");
+        let observer = sim.intern("Observer");
+        sim.register_house(HouseState::new(yuri, 0, Some(yuri), false, 2, 10));
+        sim.register_house(HouseState::new(victim, 1, Some(victim), false, 0, 10));
+        sim.register_house(HouseState::new(bystander, 2, Some(bystander), true, 1, 10));
+        sim.register_house(HouseState::new(observer, 3, Some(observer), true, 0, 10));
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![observer]);
+
+        let tactical_event = |a, b| SimSoundEvent::TacticalVocAt {
+            sound_id: rules.sound_name("YuriMindControl"),
+            audible_to: [a, b],
+            rx: 10,
+            ry: 12,
+            sub_x: SimFixed::from_num(128),
+            sub_y: SimFixed::from_num(128),
+            world_z_leptons: 0,
+        };
+        let ai_repair_click = |owner| SimSoundEvent::VocAt {
+            sound_id: rules.sound_name("MenuClick"),
+            audible_to: Some([owner, owner]),
+            rx: 10,
+            ry: 12,
+            sub_x: SimFixed::from_num(128),
+            sub_y: SimFixed::from_num(128),
+            world_z_leptons: 0,
+        };
+        let heard = |sim: &Simulation, event: SimSoundEvent, name: &str, local_name: Option<&str>| {
+            let mut output = SoundEventQueue::new();
+            dispatch_sim_sound_events(
+                [event],
+                sim.client_world(),
+                &rules,
+                local_name,
+                &mut |_| panic!("VocAt/TacticalVocAt have no radar gate"),
+                &mut output,
+                None,
+            );
+            output
+                .drain()
+                .iter()
+                .any(|e| matches!(e, GameSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == name))
+        };
+
+        // Before scenario start, unseated All-view stays silent.
+        sim.session_mut_for_test().set_current_house_for_test(None);
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", None));
+
+        sim.publish_scenario_started();
+
+        // Uninvolved living third-party player: stays silent (native parity).
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(bystander));
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
+
+        // Involved playing player (either capturer or victim): plays.
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(yuri));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Yuri")));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(victim));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Allies")));
+
+        // Seated lobby observer watching AI-vs-AI: hears mind control
+        // (case-insensitive), but NOT AI ToggleRepair UI clicks.
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(observer));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Observer")));
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("observer")));
+        assert!(!heard(&sim, ai_repair_click(yuri), "MenuClick", Some("Observer")));
+
+        // Replay observer view hears mind control even while focused on an
+        // uninvolved house, and never leaks AI repair clicks.
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(bystander));
+        sim.set_replay_observer(true);
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
+        assert!(!heard(&sim, ai_repair_click(yuri), "MenuClick", Some("Soviets")));
+        sim.set_replay_observer(false);
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
+
+        // Live watcher (LAN/online): hears mind control in observer sidebar
+        // view (`observe`), stays scoped to followed player when following an
+        // uninvolved house, and never leaks AI repair clicks.
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Lan);
+        sim.install_watcher();
+        assert!(sim.observe());
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
+        assert!(!heard(&sim, ai_repair_click(yuri), "MenuClick", Some("Soviets")));
+        assert!(sim.follow_house(bystander));
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("Soviets")));
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+
+        // Running unseated All-view spectator hears mind control (not AI clicks),
+        // while an unknown explicit listener name or Campaign mode stays silent.
+        sim.session_mut_for_test().set_current_house_for_test(None);
+        assert!(heard(&sim, tactical_event(yuri, victim), "YuriMindControl", None));
+        assert!(!heard(&sim, ai_repair_click(yuri), "MenuClick", None));
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", Some("UnknownHouse")));
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Campaign);
+        assert!(!heard(&sim, tactical_event(yuri, victim), "YuriMindControl", None));
+
+        // Delegated UnitsOnly co-op partner over Yuri hears mind control, but
+        // NOT Yuri's building repair UI clicks.
+        let mut sim_coop = Simulation::with_seed(43);
+        sim_coop
+            .session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Lan);
+        let yuri_c = sim_coop.intern("Yuri");
+        let victim_c = sim_coop.intern("Allies");
+        let delegate_c = sim_coop.intern("Soviets");
+        sim_coop.register_house(HouseState::new(yuri_c, 0, Some(yuri_c), false, 2, 10));
+        sim_coop.register_house(HouseState::new(victim_c, 1, Some(victim_c), false, 0, 10));
+        sim_coop.register_house(HouseState::new(delegate_c, 2, Some(delegate_c), true, 1, 10));
+        sim_coop
+            .session_mut_for_test()
+            .set_current_house_for_test(Some(delegate_c));
+        sim_coop
+            .session_mut_for_test()
+            .install_shared_house_sources_for_test(vec![0, 1, 2], Some(2));
+        sim_coop
+            .install_control_grants(vec![ControlGrant {
+                source: 2,
+                house: 0,
+                level: ControlGrantLevel::UnitsOnly,
+            }])
+            .unwrap();
+        assert!(heard(
+            &sim_coop,
+            tactical_event(yuri_c, victim_c),
+            "YuriMindControl",
+            Some("Soviets"),
+        ));
+        assert!(!heard(
+            &sim_coop,
+            ai_repair_click(yuri_c),
+            "MenuClick",
+            Some("Soviets"),
+        ));
     }
 }

@@ -3,7 +3,7 @@
 //! attached source/target pointers. Source death does not detach a beam.
 
 use crate::render::laser::{LaserDraw, LaserDrawColor};
-use crate::sim::combat::laser::{LaserBirth, LaserColor};
+use crate::sim::combat::laser::{LaserBirth, LaserColor, LaserFollow, LaserTrackingUpdate};
 use crate::sim::rng::MainRngDraws;
 use crate::sim::timer::CdTimer;
 
@@ -19,7 +19,7 @@ struct Laser {
 /// Read-only retained birth/lifetime data, in append order. Observing it does
 /// not update the timer or call the draw/detail owners.
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct LaserObservation {
+pub struct LaserObservation {
     birth_frame: i32,
     from: [i32; 3],
     to: [i32; 3],
@@ -38,7 +38,7 @@ pub(crate) struct LaserObservation {
 }
 
 #[derive(Default)]
-pub(crate) struct Lasers {
+pub struct Lasers {
     live: Vec<Laser>,
 }
 
@@ -46,7 +46,7 @@ impl Lasers {
     /// 54FE60 copies inputs once; ctor timer is {Frame,1}, step/rate1,
     /// fades=true and blinks=false. House RGB is bound
     /// here once; future source death/recoloring cannot change the copy.
-    pub(crate) fn create(
+    pub fn create(
         &mut self,
         mut birth: LaserBirth,
         house_rgb: impl FnOnce(crate::sim::intern::InternedId) -> [u8; 3],
@@ -110,9 +110,36 @@ impl Lasers {
         }
     }
 
+    /// Phobos `LaserRT::Update` runs before LaserDraw's lifetime step: every
+    /// tracked endpoint is re-read from the live object, then the normal
+    /// 550150 age/restart pass runs. A missing object leaves the last
+    /// coordinate in place, as clearing its pointer does upstream.
+    pub fn update_tracking(
+        &mut self,
+        frame: i32,
+        mut resolve: impl FnMut(&LaserFollow) -> LaserTrackingUpdate,
+    ) {
+        for laser in self.live.iter_mut().rev() {
+            let Some(follow) = laser.birth.follow.as_mut() else {
+                continue;
+            };
+            let update = resolve(follow);
+            if update.clear_shooter {
+                follow.shooter = None;
+            }
+            if let Some(from) = update.from {
+                laser.birth.from = from;
+            }
+            if let Some(to) = update.to {
+                laser.birth.to = to;
+            }
+        }
+        self.update(frame);
+    }
+
     /// 550150 visits backwards. At most one increment/restart per visit,
     /// including a skipped frame counter; it never catches up elapsed frames.
-    pub(crate) fn update(&mut self, frame: i32) {
+    pub fn update(&mut self, frame: i32) {
         for laser in self.live.iter_mut().rev() {
             if laser.timer.expired(frame) {
                 laser.age = laser.age.wrapping_add(1);
@@ -137,7 +164,7 @@ impl Lasers {
         })
     }
 
-    pub(crate) fn observations(&self) -> impl Iterator<Item = LaserObservation> + '_ {
+    pub fn observations(&self) -> impl Iterator<Item = LaserObservation> + '_ {
         self.live.iter().map(|laser| {
             let (outer, spread) = match laser.birth.color {
                 LaserColor::Explicit { outer, spread, .. } => (outer, spread),

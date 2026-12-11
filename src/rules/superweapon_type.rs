@@ -722,6 +722,20 @@ pub struct SuperWeaponType {
     sidebar_palette: Option<String>,
     /// Whether to show the charge timer countdown on the sidebar.
     pub show_timer: bool,
+    /// Phobos `UseWeeds=` (`Ext/SWType/Body.cpp:296`): the Super charges from
+    /// the owner's weed store instead of the recharge timer. Default no.
+    pub use_weeds: bool,
+    /// Phobos `UseWeeds.Amount=` (`:297`): weeds consumed per charge.
+    /// `None` keeps the constructor's `[General] WeedCapacity` default, which
+    /// is resolved at use because the type reader has no General section.
+    pub use_weeds_amount: Option<i32>,
+    /// Phobos `UseWeeds.StorageTimer=` (`:298`): draw the store's percentage
+    /// in the sidebar timer instead of the recharge countdown. Default no.
+    pub use_weeds_storage_timer: bool,
+    /// Phobos `UseWeeds.ReadinessAnimationPercentage=` (`:299`): the store
+    /// fraction at which the owning building plays its readiness animation.
+    /// Default 0.9.
+    pub use_weeds_readiness_animation_percentage: f64,
     /// Whether this SW can be disabled from the game lobby.
     pub disableable_from_shell: bool,
     /// Charge→drain cycling mode (used by Force Shield).
@@ -829,6 +843,13 @@ fn sw_range_or_radius(range: (f32, i32), default_radius: i32) -> (f32, i32) {
 }
 
 impl SuperWeaponType {
+    /// Phobos `SuperClass_AI_UseWeeds` forces `ShowTimer=false` for a
+    /// weed-charged Super (`Ext/SWType/Hooks.cpp:158`), so it never draws a
+    /// recharge countdown or takes the large-Super sidebar zone.
+    pub fn shows_timer(&self) -> bool {
+        self.show_timer && !self.use_weeds
+    }
+
     /// Whether this type's `Action=` (`+0xBC`) is the ActionType named
     /// `action`. An absent `Action=` keeps the constructor's action 0, `None`.
     pub fn has_action(&self, action: &str) -> bool {
@@ -1048,6 +1069,22 @@ impl SuperWeaponType {
                 })
             },
             show_timer: section.read_bool("ShowTimer", false),
+            // Phobos's four weed keys (`Ext/SWType/Body.cpp:296-299`).
+            // `UseWeeds.Amount` has no default here: the constructor's default
+            // is the rules' own `[General] WeedCapacity`, available only after
+            // the type list is built.
+            use_weeds: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("UseWeeds", false)
+            }),
+            use_weeds_amount: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int_value("UseWeeds.Amount")
+            }),
+            use_weeds_storage_timer: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("UseWeeds.StorageTimer", false)
+            }),
+            use_weeds_readiness_animation_percentage: crate::rules::phobos_switch::phobos_read(
+                || section.read_double("UseWeeds.ReadinessAnimationPercentage", 0.9),
+            ),
             disableable_from_shell: section.read_bool("DisableableFromShell", false),
             // SW_Battery::LoadFromINI1006ECC0 and SW_Firewall's (10071620)
             // force UseChargeDrain each pass.
@@ -2771,6 +2808,32 @@ DisableableFromShell=yes
         // and not the section id. Retail value, not a plausible-looking one.
         assert_eq!(sw.ui_name.as_deref(), Some("Name:Storm"));
         assert_eq!(sw.sidebar_image.as_deref(), Some("BOLTICON"));
+    }
+
+    #[test]
+    fn use_weeds_reads_its_four_keys_and_their_defaults() {
+        let ini = IniFile::from_str(
+            "[ChemMissile]\nType=GenericWarhead\n\
+             UseWeeds=yes\nUseWeeds.Amount=120\n\
+             ShowTimer=yes\n\
+             UseWeeds.StorageTimer=yes\n\
+             UseWeeds.ReadinessAnimationPercentage=0.75\n\
+             [Plain]\nType=GenericWarhead\nShowTimer=yes\n",
+        );
+        let sw =
+            SuperWeaponType::from_ini_section("ChemMissile", ini.section("ChemMissile").unwrap());
+        assert!(sw.use_weeds);
+        assert_eq!(sw.use_weeds_amount, Some(120));
+        assert!(sw.use_weeds_storage_timer);
+        assert!((sw.use_weeds_readiness_animation_percentage - 0.75).abs() < 1e-9);
+        assert!(!sw.shows_timer(), "UseWeeds forces ShowTimer off");
+
+        let plain = SuperWeaponType::from_ini_section("Plain", ini.section("Plain").unwrap());
+        assert!(plain.shows_timer());
+        assert!(!plain.use_weeds);
+        assert_eq!(plain.use_weeds_amount, None);
+        assert!(!plain.use_weeds_storage_timer);
+        assert!((plain.use_weeds_readiness_animation_percentage - 0.9).abs() < 1e-9);
     }
 
     #[test]

@@ -72,6 +72,12 @@ and executes the saved command before it accepts the fixture.
 | `per-factory-5b310138a.sav` | `5b310138a` (experimental per-factory production queues) | `skirmish` |
 | `phobos-falling-damage-868d0ea91.sav` | `868d0ea91` (Phobos custom falling damage, PR #6031) | `skirmish` |
 | `phobos-ore-gathering-b60ed8ef4.sav` | `b60ed8ef4` (Phobos custom harvester gather animations, PR #6054) | `skirmish` |
+| `phobos-alternate-flh-ports-5cf991de3.sav` | `5cf991de3` (Phobos AlternateFLHs list, PR #6074) | `skirmish` |
+| `phobos-crate-improvements-b4bac9ef9.sav` | `b4bac9ef9` (Phobos crate improvements without `HealBaseNoScatter`) | `skirmish` |
+| `phobos-heal-base-no-scatter.sav` | `524eb5206f` (Phobos crate improvements with `HealBaseNoScatter`) | `skirmish` |
+| `phobos-alternate-flh-and-heal-base.sav` | merged writer (Phobos AlternateFLHs and `HealBaseNoScatter`) | `skirmish` |
+| `phobos-missing-cameo.sav` | `601c371f9b` (Phobos `MissingCameo` runtime switch) | `skirmish` |
+| `phobos-veinhole-weeds.sav` | `abb143b0ea` (Phobos veinhole monsters, weeder harvesting and weeds) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -190,6 +196,45 @@ lists (`ProcessedType::ore_gathering`) in every build, layout `0x9991E97E`.
 Earlier writers compiled the field out, so their worlds convert with the lists
 empty: the stock gather animation they played.
 
+The Phobos alternate FLH ports writer `5cf991de3` is in PR #6074: fetch
+`pull/6074/head` before checking it out. Each type's weapon offsets keep
+Phobos' own `AlternateFLHs` (`WeaponOffsets::phobos_alternate_flhs`), layout
+`0xCFD71875`. No older writer kept the list, so their worlds convert with it
+empty and, under Phobos, answer their ports as they played.
+
+The Phobos crate-improvements writer `b4bac9ef9` is in PR #6066: fetch
+`pull/6066/head` before checking it out. It stores `CrateRules`'
+`free_mcv_present`, `CrateOnlyOnLand`, `UnitCrateVehicleCap` and
+`FreeMCV.CreditsThreshold` (each VehicleType's `CrateGoodie.RerollChance`
+is rules, not saved object state), layout `0xA0BBA6FD`. Older worlds convert
+with the Phobos constructor values: `FreeMCV` absent, land-only off, cap 50 and
+threshold 1500.
+
+The `HealBaseNoScatter` writer adds the fifth value, layout `0xE73C0D54`, and
+converts the older crate layout with an absent `HealBaseNoScatter` that plays
+true. The merged writer stores both branches' fields, layout `0x84E58A65`, so a
+save from either writer converts by filling only the field that branch lacked.
+The `phobos-alternate-flh-and-heal-base` fixture was saved again from the
+`HealBaseNoScatter` world through that merged writer; no single branch commit
+contains both fields.
+
+The airburst/splits writer stores each projectile's `Gravity=` policy and the
+firer's captured FirepowerMult in every build, layout `0xFD8BB179`. Earlier
+writers compiled both fields out, so their worlds convert with no type gravity
+(the live Rules value) and an unscaled payload. The `phobos-airburst-splits`
+fixture was converted from the merged world through this writer.
+
+The `phobos-missing-cameo` writer adds Phobos' retained
+`[AudioVisual] MissingCameo=` name, layout `0xF238D1CA`. Saves from the
+airburst writer and every older writer fill the field with `XXICON.SHP`; an
+empty string would clear the name instead of restoring the stock placeholder.
+
+The `phobos-veinhole-weeds` writer adds the veinhole monster runtime, the cell and
+centre indexes it owns, the per-animation `IsAnimAttached` source flag and the
+attached-vein cell set, layout `0xEF6AD7E4`. Every older world fills no monster,
+empty indexes, `false` and an empty set, which is the state a map without veinholes
+played.
+
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
 Loading and applying the queued tick-92 speed change leaves the unit able to act
@@ -226,3 +271,4 @@ its unpaid balance survive loading. The production test also exercises a
 script taking over the same queue during construction.
 Two runs can store the processed INI keys in a different order. The checksum
 identifies the committed save.
+

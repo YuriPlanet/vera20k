@@ -991,10 +991,12 @@ fn walk_from_last(
         .collect()
 }
 
-/// Sets `+0x68F` as a seek that found an absorber would.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn set_should_enter_absorber_for_test(entity: &mut GameEntity, value: bool) {
-    entity.seldom.building_entry.should_enter_absorber = value;
+impl GameEntity {
+    /// Sets `+0x68F` as a seek that found an absorber would.
+    pub fn set_should_enter_absorber_for_test(&mut self, value: bool) {
+        self.seldom.building_entry.should_enter_absorber = value;
+    }
 }
 
 /// Sets `+0x690` as a seek that found an occupiable building would.

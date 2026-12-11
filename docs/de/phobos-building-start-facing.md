@@ -2,6 +2,10 @@
 layout: default
 title: "Startausrichtung von Gebäuden"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Startausrichtung von Gebäuden

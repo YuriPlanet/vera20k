@@ -30,66 +30,7 @@ use crate::app::shell_route::ShellRoute;
 use crate::app::{App, GameScreen};
 use crate::ui::pause_menu::InGameMenuState;
 
-/// A page drawn over the current screen, top first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ModalPage {
-    /// The main-menu shell error card.
-    ShellError,
-    NetworkFailure,
-    /// 0xEA, the in-game connection wait.
-    NetworkWait,
-    /// A3, from the launcher or in-game Options.
-    Keyboard,
-    /// A shell message box over a page other than the main menu.
-    ShellMessageBox,
-}
-
-/// The page that owns the current screen when no modal page is open.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScreenPage {
-    FullscreenMovie,
-    CreditsRoll,
-    MovieList,
-    Replays,
-    /// VERA's Mods page.
-    Mods,
-    Campaign,
-    LanLobby,
-    NetworkSetup,
-    Wol,
-    LoadSavedGame,
-    /// Launcher Options 0xD5, over the main menu.
-    LauncherOptions,
-    Skirmish,
-    SinglePlayer,
-    MoviesAndCredits,
-    /// The main menu 0xE2, also for a route whose page is not built.
-    #[default]
-    MainMenu,
-    Loading,
-    /// An in-scenario modal drawn as its active-game shell.
-    InGameShell(InGameMenuState),
-    /// An in-scenario modal without its retail art.
-    InGameCard,
-    /// The battlefield, under any popup it keeps drawing (0xCF, Surrender).
-    Battlefield,
-    CoopScore,
-    CampaignScore,
-    Score,
-    /// A result with no native score page.
-    ResultCard,
-}
-
-/// The layer that takes a window input event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InputLayer {
-    /// Takes every event; a release still drops held input state.
-    HouseOutcomeWait,
-    /// A shell slide or the quit cascade: no page takes input.
-    ShellTransition,
-    Page(ModalPage),
-    Screen(ScreenPage),
-}
+pub(crate) use crate::app::shell_route::{InputLayer, ModalPage, ScreenPage};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -141,18 +82,19 @@ impl Layers {
             house_outcome_wait: App::house_outcome_wait_pending(&match_state.sim_runtime),
             // Only input reads it: `input_layer` decides it.
             shell_transition: false,
-            shell_error: frontend.screen == GameScreen::MainMenu
-                && frontend.main_menu_shell_error.is_some(),
+            shell_error: *frontend.chrome.screen() == GameScreen::MainMenu
+                && frontend.main_menu.shell_error().is_some(),
             network_failure: crate::app::match_runtime::network_failure::pending(
-                &frontend.screen,
-                match_state,
+                frontend.chrome.screen(),
+                match_state.control.frame_stopped(),
+                &match_state.sim_runtime,
             ),
-            network_wait: frontend.screen == GameScreen::InGame
+            network_wait: *frontend.chrome.screen() == GameScreen::InGame
                 && match_state.network_wait.dialog_open(),
-            keyboard: frontend.keyboard_dialog.is_some(),
-            shell_message_box: frontend.screen == GameScreen::MainMenu
-                && frontend.shell_message_box.is_some(),
-            screen: match frontend.screen {
+            keyboard: frontend.main_menu.keyboard_dialog().is_some(),
+            shell_message_box: *frontend.chrome.screen() == GameScreen::MainMenu
+                && frontend.main_menu.shell_message_box().is_some(),
+            screen: match frontend.chrome.screen() {
                 GameScreen::MainMenu => Screen::MainMenu,
                 GameScreen::Loading => Screen::Loading,
                 GameScreen::InGame => Screen::InGame,
@@ -161,20 +103,34 @@ impl Layers {
             route_page: route_page(frontend, saved_games, movies),
             fullscreen_movie: movie_player.is_playing(),
             credits_roll: movies.credits_rolling(),
-            launcher_options: App::native_launcher_options_active(shell_art, frontend),
-            in_game_menu: match_state.match_presentation.in_game_menu,
+            launcher_options: crate::app::shell_main_menu::native_launcher_options_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.main_menu,
+            ),
+            in_game_menu: match_state.menus.in_game_menu(),
             in_game_shell: crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                 platform,
                 renderer,
                 shell_art,
-                frontend,
-                match_state,
+                frontend.chrome.screen(),
+                &match_state.sim_runtime,
+                &match_state.match_presentation,
+                &match_state.menus,
                 rules,
                 settings,
             ),
             coop_score: crate::app::input::coop_score::active(frontend),
-            campaign_score: App::campaign_score_shell_active(shell_art, frontend),
-            score: App::score_shell_active(shell_art, frontend),
+            campaign_score: crate::app::shell_main_menu::campaign_score_shell_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.scores,
+            ),
+            score: crate::app::shell_main_menu::score_shell_active(
+                shell_art,
+                &frontend.chrome,
+                &frontend.scores,
+            ),
         }
     }
 
@@ -265,14 +221,14 @@ pub(crate) fn route_page(
     saved_games: &SavedGamesPage,
     movies: &MoviesPage,
 ) -> ScreenPage {
-    if frontend.screen != GameScreen::MainMenu {
+    if *frontend.chrome.screen() != GameScreen::MainMenu {
         return ScreenPage::MainMenu;
     }
-    match frontend.shell_route {
+    match frontend.chrome.shell_route() {
         ShellRoute::MovieList if movies.list().is_some() => ScreenPage::MovieList,
         ShellRoute::Replays => ScreenPage::Replays,
-        ShellRoute::Mods if frontend.mods.page.is_some() => ScreenPage::Mods,
-        ShellRoute::Campaign if frontend.campaign.is_some() => ScreenPage::Campaign,
+        ShellRoute::Mods if frontend.mods.page().is_some() => ScreenPage::Mods,
+        ShellRoute::Campaign if frontend.campaign_shell.state().is_some() => ScreenPage::Campaign,
         ShellRoute::LanLobby => ScreenPage::LanLobby,
         ShellRoute::NetworkSetup => ScreenPage::NetworkSetup,
         // One WOL visit owns both routes.

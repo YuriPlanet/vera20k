@@ -808,7 +808,7 @@ mod tests {
             false,
         );
         passenger.set_is_voxel_for_test(false);
-        passenger.set_sub_cell(Some(2));
+        passenger.set_sub_cell_for_test(Some(2));
         passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(aircraft_id, false));
         sim.substrate.entities.insert(passenger);
     }
@@ -857,7 +857,7 @@ mod tests {
             blocker.set_type_ref_for_test(sim.interner.intern("E1"));
             blocker.set_category_for_test(EntityCategory::Infantry);
             blocker.set_is_voxel_for_test(false);
-            blocker.set_sub_cell(Some(subcell));
+            blocker.set_sub_cell_for_test(Some(subcell));
             {
                 let (sub_x, sub_y) = lepton::subcell_lepton_offset(Some(subcell));
                 blocker.position.set_sub_x_for_test(sub_x);

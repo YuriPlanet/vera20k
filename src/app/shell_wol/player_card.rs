@@ -68,7 +68,7 @@ fn close(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindo
     if let Some(lobby) = frontend.wol.as_mut().and_then(|visit| visit.lobby_mut()) {
         lobby.ui.close_card();
     }
-    frontend.shell_status_line.repaint();
+    frontend.chrome.status_line_mut().repaint();
     window.request_redraw();
 }
 
@@ -242,7 +242,7 @@ fn open_countries(frontend: &mut FrontendState, strings: &Strings, gpu: &GpuCont
     {
         ui.open_countries(rows, locale, value);
     }
-    frontend.shell_status_line.repaint();
+    frontend.chrome.status_line_mut().repaint();
 }
 
 /// Your pick: VERA.INI keeps it for later sign-ins, and the lobby has it at

@@ -87,6 +87,12 @@ impl RuntimeDefinitions {
         });
         Some(index)
     }
+    /// [`Self::resolve_action`] without sound or theme registries.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resolve_action_for_test(&mut self, entry: ActionEntry) -> RuntimeAction {
+        self.resolve_action(entry, None, None, None)
+    }
+
     pub(super) fn resolve_action(
         &mut self,
         entry: ActionEntry,

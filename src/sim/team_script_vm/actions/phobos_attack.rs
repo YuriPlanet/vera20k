@@ -845,7 +845,7 @@ impl SimTeamPhobosAttack for Simulation {
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod tests {
     use super::*;
 

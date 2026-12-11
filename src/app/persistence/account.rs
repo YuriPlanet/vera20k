@@ -10,13 +10,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub(crate) const FILENAME: &str = "Account.json";
+pub const FILENAME: &str = "Account.json";
 
 /// A remembered account: its name and the lobby's sign-in token.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Remembered {
-    pub(crate) name: String,
-    pub(crate) sign_in_token: String,
+pub struct Remembered {
+    pub name: String,
+    pub sign_in_token: String,
 }
 
 /// Never shows the token.
@@ -29,7 +29,7 @@ impl std::fmt::Debug for Remembered {
 }
 
 /// A token as the lobby issues it: 32 bytes in unpadded base64url.
-pub(crate) fn valid_token(token: &str) -> bool {
+pub fn valid_token(token: &str) -> bool {
     token.len() == 43
         && token
             .bytes()
@@ -55,7 +55,7 @@ fn write(directory: &Path, accounts: &Accounts) -> io::Result<()> {
 }
 
 /// The account this computer remembers on `lobby`.
-pub(crate) fn load(directory: &Path, lobby: &str) -> Option<Remembered> {
+pub fn load(directory: &Path, lobby: &str) -> Option<Remembered> {
     let mut accounts = read(directory)
         .inspect_err(|error| log::warn!("Could not read {FILENAME}: {error}"))
         .ok()?;
@@ -65,14 +65,14 @@ pub(crate) fn load(directory: &Path, lobby: &str) -> Option<Remembered> {
 }
 
 /// Remember `account` on `lobby`, replacing the one before.
-pub(crate) fn save(directory: &Path, lobby: &str, account: Remembered) -> io::Result<()> {
+pub fn save(directory: &Path, lobby: &str, account: Remembered) -> io::Result<()> {
     let mut accounts = read(directory)?;
     accounts.insert(lobby.to_owned(), account);
     write(directory, &accounts)
 }
 
 /// Forget the sign-in on `lobby`, optionally only if it belongs to the named account.
-pub(crate) fn forget(
+pub fn forget(
     directory: &Path,
     lobby: &str,
     only_name: Option<&str>,
@@ -120,7 +120,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     crate::util::file_system::write(path, bytes)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::map::source::test_support::TestDirectory;

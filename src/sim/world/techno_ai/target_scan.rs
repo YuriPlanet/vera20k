@@ -177,7 +177,7 @@ impl PassiveScan {
 
     /// Install a fixture's acquisition mark.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_passively_acquired_target_for_test(&mut self, acquired: bool) {
+    pub fn set_passively_acquired_target_for_test(&mut self, acquired: bool) {
         self.acquired = acquired;
     }
 }

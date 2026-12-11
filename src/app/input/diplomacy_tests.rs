@@ -488,34 +488,26 @@ fn retail_allies_allowed_layers_by_mode_and_rows_take_the_playable_countries() {
 /// is clear; campaign skips the test.
 #[test]
 fn state_machine_refuses_modals_once_the_local_house_is_flagged() {
+    use crate::app::input::menus_state::state_machine_admission;
     let mut fixture = fixture();
     let player = fixture.player;
     let house = |fixture: &Fixture| fixture.sim.houses().get(&player).cloned();
     let live = house(&fixture);
-    assert_eq!(
-        App::state_machine_admission(true, true, live.as_ref()),
-        Some(true)
-    );
+    assert_eq!(state_machine_admission(true, true, live.as_ref()), Some(true));
     // A confirmed Abort cleared the latch: refused until defeated, and a
     // defeated House relatches it.
-    assert_eq!(
-        App::state_machine_admission(true, false, live.as_ref()),
-        None
-    );
+    assert_eq!(state_machine_admission(true, false, live.as_ref()), None);
     let mut defeated = live.clone().unwrap();
     defeated.set_is_defeated_for_test(true);
     assert_eq!(
-        App::state_machine_admission(true, false, Some(&defeated)),
+        state_machine_admission(true, false, Some(&defeated)),
         Some(true)
     );
     assert!(fixture.sim.flag_house_to_die(player));
     let flagged = house(&fixture);
+    assert_eq!(state_machine_admission(true, true, flagged.as_ref()), None);
     assert_eq!(
-        App::state_machine_admission(true, true, flagged.as_ref()),
-        None
-    );
-    assert_eq!(
-        App::state_machine_admission(false, false, flagged.as_ref()),
+        state_machine_admission(false, false, flagged.as_ref()),
         Some(false)
     );
 }

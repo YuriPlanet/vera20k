@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::app::AppState;
 use crate::app::PlatformState;
-use crate::app::diagnostics::debug_overlays::{DebugOverlay, DebugOverlays};
+use crate::app::diagnostics::state::{DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::evidence::{
     ArtifactEvidence, BitmapFontEvidence, BitmapFontSourceEvidence, FinalFingerprint,
@@ -221,12 +221,16 @@ impl TacticalCaptureSession {
                 );
                 modal.ares = ares;
                 modal.begin_generate();
-                state.frontend.skirmish_shell_state.random_map_setup_modal = Some(modal);
+                state.frontend.skirmish_shell_state.set_random_map_setup_modal(Some(modal));
                 ensure!(
-                    crate::app::App::start_random_map_generation(
-                        &mut state.frontend,
+                    crate::app::shell_random_map::start_random_map_generation(
+                        &state.frontend.chrome,
+                        &state.frontend.skirmish_shell_state,
+                        &mut state.frontend.skirmish_aux,
+                        &mut state.frontend.multiplayer_shell_runtime,
                         &state.maps,
-                        &mut state.match_state,
+                        &state.match_state.session,
+                        &mut state.match_state.sim_runtime,
                         &mut state.process_assets,
                         &state.random,
                         &options,
@@ -271,7 +275,7 @@ impl TacticalCaptureSession {
             "tactical swapchain lacks COPY_SRC readback usage"
         );
         ensure!(
-            state.match_state.configured_input_delay_ticks
+            state.match_state.control.configured_input_delay_ticks()
                 == u64::from(profile.launch.input_delay_ticks),
             "configured input delay differs from sealed launch"
         );
@@ -332,8 +336,7 @@ impl TacticalCaptureSession {
             archive: archive_identity,
             font_archive: font_archive_identity,
         });
-        state.match_state.input.cursor_x = capture.post_load_cursor.x as f32;
-        state.match_state.input.cursor_y = capture.post_load_cursor.y as f32;
+        state.match_state.input.set_cursor_position(capture.post_load_cursor.x as f32, capture.post_load_cursor.y as f32);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         state.platform.frame_pacer.reanchor(now_ms);
         self.begin_accepted_loading(state)?;
@@ -375,18 +378,17 @@ impl TacticalCaptureSession {
             "classification": "AcceptedExplicitFixedBattle",
         }));
 
-        state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
-        state.frontend.shell_first_paint_slide = None;
+        state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
+        state.frontend.chrome.set_first_paint_slide(None);
         state.shell_art.clear_map_preview();
         let accepted_random_map = state
             .frontend
-            .random_map_retention
+            .skirmish_aux.random_map_retention_mut()
             .take_acceptance_for_loading(launch.selected_map_file.as_deref());
         let request = crate::app::loading::pump::LoadingRequest::accepted_skirmish(startup)
             .with_accepted_random_map(accepted_random_map);
         crate::app::loading::pump::begin_loading(state, request);
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         Ok(())
     }
 
@@ -416,16 +418,8 @@ impl TacticalCaptureSession {
         }
 
         if self.preparing_random_map {
-            let (_, step) = crate::app::App::poll_random_map_generation(
-                &mut state.frontend,
-                &mut state.match_state.sim_runtime,
-                &mut state.process_assets,
-                &state.random,
-            );
-            if let Some(step) = step {
-                crate::app::App::apply_step(state, step);
-            }
-            if state.frontend.random_map_generation.is_some() {
+            let _ = crate::app::App::poll_random_map_generation(state);
+            if state.frontend.skirmish_aux.random_map_generation().is_some() {
                 return Ok(());
             }
             ensure!(
@@ -433,38 +427,24 @@ impl TacticalCaptureSession {
                     state
                         .frontend
                         .skirmish_shell_state
-                        .random_map_setup_modal
+                        .random_map_setup_modal()
                         .as_ref()
                         .map(|modal| modal.accept()),
                     Some(crate::ui::skirmish_shell::AcceptOutcome::Commit(_))
                 ),
                 "random-map setup did not produce an accepted candidate"
             );
-            crate::app::App::accept_random_map_setup(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
-                &state.process_assets,
-            );
+            crate::app::App::accept_random_map_setup(state);
             self.preparing_random_map = false;
             self.begin_accepted_loading(state)?;
             self.failure_stage = "loading".to_owned();
             return Ok(());
         }
 
-        match state.frontend.screen {
+        match state.frontend.chrome.screen() {
             GameScreen::Loading => return Ok(()),
             GameScreen::InGame => {}
-            GameScreen::MissionResult {
-                ref title,
-                ref detail,
-            } => bail!("{title}: {detail}"),
+            GameScreen::MissionResult { title, detail } => bail!("{title}: {detail}"),
             _ if !self.controller.initialized() => {
                 bail!("tactical startup left Loading before accepted InGame installation")
             }
@@ -477,11 +457,11 @@ impl TacticalCaptureSession {
         if !self.controller.initialized() {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.initialize_script_at_rust_l0(
                 &state.frontend,
@@ -492,11 +472,11 @@ impl TacticalCaptureSession {
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let observation = self.build_observation(
             &state.frontend,
@@ -504,7 +484,7 @@ impl TacticalCaptureSession {
             rules,
             crate::app::shell_rules::active_overlays(
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             false,
         )?;
@@ -619,8 +599,7 @@ impl TacticalCaptureSession {
         owner: &str,
         command: Command,
     ) -> Result<()> {
-        let execute_tick =
-            crate::app::input::commands::try_schedule_command(match_state, owner, command);
+        let execute_tick = match_state.try_schedule_command(owner, command);
         let script = self
             .controller
             .script_mut()
@@ -638,7 +617,7 @@ impl TacticalCaptureSession {
 
     fn advance_exact_step(&mut self, state: &mut AppState) -> Result<()> {
         let receipt =
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)
                 .context("advance hidden tactical production step")?;
         self.exact_step_receipts.push(receipt);
         Ok(())
@@ -801,7 +780,7 @@ impl TacticalCaptureSession {
     ) -> Result<()> {
         let profile = self.request.profile()?;
         ensure!(
-            frontend.screen == GameScreen::InGame,
+            *frontend.chrome.screen() == GameScreen::InGame,
             "Rust L0 is not InGame"
         );
         ensure!(
@@ -875,23 +854,21 @@ impl TacticalCaptureSession {
         ensure!(
             match_state
                 .match_presentation
-                .software_cursor
-                .as_ref()
+                .atlases().software_cursor()
                 .and_then(|cursor| cursor.get(CursorId::Default))
                 .is_some(),
             "Rust L0 lacks the Default software cursor sequence"
         );
         ensure!(
-            match_state.input.cursor_x == profile.capture.post_load_cursor.x as f32
-                && match_state.input.cursor_y == profile.capture.post_load_cursor.y as f32,
+            match_state.input.cursor_x() == profile.capture.post_load_cursor.x as f32
+                && match_state.input.cursor_y() == profile.capture.post_load_cursor.y as f32,
             "post-load cursor differs from the sealed neutral point: ({}, {})",
-            match_state.input.cursor_x,
-            match_state.input.cursor_y
+            match_state.input.cursor_x(),
+            match_state.input.cursor_y()
         );
 
         let loaded = match_state
-            .loaded_map_source
-            .as_ref()
+            .map_meta.source()
             .context("loaded map source evidence is absent")?;
         let (logical_name, source_archive, entry_id, payload_len, payload_sha256) = match loaded {
             crate::map::source::LoadedMapSource::Mix {
@@ -1028,8 +1005,7 @@ impl TacticalCaptureSession {
         let radar_authority_active = crate::sim::radar::has_radar_for_owner(sim, rules, &owner);
         let radar_online = match_state
             .match_presentation
-            .radar_anim
-            .as_ref()
+            .radar().radar_anim()
             .is_some_and(|radar| radar.is_minimap_visible());
         let match_ended = sim
             .houses()
@@ -1052,7 +1028,7 @@ impl TacticalCaptureSession {
                 match_state.startup.startup(),
                 match_state.startup.receipt(),
             ),
-            in_game: frontend.screen == GameScreen::InGame,
+            in_game: *frontend.chrome.screen() == GameScreen::InGame,
             local_owner: owner.clone(),
             match_ended,
             entities,
@@ -1093,7 +1069,7 @@ impl TacticalCaptureSession {
             return Ok(false);
         }
         ensure!(
-            frontend.screen == GameScreen::InGame,
+            *frontend.chrome.screen() == GameScreen::InGame,
             "tactical render observation is not InGame"
         );
         let (ready, render_evidence) = if self.request.map_profile().is_some() {
@@ -1123,9 +1099,9 @@ impl TacticalCaptureSession {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+                crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
                 settings,
                 output,
             )?
@@ -1148,9 +1124,9 @@ impl TacticalCaptureSession {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+                crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
                 settings,
             )?);
             self.readback_started = true;
@@ -1178,7 +1154,7 @@ impl TacticalCaptureSession {
         // The profile seals the original sidebar geometry, which a layout
         // file in the game folder or a mod MIX would move.
         ensure!(
-            match_state.match_presentation.match_layouts.is_original(),
+            match_state.match_presentation.sidebar().match_layouts().is_original(),
             "tactical capture requires the original interface: remove {} from the game files",
             crate::ui::match_layout::FILE_NAME
         );
@@ -1197,30 +1173,31 @@ impl TacticalCaptureSession {
                 SidebarTheme::Yuri
             }
         };
-        let actual_theme =
-            crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules);
+        let actual_theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
+            match_state.presentation_view(),
+            rules,
+        );
         let radar_phase_online = match_state
             .match_presentation
-            .radar_anim
-            .as_ref()
+            .radar().radar_anim()
             .is_some_and(|radar| radar.is_minimap_visible());
         let radar_source = match_state
             .match_presentation
-            .radar_animation_source
-            .as_ref()
+            .radar().radar_animation_source()
             .context("radar animation lacks construction provenance")?;
         let source_evidence = SidebarSourceEvidence::from_identity(radar_source);
         let aperture = crate::app::presentation::sidebar_render::active_minimap_screen_rect(
             platform,
             renderer,
-            frontend,
-            match_state,
+            frontend.chrome.screen(),
+            &match_state.sim_runtime,
+            &match_state.match_presentation,
             rules,
             settings,
         );
         let insets = match_state
             .match_presentation
-            .radar_content_insets
+            .radar().radar_content_insets()
             .context("radar content insets are absent")?;
         let drawn_sidebar = output.drawn_sidebar_view(&match_state.match_presentation);
         let render_evidence = SidebarRenderEvidence::from_render_output(
@@ -1229,30 +1206,30 @@ impl TacticalCaptureSession {
             aperture,
             insets,
             [
-                renderer.render_width(&frontend.screen),
-                renderer.render_height(&frontend.screen),
+                renderer.render_width(frontend.chrome.screen()),
+                renderer.render_height(frontend.chrome.screen()),
             ],
         )?;
         let sidebar = drawn_sidebar.context("production render emitted no SidebarView")?;
-        let spec = match_state.match_presentation.sidebar_layout_spec;
+        let spec = match_state.match_presentation.sidebar_layout_spec();
         let top_of = |part: SidebarPart| sidebar.layout.origin(&spec, part)[1];
         let panel_contains_aperture = aperture.x >= sidebar.panel_rect.x
             && aperture.y >= 0.0
             && aperture.x + aperture.w <= sidebar.panel_rect.x + sidebar.panel_rect.w
-            && aperture.y + aperture.h <= renderer.render_height(&frontend.screen) as f32;
-        let cursor_id = crate::app::input::cursor::current_cursor_feedback_kind(
-            platform,
-            config,
-            renderer,
-            frontend,
-            match_state,
-            rules,
-            overlay_registry,
-            settings,
-            &crate::app::input::cursor::CursorTargets::read(config, match_state, rules),
-        )
-        .and_then(crate::app::input::cursor::cursor_id_for_feedback)
-        .unwrap_or(CursorId::Default);
+            && aperture.y + aperture.h <= renderer.render_height(frontend.chrome.screen()) as f32;
+        let cursor_id = match_state
+            .current_cursor_feedback_kind(
+                platform,
+                config,
+                renderer,
+                frontend,
+                rules,
+                overlay_registry,
+                settings,
+                &match_state.cursor_targets(config, rules),
+            )
+            .and_then(crate::app::input::cursor::cursor_id_for_feedback)
+            .unwrap_or(CursorId::Default);
         let cursor_ready = crate::app::state::use_software_cursor(
             platform,
             renderer,
@@ -1262,8 +1239,8 @@ impl TacticalCaptureSession {
             rules,
             settings,
         ) && cursor_id == CursorId::Default
-            && match_state.input.cursor_x == profile.capture.post_load_cursor.x as f32
-            && match_state.input.cursor_y == profile.capture.post_load_cursor.y as f32;
+            && match_state.input.cursor_x() == profile.capture.post_load_cursor.x as f32
+            && match_state.input.cursor_y() == profile.capture.post_load_cursor.y as f32;
         let power = sim.power_states().get(&owner_id);
         let power_ready = power.is_some_and(|power| {
             power.total_output() >= power.total_drain()
@@ -1278,21 +1255,19 @@ impl TacticalCaptureSession {
             && !overlays.shows(DebugOverlay::TerrainCosts)
             && !overlays.shows(DebugOverlay::CellGrid)
             && !overlays.shows(DebugOverlay::Heightmap)
-            && match_state.input.targeting_mode.is_none()
-            && match_state.input.building_placement_preview.is_none()
-            && match_state
-                .input
-                .keys_held
-                .iter()
-                .all(|key| match_state.input.planning.owns_key(*key))
+            && match_state.input.targeting_mode().is_none()
+            && match_state.input.building_placement_preview().is_none()
+            && match_state.input.only_planning_keys_held()
             && !match_state.input.minimap_press_active()
             && !match_state
                 .match_presentation
-                .sidebar_gadget_state
+                .sidebar()
+                .gadgets()
                 .repair_mode_on
             && !match_state
                 .match_presentation
-                .sidebar_gadget_state
+                .sidebar()
+                .gadgets()
                 .sell_mode_on;
         let counts_ready = output.instance_counts.minimap > 0
             && output.instance_counts.viewport_rect > 0
@@ -1321,7 +1296,7 @@ impl TacticalCaptureSession {
         let ready = bound_structures_ready
             && power_ready
             && radar_authority
-            && match_state.match_presentation.has_radar
+            && match_state.match_presentation.radar().has_radar()
             && radar_phase_online
             && actual_theme == expected_theme
             && source_matches_owner
@@ -1342,11 +1317,11 @@ impl TacticalCaptureSession {
                 "expected_theme": format!("{expected_theme:?}"),
                 "radar_phase": if radar_phase_online { "Online" } else { "NotOnline" },
                 "radar_authority_active": radar_authority,
-                "app_has_radar": match_state.match_presentation.has_radar,
+                "app_has_radar": match_state.match_presentation.radar().has_radar(),
                 "power_ready": power_ready,
                 "bound_structures_ready": bound_structures_ready,
                 "cursor_id": format!("{cursor_id:?}"),
-                "cursor": {"x": match_state.input.cursor_x, "y": match_state.input.cursor_y},
+                "cursor": {"x": match_state.input.cursor_x(), "y": match_state.input.cursor_y()},
                 "no_modal_or_debug": no_modal_or_debug,
                 "panel_contains_aperture": panel_contains_aperture,
                 "sidebar_values_ready": sidebar_values_ready,
@@ -1497,8 +1472,8 @@ impl TacticalCaptureSession {
                 "authority_active": rules.is_some_and(|rules| {
                     crate::sim::radar::has_radar_for_owner(sim, rules, owner)
                 }),
-                "app_has_radar": match_state.match_presentation.has_radar,
-                "phase": match_state.match_presentation.radar_anim.as_ref().map(|radar| format!("{:?}", radar.phase())),
+                "app_has_radar": match_state.match_presentation.radar().has_radar(),
+                "phase": match_state.match_presentation.radar().radar_anim().map(|radar| format!("{:?}", radar.phase())),
             },
             "script": {
                 "stage": script.stage(),
@@ -1510,27 +1485,23 @@ impl TacticalCaptureSession {
             },
             "render": render,
             "cursor": {
-                "x": match_state.input.cursor_x,
-                "y": match_state.input.cursor_y,
+                "x": match_state.input.cursor_x(),
+                "y": match_state.input.cursor_y(),
                 "id": format!(
                     "{:?}",
-                    crate::app::input::cursor::current_cursor_feedback_kind(
-                        platform,
-                        config,
-                        renderer,
-                        frontend,
-                        match_state,
-                        rules,
-                        overlay_registry,
-                        settings,
-                        &crate::app::input::cursor::CursorTargets::read(
+                    match_state
+                        .current_cursor_feedback_kind(
+                            platform,
                             config,
-                            match_state,
+                            renderer,
+                            frontend,
                             rules,
-                        ),
-                    )
-                    .and_then(crate::app::input::cursor::cursor_id_for_feedback)
-                    .unwrap_or(CursorId::Default)
+                            overlay_registry,
+                            settings,
+                            &match_state.cursor_targets(config, rules),
+                        )
+                        .and_then(crate::app::input::cursor::cursor_id_for_feedback)
+                        .unwrap_or(CursorId::Default)
                 ),
             }
         }))
@@ -1823,15 +1794,15 @@ fn validate_loaded_resources(
         .simulation;
     ensure!(
         rules.is_some()
-            && match_state.match_presentation.tile_atlas.is_some()
-            && match_state.match_presentation.terrain_grid.is_some()
+            && match_state.match_presentation.atlases().tile_atlas().is_some()
+            && match_state.match_presentation.map_view().terrain_grid().is_some()
             && match_state.terrain_template().is_some()
-            && match_state.match_presentation.palette_set.is_some()
-            && match_state.match_presentation.sprite_atlas.is_some()
-            && match_state.match_presentation.overlay_atlas.is_some()
-            && match_state.match_presentation.minimap.is_some()
-            && match_state.match_presentation.sidebar_chrome.is_some()
-            && match_state.match_presentation.software_cursor.is_some()
+            && match_state.match_presentation.atlases().palette_set().is_some()
+            && match_state.match_presentation.atlases().sprite_atlas().is_some()
+            && match_state.match_presentation.atlases().overlay_atlas().is_some()
+            && match_state.match_presentation.radar().minimap().is_some()
+            && match_state.match_presentation.atlases().sidebar_chrome().is_some()
+            && match_state.match_presentation.atlases().software_cursor().is_some()
             && sim.path_grid().is_some()
             && process_assets.is_available(),
         "Rust L0 is missing one or more production render/simulation resources"

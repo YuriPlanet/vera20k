@@ -51,13 +51,14 @@
 //! targeting sweep (`0x0070D4A0`; an owner change, a sale). A pick whose
 //! owner changed, or whose owner the scanner's house now allies or no longer
 //! allies, or that GetFireError now refuses is not taken either: ILLEGAL or
-//! CANT, and for a mask-1 scan RANGE. The slot's next drop step would drop a
-//! passive pick that left weapon range, and a type without `GuardRange=`
-//! takes a mask-1 pick only in it (InRange); a `GuardRange=` type's mask-1
-//! walk admits by distance alone (`0x006F8178`), so its pick beyond weapon
-//! range is refused and it scans live. Area Guard and Hunt pick beyond weapon
-//! range by design, so their check skips the range test and reaches the
-//! class tests after it.
+//! CANT, and for a mask-1 scan RANGE (with CanFireAt asked directly whenever
+//! pre-T61 Rearm, Ammo, Cloaked or Busy returns ahead of T61 InRange). The
+//! slot's next drop step would drop a passive pick that left weapon range, and
+//! a type without `GuardRange=` takes a mask-1 pick only in it (InRange); a
+//! `GuardRange=` type's mask-1 walk admits by distance alone (`0x006F8178`), so
+//! its pick beyond weapon range is refused once it moves and it scans live.
+//! Area Guard and Hunt pick beyond weapon range by design, so their check skips
+//! the range test and reaches the class tests after it.
 //!
 //! Sim-scale deviation from native order (update order and same-frame
 //! effects), kept so target scans are answered side by side at 20,000 units:
@@ -154,9 +155,9 @@ use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::planning::PlanningState;
-use crate::sim::world::techno_ai::target_scan::direct_scan_coord;
-use crate::sim::world::techno_ai::target_scan::selected_weapon_fire_error;
-use crate::sim::world::techno_ai::target_scan::threat_scan;
+use crate::sim::world::techno_ai::target_scan::{
+    can_fire_at, direct_scan_coord, fire_error_at, select_weapon, threat_scan,
+};
 use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::fixed_math::SimFixed;
 
@@ -999,10 +1000,12 @@ fn scanner_allies(
 /// owner and the standing with the scanner's house it had, and
 /// GetFireError (vt+0x3C0 for SelectWeapon's weapon) refuses it neither
 /// ILLEGAL nor CANT. A mask-1 scan (the slot's and a patrolling leader's)
-/// also checks RANGE when the scanner has no `GuardRange=`, since without
-/// `GuardRange=` a mask-1 scan picks only in weapon range; a `GuardRange=`
-/// type's pick may lawfully lie beyond weapon range, so it stays valid while
-/// the picked object's coordinate is unchanged (the slot's next drop step
+/// also checks RANGE (asking CanFireAt directly when pre-T61 Rearm, Ammo,
+/// Cloaked or Busy returns before T61 InRange) when the scanner has no
+/// `GuardRange=` or the picked object moved, since without `GuardRange=` a
+/// mask-1 scan picks only in weapon range; a `GuardRange=` type's pick may
+/// lawfully lie beyond weapon range, so it stays valid while the picked
+/// object's coordinate is unchanged (the slot's next drop step
 /// `0x007098B9..0x00709912` handles approaching it). A scan takes it once.
 pub(super) fn take_batched_scan(
     occupancy: &OccupancyGrid,
@@ -1156,7 +1159,20 @@ pub(super) fn take_batched_scan(
             let has_guard_range = obj.guard_range.is_some_and(|range| range.to_bits() > 0);
             let pick_moved = Some(pick_coord) != answer.pick_coord;
             let check_range = mask == ScanMission::Guard && (!has_guard_range || pick_moved);
-            let refused = match selected_weapon_fire_error(
+            let target = TargetKind::Entity(pick);
+            let weapon = select_weapon(
+                entities,
+                interner,
+                terrain_objects,
+                alliances,
+                terrain,
+                overlays,
+                session.binary_frame(),
+                rules,
+                id,
+                Some(target),
+            );
+            let err = fire_error_at(
                 occupancy,
                 entities,
                 bombs,
@@ -1173,11 +1189,42 @@ pub(super) fn take_batched_scan(
                 power_states,
                 rules,
                 id,
-                TargetKind::Entity(pick),
+                Some(target),
+                weapon,
                 check_range,
-            ) {
+            );
+            let refused = match err {
                 FireError::Illegal | FireError::Cant => true,
                 FireError::Range => check_range,
+                // Pre-T61 transient errors (`Rearm`, `Ammo`, `Cloaked`, `Busy`)
+                // return before `TechnoClass::GetFireError` reaches `T61`
+                // (`InRange`). Ask `CanFireAt` directly so a rearming or busy
+                // scanner does not accept a batched pick that moved out of
+                // weapon range.
+                FireError::Rearm | FireError::Ammo | FireError::Cloaked | FireError::Busy
+                    if check_range =>
+                {
+                    !can_fire_at(
+                        occupancy,
+                        entities,
+                        bombs,
+                        voxel_anims,
+                        interner,
+                        terrain_objects,
+                        session,
+                        fog,
+                        alliances,
+                        active_wave_links,
+                        houses,
+                        terrain,
+                        overlays,
+                        power_states,
+                        rules,
+                        id,
+                        target,
+                        weapon,
+                    )
+                }
                 _ => false,
             };
             if refused {

@@ -727,6 +727,11 @@ impl Simulation {
         result
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn buildup_bypass_active_for_test(&self) -> bool {
+        self.buildup_bypass_active()
+    }
+
     pub(crate) fn buildup_bypass_active(&self) -> bool {
         self.buildup_bypass
     }

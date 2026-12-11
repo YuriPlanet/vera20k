@@ -7,7 +7,6 @@ pub use crate::sim::combat::fire_error::FireError;
 pub use crate::sim::game_entity::GameEntity;
 pub use crate::sim::mission::{MissionId, MissionType};
 pub use crate::sim::movement::locomotor::MovementLayer;
-pub use crate::sim::trigger_runtime::{DefinitionReference, TagAttachment};
 pub use crate::sim::vision;
 pub use crate::sim::world::*;
 
@@ -31,8 +30,6 @@ pub(crate) use crate::headless_scenario::bridge_test_evidence;
 mod bridge_wood_damage_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod bridge_wood_occupant_tests;
-#[cfg(all(test, tests_sim_headless_world))]
-mod building_sale_trigger_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod ice_tests;
 #[cfg(all(test, tests_sim_headless_world))]

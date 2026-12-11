@@ -31,14 +31,40 @@ use crate::ui::sidebar::{SidebarChromeLayoutSpec, SidebarPart, SidebarView};
 /// is another value than the credits; with `None` the credits, and the
 /// observer's the match's time through `time_format`
 /// (`TXT_TIME_FORMAT_HOURS`).
-fn credits_text<'a>(view: &SidebarView, time_format: &str, shown: Option<&'a str>) -> Cow<'a, str> {
+fn credits_text<'a>(
+    view: &SidebarView,
+    time_format: &str,
+    shown: Option<&'a str>,
+    group_digits: bool,
+) -> Cow<'a, str> {
     match shown {
         Some(text) => Cow::Borrowed(text),
         None if view.observer.is_some() => Cow::Owned(
             crate::render::sidebar_text::format_observer_clock(view.credits, time_format),
         ),
+        None if group_digits => Cow::Owned(grouped_credits(view.credits)),
         None => Cow::Owned(crate::render::sidebar_text::format_credits(view.credits)),
     }
+}
+
+fn grouped_credits(credits: i32) -> String {
+    let plain = crate::render::sidebar_text::format_credits(credits);
+    let digits = plain.strip_prefix('-').unwrap_or(&plain);
+    let separators = (digits.len() - 1) / 3;
+    if separators == 0 {
+        return plain;
+    }
+    let first = digits.len() - separators * 3;
+    let mut grouped = String::with_capacity(plain.len() + separators);
+    if credits < 0 {
+        grouped.push('-');
+    }
+    grouped.push_str(&digits[..first]);
+    for start in (first..digits.len()).step_by(3) {
+        grouped.push(' ');
+        grouped.push_str(&digits[start..start + 3]);
+    }
+    grouped
 }
 
 /// Where the counter's `text` starts on the sidebar surface, before the
@@ -84,7 +110,10 @@ pub(crate) fn credits_pen(
         TextAlign::Right => (plate_x + plate_width.round() - measured as f32).round(),
     };
     (
-        [x + money[0], view.panel_rect.y.round() + (credits[1] + money[1])],
+        [
+            x + money[0],
+            view.panel_rect.y.round() + (credits[1] + money[1]),
+        ],
         measured,
     )
 }
@@ -102,17 +131,59 @@ pub(crate) fn draw_credits(
     plate_width: f32,
     time_format: &str,
     shown: Option<&str>,
+    group_digits: bool,
     align: TextAlign,
     tint: [f32; 3],
     camera_offset: [f32; 2],
 ) {
-    let text = credits_text(view, time_format, shown);
+    let text = credits_text(view, time_format, shown, group_digits);
     let ([x, y], width) = credits_pen(font, &text, view, spec, plate_width, align);
     hud.part(SidebarPart::Money.name());
     hud.fitted_text(
         covering(x, y, width as f32, font.cell_height()),
         &text,
         [x + camera_offset[0], y + camera_offset[1]],
+        tint,
+        CREDITS_DEPTH,
+        Fit::NONE,
+    );
+}
+
+/// The Phobos weeds counter (`CreditsClass_GraphicLogic_HarvesterCounter`,
+/// third branch, `src/Misc/Hooks.UI.cpp:175-190`): the bare stored total at
+/// the sidebar midpoint `+50` on X and the literal row 2, plus the side's
+/// offset. No label, no building gate, and the alignment is hardcoded centre.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_weeds_counter(
+    hud: &mut TextHud,
+    font: &BitFont,
+    view: &SidebarView,
+    show: bool,
+    client_show: bool,
+    total: i64,
+    side: crate::rules::phobos_weeds_counter::WeedsCounterSideSettings,
+    tint: [f32; 3],
+) {
+    if !(show && client_show) {
+        return;
+    }
+    let text = total.max(0).to_string();
+    let tint = side.color.map_or(tint, |color| {
+        [
+            f32::from(color[0]) / 255.0,
+            f32::from(color[1]) / 255.0,
+            f32::from(color[2]) / 255.0,
+        ]
+    });
+    let width = font.text_width(&text) as f32;
+    let center = view.panel_rect.x + view.panel_rect.w / 2.0 + 50.0 + side.offset[0] as f32;
+    let x = (center - width / 2.0).round();
+    let y = view.panel_rect.y.round() + 2.0 + side.offset[1] as f32;
+    hud.part(SidebarPart::Money.name());
+    hud.fitted_text(
+        covering(x, y, width, font.cell_height()),
+        &text,
+        [x, y],
         tint,
         CREDITS_DEPTH,
         Fit::NONE,
@@ -188,12 +259,105 @@ mod tests {
             plate_width,
             time_format,
             None,
+            false,
             align,
             [1.0, 1.0, 0.0],
             [0.0, 0.0],
         );
         hud.finish(font);
         hud.glyphs().copied().collect()
+    }
+
+    /// The weeds branch (`Hooks.UI.cpp:175-190`): the bare total on the
+    /// midpoint+50 column at row 2, with no label and no building gate.
+    #[test]
+    fn the_weeds_counter_draws_the_bare_total_at_midpoint_plus_fifty() {
+        let font = digit_font();
+        let view = stock_view(0);
+        let mut hud = TextHud::default();
+        hud.begin();
+        draw_weeds_counter(
+            &mut hud,
+            &font,
+            &view,
+            true,
+            true,
+            12,
+            crate::rules::phobos_weeds_counter::WeedsCounterSideSettings::default(),
+            [1.0, 1.0, 0.0],
+        );
+        hud.finish(&font);
+        let glyphs: Vec<_> = hud.glyphs().copied().collect();
+        assert_eq!(glyphs.len(), 2, "one quad per digit, no label");
+        let width = font.text_width("12") as f32;
+        let expected_x = (view.panel_rect.x + view.panel_rect.w / 2.0 + 50.0 - width / 2.0).round();
+        assert_eq!(glyphs[0].position[0], expected_x);
+        assert_eq!(glyphs[0].position[1], view.panel_rect.y.round() + 2.0);
+    }
+
+    #[test]
+    fn the_weeds_counter_obeys_both_switches_and_the_side_offset() {
+        let font = digit_font();
+        let view = stock_view(0);
+        for (show, client) in [(false, true), (true, false)] {
+            let mut hud = TextHud::default();
+            hud.begin();
+            draw_weeds_counter(
+                &mut hud,
+                &font,
+                &view,
+                show,
+                client,
+                7,
+                Default::default(),
+                [1.0, 1.0, 0.0],
+            );
+            hud.finish(&font);
+            assert_eq!(hud.glyphs().count(), 0);
+        }
+
+        let side = crate::rules::phobos_weeds_counter::WeedsCounterSideSettings {
+            offset: [10, -4],
+            color: Some([255, 128, 0]),
+        };
+        let mut hud = TextHud::default();
+        hud.begin();
+        draw_weeds_counter(
+            &mut hud,
+            &font,
+            &view,
+            true,
+            true,
+            12,
+            side,
+            [1.0, 1.0, 0.0],
+        );
+        hud.finish(&font);
+        let first = hud.glyphs().next().copied().expect("a glyph");
+        let width = font.text_width("12") as f32;
+        let expected_x =
+            (view.panel_rect.x + view.panel_rect.w / 2.0 + 50.0 + 10.0 - width / 2.0).round();
+        assert_eq!(first.position[0], expected_x);
+        assert_eq!(first.position[1], view.panel_rect.y.round() + 2.0 - 4.0);
+        assert_eq!(first.tint, [1.0, 128.0 / 255.0, 0.0]);
+    }
+
+    #[test]
+    fn optional_grouping_only_formats_player_credits() {
+        let mut view = stock_view(12_345_678);
+        assert_eq!(credits_text(&view, "", None, false), "12345678");
+        assert_eq!(credits_text(&view, "", None, true), "12 345 678");
+        assert_eq!(credits_text(&view, "", Some("12345678"), true), "12345678");
+        view.credits = i32::MIN;
+        assert_eq!(credits_text(&view, "", None, true), "-2 147 483 648");
+        view.credits = 999;
+        assert_eq!(credits_text(&view, "", None, true), "999");
+        view.credits = 3_661;
+        view.observer = Some(Vec::new());
+        assert_eq!(
+            credits_text(&view, "%02d:%02d:%02d", None, true),
+            "01:01:01"
+        );
     }
 
     #[test]
@@ -236,7 +400,10 @@ mod tests {
         let ([x, _], width) = credits_pen(&font, "1", &view, spec, 167.0, TextAlign::Center);
         assert_eq!(width, 4);
         // 167/2 = 83, 4/2 = 2 → 81. Float halving would give 81.5.
-        assert_eq!(x, plate_x.round() + 81.0 + spec.place(SidebarPart::Money)[0]);
+        assert_eq!(
+            x,
+            plate_x.round() + 81.0 + spec.place(SidebarPart::Money)[0]
+        );
         assert_eq!(x.fract(), 0.0);
 
         // A fractional panel origin still resolves to a whole pixel.

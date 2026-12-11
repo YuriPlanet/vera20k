@@ -27,8 +27,9 @@
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
 //! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
-//! alternate fire FLH space/carrier gates (`[General]` and a TechnoType's
-//! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the live
+//! alternate fire FLH space/carrier gates and ports (`[General]` and a
+//! TechnoType's `AlternateFLH.OnTurret`, `AlternateFLH.ApplyVehicle` and
+//! ports from `AlternateFLH5` on), and the live
 //! radar invisibility by house (a TechnoType's `RadarInvisibleToHouse` when
 //! `RadarInvisible` is set), and the building-provided self-heal caps, sharing
 //! switches, pip frames/offsets and a TechnoType's `SelfHealGainType`, and
@@ -62,12 +63,26 @@
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
 //! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
-//! and `OreGathering.FramesPerDir`), and the power plant enhancers (a
+//! and `OreGathering.FramesPerDir`), the per-projectile gravity (a
+//! `[Projectiles]` entry's `Gravity=`), and the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
-//! `ShowSpawnsPips`).
+//! `ShowSpawnsPips`), crate improvements (`[CrateRules]` `CrateOnlyOnLand`,
+//! `UnitCrateVehicleCap`, `HealBaseNoScatter`, `FreeMCV.CreditsThreshold`, and
+//! a VehicleType's `CrateGoodie.RerollChance`), custom water wakes
+//! (`[General] Wake.Grapple`/`Wake.Sinking`, the four `[AudioVisual]`
+//! `*LocomotorMakesWake` switches and a TechnoType's
+//! `MakesWake`/`Wake`/`Wake.Grapple`/`Wake.Sinking`), and the warhead
+//! animation enhancements (a WarheadType's
+//! `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
+//! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
+//! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,
+//! `Conventional.IgnoreUnits`, `PlayAnimAboveSurface`, `PlayAnimUnderground`
+//! and `AnimZAdjust`, with the `[General]`
+//! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
+//! `WarheadAnimZAdjust` fallbacks).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

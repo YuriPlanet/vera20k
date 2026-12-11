@@ -21,12 +21,16 @@ on:
       - "docs/**"
       - "tools/build_docs_atlas.py"
       - "tools/docs_atlas_shell.json"
+      - "tools/code_stats.py"
+      - "tools/code_stats_shell.html"
       - ".github/workflows/docs-pages.yml"
   pull_request:
     paths:
       - "docs/**"
       - "tools/build_docs_atlas.py"
       - "tools/docs_atlas_shell.json"
+      - "tools/code_stats.py"
+      - "tools/code_stats_shell.html"
       - ".github/workflows/docs-pages.yml"
   schedule:
     - cron: "17 2 * * *"
@@ -64,13 +68,16 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - name: Keep the Atlas outputs out of git
+      - name: Keep generated Atlas and Stats outputs out of git
         # Resolving a conflict by keeping a generated file tracks it again,
         # whatever .gitignore says.
         run: |
-          extra=$(git ls-files docs/atlas | grep -v -x -e docs/atlas/review-state.json -e docs/atlas/translation-baseline.json || true)
+          extra=$(git ls-files docs/atlas docs/stats | grep -v -x \
+            -e docs/atlas/review-state.json \
+            -e docs/atlas/translation-baseline.json \
+            -e docs/stats/rust-grades.json || true)
           if [ -n "$extra" ]; then
-            echo "::error::Generated Atlas files are tracked. Untrack them with git rm --cached:"
+            echo "::error::Generated Atlas or Stats files are tracked. Untrack them with git rm --cached:"
             echo "$extra"
             exit 1
           fi
@@ -79,6 +86,8 @@ jobs:
           python-version: "3.12"
       - name: Build the Atlas
         run: python -m tools.build_docs_atlas
+      - name: Build Engine Stats and Rust Health
+        run: python -m tools.code_stats build
       - if: env.PUBLISH == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
