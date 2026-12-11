@@ -80,9 +80,6 @@ VERA20K สร้างโดยเกมเมอร์ เพื่อเก�
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="การทดสอบไลบรารีบน Linux ครั้งล่าสุด (สั่งรันด้วยตนเอง)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="การทดสอบไลบรารีบน Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="การทดสอบไลบรารีบน Windows ครั้งล่าสุด (สั่งรันด้วยตนเอง)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="การทดสอบไลบรารีบน Windows" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/" title="จำนวนบรรทัดโค้ด Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="จำนวนบรรทัดโค้ด Rust" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="เกรดสุขภาพโค้ด Rust โดย AI"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="เกรดสุขภาพโค้ด Rust โดย AI" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="หนี้ทางเทคนิคโดย AI"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="หนี้ทางเทคนิคโดย AI" height="23" align="middle"></a>
 </p>
 
 สิ่งที่ต้องมี:

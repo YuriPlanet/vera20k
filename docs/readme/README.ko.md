@@ -81,9 +81,6 @@ Windows, macOS, Linux용 데스크톱 설치 파일은 계속 이 저장소에�
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="최신 Linux 라이브러리 테스트 실행 결과 (수동 실행)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux 라이브러리 테스트" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="최신 Windows 라이브러리 테스트 실행 결과 (수동 실행)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows 라이브러리 테스트" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Rust 코드 라인 수"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Rust 코드 라인 수" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="AI Rust 코드 건강 등급"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="AI Rust 코드 건강 등급" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="AI 기술 부채 비율"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="AI 기술 부채 비율" height="23" align="middle"></a>
 </p>
 
 다음 항목이 필요합니다.

@@ -5,86 +5,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VERA20K · Repository Statistics</title>
 <style>
-:root {
-  --bg: #ffffff;
-  --surface: #fafbfc;
-  --line: #dce4ec;
-  --text: #0f1f2e;
-  --muted: #52667a;
-  --faint: #7b8fa3;
-  --blue: #3b6e9c;
-  --blue-bg: #f0f5fa;
-  --green: #3d7a5a;
-  --green-bg: #eef8f3;
-  --rose: #b8564d;
-  --rose-bg: #fdf3f2;
-  --amber: #b7791f;
-  --amber-bg: #fef9ec;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-}
-* { box-sizing: border-box; }
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--sans);
-  font-size: 14.5px;
-  line-height: 1.55;
+  background: #ffffff;
+  color: #111827;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
-a { color: var(--blue); text-decoration: none; }
+a { color: #1d4ed8; text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-.wrap { max-width: 940px; margin: 0 auto; padding: 28px 20px 72px; }
+.wrap { max-width: 900px; margin: 0 auto; padding: 28px 16px 64px; }
 
 .top {
   display: flex; align-items: baseline; justify-content: space-between;
-  gap: 16px; flex-wrap: wrap; padding-bottom: 18px; margin-bottom: 22px;
-  border-bottom: 1px solid var(--line);
+  gap: 12px; flex-wrap: wrap; margin-bottom: 18px;
 }
-.top h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
-.top h1 span { font-weight: 400; color: var(--muted); }
-.top-links { display: flex; align-items: center; gap: 16px; font-size: 13px; color: var(--muted); }
+.top h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.top-links { display: flex; gap: 16px; font-size: 13px; color: #6b7280; }
 
-.summary-svg { display: block; width: 100%; height: auto; margin-bottom: 32px; }
+.figure { display: block; width: 100%; height: auto; margin-bottom: 32px; }
 
-h2 { margin: 32px 0 12px; font-size: 16.5px; font-weight: 600; color: var(--text); }
-.sub-note { margin: -8px 0 14px; font-size: 13px; color: var(--muted); }
+h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
 
-.pillars {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 12px;
-}
-.p-card {
-  padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--surface);
-}
-.p-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 7px; }
-.p-top b { font-size: 13.5px; }
-.p-top span { font-family: var(--mono); font-size: 13px; font-weight: 600; }
-.bar { height: 7px; background: #e6edf3; border-radius: 4px; overflow: hidden; }
-.bar i { display: block; height: 100%; border-radius: 4px; }
-.p-desc { margin-top: 7px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; border-top: 1px solid #e5e7eb; }
+th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+th { font-weight: 600; color: #4b5563; background: #fafafa; border-bottom: 1px solid #e5e7eb; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; color: #374151; }
+.note { color: #4b5563; }
+.note code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #111827; }
 
-.table-wrap { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #edf1f5; vertical-align: top; }
-th { background: var(--surface); font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-tr:last-child td { border-bottom: 0; }
-tr:hover td { background: #f8fafd; }
-.num { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
-.badge {
-  display: inline-block; padding: 2px 8px; border-radius: 6px;
-  font-family: var(--mono); font-size: 12px; font-weight: 600;
-}
-.b-good { background: var(--green-bg); color: var(--green); }
-.b-mid  { background: var(--amber-bg); color: var(--amber); }
-.b-low  { background: var(--rose-bg);  color: var(--rose); }
-.focus-note { font-size: 12.5px; color: var(--muted); }
-.focus-note code { font-family: var(--mono); font-size: 11.5px; color: var(--blue); }
-
-@media (max-width: 700px) {
+@media (max-width: 680px) {
   .hide-sm { display: none; }
 }
 </style>
@@ -92,7 +45,7 @@ tr:hover td { background: #f8fafd; }
 <body>
 <main class="wrap">
   <header class="top">
-    <h1>VERA20K <span>· Repository Statistics</span></h1>
+    <h1>VERA20K Statistics</h1>
     <div class="top-links">
       <span id="updated-meta"></span>
       <a href="../atlas/">Docs Atlas</a>
@@ -100,28 +53,22 @@ tr:hover td { background: #f8fafd; }
     </div>
   </header>
 
-  <img class="summary-svg" src="./repo-stats.svg" alt="VERA20K repository statistics summary">
+  <img class="figure" src="./repo-stats.svg" alt="VERA20K lines of Rust and code quality gauges">
 
-  <h2>Code Quality Breakdown</h2>
-  <p class="sub-note">AI review across 35 engine subsystems, weighted by lines of code.</p>
-  <section class="pillars" id="pillars"></section>
-
-  <h2>Technical Debt by Engine Area</h2>
-  <p class="sub-note">Sorted by highest technical debt first so contributors can spot the best refactoring targets.</p>
-  <div class="table-wrap" id="subsystems">
-    <table>
-      <thead>
-        <tr>
-          <th>Area</th>
-          <th>Lines of Rust</th>
-          <th>Quality</th>
-          <th>Tech Debt</th>
-          <th class="hide-sm">Main Refactoring Focus</th>
-        </tr>
-      </thead>
-      <tbody id="rows"></tbody>
-    </table>
-  </div>
+  <h2 id="subsystems">Subsystems</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Subsystem</th>
+        <th>Engine</th>
+        <th>Tests</th>
+        <th>Score</th>
+        <th>Debt</th>
+        <th class="hide-sm">Top Refactoring Target</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
 </main>
 
 <script id="stats-data" type="application/json">__VERA20K_STATS_PAYLOAD__</script>
@@ -144,26 +91,8 @@ tr:hover td { background: #f8fafd; }
     if (n >= 1e3) return Math.round(n / 1e3) + "k";
     return String(n);
   }
-  function barColor(score) {
-    if (score >= 84) return "var(--green)";
-    if (score >= 76) return "var(--blue)";
-    return "var(--rose)";
-  }
-  function badgeCls(score) {
-    if (score >= 84) return "b-good";
-    if (score >= 76) return "b-mid";
-    return "b-low";
-  }
 
-  document.getElementById("updated-meta").textContent = "Updated " + S.date + " (" + S.commit + ")";
-
-  document.getElementById("pillars").innerHTML = DATA.pillars.map(function(p) {
-    return '<div class="p-card">' +
-      '<div class="p-top"><b>' + esc(p.label) + '</b><span style="color:' + barColor(p.score) + '">' + Math.round(p.score) + ' / 100</span></div>' +
-      '<div class="bar"><i style="width:' + Math.min(100, p.score) + '%;background:' + barColor(p.score) + '"></i></div>' +
-      '<div class="p-desc">' + esc(p.description) + '</div>' +
-    '</div>';
-  }).join("");
+  document.getElementById("updated-meta").textContent = S.date + " · " + S.commit;
 
   var subs = DATA.subsystems.slice().sort(function(a, b) {
     return (b.ai.tech_debt_pct || 0) - (a.ai.tech_debt_pct || 0) || b.total_sloc - a.total_sloc;
@@ -172,14 +101,15 @@ tr:hover td { background: #f8fafd; }
   document.getElementById("rows").innerHTML = subs.map(function(s) {
     var item = (s.ai.debt_items && s.ai.debt_items.length) ? s.ai.debt_items[0] : null;
     var noteHtml = item
-      ? (item.file ? '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(item.file) + '"><code>' + esc(item.file) + '</code></a> — ' : '') + esc(item.issue)
+      ? (item.file ? '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(item.file) + '"><code>' + esc(item.file) + '</code></a>: ' : '') + esc(item.issue)
       : esc(s.ai.summary || "");
     return '<tr>' +
-      '<td><b>' + esc(s.title) + '</b></td>' +
-      '<td class="num">' + fmtCompact(s.total_sloc) + ' <span style="color:var(--faint)">(' + fmtCompact(s.prod_sloc) + ' + ' + fmtCompact(s.test_sloc) + ' test)</span></td>' +
-      '<td><span class="badge ' + badgeCls(s.ai.score || 0) + '">' + esc(s.ai.grade) + ' · ' + Math.round(s.ai.score || 0) + '</span></td>' +
-      '<td class="num" style="color:var(--rose);font-weight:600">' + Math.round(s.ai.tech_debt_pct || 0) + '%</td>' +
-      '<td class="focus-note hide-sm">' + noteHtml + '</td>' +
+      '<td>' + esc(s.id) + '</td>' +
+      '<td class="num">' + fmtCompact(s.prod_sloc) + '</td>' +
+      '<td class="num">' + fmtCompact(s.test_sloc) + '</td>' +
+      '<td class="num">' + (s.ai.score != null ? Math.round(s.ai.score) : "—") + '</td>' +
+      '<td class="num">' + (s.ai.tech_debt_pct != null ? Math.round(s.ai.tech_debt_pct) + "%" : "—") + '</td>' +
+      '<td class="note hide-sm">' + noteHtml + '</td>' +
     '</tr>';
   }).join("");
 })();

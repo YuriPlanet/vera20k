@@ -79,9 +79,6 @@ Windows、macOS 和 Linux 的桌面安裝程式目前仍在本倉庫建置。
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="最近一次手動執行的 Linux 庫測試"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux 庫測試" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="最近一次手動執行的 Windows 庫測試"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows 庫測試" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Rust 程式碼行數"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Rust 程式碼行數" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="AI Rust 程式碼健康評級"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="AI Rust 程式碼健康評級" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="AI 技術債務比例"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="AI 技術債務比例" height="23" align="middle"></a>
 </p>
 
 你需要：

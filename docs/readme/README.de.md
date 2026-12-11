@@ -85,9 +85,6 @@ Die Desktop-Installer für Windows, macOS und Linux werden weiterhin hier gebaut
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Letzter Testlauf der Bibliothek unter Linux (manuell gestartet)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Bibliothekstests unter Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Letzter Testlauf der Bibliothek unter Windows (manuell gestartet)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Bibliothekstests unter Windows" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Zeilen Rust-Code"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Zeilen Rust-Code" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="KI-Note für Rust-Codequalität"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="KI-Note für Rust-Codequalität" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="Technische Schulden (KI)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="Technische Schulden (KI)" height="23" align="middle"></a>
 </p>
 
 Du brauchst:

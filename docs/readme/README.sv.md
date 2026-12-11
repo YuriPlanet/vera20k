@@ -83,9 +83,6 @@ Skrivbordsinstallationerna för Windows, macOS och Linux byggs fortfarande här.
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Senaste körningen av bibliotekstesterna för Linux (startas manuellt)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Bibliotekstester för Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Senaste körningen av bibliotekstesterna för Windows (startas manuellt)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Bibliotekstester för Windows" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Rader Rust-kod"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Rader Rust-kod" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="AI-betyg för Rust-kodhälsa"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="AI-betyg för Rust-kodhälsa" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="Teknisk skuld (AI)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="Teknisk skuld (AI)" height="23" align="middle"></a>
 </p>
 
 Du behöver:

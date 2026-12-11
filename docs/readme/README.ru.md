@@ -83,9 +83,6 @@ VERA20K делают игроки для игроков, и последнее �
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Последний запуск тестов библиотеки на Linux (запускаются вручную)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Тесты библиотеки на Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Последний запуск тестов библиотеки на Windows (запускаются вручную)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Тесты библиотеки на Windows" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Строки кода на Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Строки кода на Rust" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="ИИ-оценка качества кода Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="ИИ-оценка качества кода Rust" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="Технический долг (ИИ)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="Технический долг (ИИ)" height="23" align="middle"></a>
 </p>
 
 Понадобится:

@@ -85,9 +85,6 @@ Los instaladores de escritorio para Windows, macOS y Linux se siguen compilando 
 <p dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Última ejecución de las pruebas de la biblioteca en Linux (se inicia manualmente)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Pruebas de la biblioteca en Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Última ejecución de las pruebas de la biblioteca en Windows (se inicia manualmente)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Pruebas de la biblioteca en Windows" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/" title="Líneas de código Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-loc.svg" alt="Líneas de código Rust" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#pillars" title="Calificación IA de salud de código Rust"><img src="https://yuriplanet.github.io/vera20k/stats/badges/rust-health.svg" alt="Calificación IA de salud de código Rust" height="23" align="middle"></a>
-  <a href="https://yuriplanet.github.io/vera20k/stats/#subsystems" title="Deuda técnica (IA)"><img src="https://yuriplanet.github.io/vera20k/stats/badges/tech-debt.svg" alt="Deuda técnica (IA)" height="23" align="middle"></a>
 </p>
 
 Necesitas:
