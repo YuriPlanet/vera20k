@@ -125,7 +125,12 @@ impl StockParts {
 pub(crate) fn money_value_text(match_state: &MatchState) -> Option<String> {
     match match_state.match_presentation.stock_parts.money.value {
         TextValue::Credits => None,
-        value => Some(value_text(match_state, value)),
+        value => Some(value_text(
+            &match_state.session,
+            &match_state.sim_runtime,
+            &match_state.match_presentation,
+            value,
+        )),
     }
 }
 
@@ -231,12 +236,14 @@ impl Written<'_> {
 }
 
 /// What a text part shows now.
-pub(crate) fn value_text(match_state: &MatchState, value: TextValue) -> String {
-    let view = crate::app::presentation::sidebar_render::current_sidebar_view(
-        &match_state.match_presentation,
-    );
-    let sim = match_state
-        .sim_runtime
+pub(crate) fn value_text(
+    session: &crate::app::match_runtime::session::MatchSession,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    presentation: &MatchPresentationState,
+    value: TextValue,
+) -> String {
+    let view = crate::app::presentation::sidebar_render::current_sidebar_view(presentation);
+    let sim = sim_runtime
         .presentation()
         .map(|runtime| &runtime.simulation);
     let house = || {
@@ -249,11 +256,7 @@ pub(crate) fn value_text(match_state: &MatchState, value: TextValue) -> String {
         }
         TextValue::Power => view.map_or(0, |view| view.power_produced).to_string(),
         TextValue::Drain => view.map_or(0, |view| view.power_drained).to_string(),
-        TextValue::Name => match_state
-            .session
-            .local_player_name()
-            .unwrap_or_default()
-            .to_owned(),
+        TextValue::Name => session.local_player_name().unwrap_or_default().to_owned(),
         // Fifteen frames to the second, as the timers count.
         TextValue::Time => crate::app::presentation::super_timers::time_text(
             sim.map_or(0, |sim| (sim.session().binary_frame() / 15) as i32),
@@ -342,7 +345,12 @@ pub(crate) fn placed(
                 AddedKind::Text { shows } => {
                     let text = match (written.and_then(|w| w.text(Prop::Label)), shows) {
                         (Some(label), _) => label_text(strings, label),
-                        (None, TextShows::Value(value)) => value_text(match_state, *value),
+                        (None, TextShows::Value(value)) => value_text(
+                            &match_state.session,
+                            &match_state.sim_runtime,
+                            &match_state.match_presentation,
+                            *value,
+                        ),
                         (None, TextShows::Label(label)) => label_text(strings, label),
                     };
                     (text, false, None)

@@ -892,7 +892,10 @@ pub(crate) fn in_game_key_edge(
         && !edge.repeat
         && !locked
         && !paused_at_event
-        && crate::app::ui_modules::key_escape(state)
+        && crate::app::ui_modules::key_escape(
+            &mut state.match_state.ui_modules,
+            &state.match_state.match_presentation,
+        )
     {
         return;
     }
@@ -1046,7 +1049,12 @@ pub(crate) fn in_game_key_edge(
         && resolution == hotkeys::HotkeyResolution::Unhandled
     {
         let modifiers = state.match_state.input.hotkey_modifiers();
-        crate::app::ui_modules::key_unused(state, binding_key, edge.location, modifiers);
+        crate::app::ui_modules::key_unused(
+            &mut state.match_state.ui_modules,
+            binding_key,
+            edge.location,
+            modifiers,
+        );
     }
     // Paused capture changes no held-key state, even on the closing Escape.
     if paused_at_event {
@@ -1310,7 +1318,18 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     // Client module nodes lie over the match: a press on a clickable one, a
     // press that dismisses one, or a map click a module captures never
     // reaches the chrome or the battlefield (RFC 0001 section 10).
-    if crate::app::ui_modules::pointer_button(state, button, pressed) {
+    if crate::app::ui_modules::pointer_button(
+        &state.platform,
+        &state.renderer,
+        &state.frontend.screen,
+        &mut state.match_state.ui_modules,
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
+        &mut state.match_state.match_presentation,
+        &state.settings,
+        button,
+        pressed,
+    ) {
         return;
     }
     // The stock tactical handler has no middle-button case. VERA's optional
@@ -1728,7 +1747,16 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         return;
     }
     // Client module nodes follow the pointer (`Hover`) before the game does.
-    crate::app::ui_modules::pointer_moved(state);
+    crate::app::ui_modules::pointer_moved(
+        &state.platform,
+        &state.renderer,
+        &state.frontend.screen,
+        &mut state.match_state.ui_modules,
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
+        &state.match_state.match_presentation,
+        &state.settings,
+    );
     // Minimap: gamemd re-centers only on press edges and ignores held motion
     // (decompile 0x006539D0: `param_1 & 0x22` early-out). The touch HUD is the
     // exception: a finger held on its small radar follows the finger, and the
@@ -1923,8 +1951,10 @@ pub(crate) fn watching_mouse(
     let over_minimap = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        &match_state.sim_runtime,
+        &match_state.input,
+        &match_state.match_presentation,
         crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,

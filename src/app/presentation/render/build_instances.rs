@@ -1287,7 +1287,7 @@ pub(super) fn prepare_minimap(
                 minimap.needs_playfield_reconcile(playfield_bounds, playfield_revision)
             });
     if needs_playfield_reconcile {
-        let overlay_data = crate::app::loading::transitions::build_minimap_overlay_data(
+        let overlay_data = crate::app::presentation::overlay_index::build_minimap_overlay_data(
             match_state.match_presentation.overlays.as_slice(),
             &match_state.match_presentation.terrain_objects,
             crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
@@ -1870,8 +1870,10 @@ pub(super) fn build_sidebar_instances(
         // An Ares extra side draws a stock side's geometry and theme.
         let extra_side_accent = chrome
             .filter(|_| {
-                crate::app::presentation::sidebar_render::current_sidebar_side(match_state, rules)
-                    > 2
+                crate::app::presentation::sidebar_render::current_sidebar_side(
+                    &match_state.sim_runtime,
+                    rules,
+                ) > 2
             })
             .and_then(|chrome| chrome.accent());
         let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
@@ -1918,8 +1920,9 @@ pub(super) fn build_sidebar_instances(
     let minimap_rect = active_minimap_screen_rect(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        &match_state.sim_runtime,
+        &match_state.match_presentation,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
@@ -2278,8 +2281,10 @@ pub(super) fn build_sidebar_instances(
             shell_rules,
             match_state.sim_runtime.rules(),
         );
-        let side_index =
-            crate::app::presentation::sidebar_render::current_sidebar_side(match_state, rules);
+        let side_index = crate::app::presentation::sidebar_render::current_sidebar_side(
+            &match_state.sim_runtime,
+            rules,
+        );
         let custom_side_tint = (side_index >= 3)
             .then(|| rules.and_then(|rules| rules.side_tooltip_color(side_index)))
             .flatten()

@@ -1464,7 +1464,8 @@ fn after_frame(
     // What the frame sent client modules waits for the next render frame
     // (`ui_modules`); taken first, before a draw captures the frame again.
     if frame_committed {
-        crate::app::ui_modules::collect_sim_outbox(match_state);
+        let mut view = match_state.presentation_mut();
+        crate::app::ui_modules::collect_sim_outbox(&mut view);
     }
     #[cfg(feature = "telemetry-dashboard")]
     if frame_committed && diag.telemetry_active() {

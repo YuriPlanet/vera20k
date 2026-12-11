@@ -562,10 +562,45 @@ impl App {
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
             {
-                while let Some(step) = crate::app::mobile_hud::step_next_command(state) {
+                loop {
+                    let step = {
+                        let frontend = state
+                            .frontend
+                            .presentation_view(state.match_state.session_mode());
+                        let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                            platform: &state.platform,
+                            config: &state.config,
+                            renderer: &mut state.renderer,
+                            diag: &state.diag,
+                            frontend,
+                            match_state: state.match_state.presentation_mut(),
+                            shell_rules: &state.shell_rules,
+                            process_assets: &state.process_assets,
+                            strings: &state.strings,
+                            sfx_player: &mut state.audio.sfx_player,
+                            settings: &state.settings,
+                        };
+                        crate::app::mobile_hud::step_next_command(&mut ctx)
+                    };
+                    let Some(step) = step else {
+                        break;
+                    };
                     match step {
                         crate::app::mobile_hud::HudStep::Chat(line) => {
                             crate::app::input_driver::chat_send_line(state, &line);
+                        }
+                        crate::app::mobile_hud::HudStep::Click(button) => {
+                            use winit::event::ElementState;
+                            crate::app::input_driver::handle_mouse_input(
+                                state,
+                                button,
+                                ElementState::Pressed,
+                            );
+                            crate::app::input_driver::handle_mouse_input(
+                                state,
+                                button,
+                                ElementState::Released,
+                            );
                         }
                         crate::app::mobile_hud::HudStep::Action(dispatch) => {
                             if let Some(kind) =
@@ -589,12 +624,53 @@ impl App {
                                     dispatch,
                                 )
                             {
-                                crate::app::mobile_hud::keep_category(state, &kind);
+                                let frontend = state
+                                    .frontend
+                                    .presentation_view(state.match_state.session_mode());
+                                let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                                    platform: &state.platform,
+                                    config: &state.config,
+                                    renderer: &mut state.renderer,
+                                    diag: &state.diag,
+                                    frontend,
+                                    match_state: state.match_state.presentation_mut(),
+                                    shell_rules: &state.shell_rules,
+                                    process_assets: &state.process_assets,
+                                    strings: &state.strings,
+                                    sfx_player: &mut state.audio.sfx_player,
+                                    settings: &state.settings,
+                                };
+                                crate::app::mobile_hud::keep_category(&mut ctx, &kind);
                             }
                         }
                     }
                 }
-                crate::app::mobile_hud::finish_tick(state);
+                let begin_held_box_press = {
+                    let frontend = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
+                    let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                        platform: &state.platform,
+                        config: &state.config,
+                        renderer: &mut state.renderer,
+                        diag: &state.diag,
+                        frontend,
+                        match_state: state.match_state.presentation_mut(),
+                        shell_rules: &state.shell_rules,
+                        process_assets: &state.process_assets,
+                        strings: &state.strings,
+                        sfx_player: &mut state.audio.sfx_player,
+                        settings: &state.settings,
+                    };
+                    crate::app::mobile_hud::finish_tick(&mut ctx)
+                };
+                if begin_held_box_press {
+                    crate::app::input_driver::handle_mouse_input(
+                        state,
+                        winit::event::MouseButton::Left,
+                        winit::event::ElementState::Pressed,
+                    );
+                }
             }
             #[cfg(target_os = "android")]
             if let Some(request) = crate::app::mobile_hud::take_leave_request() {
@@ -661,10 +737,45 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         {
-            while let Some(step) = crate::app::mobile_hud::step_next_command(state) {
+            loop {
+                let step = {
+                    let frontend = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
+                    let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                        platform: &state.platform,
+                        config: &state.config,
+                        renderer: &mut state.renderer,
+                        diag: &state.diag,
+                        frontend,
+                        match_state: state.match_state.presentation_mut(),
+                        shell_rules: &state.shell_rules,
+                        process_assets: &state.process_assets,
+                        strings: &state.strings,
+                        sfx_player: &mut state.audio.sfx_player,
+                        settings: &state.settings,
+                    };
+                    crate::app::mobile_hud::step_next_command(&mut ctx)
+                };
+                let Some(step) = step else {
+                    break;
+                };
                 match step {
                     crate::app::mobile_hud::HudStep::Chat(line) => {
                         crate::app::input_driver::chat_send_line(state, &line);
+                    }
+                    crate::app::mobile_hud::HudStep::Click(button) => {
+                        use winit::event::ElementState;
+                        crate::app::input_driver::handle_mouse_input(
+                            state,
+                            button,
+                            ElementState::Pressed,
+                        );
+                        crate::app::input_driver::handle_mouse_input(
+                            state,
+                            button,
+                            ElementState::Released,
+                        );
                     }
                     crate::app::mobile_hud::HudStep::Action(dispatch) => {
                         if let Some(kind) =
@@ -688,12 +799,53 @@ impl App {
                                 dispatch,
                             )
                         {
-                            crate::app::mobile_hud::keep_category(state, &kind);
+                            let frontend = state
+                                .frontend
+                                .presentation_view(state.match_state.session_mode());
+                            let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                                platform: &state.platform,
+                                config: &state.config,
+                                renderer: &mut state.renderer,
+                                diag: &state.diag,
+                                frontend,
+                                match_state: state.match_state.presentation_mut(),
+                                shell_rules: &state.shell_rules,
+                                process_assets: &state.process_assets,
+                                strings: &state.strings,
+                                sfx_player: &mut state.audio.sfx_player,
+                                settings: &state.settings,
+                            };
+                            crate::app::mobile_hud::keep_category(&mut ctx, &kind);
                         }
                     }
                 }
             }
-            crate::app::mobile_hud::finish_tick(state);
+            let begin_held_box_press = {
+                let frontend = state
+                    .frontend
+                    .presentation_view(state.match_state.session_mode());
+                let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                    platform: &state.platform,
+                    config: &state.config,
+                    renderer: &mut state.renderer,
+                    diag: &state.diag,
+                    frontend,
+                    match_state: state.match_state.presentation_mut(),
+                    shell_rules: &state.shell_rules,
+                    process_assets: &state.process_assets,
+                    strings: &state.strings,
+                    sfx_player: &mut state.audio.sfx_player,
+                    settings: &state.settings,
+                };
+                crate::app::mobile_hud::finish_tick(&mut ctx)
+            };
+            if begin_held_box_press {
+                crate::app::input_driver::handle_mouse_input(
+                    state,
+                    winit::event::MouseButton::Left,
+                    winit::event::ElementState::Pressed,
+                );
+            }
         }
         #[cfg(any(
             target_os = "android",
@@ -1740,7 +1892,26 @@ impl App {
         // Client extension modules (`ui.wasm`): their events and render call
         // follow the frame's service, so the picture judged below shows what
         // they changed and their console lines join this frame's messages.
-        for command in crate::app::ui_modules::render_frame(state) {
+        let module_commands = {
+            let frontend = state
+                .frontend
+                .presentation_view(state.match_state.session_mode());
+            let mut ctx = crate::app::ui_modules::UiModuleCtx {
+                platform: &state.platform,
+                config: &state.config,
+                renderer: &state.renderer,
+                diag: &state.diag,
+                frontend,
+                match_state: state.match_state.presentation_mut(),
+                shell_rules: &state.shell_rules,
+                process_assets: &state.process_assets,
+                strings: &state.strings,
+                sfx_player: &mut state.audio.sfx_player,
+                settings: &state.settings,
+            };
+            crate::app::ui_modules::render_frame(&mut ctx)
+        };
+        for command in module_commands {
             crate::app::in_game_dispatch::run_button_command(
                 &mut state.platform,
                 &state.config,

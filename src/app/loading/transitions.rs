@@ -521,8 +521,10 @@ pub(crate) fn build_beacon_art(
     // Full_Init 687BB2 -> Init_BeaconArt 4309D0, after 68781F mounted the
     // side's MIX group; each row's ColorScheme is its House's (+0x16054),
     // whose Convert Init_Theater rebuilt from UNIT%s.PAL (534D77).
-    let beacon_side =
-        crate::app::presentation::sidebar_render::current_sidebar_side(match_state, rules);
+    let beacon_side = crate::app::presentation::sidebar_render::current_sidebar_side(
+        &match_state.sim_runtime,
+        rules,
+    );
     let beacon_ares = rules.is_some_and(|rules| rules.ares());
     process_assets.manager().and_then(|assets| {
         let runtime = match_state.sim_runtime.runtime()?;
@@ -1021,7 +1023,30 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     // The match's client modules, now that the world, its rules modules and
     // its chrome exist: loaded and `client_init` run here, `client_on_start`
     // with the first frame the match draws (`ui_modules::render_frame`).
-    crate::app::ui_modules::install(state, result.scenario.ui_modules);
+    let mod_key = state
+        .frontend
+        .mods
+        .active
+        .as_ref()
+        .map(|active| crate::app::mods::name_and_version(active.dir.path(), &active.folder).0)
+        .unwrap_or_else(|| "RA2".to_owned());
+    let frontend = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
+    let mut ui_ctx = crate::app::ui_modules::UiModuleCtx {
+        platform: &state.platform,
+        config: &state.config,
+        renderer: &state.renderer,
+        diag: &state.diag,
+        frontend,
+        match_state: state.match_state.presentation_mut(),
+        shell_rules: &state.shell_rules,
+        process_assets: &state.process_assets,
+        strings: &state.strings,
+        sfx_player: &mut state.audio.sfx_player,
+        settings: &state.settings,
+    };
+    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, result.scenario.ui_modules);
 
     // `Start_Scenario @ 0x00683AB0` after `Read_Scenario`: `[Basic] Theme`
     // resolves through `From_Name` (`0x004758F0`); -1 -> `Stop(fade=1)` of the
@@ -1292,43 +1317,7 @@ fn install_watcher(
 
 /// Build overlay classification data for the minimap from map overlay entries.
 ///
-/// Carries parsed native overlay flags/IDs and the current OverlayData frame;
-/// only the Ore-v-Gem display label uses the stock three-character name family.
-/// `CellClass::GetRadarColor` source selection does not consume that label.
-pub(crate) fn build_minimap_overlay_data(
-    overlays: &[crate::map::overlay::OverlayEntry],
-    terrain_objects: &[crate::map::overlay::TerrainObject],
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-) -> Vec<crate::render::radar::minimap::MinimapOverlayDatum> {
-    use crate::render::radar::minimap::{
-        MinimapCellRadarSource, MinimapOverlayDatum, OverlayClassification, minimap_overlay_datum,
-    };
-
-    let mut data = Vec::with_capacity(overlays.len() + terrain_objects.len());
-
-    for entry in overlays {
-        data.push(minimap_overlay_datum(
-            entry.rx,
-            entry.ry,
-            entry.overlay_id,
-            entry.frame,
-            overlay_registry,
-            rules,
-        ));
-    }
-
-    for obj in terrain_objects {
-        data.push(MinimapOverlayDatum {
-            rx: obj.rx,
-            ry: obj.ry,
-            classification: OverlayClassification::TerrainObject,
-            source: MinimapCellRadarSource::TerrainObject,
-        });
-    }
-
-    data
-}
+pub(crate) use crate::app::presentation::overlay_index::build_minimap_overlay_data;
 
 /// Clear the screen to the background color (no depth buffer).
 pub(crate) fn clear_screen(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {

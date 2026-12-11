@@ -460,6 +460,29 @@ pub(crate) fn commit_prepared_load(
         ),
         _ => Default::default(),
     };
-    crate::app::ui_modules::install(state, ui_sources);
+    let mod_key = state
+        .frontend
+        .mods
+        .active
+        .as_ref()
+        .map(|active| crate::app::mods::name_and_version(active.dir.path(), &active.folder).0)
+        .unwrap_or_else(|| "RA2".to_owned());
+    let frontend = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
+    let mut ui_ctx = crate::app::ui_modules::UiModuleCtx {
+        platform: &state.platform,
+        config: &state.config,
+        renderer: &state.renderer,
+        diag: &state.diag,
+        frontend,
+        match_state: state.match_state.presentation_mut(),
+        shell_rules: &state.shell_rules,
+        process_assets: &state.process_assets,
+        strings: &state.strings,
+        sfx_player: &mut state.audio.sfx_player,
+        settings: &state.settings,
+    };
+    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources);
     log::info!("Load: restored simulation from {}", path.display());
 }

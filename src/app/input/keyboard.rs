@@ -317,7 +317,7 @@ fn reload(
     } else {
         crate::app::persistence::keyboard::reload(config.paths.settings_dir(), archive)
     };
-    crate::app::ui_modules::rebind_game_keys(match_state);
+    crate::app::ui_modules::rebind_game_keys(&mut match_state.ui_modules, &match_state.input);
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyboardExit {
@@ -530,7 +530,10 @@ fn activate(state: &mut AppState, id: KeyboardButton) {
             dialog.captured = 0;
             dialog.current_owner_visible = false;
             // Module hotkeys yield to the new binding (RFC 0001 section 10).
-            crate::app::ui_modules::rebind_game_keys(&mut state.match_state);
+            crate::app::ui_modules::rebind_game_keys(
+                &mut state.match_state.ui_modules,
+                &state.match_state.input,
+            );
         }
     }
 }

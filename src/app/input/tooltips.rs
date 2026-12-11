@@ -1123,7 +1123,7 @@ pub(crate) fn build_tooltip_instances(
             runtime
                 .resources
                 .rules
-                .side_tooltip_color(current_sidebar_side(match_state, rules))
+                .side_tooltip_color(current_sidebar_side(&match_state.sim_runtime, rules))
         })
         .map(|rgb| rgb.map(|channel| f32::from(channel) / 255.0))
         .unwrap_or_else(|| {

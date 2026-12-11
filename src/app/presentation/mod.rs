@@ -65,6 +65,7 @@ pub(crate) mod target_lines;
 pub(crate) mod ui_overlays;
 pub(crate) mod unit_motion;
 pub(crate) mod window_ui;
+pub(crate) mod world;
 
 #[cfg(all(test, any(tests_app_presentation, tests_app_presentation_render)))]
 mod passenger_pip_tests;

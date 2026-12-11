@@ -46,8 +46,9 @@ use std::ops::Range;
 
 use vera20k_gui::{Gui, Layer, NodeId, NodeKind, Prop, Rect, Value};
 
-use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::layout_parts::{PartsHud, Placed};
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::PresentationMatchMut;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -188,7 +189,7 @@ fn label_text(csf: Option<&CsfFile>, label: &str) -> String {
 pub(crate) fn build(
     renderer: &mut RendererState,
     screen_kind: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -198,15 +199,24 @@ pub(crate) fn build(
         return;
     };
     let values = ui.tree.shows_values().then(|| {
-        TextValue::ALL
-            .map(|value| crate::app::presentation::layout_parts::value_text(match_state, value))
+        TextValue::ALL.map(|value| {
+            crate::app::presentation::layout_parts::value_text(
+                match_state.session,
+                match_state.sim_runtime,
+                match_state.match_presentation,
+                value,
+            )
+        })
     });
     let rules = crate::app::shell_rules::active_rules(
         rules_source,
         shell_rules,
         match_state.sim_runtime.rules(),
     );
-    let side = crate::app::presentation::sidebar_render::current_sidebar_side(match_state, rules);
+    let side = crate::app::presentation::sidebar_render::current_sidebar_side(
+        match_state.sim_runtime,
+        rules,
+    );
     let screen = Rect::new(
         0,
         0,
@@ -219,14 +229,10 @@ pub(crate) fn build(
     // The frame's instances follow the world camera's scroll, which the UI
     // camera takes back off (as the layout's parts over the battlefield).
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
-    let crate::app::match_runtime::state::MatchState {
-        ui_modules,
-        match_presentation,
-        ..
-    } = match_state;
-    let Some(ui) = ui_modules.as_mut() else {
+    let Some(ui) = match_state.ui_modules.as_mut() else {
         return;
     };
+    let match_presentation = &mut *match_state.match_presentation;
     // The pictures named since the last frame: a picture file as the file
     // shows it, any other as the side's sidebar draws its own.
     let source = match_presentation.sidebar_chrome.as_ref().and_then(|set| {
@@ -481,11 +487,11 @@ pub(crate) fn upload(ui: &UiModules, pool: &mut RecordedUploads<'_>) {
 /// before; without, one stretch of all. A layer without a picture file is
 /// one stretch in the frame's pass.
 pub(crate) fn stretches(
-    match_state: &MatchState,
+    ui_modules: Option<&UiModules>,
     layer: ModuleLayer,
     exact: bool,
 ) -> Vec<(bool, Range<usize>)> {
-    let Some(ui) = match_state.ui_modules.as_ref() else {
+    let Some(ui) = ui_modules else {
         return Vec::new();
     };
     let mut stretches: Vec<(bool, Range<usize>)> = Vec::new();
@@ -506,21 +512,21 @@ pub(crate) fn stretches(
 pub(crate) fn draw<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     renderer: &'a RendererState,
-    match_state: &'a MatchState,
+    ui_modules: Option<&'a UiModules>,
+    presentation: &'a MatchPresentationState,
     pool: &'a InstanceBufferPool,
     layer: ModuleLayer,
     runs: Range<usize>,
     encoded: bool,
 ) {
-    let Some(ui) = match_state.ui_modules.as_ref() else {
+    let Some(ui) = ui_modules else {
         return;
     };
     let Some((buffer, _)) = pool.get(layer.key()) else {
         return;
     };
     let batch = &renderer.batch_renderer;
-    let solid = match_state
-        .match_presentation
+    let solid = presentation
         .selection_overlay
         .as_ref()
         .map(|overlay| overlay.white_texture());

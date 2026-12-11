@@ -119,6 +119,63 @@ pub(crate) struct MatchState {
 }
 
 impl MatchState {
+    pub(crate) fn presentation_flags(
+        &self,
+    ) -> crate::app::presentation::world::PresentationMatchFlags {
+        crate::app::presentation::world::PresentationMatchFlags {
+            sandbox_full_visibility: self.sandbox_full_visibility,
+            debug_pause: self.debug_pause,
+            spectate_hold: self.spectate_hold,
+            spectate_pause: self.spectate_pause,
+            menu_open: self.menus.is_open(),
+            surrender_menu_open: self.menus.in_game_menu()
+                == crate::ui::pause_menu::InGameMenuState::Surrender,
+            has_scenario_exit: self.scenario_exit.is_some(),
+            frame_stopped: self.frame_stopped,
+        }
+    }
+
+    pub(crate) fn presentation_view(
+        &self,
+    ) -> crate::app::presentation::world::PresentationMatch<'_> {
+        crate::app::presentation::world::PresentationMatch {
+            startup: &self.startup,
+            session: &self.session,
+            sim_runtime: &self.sim_runtime,
+            input: &self.input,
+            messages: &self.messages,
+            match_presentation: &self.match_presentation,
+            match_audio: &self.match_audio,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            ui_modules: self.ui_modules.as_ref(),
+            scenario_elapsed_clock: &self.scenario_elapsed_clock,
+            map_basic: &self.map_basic,
+            flags: self.presentation_flags(),
+        }
+    }
+
+    pub(crate) fn presentation_mut(
+        &mut self,
+    ) -> crate::app::presentation::world::PresentationMatchMut<'_> {
+        let flags = self.presentation_flags();
+        crate::app::presentation::world::PresentationMatchMut {
+            startup: &self.startup,
+            session: &self.session,
+            sim_runtime: &mut self.sim_runtime,
+            input: &mut self.input,
+            messages: &mut self.messages,
+            match_presentation: &mut self.match_presentation,
+            match_audio: &mut self.match_audio,
+            match_diagnostics: &mut self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            ui_modules: &mut self.ui_modules,
+            scenario_elapsed_clock: &mut self.scenario_elapsed_clock,
+            map_basic: &self.map_basic,
+            flags,
+        }
+    }
+
     /// Shared ScenarioPause684060 audio hold, independent of menu/debug pause.
     /// Main_Tick55D82C also gates offline world admission on its counter.
     pub(crate) fn presentation_paused(&self, screen: &crate::ui::game_screen::GameScreen) -> bool {
@@ -928,23 +985,8 @@ impl MatchState {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::radar::RadarCursorSnapshot {
-        use crate::app::presentation::sidebar_render as sidebar;
-        let over_radar_gadget =
-            sidebar::is_cursor_over_radar_gadget(platform, renderer, frontend, self, rules, settings);
-        let minimap_shown = sidebar::minimap_shown(&self.match_presentation);
-        let over_minimap_image =
-            sidebar::is_cursor_over_minimap(platform, renderer, frontend, self, rules, settings);
-        let target = if over_minimap_image {
-            sidebar::minimap_input_target(platform, renderer, frontend, self, rules, settings)
-        } else {
-            None
-        };
-        crate::app::input::radar::RadarCursorSnapshot {
-            over_radar_gadget,
-            minimap_shown,
-            over_minimap_image,
-            target,
-        }
+        self.presentation_view()
+            .radar_cursor_snapshot(platform, renderer, &frontend.screen, rules, settings)
     }
 
     /// Centre the camera on the minimap pixel under the cursor (if over the
@@ -960,26 +1002,14 @@ impl MatchState {
         shell_rules: &crate::app::shell_rules::ShellRules,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) {
-        let rules = crate::app::shell_rules::active_rules(
-            rules_source,
-            shell_rules,
-            self.sim_runtime.rules(),
-        );
-        let snapshot = self.radar_cursor_snapshot(platform, renderer, frontend, rules, settings);
-        if !crate::app::input::radar::should_centre_view_on_pick(snapshot) {
-            return;
-        }
-        crate::app::presentation::sidebar_render::update_camera_from_minimap_cursor(
+        self.presentation_mut().centre_view_from_minimap_cursor(
             platform,
             renderer,
-            frontend,
-            self,
+            &frontend.screen,
             rules_source,
             shell_rules,
             settings,
         );
-        // A complete redraw, and the Z seed back to DEFAULT_Z (`0x00653EA5..0x00653EBA`).
-        renderer.native_z_seed.reset();
     }
 
     /// Snapshot presentation-side cursor hit-test facts for `Layer::Input`.
@@ -1160,8 +1190,10 @@ impl MatchState {
         crate::app::presentation::sidebar_render::is_cursor_over_minimap(
             platform,
             renderer,
-            frontend,
-            self,
+            &frontend.screen,
+            &self.sim_runtime,
+            &self.input,
+            &self.match_presentation,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -1444,54 +1476,10 @@ impl MatchState {
     }
 }
 
-fn multiplayer_pause_reached(
-    pause: crate::net::live_commands::MultiplayerPauseStatus,
-    next_frame: u32,
-    transaction_pending: bool,
-) -> bool {
-    pause.available && pause.paused && next_frame > pause.frame && !transaction_pending
-}
-
-/// `result_waits` is VERA's: a published result the exit router leaves
-/// waiting for a commander clip. Native routes a result after the frame that
-/// publishes it, so its score time ends on that frame; the clip's own pause
-/// and resume must not restart the clock.
-fn elapsed_clock_pause_for_screen(
-    screen: &crate::ui::game_screen::GameScreen,
-    mode: super::session::SessionMode,
-    menu_open: bool,
-    movie_paused: bool,
-    scenario_paused: bool,
-    result_waits: bool,
-) -> bool {
-    matches!(screen, crate::ui::game_screen::GameScreen::InGame)
-        && (movie_paused
-            || result_waits
-            || (menu_open && !mode.is_network())
-            || super::scenario_pause::blocks_main_tick(mode, scenario_paused))
-}
-
-/// A retained runtime can outlive its tactical screen. This is a physical
-/// audio/presentation query; it never retires saved simulation pause credits.
-fn presentation_pause_for_screen(
-    screen: &crate::ui::game_screen::GameScreen,
-    local_pause: bool,
-    scenario: Option<&crate::sim::scenario_session::ScenarioSession>,
-) -> bool {
-    matches!(screen, crate::ui::game_screen::GameScreen::InGame)
-        && (local_pause || scenario.is_some_and(|session| session.scenario_paused()))
-}
-
-fn held_session_mode(
-    session: &super::session::MatchSession,
-    world: Option<&crate::sim::scenario_session::ScenarioSession>,
-) -> super::session::SessionMode {
-    session.shell_mode().unwrap_or_else(|| {
-        world
-            .expect("only an installed world holds GameMode")
-            .game_mode()
-    })
-}
+use super::scenario_pause::{
+    elapsed_clock_pause_for_screen, held_session_mode, local_pause_excluding_debug_pause,
+    multiplayer_pause_reached, presentation_pause_for_screen,
+};
 
 #[cfg(all(test, tests_app_match_host))]
 mod tests {
@@ -1699,16 +1687,6 @@ mod tests {
         assert!(!(debug_pause || other_paused));
         assert_eq!(pacer.last_frame_start(1_050), None);
     }
-}
-
-fn local_pause_excluding_debug_pause(
-    menu_open: bool,
-    narrative_sync: bool,
-    spectate_hold: bool,
-    spectate_pause: bool,
-    radar_movie_pause: bool,
-) -> bool {
-    menu_open || narrative_sync || spectate_hold || spectate_pause || radar_movie_pause
 }
 
 /// Native current House A83D4C is saved67F802, loaded67F9F3 and swizzled67FA0E.

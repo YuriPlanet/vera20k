@@ -2968,7 +2968,10 @@ impl ApplicationHandler for App {
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
                 if matches!(touch.phase, winit::event::TouchPhase::Started) {
-                    let hud = crate::app::mobile_hud::gestures(state);
+                    let hud = crate::app::mobile_hud::gestures(
+                        &state.frontend.screen,
+                        state.match_state.menus.is_open(),
+                    );
                     state.match_state.input.touch_mapper.set_touch_hud(hud);
                 }
                 let output = state.match_state.input.touch_mapper.translate(
@@ -3020,7 +3023,25 @@ impl ApplicationHandler for App {
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
-                let output = crate::app::mobile_hud::aim_touch(state, touch, output);
+                let output = {
+                    let frontend = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
+                    let mut ctx = crate::app::mobile_hud::MobileHudCtx {
+                        platform: &state.platform,
+                        config: &state.config,
+                        renderer: &mut state.renderer,
+                        diag: &state.diag,
+                        frontend,
+                        match_state: state.match_state.presentation_mut(),
+                        shell_rules: &state.shell_rules,
+                        process_assets: &state.process_assets,
+                        strings: &state.strings,
+                        sfx_player: &mut state.audio.sfx_player,
+                        settings: &state.settings,
+                    };
+                    crate::app::mobile_hud::aim_touch(&mut ctx, touch, output)
+                };
                 if let Some(pinch) = output.pinch
                     && in_game
                 {
@@ -3061,7 +3082,26 @@ impl ApplicationHandler for App {
                     && let Some(state) = self.state.as_mut()
                 {
                     if held {
-                        if crate::app::mobile_hud::long_press(state) {
+                        let handled = {
+                            let frontend = state
+                                .frontend
+                                .presentation_view(state.match_state.session_mode());
+                            let ctx = crate::app::mobile_hud::MobileHudCtx {
+                                platform: &state.platform,
+                                config: &state.config,
+                                renderer: &mut state.renderer,
+                                diag: &state.diag,
+                                frontend,
+                                match_state: state.match_state.presentation_mut(),
+                                shell_rules: &state.shell_rules,
+                                process_assets: &state.process_assets,
+                                strings: &state.strings,
+                                sfx_player: &mut state.audio.sfx_player,
+                                settings: &state.settings,
+                            };
+                            crate::app::mobile_hud::long_press(&ctx)
+                        };
+                        if handled {
                             state.match_state.input.touch_mapper.end_held();
                         } else {
                             let events = state
@@ -3073,7 +3113,25 @@ impl ApplicationHandler for App {
                                 self.window_event(event_loop, _id, event);
                             }
                         }
-                    } else if crate::app::mobile_hud::tapped(state) {
+                    } else if {
+                        let frontend = state
+                            .frontend
+                            .presentation_view(state.match_state.session_mode());
+                        let ctx = crate::app::mobile_hud::MobileHudCtx {
+                            platform: &state.platform,
+                            config: &state.config,
+                            renderer: &mut state.renderer,
+                            diag: &state.diag,
+                            frontend,
+                            match_state: state.match_state.presentation_mut(),
+                            shell_rules: &state.shell_rules,
+                            process_assets: &state.process_assets,
+                            strings: &state.strings,
+                            sfx_player: &mut state.audio.sfx_player,
+                            settings: &state.settings,
+                        };
+                        crate::app::mobile_hud::tapped(&ctx)
+                    } {
                         let mut sounds = crate::app::ui_sound::UiSounds::default();
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
@@ -3150,7 +3208,10 @@ impl ApplicationHandler for App {
                             && pressed
                             && !event.repeat
                             && in_game
-                            && crate::app::ui_modules::key_escape(state)
+                            && crate::app::ui_modules::key_escape(
+                                &mut state.match_state.ui_modules,
+                                &state.match_state.match_presentation,
+                            )
                         {
                             // Esc dismissed a client module's node before
                             // the viewer's own Esc (RFC 0001 section 10).
@@ -3200,7 +3261,7 @@ impl ApplicationHandler for App {
                             );
                             let modifiers = state.match_state.input.hotkey_modifiers();
                             crate::app::ui_modules::key_unused(
-                                state,
+                                &mut state.match_state.ui_modules,
                                 key,
                                 event.location,
                                 modifiers,
@@ -3220,7 +3281,16 @@ impl ApplicationHandler for App {
                     );
                     // Client module nodes take a viewer's pointer too.
                     if state.frontend.screen == GameScreen::InGame {
-                        crate::app::ui_modules::pointer_moved(state);
+                        crate::app::ui_modules::pointer_moved(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend.screen,
+                            &mut state.match_state.ui_modules,
+                            &state.match_state.input,
+                            &state.match_state.sim_runtime,
+                            &state.match_state.match_presentation,
+                            &state.settings,
+                        );
                     }
                     return;
                 }
@@ -3237,7 +3307,14 @@ impl ApplicationHandler for App {
                             .relock_cursor_on_click(state.settings.lock_cursor());
                     }
                     if !crate::app::ui_modules::pointer_button(
-                        state,
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &mut state.match_state.ui_modules,
+                        &state.match_state.input,
+                        &state.match_state.sim_runtime,
+                        &mut state.match_state.match_presentation,
+                        &state.settings,
                         *button,
                         button_state.is_pressed(),
                     ) && observer_mouse

@@ -436,7 +436,7 @@ pub(crate) fn select_sidebar_tab_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
+    _rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -472,13 +472,14 @@ pub(crate) fn select_sidebar_tab_command(
     };
     match_state.match_presentation.active_sidebar_tab = tab;
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
+        let mut match_view = match_state.presentation_mut();
         place_ready_building_for_tab(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
-            rules_source,
+            frontend_view,
+            &mut match_view,
             shell_rules,
             strings,
             sounds,
@@ -500,16 +501,15 @@ pub(crate) fn place_ready_building_for_tab(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
+    frontend: crate::app::presentation::world::PresentationFrontend<'_>,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     shell_rules: &crate::app::shell_rules::ShellRules,
     _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     tab: SidebarTab,
 ) {
-    let Some(owner_name) = preferred_command_owner(&match_state.sim_runtime) else {
+    let Some(owner_name) = preferred_command_owner(match_state.sim_runtime) else {
         return;
     };
     let ready_target = {
@@ -548,9 +548,9 @@ pub(crate) fn place_ready_building_for_tab(
         centre_placement_on_factory(
             platform,
             renderer,
-            frontend,
+            frontend.screen,
             match_state,
-            rules_source,
+            frontend.rules_source,
             shell_rules,
             settings,
             builder,
@@ -561,7 +561,6 @@ pub(crate) fn place_ready_building_for_tab(
             renderer,
             diag,
             frontend,
-            rules_source,
             shell_rules,
             settings,
         );
@@ -578,8 +577,8 @@ pub(crate) fn place_ready_building_for_tab(
 fn centre_placement_on_factory(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &crate::ui::game_screen::GameScreen,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
@@ -602,7 +601,7 @@ fn centre_placement_on_factory(
     update_building_placement_preview(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         input,
         world,
         rules_source,
@@ -637,11 +636,12 @@ fn begin_ready_placement(
         .input
         .begin_building_placement(held_type, held, owner_id)
     {
+        let mut match_view = match_state.presentation_mut();
         centre_placement_on_factory(
             platform,
             renderer,
-            frontend,
-            match_state,
+            &frontend.screen,
+            &mut match_view,
             rules_source,
             shell_rules,
             settings,

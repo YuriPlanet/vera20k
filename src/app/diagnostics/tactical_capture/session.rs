@@ -1210,8 +1210,9 @@ impl TacticalCaptureSession {
         let aperture = crate::app::presentation::sidebar_render::active_minimap_screen_rect(
             platform,
             renderer,
-            frontend,
-            match_state,
+            &frontend.screen,
+            &match_state.sim_runtime,
+            &match_state.match_presentation,
             rules,
             settings,
         );

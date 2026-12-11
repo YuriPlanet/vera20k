@@ -661,7 +661,16 @@ impl TacticalCaptureSession {
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
                         );
-                        let position = crate::app::presentation::sidebar_render::minimap_object_click_position(&state.platform, &state.renderer, &state.frontend, &state.match_state, rules, &state.settings, *entity_id)
+                        let position = crate::app::presentation::sidebar_render::minimap_object_click_position(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend.screen,
+                            &state.match_state.sim_runtime,
+                            &state.match_state.match_presentation,
+                            rules,
+                            &state.settings,
+                            *entity_id,
+                        )
                             .context("requested object has no retained clickable radar pixel")?;
                         (position, position, None)
                     }
@@ -744,8 +753,10 @@ impl TacticalCaptureSession {
                     let target = crate::app::presentation::sidebar_render::minimap_camera_target(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
-                        &state.match_state,
+                        &state.frontend.screen,
+                        &state.match_state.sim_runtime,
+                        &state.match_state.input,
+                        &state.match_state.match_presentation,
                         rules,
                         &state.settings,
                     )

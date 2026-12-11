@@ -306,6 +306,32 @@ pub fn message_lane_view(
     }
 }
 
+/// Init_Game `0x0052BA60` converts CAMEO.PAL like every palette load; the
+/// later names are VERA fallbacks for installs without it.
+pub fn load_sidebar_cameo_palette(
+    asset_manager: &crate::assets::asset_manager::AssetManager,
+) -> Option<crate::assets::pal_file::Palette> {
+    let palette_names = [
+        "cameo.pal",
+        "cameomd.pal",
+        "mousepal.pal",
+        "anim.pal",
+        "unittem.pal",
+        "unit.pal",
+        "temperat.pal",
+    ];
+    for name in palette_names {
+        if let Some(palette) =
+            crate::render::sidebar_cameo_atlas::load_cameo_palette(asset_manager, name)
+        {
+            log::info!("Sidebar cameos using palette {}", name);
+            return Some(palette);
+        }
+    }
+    log::warn!("Sidebar cameo palette not found");
+    None
+}
+
 /// A part of the sidebar with a surface of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarPart {

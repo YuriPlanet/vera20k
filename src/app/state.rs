@@ -123,7 +123,11 @@ pub(crate) fn reset_scenario_exit_runtime(
     // A new world or a restored save starts without the outgoing match's
     // client modules or their nodes (`ui_modules::install` builds the
     // incoming one's).
-    crate::app::ui_modules::drop_modules(match_state);
+    crate::app::ui_modules::drop_modules(
+        &mut match_state.ui_modules,
+        &match_state.sim_runtime,
+        &mut match_state.match_presentation,
+    );
     if let Some(report) = crate::app::lan_service::return_transport(
         &match_state.sim_runtime,
         &mut match_state.live_network,

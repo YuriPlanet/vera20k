@@ -126,7 +126,7 @@ fn draw_sidebar_surface(
         crate::app::presentation::sidebar_surface::ColumnText::Surface(_)
     );
     let side_index = crate::app::presentation::sidebar_render::current_sidebar_side(
-        match_state,
+        &match_state.sim_runtime,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let presentation = &match_state.match_presentation;
@@ -1380,7 +1380,10 @@ pub(super) fn dispatch_draw_passes<S>(
                 target_os = "android",
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
             ))]
-            let hud_area = crate::app::mobile_hud::column_copy_area(match_state, surface.frame());
+            let hud_area = crate::app::mobile_hud::column_copy_area(
+                &match_state.match_presentation,
+                surface.frame(),
+            );
             #[cfg(not(any(
                 target_os = "android",
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -1398,7 +1401,7 @@ pub(super) fn dispatch_draw_passes<S>(
                     (target_width, target_height),
                     area,
                     crate::app::presentation::sidebar_render::touch_hud_side(
-                        match_state,
+                        &match_state.sim_runtime,
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
@@ -1658,7 +1661,11 @@ pub(super) fn dispatch_draw_passes<S>(
     let exact = renderer.batch_renderer.draws_ui_encoded();
     let encoded_ui = exact.then(|| renderer.combat_light_renderer.encoded_composition_view());
     let panels = crate::app::ui_modules::paint::ModuleLayer::Panels;
-    for (encoded, runs) in crate::app::ui_modules::paint::stretches(match_state, panels, exact) {
+    for (encoded, runs) in crate::app::ui_modules::paint::stretches(
+        match_state.ui_modules.as_ref(),
+        panels,
+        exact,
+    ) {
         match encoded_ui.as_ref().filter(|_| encoded) {
             Some(encoded) => {
                 drop(pass);
@@ -1666,7 +1673,8 @@ pub(super) fn dispatch_draw_passes<S>(
                     encoder,
                     encoded,
                     renderer,
-                    match_state,
+                    match_state.ui_modules.as_ref(),
+                    &match_state.match_presentation,
                     pool,
                     panels,
                     runs,
@@ -1677,7 +1685,8 @@ pub(super) fn dispatch_draw_passes<S>(
             None => crate::app::ui_modules::paint::draw(
                 &mut pass,
                 renderer,
-                match_state,
+                match_state.ui_modules.as_ref(),
+                &match_state.match_presentation,
                 pool,
                 panels,
                 runs,
@@ -1695,7 +1704,11 @@ pub(super) fn dispatch_draw_passes<S>(
     // its `[VeraUI]` parts), above the whole match interface; the tooltip
     // and the in-match dialogs go over it. Its picture files as the panels'.
     let overlay = crate::app::ui_modules::paint::ModuleLayer::Overlay;
-    for (encoded, runs) in crate::app::ui_modules::paint::stretches(match_state, overlay, exact) {
+    for (encoded, runs) in crate::app::ui_modules::paint::stretches(
+        match_state.ui_modules.as_ref(),
+        overlay,
+        exact,
+    ) {
         match encoded_ui.as_ref().filter(|_| encoded) {
             Some(encoded) => {
                 drop(pass);
@@ -1703,7 +1716,8 @@ pub(super) fn dispatch_draw_passes<S>(
                     encoder,
                     encoded,
                     renderer,
-                    match_state,
+                    match_state.ui_modules.as_ref(),
+                    &match_state.match_presentation,
                     pool,
                     overlay,
                     runs,
@@ -1714,7 +1728,8 @@ pub(super) fn dispatch_draw_passes<S>(
             None => crate::app::ui_modules::paint::draw(
                 &mut pass,
                 renderer,
-                match_state,
+                match_state.ui_modules.as_ref(),
+                &match_state.match_presentation,
                 pool,
                 overlay,
                 runs,
@@ -1963,7 +1978,8 @@ fn draw_module_runs_encoded(
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     renderer: &crate::app::renderer_state::RendererState,
-    match_state: &MatchState,
+    ui_modules: Option<&crate::app::ui_modules::UiModules>,
+    presentation: &crate::app::presentation::state::MatchPresentationState,
     pool: &InstanceBufferPool,
     layer: crate::app::ui_modules::paint::ModuleLayer,
     runs: std::ops::Range<usize>,
@@ -1984,7 +2000,16 @@ fn draw_module_runs_encoded(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    crate::app::ui_modules::paint::draw(&mut pass, renderer, match_state, pool, layer, runs, true);
+    crate::app::ui_modules::paint::draw(
+        &mut pass,
+        renderer,
+        ui_modules,
+        presentation,
+        pool,
+        layer,
+        runs,
+        true,
+    );
 }
 
 /// The client modules' picture files over the battlefield

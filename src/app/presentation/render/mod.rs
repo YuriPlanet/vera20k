@@ -1530,10 +1530,11 @@ fn upload_to_gpu(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let mut match_view = state.match_state.presentation_mut();
     crate::app::ui_modules::paint::build(
         state.renderer,
         &state.frontend.screen,
-        state.match_state,
+        &mut match_view,
         rules_source,
         state.shell_rules,
         state.process_assets,

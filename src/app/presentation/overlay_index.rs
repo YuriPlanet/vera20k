@@ -138,6 +138,44 @@ fn cell_slots(entries: &[OverlayEntry]) -> BTreeSet<(u16, u16, usize)> {
         .collect()
 }
 
+/// Carries parsed native overlay flags/IDs and the current OverlayData frame;
+/// only the Ore-v-Gem display label uses the stock three-character name family.
+/// `CellClass::GetRadarColor` source selection does not consume that label.
+pub(crate) fn build_minimap_overlay_data(
+    overlays: &[OverlayEntry],
+    terrain_objects: &[crate::map::overlay::TerrainObject],
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Vec<crate::render::radar::minimap::MinimapOverlayDatum> {
+    use crate::render::radar::minimap::{
+        MinimapCellRadarSource, MinimapOverlayDatum, OverlayClassification, minimap_overlay_datum,
+    };
+
+    let mut data = Vec::with_capacity(overlays.len() + terrain_objects.len());
+
+    for entry in overlays {
+        data.push(minimap_overlay_datum(
+            entry.rx,
+            entry.ry,
+            entry.overlay_id,
+            entry.frame,
+            overlay_registry,
+            rules,
+        ));
+    }
+
+    for obj in terrain_objects {
+        data.push(MinimapOverlayDatum {
+            rx: obj.rx,
+            ry: obj.ry,
+            classification: OverlayClassification::TerrainObject,
+            source: MinimapCellRadarSource::TerrainObject,
+        });
+    }
+
+    data
+}
+
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
