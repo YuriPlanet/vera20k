@@ -825,6 +825,25 @@ impl ObjectType {
         self.immune_to_crit
     }
 
+    /// Phobos `Explodes.KillPassengers`: the type's value, else `[General]`,
+    /// default true. Only a game with Phobos switched on reads it; stock rules
+    /// and a game with Phobos off always kill the passengers.
+    pub fn explodes_kill_passengers(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        !rules.phobos()
+            || self
+                .phobos_explodes_kill_passengers
+                .unwrap_or(rules.general.explodes_kill_passengers)
+    }
+
+    /// Phobos `Explodes.DuringBuildup`: the building's value, else `[General]`,
+    /// default true. Only a game with Phobos switched on reads it.
+    pub fn explodes_during_buildup(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        !rules.phobos()
+            || self
+                .phobos_explodes_during_buildup
+                .unwrap_or(rules.general.explodes_during_buildup)
+    }
+
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
     pub fn veteran_crit_chance(&self) -> Option<f64> {

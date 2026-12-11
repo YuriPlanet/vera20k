@@ -241,6 +241,14 @@ pub struct GeneralRules {
     /// Phobos `[General] GainSelfHealFromAllies=` (default false): share
     /// allied houses' buildings; campaign excludes player-controlled houses.
     pub gain_self_heal_from_allies: bool,
+    /// Phobos `[General] Explodes.KillPassengers=` (default true): whether an
+    /// exploding TechnoType kills all of its passengers. A type's own
+    /// `Explodes.KillPassengers` overrides it.
+    pub explodes_kill_passengers: bool,
+    /// Phobos `[General] Explodes.DuringBuildup=` (default true): whether a
+    /// building can explode while it is being built or sold. A building type's
+    /// own `Explodes.DuringBuildup` overrides it.
+    pub explodes_during_buildup: bool,
     /// Phobos `[AudioVisual] Pips.SelfHeal.Infantry=` — the PIPS.SHP frame
     /// pair: X is the infantry self-heal arm, Y the vehicle arm.
     pub self_heal_pips_infantry: [i32; 2],
@@ -2237,6 +2245,8 @@ impl Default for GeneralRules {
             gain_self_heal_allow_multiplay_passive: true,
             gain_self_heal_from_player_control: false,
             gain_self_heal_from_allies: false,
+            explodes_kill_passengers: true,
+            explodes_during_buildup: true,
             self_heal_pips_infantry: [13, 20],
             self_heal_pips_units: [13, 20],
             self_heal_pips_buildings: [13, 20],
@@ -3424,6 +3434,12 @@ impl GeneralRules {
                     "GainSelfHealFromAllies",
                     defaults.gain_self_heal_from_allies,
                 )
+            }),
+            explodes_kill_passengers: phobos_read(|| {
+                general.read_bool("Explodes.KillPassengers", defaults.explodes_kill_passengers)
+            }),
+            explodes_during_buildup: phobos_read(|| {
+                general.read_bool("Explodes.DuringBuildup", defaults.explodes_during_buildup)
             }),
             // Phobos reads these Point2D values from `[AudioVisual]`.
             self_heal_pips_infantry: phobos_read(|| {
