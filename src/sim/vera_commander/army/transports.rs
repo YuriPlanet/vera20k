@@ -25,7 +25,7 @@ pub(super) fn ferry(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     walkers: &[&Own],
     transports: &[&Own],
     buildings: &[(u64, (u16, u16), InternedId)],
@@ -127,7 +127,7 @@ pub(super) fn ferry(
             .find_map(|transport| reach_of(sim, profiles, transport));
         let found = carrier.and_then(|carrier| {
             targets.iter().take(4).find_map(|&(_, id, cell)| {
-                landing_cell(sim, memory, profiles, cell, carrier)
+                landing_cell(sim, memory, profiles, orders, cell, carrier)
                     .map(|landing| (id, cell, landing))
             })
         });
@@ -372,6 +372,7 @@ fn landing_cell(
     sim: &Simulation,
     memory: &Memory,
     profiles: &Profiles,
+    orders: &Orders<'_>,
     target: (u16, u16),
     carrier: Reach,
 ) -> Option<(u16, u16)> {
@@ -396,6 +397,7 @@ fn landing_cell(
                 if land_map.zone_at(cell.0, cell.1, MovementLayer::Ground) != land.component
                     || carrier_map.zone_at(cell.0, cell.1, MovementLayer::Ground)
                         != carrier.component
+                    || orders.blocks_ground_cell(cell, false)
                 {
                     continue;
                 }
@@ -1093,7 +1095,7 @@ pub(super) fn air_drops(
     tuning: &BrainTuning,
     dangers: Option<&Dangers>,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     free: &[&Own],
     lifts: &[&Own],
     buildings: &[(u64, (u16, u16), InternedId)],
