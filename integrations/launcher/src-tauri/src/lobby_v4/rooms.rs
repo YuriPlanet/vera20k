@@ -1,6 +1,6 @@
 use crate::vera_cli::{
-    run_probe, run_probe_with_room, spawn_engine_managed_with_room, LaunchResponse, ProbeRoom,
-    RunningEngine,
+    run_probe, run_probe_with_room, spawn_engine_managed_with_room, LaunchResponse, ProbeMapInfo,
+    ProbeReport, ProbeRoom, ProbeRoomAgreement, RunningEngine,
 };
 use reqwest::header::AUTHORIZATION;
 use serde_json::{json, Value};
@@ -17,15 +17,15 @@ use super::spawn_ini::{
 };
 use super::{
     emit_lobby_status_alert, extract_api_error, try_begin_watch_launch, LobbyEventsPayload,
-    LobbyManager, RelayResumeConfig, RelayRoomKeys, RoomMapProbeResult, GAME_QUICK_MATCH_FLAG,
-    PUBLIC_CHANNEL_NAME, QUICK_MATCH_CHANNEL_NAME, ROOM_EX_INFO,
+    LobbyManager, MatchResumeResponse, RelayResumeConfig, RelayRoomKeys, RoomMapProbeResult,
+    GAME_QUICK_MATCH_FLAG, PUBLIC_CHANNEL_NAME, QUICK_MATCH_CHANNEL_NAME, ROOM_EX_INFO,
 };
 
 pub fn parse_match_resume_response(
     value: &Value,
     expected_match_id: &str,
     current_cursor: u64,
-) -> Result<(u64, Value), String> {
+) -> Result<(MatchResumeResponse, Value), String> {
     let match_id = value
         .get("match_id")
         .and_then(|v| v.as_str())
@@ -44,6 +44,8 @@ pub fn parse_match_resume_response(
         .get("relay")
         .filter(|v| v.is_object())
         .ok_or("match resume response missing relay grant")?;
+    let resume: MatchResumeResponse = serde_json::from_value(value.clone())
+        .map_err(|e| format!("Invalid /v1/match/resume payload: {e}"))?;
     let event = json!({
         "sequence": cursor,
         "kind": "relay_renewed",
@@ -52,7 +54,7 @@ pub fn parse_match_resume_response(
             "relay": relay,
         }
     });
-    Ok((cursor, event))
+    Ok((resume, event))
 }
 
 pub fn format_quick_match_request(country_idx: i32, color_idx: i32) -> String {
@@ -136,7 +138,7 @@ fn run_room_probe(
     map_path: Option<&str>,
     room_json: &str,
     service_url: &str,
-) -> Result<(Value, (String, String, String)), String> {
+) -> Result<(ProbeReport, (String, String, String)), String> {
     let dir = crate::config::app_data_dir().join("probe-rooms");
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
     let file = dir.join(format!("{}.json", Uuid::new_v4()));
@@ -154,7 +156,8 @@ fn run_room_probe(
     let _ = fs::remove_file(&file);
     let probe = probed.map_err(|e| room_probe_error(&e))?;
     let agreement = probe
-        .get("room")
+        .room
+        .as_ref()
         .and_then(probed_room_agreement)
         .ok_or(GAME_WITHOUT_ROOMS)?;
     Ok((probe, agreement))
@@ -210,10 +213,12 @@ pub(super) fn create_room_payload(
 /// Prefers `map.digest` reported directly by `vera20k --probe` (which covers both retail MIX/MMX/YRO
 /// maps and loose files with exact INI-parser parity), falling back to the loose-file
 /// [`map_digest_entry`] scan for older engine binaries that do not emit `map.digest`.
-pub(super) fn resolve_probed_map_digest(map_obj: Option<&Value>, file_digest: String) -> String {
+pub(super) fn resolve_probed_map_digest(
+    map_obj: Option<&ProbeMapInfo>,
+    file_digest: String,
+) -> String {
     map_obj
-        .and_then(|m| m.get("digest"))
-        .and_then(|v| v.as_str())
+        .and_then(|m| m.digest.as_deref())
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or(file_digest)
@@ -286,28 +291,22 @@ fn native_trim(s: &str) -> &str {
 }
 
 /// The map's start count from the probe's report, which gives it beside `map`, not in it.
-pub(super) fn probed_max_start_waypoints(probe: &Value) -> u32 {
+pub(super) fn probed_max_start_waypoints(probe: &ProbeReport) -> u32 {
     probe
-        .get("max_start_waypoints")
-        .or_else(|| probe.get("map").and_then(|m| m.get("max_start_waypoints")))
-        .and_then(Value::as_u64)
+        .max_start_waypoints
         .and_then(|n| u32::try_from(n).ok())
+        .or_else(|| probe.map.as_ref().and_then(|m| m.max_start_waypoints))
         .unwrap_or(8)
 }
 
 /// `room` in the probe's report: the rules digest, official ruleset version and official ruleset
 /// digest the game will tell the room, which `ready`, `map_status` and `start` send.
-pub(super) fn probed_room_agreement(room: &Value) -> Option<(String, String, String)> {
-    let field = |key: &str| {
-        room.get(key)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-    };
+pub(super) fn probed_room_agreement(room: &ProbeRoomAgreement) -> Option<(String, String, String)> {
+    let field = |val: &str| (!val.is_empty()).then(|| val.to_string());
     Some((
-        field("rules_digest")?,
-        field("official_rules_version")?,
-        field("official_rules_digest")?,
+        field(&room.rules_digest)?,
+        field(&room.official_rules_version)?,
+        field(&room.official_rules_digest)?,
     ))
 }
 
@@ -714,38 +713,23 @@ impl LobbyManager {
         .await
         .map_err(|e| format!("Probe task failed: {e}"))??;
 
-        let version = probe
-            .get("version")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let mut rules_digest = probe
-            .get("rules_digest")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let version = probe.version.clone();
+        let mut rules_digest = probe.rules_digest.clone();
         if let Some(target_mode) = game_mode_id {
-            if let Some(modes) = probe.get("game_modes").and_then(|v| v.as_array()) {
-                if let Some(found) = modes
-                    .iter()
-                    .find(|m| m.get("id").and_then(|v| v.as_i64()) == Some(target_mode))
-                {
-                    if let Some(d) = found.get("rules_digest").and_then(|v| v.as_str()) {
-                        rules_digest = d.to_string();
+            if let Some(modes) = probe.game_modes.as_deref() {
+                if let Some(found) = modes.iter().find(|m| m.id == target_mode) {
+                    if !found.rules_digest.is_empty() {
+                        rules_digest = found.rules_digest.clone();
                     }
                 }
             }
         }
-        let map_obj = probe.get("map");
+        let map_obj = probe.map.as_ref();
         if byte_length == 0 {
-            byte_length = map_obj
-                .and_then(|m| m.get("byte_length"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
+            byte_length = map_obj.and_then(|m| m.byte_length).unwrap_or(0);
         }
         let source_sha256 = map_obj
-            .and_then(|m| m.get("source_sha256"))
-            .and_then(|v| v.as_str())
+            .and_then(|m| m.source_sha256.as_deref())
             .filter(|s| s.len() == 64)
             .unwrap_or(&file_sha256)
             .to_ascii_lowercase();
@@ -753,16 +737,14 @@ impl LobbyManager {
             return Err(format!("Map not found in retail archives: {map_path}"));
         }
         let effective_digest = map_obj
-            .and_then(|m| m.get("effective_digest"))
-            .and_then(|v| v.as_str())
+            .and_then(|m| m.effective_digest.as_deref())
             .filter(|s| s.len() == 64)
             .unwrap_or(&source_sha256)
             .to_ascii_lowercase();
         let map_digest = resolve_probed_map_digest(map_obj, map_digest);
         let max_start_waypoints = probed_max_start_waypoints(&probe);
         let display_name = map_obj
-            .and_then(|m| m.get("name"))
-            .and_then(|v| v.as_str())
+            .and_then(|m| m.name.as_deref())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&map_file_name)
             .to_string();

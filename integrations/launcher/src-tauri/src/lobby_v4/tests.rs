@@ -11,6 +11,7 @@ use super::rooms::{
 };
 use super::spawn_ini::{is_bare_logical_map_name, official_scenario_override};
 use super::ws::{find_watch_started_payload, record_watch_started_events, update_session_from_events};
+use crate::vera_cli::{ProbeMapInfo, ProbeReport, ProbeRoomAgreement};
 use reqwest::header::USER_AGENT;
 use std::path::PathBuf;
 
@@ -103,13 +104,14 @@ fn a_room_map_digest_is_the_maps_digest_entry_as_the_game_reads_it() {
 #[test]
 fn resolve_probed_map_digest_prefers_probe_digest_for_retail_mix_and_loose_maps() {
     // Retail MIX map: no loose file on disk (file_digest is empty), probe supplies exact `[Digest]`.
-    let mix_map = json!({
+    let mix_map: ProbeMapInfo = serde_json::from_value(json!({
         "file": "XMP03T4.MAP",
         "byte_length": 156269,
         "digest": "oq62Q/p53TRlELkqP5Vwc/W87kk=",
         "source_sha256": "a".repeat(64),
         "effective_digest": "b".repeat(64)
-    });
+    }))
+    .unwrap();
     assert_eq!(
         resolve_probed_map_digest(Some(&mix_map), String::new()),
         "oq62Q/p53TRlELkqP5Vwc/W87kk="
@@ -120,12 +122,13 @@ fn resolve_probed_map_digest_prefers_probe_digest_for_retail_mix_and_loose_maps(
         "oq62Q/p53TRlELkqP5Vwc/W87kk="
     );
     // Older engine binary without `map.digest`: falls back cleanly to loose-file scan.
-    let legacy_probe = json!({
+    let legacy_probe: ProbeMapInfo = serde_json::from_value(json!({
         "file": "custom.map",
         "byte_length": 1234,
         "source_sha256": "a".repeat(64),
         "effective_digest": "b".repeat(64)
-    });
+    }))
+    .unwrap();
     assert_eq!(
         resolve_probed_map_digest(Some(&legacy_probe), "fallback-digest".to_string()),
         "fallback-digest"
@@ -358,8 +361,11 @@ fn parse_match_resume_response_validates_match_id_and_advances_cursor() {
             "ticket": "new-ticket"
         }
     });
-    let (cursor, ev) = parse_match_resume_response(&resp, "m-42", 120).unwrap();
-    assert_eq!(cursor, 150);
+    let (resume, ev) = parse_match_resume_response(&resp, "m-42", 120).unwrap();
+    assert_eq!(resume.match_id, "m-42");
+    assert_eq!(resume.cursor, 150);
+    assert_eq!(resume.relay.address.as_deref(), Some("198.51.100.9:5000"));
+    assert_eq!(resume.relay.ticket.as_deref(), Some("new-ticket"));
     assert_eq!(ev["kind"], "relay_renewed");
     assert_eq!(ev["payload"]["match_id"], "m-42");
     assert_eq!(ev["payload"]["relay"]["ticket"], "new-ticket");
@@ -829,7 +835,7 @@ fn update_session_from_events_tracks_room_tournament_across_join_visit_and_leave
 
 #[test]
 fn reads_the_probes_room_agreement_and_start_count() {
-    let probe = json!({
+    let probe: ProbeReport = serde_json::from_value(json!({
         "version": "0.4.7:abc",
         "max_start_waypoints": 6,
         "map": { "source_sha256": "b".repeat(64) },
@@ -838,18 +844,21 @@ fn reads_the_probes_room_agreement_and_start_count() {
             "official_rules_version": "2026.12.1",
             "official_rules_digest": "d".repeat(64)
         }
-    });
+    }))
+    .unwrap();
     assert_eq!(probed_max_start_waypoints(&probe), 6);
+    let nested_map_probe: ProbeReport =
+        serde_json::from_value(json!({ "map": { "max_start_waypoints": 4 } })).unwrap();
+    assert_eq!(probed_max_start_waypoints(&nested_map_probe), 4);
+    let empty_map_probe: ProbeReport = serde_json::from_value(json!({ "map": {} })).unwrap();
+    assert_eq!(probed_max_start_waypoints(&empty_map_probe), 8);
     assert_eq!(
-        probed_max_start_waypoints(&json!({ "map": { "max_start_waypoints": 4 } })),
-        4
-    );
-    assert_eq!(probed_max_start_waypoints(&json!({ "map": {} })), 8);
-    assert_eq!(
-        probed_room_agreement(&probe["room"]),
+        probed_room_agreement(probe.room.as_ref().unwrap()),
         Some(("c".repeat(64), "2026.12.1".to_string(), "d".repeat(64)))
     );
-    assert_eq!(probed_room_agreement(&json!({ "rules_digest": "c" })), None);
+    let incomplete: ProbeRoomAgreement =
+        serde_json::from_value(json!({ "rules_digest": "c" })).unwrap();
+    assert_eq!(probed_room_agreement(&incomplete), None);
 }
 
 #[test]

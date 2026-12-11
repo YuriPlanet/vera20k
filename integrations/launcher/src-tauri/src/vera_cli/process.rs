@@ -1,4 +1,5 @@
 use crate::config::{app_data_dir, is_macos_app_bundle_exe, vera_data_dir};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -12,6 +13,7 @@ use super::config_toml::{
     build_config_toml, build_config_toml_with_settings, patch_config_toml_with_settings,
     BUNDLE_CONFIG_BAK,
 };
+use super::ipc_types::{GeneratedMapResult, ProbeReport, VeraVersionReport};
 use super::spawn_ini::{build_random_map_sed, GenerateMapRequest};
 
 #[cfg(windows)]
@@ -314,7 +316,7 @@ fn new_headless_command(exe: &str) -> Command {
 
 /// Runs `vera20k --probe --version` and parses the single JSON line on stdout.
 /// Never falls back to bare `--version`, which starts the GUI game on older builds.
-pub fn query_version(vera_bin: &str) -> Result<Value, String> {
+pub fn query_version(vera_bin: &str) -> Result<VeraVersionReport, String> {
     if !Path::new(vera_bin).is_file() {
         return Err(format!("VERA20k binary not found: {vera_bin}"));
     }
@@ -333,7 +335,7 @@ pub fn query_version(vera_bin: &str) -> Result<Value, String> {
     }
 
     let stdout = String::from_utf8_lossy(&out.stdout);
-    parse_json_line(&stdout)
+    parse_json_line_as(&stdout)
 }
 
 /// Runs `vera20k --probe` against the configured game folder, mod, and optional map.
@@ -342,7 +344,7 @@ pub fn run_probe(
     ra2_dir: Option<&str>,
     mod_folder: Option<&str>,
     map_file: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<ProbeReport, String> {
     run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, None, None)
 }
 
@@ -354,7 +356,7 @@ pub fn run_probe_with_lang(
     mod_folder: Option<&str>,
     map_file: Option<&str>,
     lang: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<ProbeReport, String> {
     run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, None, lang)
 }
 
@@ -374,7 +376,7 @@ pub fn run_probe_with_room(
     mod_folder: Option<&str>,
     map_file: Option<&str>,
     room: Option<&ProbeRoom<'_>>,
-) -> Result<Value, String> {
+) -> Result<ProbeReport, String> {
     run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, room, None)
 }
 
@@ -406,7 +408,7 @@ fn run_probe_with_options(
     map_file: Option<&str>,
     room: Option<&ProbeRoom<'_>>,
     lang: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<ProbeReport, String> {
     if !Path::new(vera_bin).is_file() {
         return Err(format!("VERA20k binary not found: {vera_bin}"));
     }
@@ -452,16 +454,16 @@ fn run_probe_with_options(
             if !retry_ok {
                 return Err(format!("vera20k --probe failed: {}", retry_stderr.trim()));
             }
-            return parse_json_line(&retry_stdout);
+            return parse_json_line_as(&retry_stdout);
         }
         return Err(format!("vera20k --probe failed: {}", stderr.trim()));
     }
 
-    parse_json_line(&stdout)
+    parse_json_line_as(&stdout)
 }
 
 /// Runs `vera20k --generate-map` using either a `VR1-…` share code or structured options.
-pub fn run_generate_map(req: &GenerateMapRequest) -> Result<Value, String> {
+pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, String> {
     if !Path::new(&req.vera_bin).is_file() {
         return Err(format!("VERA20k binary not found: {}", req.vera_bin));
     }
@@ -550,15 +552,11 @@ pub fn run_generate_map(req: &GenerateMapRequest) -> Result<Value, String> {
         return Err(format!("vera20k --generate-map failed: {}", stderr.trim()));
     }
 
-    let mut val = parse_json_line(&String::from_utf8_lossy(&out.stdout))?;
-    if let Some(obj) = val.as_object_mut() {
-        obj.insert(
-            "outputPath".to_string(),
-            Value::String(out_map.to_string_lossy().to_string()),
-        );
-        obj.insert("filename".to_string(), Value::String(out_filename));
-    }
-    Ok(val)
+    let mut report: GeneratedMapResult =
+        parse_json_line_as(&String::from_utf8_lossy(&out.stdout))?;
+    report.output_path = out_map.to_string_lossy().to_string();
+    report.filename = out_filename;
+    Ok(report)
 }
 
 fn write_private_file(path: &Path, body: &[u8]) -> Result<(), String> {
@@ -1041,6 +1039,12 @@ pub fn stop_running_process(running: &RunningEngine) -> Result<bool, String> {
             .map_err(|e| format!("Failed to terminate process {pid}: {e}"))?;
         Ok(status.success())
     }
+}
+
+pub fn parse_json_line_as<T: DeserializeOwned>(stdout: &str) -> Result<T, String> {
+    let val = parse_json_line(stdout)?;
+    serde_json::from_value(val)
+        .map_err(|e| format!("Unexpected JSON schema in vera20k output: {e}"))
 }
 
 pub fn parse_json_line(stdout: &str) -> Result<Value, String> {

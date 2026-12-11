@@ -522,7 +522,7 @@ fn query_version_uses_probe_version_and_never_falls_back() {
     fs::set_permissions(&ok_script, fs::Permissions::from_mode(0o755)).unwrap();
 
     let val = query_version(ok_script.to_str().unwrap()).unwrap();
-    assert_eq!(val["version"], "0.4.6:abc1234");
+    assert_eq!(val.version, "0.4.6:abc1234");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -548,7 +548,7 @@ fn run_probe_passes_no_mod_or_mod_and_paths() {
         Some("/fake/a.map"),
     )
     .unwrap();
-    let args1 = v1["args"].as_str().unwrap();
+    let args1 = v1.extra["args"].as_str().unwrap();
     assert!(args1.contains("--probe"));
     assert!(args1.contains("--ra2-dir /fake/ra2"));
     assert!(args1.contains("--no-mod"));
@@ -561,7 +561,7 @@ fn run_probe_passes_no_mod_or_mod_and_paths() {
         None,
     )
     .unwrap();
-    let args2 = v2["args"].as_str().unwrap();
+    let args2 = v2.extra["args"].as_str().unwrap();
     assert!(args2.contains("--mod mo336"));
     assert!(!args2.contains("--no-mod"));
 
@@ -573,7 +573,7 @@ fn run_probe_passes_no_mod_or_mod_and_paths() {
         Some("zh-CN"),
     )
     .unwrap();
-    let args3 = v3["args"].as_str().unwrap();
+    let args3 = v3.extra["args"].as_str().unwrap();
     assert!(args3.contains("--lang zh-CN"));
 
     let _ = fs::remove_dir_all(&dir);
@@ -601,8 +601,8 @@ fn run_probe_with_lang_retries_without_lang_on_older_engine() {
         Some("zh-CN"),
     )
     .unwrap();
-    assert_eq!(v["ok"], true);
-    let args = v["args"].as_str().unwrap();
+    assert_eq!(v.extra["ok"], true);
+    let args = v.extra["args"].as_str().unwrap();
     assert!(args.contains("--probe"));
     assert!(!args.contains("--lang"));
 
@@ -890,4 +890,63 @@ name = \"Halvor\"
 ";
     let patched = patch_config_toml_with_settings(existing, "/games/ra2", Some("Halvor"), &settings);
     assert_eq!(patched, existing);
+}
+
+#[test]
+fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
+    let ver_json = serde_json::json!({
+        "version": "0.4.9:deadbeef",
+        "build_identity": {
+            "package_version": "0.4.9",
+            "network_build": "deadbeef",
+            "phobos": true,
+            "npatch": false,
+            "verax": true,
+            "target": "aarch64-apple-darwin",
+            "commit": "abc123"
+        },
+        "future_field": "kept"
+    });
+    let ver: VeraVersionReport = serde_json::from_value(ver_json).unwrap();
+    assert_eq!(ver.version, "0.4.9:deadbeef");
+    assert_eq!(ver.build_identity.as_ref().unwrap().package_version, "0.4.9");
+    let ver_back = serde_json::to_value(&ver).unwrap();
+    assert_eq!(ver_back["future_field"], "kept");
+
+    let probe_json = serde_json::json!({
+        "version": "0.4.9:deadbeef",
+        "rules_digest": "a".repeat(64),
+        "game_modes": [{ "id": 1, "rules_digest": "b".repeat(64) }],
+        "countries": [{ "index": 0, "name": "Americans", "label": "America", "side": null, "selectable": true }],
+        "quick_match_maps": [{ "file": "XMP29U2.MAP", "name": "Heck Freezes Over" }],
+        "generate_map": true,
+        "max_offline_houses": 120,
+        "shared_starts": true,
+        "room": {
+            "rules_digest": "c".repeat(64),
+            "official_rules_version": "2026.12.1",
+            "official_rules_digest": "d".repeat(64)
+        },
+        "mod": null
+    });
+    let probe: ProbeReport = serde_json::from_value(probe_json).unwrap();
+    assert_eq!(probe.max_offline_houses, Some(120));
+    assert_eq!(probe.countries.as_ref().unwrap()[0].side, None);
+    assert_eq!(probe.quick_match_maps.as_ref().unwrap()[0].file, "XMP29U2.MAP");
+    assert_eq!(probe.room.as_ref().unwrap().official_rules_version, "2026.12.1");
+
+    let mut gen: GeneratedMapResult = serde_json::from_value(serde_json::json!({
+        "code": "VR1-ABC",
+        "sha256": "e".repeat(64),
+        "byte_length": 4096,
+        "seed": 42,
+        "players": 4
+    }))
+    .unwrap();
+    gen.output_path = "/tmp/random_42.map".to_string();
+    gen.filename = "random_42.map".to_string();
+    let gen_out = serde_json::to_value(&gen).unwrap();
+    assert_eq!(gen_out["byte_length"], 4096);
+    assert_eq!(gen_out["outputPath"], "/tmp/random_42.map");
+    assert_eq!(gen_out["filename"], "random_42.map");
 }
