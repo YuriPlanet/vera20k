@@ -66,9 +66,10 @@ refused with the rules part that differs.
 
 - `TechnoClass_FireAngle_6FDA00_ApplyGravity` (`0x006FDAA6`): the base virtual
   `TechnoClass` `+0x2C8` (`0x006FDA00`) computes a barrel-elevation angle for a
-  building's `FireAngle`; VERA20K does not run that presentation path, so
-  building barrels do not pitch. It does not feed the projectile: the shot's
-  own pitch and speed come from `FireAt` (`0x006FECB2`) and already use the
+  building's `FireAngle`; VERA20K does not run that presentation path, so the
+  ordinary building barrel elevation is not modeled. The EMP cannon's own
+  barrel pitch is handled separately. It does not feed the projectile: the
+  shot's own pitch and speed come from `FireAt` (`0x006FECB2`) and already use the
   type gravity. Units' barrels are likewise presentation-only and out of this
   feature's simulation chain.
 - A `Gravity=` that the binary32 cast makes infinite (such as `1e39`) stays in

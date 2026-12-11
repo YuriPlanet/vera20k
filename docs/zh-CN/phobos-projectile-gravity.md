@@ -63,7 +63,8 @@ Mission_Missile 钩子同样在 `src/Ext/Bullet/Hooks.cpp`。
 
 - `TechnoClass_FireAngle_6FDA00_ApplyGravity`（`0x006FDAA6`）：
   `TechnoClass` 基类虚函数 `+0x2C8`（`0x006FDA00`）为建筑的 `FireAngle`
-  计算炮管仰角；VERA20K 不运行这条表现路径，所以建筑炮管不会抬起。它不参与
+  计算炮管仰角；VERA20K 不运行这条表现路径，所以普通建筑经该 `FireAngle`
+  的炮管仰角没有建模。EMP 炮自己的炮管仰角另行处理。它不参与
   弹丸计算：弹丸自身的仰角和速度来自 `FireAt`（`0x006FECB2`），并且已经
   使用类型重力。单位的炮管同样只是表现，不属于本功能的模拟链。
 - 被 binary32 转换变成无穷的 `Gravity=`（例如 `1e39`）会保留在配置哈希中，

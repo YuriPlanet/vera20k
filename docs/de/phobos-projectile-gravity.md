@@ -74,8 +74,10 @@ verschiedenen Werten mit dem abweichenden Regelteil abgelehnt werden.
 - `TechnoClass_FireAngle_6FDA00_ApplyGravity` (`0x006FDAA6`): Die Basis-Virtuale
   `TechnoClass` `+0x2C8` (`0x006FDA00`) berechnet einen Rohr-Elevationswinkel für
   `FireAngle` eines Gebäudes; VERA20K führt diesen Darstellungspfad nicht aus,
-  daher heben sich Gebäuderohre nicht. Sie speist nicht das Projektil: Bogenwinkel
-  und Geschwindigkeit des Schusses stammen aus `FireAt` (`0x006FECB2`) und nutzen
+  daher ist die gewöhnliche Gebäude-Rohrelevation über diesen `FireAngle` nicht
+  modelliert. Die Rohrneigung der EMP-Kanone wird separat behandelt. Sie speist
+  nicht das Projektil: Bogenwinkel und Geschwindigkeit des Schusses stammen aus
+  `FireAt` (`0x006FECB2`) und nutzen
   die Typschwerkraft bereits. Einheitenrohre sind ebenfalls reine Darstellung und
   nicht Teil der Simulationskette dieser Funktion.
 - Ein `Gravity=`, das die binäre32-Konvertierung unendlich macht (etwa `1e39`),
