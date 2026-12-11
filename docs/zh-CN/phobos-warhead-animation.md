@@ -28,13 +28,13 @@ WarheadAnimZAdjust=-15             ; 整数，WarheadType AnimZAdjust 的默认�
 AnimList.PickRandom=false          ; 布尔值
 AnimList.CreateAll=false           ; 布尔值
 AnimList.CreationInterval=0        ; 整数，大于 0 才启用计数门
-AnimList.ScatterMin=               ; 浮点值，单位 cell；Inviso 抛射体默认 0.125，其他默认 0
+AnimList.ScatterMin=               ; 浮点值，单位 cell；缺省保留 -1 lepton 哨兵
 AnimList.ScatterMax=               ; 浮点值，单位 cell；默认值同上
 SplashList=                        ; 动画列表；缺省时继承 [CombatDamage] SplashList
 SplashList.PickRandom=false        ; 布尔值
 SplashList.CreateAll=false         ; 布尔值
 SplashList.CreationInterval=0      ; 整数，大于 0 才启用计数门
-SplashList.ScatterMin=             ; 浮点值，单位 cell；Inviso 抛射体默认 0.125，其他默认 0
+SplashList.ScatterMin=             ; 浮点值，单位 cell；缺省保留 -1 lepton 哨兵
 SplashList.ScatterMax=             ; 浮点值，单位 cell；默认值同上
 CreateAnimsOnZeroDamage=           ; 布尔值；缺省时回退到 [General]
 Conventional.IgnoreUnits=          ; 布尔值；缺省时回退到 [General]
@@ -42,6 +42,9 @@ PlayAnimAboveSurface=false         ; 布尔值
 PlayAnimUnderground=true           ; 布尔值
 AnimZAdjust=                       ; 整数；缺省时回退到 [AudioVisual] WarheadAnimZAdjust
 ```
+
+`ScatterMin` 或 `ScatterMax` 缺省时保留 Phobos 的 `-1` lepton 哨兵。只要另一边界
+已设置，原生随机范围就包含这个哨兵，不会把缺省边界替换成 `0`。
 
 这些键在 WarheadType 主体末尾读取。`SplashList=` 遵循 Phobos 的可空向量语义：
 缺省或 `<default>` 继承全局 `[CombatDamage] SplashList`；显式赋值会整体替换，
@@ -64,7 +67,8 @@ AnimZAdjust=                       ; 整数；缺省时回退到 [AudioVisual] W
 `bullet_effects` 负责构造。它在 `PlayAnimAboveSurface=yes` 时把动画抬到格子
 地面，在 `PlayAnimUnderground=no` 时丢弃落到地面以下的动画，应用 `AnimZAdjust`
 （缺省回退到 `[AudioVisual] WarheadAnimZAdjust`），按 `ScatterMin..ScatterMax`
-个 cell 为每个构造出的动画独立散点，并设置动画的归属方。`CreationInterval`
+个 cell 为每个构造出的动画独立散点，并设置动画的归属方。两个边界都缺省时，
+`Inviso` 抛射体散 32 lepton（0.125 cell），其他动画不散点。`CreationInterval`
 在列表展开之前对整个尾部做门控：正数间隔时，如果爆炸有存活的发射单位，就使用
 该单位的一个计数器，由它发射的所有带间隔弹头共享；否则使用按弹头类型共享的
 计数器。计数器非正时重置为间隔并创建；否则递减并跳过这次爆炸。间隔为 0 或
@@ -77,8 +81,6 @@ AnimZAdjust=                       ; 整数；缺省时回退到 [AudioVisual] W
 
 开关只覆盖上述键；关闭时保留原版选择、原版全局 `[CombatDamage] SplashList`
 和原版 `Inviso` 散点。`SplashList` 为空且 `SplashList.PickRandom=yes` 时仍会
-消耗一次原生 `RandomRanged(0, -1)` 抽取，与 Phobos 一致。只设置 `ScatterMin`
-或 `ScatterMax` 其中之一时，VERA 将缺失的一侧钳制到 `0`，而不是把 Phobos 的
-`-1` 哨兵值传入 `RandomRanged`。`CreationInterval`
+消耗一次原生 `RandomRanged(0, -1)` 抽取，与 Phobos 一致。`CreationInterval`
 计数器不进入存档，和按弹头类型共享的运行时计数器一样，读档后门控重新开始。
 本功能不加载 Phobos DLL，也不代表完整的 mod 兼容性。

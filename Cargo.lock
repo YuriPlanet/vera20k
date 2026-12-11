@@ -4319,6 +4319,7 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
+ "smallvec",
  "tempfile",
  "thiserror 2.0.18",
  "vera20k-assets",

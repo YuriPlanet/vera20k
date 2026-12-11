@@ -480,6 +480,8 @@ impl Simulation {
         self.session.binary_frame().hash(hasher);
         self.planning.hash_state(hasher);
         hash_ion_blasts(&self.ion_blasts, hasher);
+        // The per-warhead creation-interval counters decide later detonations
+        // in every build; an untouched runtime contributes no bytes.
         self.warhead_anim_runtime.hash_state(hasher);
         // ScenarioClass's RNG; Main is a process global.
         self.scenario_rng.hash_state(hasher);
