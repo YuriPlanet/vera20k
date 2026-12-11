@@ -1,0 +1,70 @@
+[package]
+name = "vera20k-sim-production"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Vertical production subsystem: queues, build times, cadence stepping, per-step charging, queue revalidation, and completion scheduling"
+publish = false
+# Keeps `src/sim/production/...` file paths and `sim::production::...` test paths intact.
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+sim-production-core = ["sim::production"]
+
+[features]
+wasm = [
+    "vera20k-util/wasm",
+    "vera20k-rules/wasm",
+    "vera20k-sim-base/wasm",
+    "vera20k-sim-world/wasm",
+]
+wasm-threads = [
+    "wasm",
+    "vera20k-util/wasm-threads",
+    "vera20k-sim-base/wasm-threads",
+    "vera20k-sim-world/wasm-threads",
+]
+phobos = ["vera20k-sim-world/phobos"]
+verax = ["vera20k-sim-world/verax"]
+telemetry = [
+    "vera20k-util/telemetry",
+    "vera20k-sim-base/telemetry",
+    "vera20k-sim-world/telemetry",
+]
+test-support = [
+    "vera20k-util/test-support",
+    "vera20k-rules/test-support",
+    "vera20k-sim-base/test-support",
+    "vera20k-sim-world/test-support",
+    "dep:serde_json",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-sim-production-core = []
+
+[dependencies]
+vera20k-util = { path = "../../util" }
+vera20k-rules = { path = "../../rules" }
+vera20k-sim-base = { path = "../base" }
+vera20k-sim-world = { path = "../ecs_world" }
+serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+vera20k-util = { path = "../../util", features = ["test-support"] }
+vera20k-rules = { path = "../../rules", features = ["test-support"] }
+vera20k-sim-base = { path = "../base", features = ["test-support"] }
+vera20k-sim-world = { path = "../ecs_world", features = ["test-support"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

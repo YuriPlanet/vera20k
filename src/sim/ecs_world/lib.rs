@@ -185,7 +185,6 @@ pub mod sim {
     }
 
     pub mod production {
-        pub mod live_rules;
         pub mod production_types;
         pub mod state;
 

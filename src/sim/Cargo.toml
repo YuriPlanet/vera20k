@@ -54,6 +54,7 @@ wasm = [
     "vera20k-sim-radiation/wasm",
     "vera20k-skirmish-launch/wasm",
     "vera20k-sim-world/wasm",
+    "vera20k-sim-production/wasm",
     "dep:web-time",
     "dep:getrandom",
 ]
@@ -65,12 +66,13 @@ wasm-threads = [
     "vera20k-sim-bridge/wasm-threads",
     "vera20k-sim-radiation/wasm-threads",
     "vera20k-sim-world/wasm-threads",
+    "vera20k-sim-production/wasm-threads",
     "dep:rayon",
     "dep:wasm_sync",
 ]
 dev-overlays = ["vera20k-sim-world/dev-overlays"]
-phobos = ["vera20k-sim-world/phobos"]
-verax = ["vera20k-sim-world/verax"]
+phobos = ["vera20k-sim-world/phobos", "vera20k-sim-production/phobos"]
+verax = ["vera20k-sim-world/verax", "vera20k-sim-production/verax"]
 telemetry = [
     "vera20k-util/telemetry",
     "vera20k-sim-base/telemetry",
@@ -78,6 +80,7 @@ telemetry = [
     "vera20k-sim-bridge/telemetry",
     "vera20k-sim-radiation/telemetry",
     "vera20k-sim-world/telemetry",
+    "vera20k-sim-production/telemetry",
 ]
 unit-ai-split = ["telemetry", "vera20k-sim-world/unit-ai-split"]
 debug-tools = ["telemetry", "vera20k-sim-world/debug-tools"]
@@ -92,6 +95,7 @@ test-support = [
     "vera20k-sim-radiation/test-support",
     "vera20k-skirmish-launch/test-support",
     "vera20k-sim-world/test-support",
+    "vera20k-sim-production/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
@@ -123,6 +127,7 @@ vera20k-sim-bridge = { path = "bridge_state" }
 vera20k-sim-radiation = { path = "radiation_crate" }
 vera20k-skirmish-launch = { path = "../skirmish_launch" }
 vera20k-sim-world = { path = "ecs_world" }
+vera20k-sim-production = { path = "production_crate" }
 vera20k-wasm-ext-abi = { path = "../../crates/wasm-ext/abi" }
 glam = { workspace = true }
 fixed = { version = "1", features = ["serde"] }
@@ -157,6 +162,7 @@ vera20k-sim-bridge = { path = "bridge_state", features = ["test-support"] }
 vera20k-sim-radiation = { path = "radiation_crate", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
 vera20k-sim-world = { path = "ecs_world", features = ["test-support"] }
+vera20k-sim-production = { path = "production_crate", features = ["test-support"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [lints]

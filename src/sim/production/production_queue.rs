@@ -157,31 +157,29 @@ pub fn publish_production_changes(
     let Some(owner) = control_projection(&sim.session, &sim.houses).local_command_house() else {
         return;
     };
-    for &visit in effects.production_factories() {
-        if !sim
-            .production
-            .edit_factories()
-            .take_changed_complete(owner, visit)
+    let published = sim
+        .production
+        .collect_published_completions(owner, effects.production_factories());
+    for item in published {
+        if item.first_completion
+            && sim
+                .interner
+                .object_type_in_category(
+                    item.type_id,
+                    item.visit.category.object_category(),
+                    rules,
+                )
+                .is_some_and(|object| object.category == crate::rules::object_type::ObjectCategory::Building)
         {
-            continue;
+            sim.sound_events.emit(crate::sim::world::SimSoundEvent::BuildingComplete {
+                owner,
+                type_id: item.type_id,
+            });
         }
-        factory_lifecycle::publish_completion(
-            &sim.interner,
-            &mut sim.production,
-            &mut sim.sound_events,
-            rules,
-            owner,
-            visit.category,
-        );
-        // StripAI6A8E48 -> SetSidebarTabObject734250 follows every admitted
-        // changed+complete Building, even after once-only accounting/EVA.
-        // Class and BuildCat come from the actual held entity's type.
-        if let Some(stable_id) = factory_lifecycle::active_entity_id(
-            &sim.substrate.entities,
-            &sim.production,
-            owner,
-            visit.category,
-        ) && let Some(entity) = sim.substrate.entities.get(stable_id)
+        if let Some(stable_id) = item
+            .entity_id
+            .filter(|&stable_id| sim.substrate.entities.contains(stable_id))
+            && let Some(entity) = sim.substrate.entities.get(stable_id)
             && entity.category() == EntityCategory::Structure
             && let Some(object_type) = entity_object_type(&sim.interner, entity, rules)
         {
@@ -192,8 +190,6 @@ pub fn publish_production_changes(
                     stable_id,
                 },
             );
-            // Native6A8E4D joins the next visit; Building publication does
-            // not enter the mobile PLACE/request-clear tail.
             continue;
         }
         let Some(record) = encode_place_mobile_record(
@@ -202,7 +198,7 @@ pub fn publish_production_changes(
             &sim.session,
             &sim.houses,
             owner,
-            visit.category,
+            item.visit.category,
             rules,
         ) else {
             continue;
@@ -211,7 +207,7 @@ pub fn publish_production_changes(
             record,
             sim.session.tick(),
         ));
-        effects.clear_production_request(visit.type_id);
+        effects.clear_production_request(item.visit.type_id);
     }
 }
 

@@ -4427,6 +4427,7 @@ dependencies = [
  "vera20k-sim-base",
  "vera20k-sim-bridge",
  "vera20k-sim-pathfinding",
+ "vera20k-sim-production",
  "vera20k-sim-radiation",
  "vera20k-sim-world",
  "vera20k-skirmish-launch",
@@ -4511,6 +4512,18 @@ dependencies = [
  "vera20k-map",
  "vera20k-rules",
  "vera20k-sim-base",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-production"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-world",
  "vera20k-util",
 ]
 
