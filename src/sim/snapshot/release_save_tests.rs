@@ -99,6 +99,7 @@ released_saves! {
     phobos_falling_damage_868d0ea91: "phobos-falling-damage-868d0ea91", 0xF101_8E42, Skirmish;
     phobos_ore_gathering_b60ed8ef4: "phobos-ore-gathering-b60ed8ef4", 0x9991_E97E, Skirmish;
     phobos_crate_improvements_b4bac9ef9: "phobos-crate-improvements-b4bac9ef9", 0xA0BB_A6FD, Skirmish;
+    computer_ai_c8888605e: "computer-ai-c8888605e", 0xDC73_34CE, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -386,6 +387,14 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
             );
             assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
             assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
+        }
+        if release.starts_with("computer-ai-") {
+            let owner = sim.interner().get("AIHouse").unwrap();
+            assert_eq!(
+                sim.houses()[&owner].ai_profile(),
+                crate::rules::vera_ai::AiProfile::OriginalFixed,
+                "{release}"
+            );
         }
         if release == "main-a17a144ca" {
             let (tank_id, tank) = sim

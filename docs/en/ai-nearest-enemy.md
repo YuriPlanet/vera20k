@@ -1,7 +1,8 @@
 # Computer players pick the nearest enemy
 
 A VERA option, off by default. With it off, computer players choose their
-enemy as in the original game.
+enemy as in the original game, except that a computer on Original AI (bugfix)
+or VERA AI searches with the original's bug fixed (below).
 
 ```ini
 [General]
@@ -25,6 +26,11 @@ Anger then only grows on a house that deals damage, falls by one every 100
 frames down to one, and equal anger again goes to the earlier house
 (`HouseClass::UpdateAngerNodes`, `0x00504790`). The computer players rarely
 turn on each other, and the human who shoots back keeps the lead.
+
+Original AI (bugfix) and VERA AI fix only the search's three reads
+([VERA AI](vera-ai.md#original-ai-bugs-fixed)): the nearest house that is not
+passive and not defeated takes the anger point, allies included, the earlier
+house on a tie. The rest of this section still applies to them.
 
 Where the mode allows alliances (`AlliesAllowed=yes`, as in Battle), or in
 Cooperative, and no computer player was given a team, there is more: each

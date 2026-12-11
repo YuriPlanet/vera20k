@@ -28,6 +28,7 @@ pub fn launcher_values_from_profile(
         health_bars: profile.health_bars(),
         ares: profile.ares(),
         kratos: profile.kratos(),
+        computer_ai: profile.computer_ai(),
         npatch: profile.npatch(),
         phobos: profile.phobos(),
         graphics_api: profile.graphics_api(),

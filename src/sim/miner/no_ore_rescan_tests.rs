@@ -1,11 +1,12 @@
-//! A VERA AI computer's no-ore rescan (`miner::no_ore_rescan`): with its
-//! latch set, the house clears it once ore lies in reach of a refinery or a
-//! harvester, then chooses harvesters and sends its parked ones back to the
-//! ore. Ore across water, under a tree or beyond the long scan leaves the
-//! latch set, and Original AI keeps it for good, as gamemd does.
+//! The no-ore rescan (`miner::no_ore_rescan`) of a computer on Original AI
+//! (bugfix) or VERA AI: with its latch set, the house clears it once ore lies
+//! in reach of a refinery or a harvester, then chooses harvesters and sends
+//! its parked ones back to the ore. Ore across water, under a tree or beyond
+//! the long scan leaves the latch set, and Original AI keeps it for good, as
+//! gamemd does.
 
 use super::ResourceType;
-use super::no_ore_rescan::RESCAN_FRAMES;
+use super::no_ore_rescan::{RESCAN_FRAMES, rescans_no_ore};
 use super::pad_nudge_tests::{scene, scene_with_size, spawn};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
@@ -131,7 +132,7 @@ impl Scene {
         let frame = self.sim.session.binary_frame();
         let due = frame + (RESCAN_FRAMES - (frame + index as u32) % RESCAN_FRAMES) % RESCAN_FRAMES;
         self.sim.session.set_binary_frame_for_test(due);
-        self.sim.rescan_vera_ai_no_ore(
+        self.sim.rescan_no_ore(
             &self.rules,
             Some(overlay_registry_with_land()),
             self.russians,
@@ -194,19 +195,35 @@ fn vera_ai_clears_no_ore_once_ore_lies_in_reach_of_its_refinery() {
     assert_eq!(Some(scene.unit_choice()), scene.harv());
 }
 
-/// Original AI keeps the latch with ore in reach, as gamemd has no clearing
-/// writer.
+/// With ore in reach, the AIs that take the fixes for original-AI bugs clear
+/// the latch and choose a harvester again: Original AI (bugfix) and VERA AI
+/// (#5746). Original AI keeps the latch, as gamemd has no clearing writer.
 #[test]
-fn original_ai_keeps_no_ore_with_ore_in_reach() {
-    let Some(mut scene) = rescan_scene(AiProfile::Original, 40, &[], false) else {
-        return;
-    };
-    scene.latch();
-    scene.ore(&NEAR_ORE);
-    scene.period();
-    scene.period();
-    assert!(scene.latched());
-    assert_ne!(Some(scene.unit_choice()), scene.harv());
+fn only_original_ai_keeps_no_ore_with_ore_in_reach() {
+    for (profile, clears) in [
+        (AiProfile::Original, false),
+        (AiProfile::OriginalFixed, true),
+        (AiProfile::Vera, true),
+    ] {
+        let Some(mut scene) = rescan_scene(profile, 40, &[], false) else {
+            return;
+        };
+        assert_eq!(
+            rescans_no_ore(&scene.sim.houses[&scene.russians]),
+            clears,
+            "{profile:?}"
+        );
+        scene.latch();
+        scene.ore(&NEAR_ORE);
+        scene.period();
+        scene.period();
+        assert_eq!(scene.latched(), !clears, "{profile:?}");
+        assert_eq!(
+            Some(scene.unit_choice()) == scene.harv(),
+            clears,
+            "{profile:?}: a harvester chosen"
+        );
+    }
 }
 
 /// Ore across water lies in another zone: the latch holds. Ore on the

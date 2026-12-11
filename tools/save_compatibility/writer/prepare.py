@@ -71,6 +71,7 @@ def main():
     commits["868d0ea9193e6ac095cb89d6cf255b94ee289d4c"] = "phobos-falling-damage-868d0ea91"
     commits["b60ed8ef487098469234f737dffa6ae9a64f5741"] = "phobos-ore-gathering-b60ed8ef4"
     commits["b4bac9ef9e203d66c18a6b55a119fcdbc47f9b76"] = "phobos-crate-improvements-b4bac9ef9"
+    commits["c8888605e17085d6428e8be48f37b0bd35b4a46e"] = "computer-ai-c8888605e"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")
@@ -142,6 +143,27 @@ fn write_commander(path: &std::path::Path) {
 """
     else:
         dispatch += 'fn write_commander(_: &std::path::Path) { panic!("commander requires the Brutal queues writer") }\n'
+    if tag.startswith("computer-ai-"):
+        dispatch += """
+fn write_computer_ai(path: &std::path::Path) {
+    use rules::vera_ai::AiProfile;
+    writer::write(path, false, writer::Scenario {
+        populate: |world, rules, _| {
+            let owner = world.intern("AIHouse");
+            let mut house = sim::house_state::HouseState::new(owner, 1, None, false, 500, 10);
+            house.play_ai_profile(AiProfile::OriginalFixed, rules, 1, 92);
+            world.register_house(house);
+        },
+        verify: |world, _| {
+            let owner = world.interner().get("AIHouse").unwrap();
+            assert_eq!(world.houses()[&owner].ai_profile(), AiProfile::OriginalFixed);
+        },
+        ..writer::STANDARD
+    });
+}
+"""
+    else:
+        dispatch += 'fn write_computer_ai(_: &std::path::Path) { panic!("computer-ai requires the per-seat AI writer") }\n'
     (staged / "revision_cases.rs").write_text(dispatch, encoding="utf-8")
     (ROOT / "src/bin/snapshot-layout.rs").write_bytes((HERE / "main.rs").read_bytes())
 

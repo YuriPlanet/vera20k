@@ -161,6 +161,9 @@ fn place_menus(statics: &mut crate::ui::shell::layout::RectTable) {
 pub struct SkirmishRowRects {
     /// Rows 1 on: the player's own row has a name box instead.
     pub ai_type_combos: [RectPx; SKIRMISH_LONG_ROW_COUNT - 1],
+    /// VERA: rows 1 on, each computer's AI (docs/en/vera-ai.md), right of
+    /// its difficulty in the room gamemd's wider difficulty list had.
+    pub computer_ai_combos: [RectPx; SKIRMISH_LONG_ROW_COUNT - 1],
     pub side_combos: [RectPx; SKIRMISH_LONG_ROW_COUNT],
     pub start_combos: [RectPx; SKIRMISH_LONG_ROW_COUNT],
     pub team_combos: [RectPx; SKIRMISH_LONG_ROW_COUNT],
@@ -227,6 +230,7 @@ impl SkirmishShellLayout {
     fn shift_player_rows(&mut self, dx: i32) {
         let rows = &mut self.rows;
         (rows.ai_type_combos.iter_mut())
+            .chain(&mut rows.computer_ai_combos)
             .chain(&mut rows.side_combos)
             .chain(&mut rows.start_combos)
             .chain(&mut rows.team_combos)
@@ -631,7 +635,9 @@ pub fn compute_layout_for_rows(
 ) -> SkirmishShellLayout {
     let (screen_w, screen_h) = (screen_w as i32, screen_h as i32);
     let rows = SkirmishRowRects {
-        ai_type_combos: row_column(1, 39, 100, 74),
+        // Leave room for two CJK glyphs beside the AI combo's arrow.
+        ai_type_combos: row_column(1, 39, 63, 74),
+        computer_ai_combos: row_column(1, 104, 51, 74),
         side_combos: row_column(0, 191, 78, 74),
         start_combos: row_column(0, 324, 25, 73),
         team_combos: row_column(0, 364, 25, 73),
@@ -654,7 +660,7 @@ pub fn compute_layout_for_rows(
         opponent_scrollbar: opponent_scrollbar_rect(&rows, SKIRMISH_ROW_COUNT),
         rows,
         color_combos: row_column(0, 282, 29, 73),
-        flags: row_column(0, 150, 32, 12),
+        flags: row_column(0, 157, 32, 12),
         row_numbers: row_column(0, ROW_NUMBER_X_DLU, ROW_NUMBER_W_DLU, ROW_NUMBER_H_DLU),
         shown_rows: SKIRMISH_ROW_COUNT,
         warning_monitor: None,
@@ -1229,6 +1235,7 @@ pub fn compute_saved_seed_layout(
 
 scaled_rects!(SkirmishRowRects {
     ai_type_combos,
+    computer_ai_combos,
     side_combos,
     start_combos,
     team_combos

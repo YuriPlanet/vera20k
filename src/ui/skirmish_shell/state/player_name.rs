@@ -214,6 +214,8 @@ pub struct SkirmishShellState {
     pub statics: SkirmishStatics,
     /// VERA: the bot modules a computer row may pick (RFC 0001 6j).
     pub bots: BotChoices,
+    /// The Options value inherited by ordinary computer seats.
+    pub computer_ai_default: crate::rules::vera_ai::AiProfile,
 }
 
 /// A family dialog of the Skirmish stack. Choose Map `0x6B` hides `0x102`
@@ -255,6 +257,11 @@ impl BotChoices {
 }
 
 impl SkirmishShellState {
+    /// Set the Options value inherited by ordinary computer seats.
+    pub fn start_computer_rows_with(&mut self, ai: crate::rules::vera_ai::AiProfile) {
+        self.computer_ai_default = ai;
+    }
+
     pub fn refresh_country_catalog(&mut self, rules: &crate::rules::ruleset::RuleSet) {
         self.country_catalog = CountryMenuCatalog::from_rules(rules);
         self.lobby_colors = rules.skirmish_colors();
@@ -367,6 +374,7 @@ impl Default for SkirmishShellState {
         superweapons: None,
             statics: SkirmishStatics::default(),
             bots: BotChoices::default(),
+            computer_ai_default: crate::rules::vera_ai::AiProfile::Vera,
         }
     }
 }

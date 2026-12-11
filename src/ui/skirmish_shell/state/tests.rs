@@ -425,6 +425,96 @@ fn saved_setup_loads_back_through_the_combo_rules() {
     assert_eq!(shown.computers[1].seat.start, LaunchStartPosition::Auto);
 }
 
+/// VERA: each computer row's AI (docs/en/vera-ai.md). A row that takes a
+/// seat starts with the Options page's choice and keeps its own while it
+/// plays; Start seats each row's AI by its raw slot, and a kept setup puts
+/// each row's back, or the Options page's for a setup from before the choice.
+#[test]
+fn computer_rows_start_with_the_default_ai_and_keep_their_own() {
+    use crate::rules::vera_ai::AiProfile;
+    use SkirmishComboId as Id;
+    use SkirmishComboItem as Item;
+    let maps = [test_map_entry_with_starts("four.mmx", 4)];
+    let modes = stock_skirmish_modes();
+    let page = |default| {
+        let mut shell = controlled_country_shell();
+        shell.start_computer_rows_with(default);
+        initialize_rows_for_selected_map(&mut shell, &maps);
+        shell
+    };
+    let mut shell = page(AiProfile::Original);
+    assert!(
+        !combo_open(&shell, Id::ComputerAi(1)),
+        "a closed row has no AI"
+    );
+    apply_combo_selection_for_test(
+        &mut shell,
+        Id::AiType(1),
+        Item::AiType(SkirmishAiRowType::Hard),
+    );
+    assert!(combo_open(&shell, Id::ComputerAi(1)));
+    assert_eq!(shell.opponents[1].ai, None);
+    for (id, item) in [
+        (
+            Id::ComputerAi(1),
+            Item::ComputerAi(Some(AiProfile::OriginalFixed)),
+        ),
+        (Id::AiType(1), Item::AiType(SkirmishAiRowType::Normal)),
+        (Id::AiType(2), Item::AiType(SkirmishAiRowType::Easy)),
+        (Id::ComputerAi(0), Item::ComputerAi(Some(AiProfile::Vera))),
+    ] {
+        apply_combo_selection_for_test(&mut shell, id, item);
+    }
+    assert_eq!(
+        selected_combo_item(&shell, Id::ComputerAi(1)),
+        Some(Item::ComputerAi(Some(AiProfile::OriginalFixed)))
+    );
+
+    let session = pack_launch_session_without_start_validation(&shell, &maps, &modes).unwrap();
+    let seated: Vec<_> = (1..=3).map(|slot| session.computer_ai(slot)).collect();
+    assert_eq!(
+        seated,
+        [
+            AiProfile::Vera,
+            AiProfile::OriginalFixed,
+            AiProfile::Original
+        ]
+    );
+
+    let saved = SkirmishSavedSetup::capture(&shell, &maps);
+    let mut loaded = page(AiProfile::Vera);
+    saved.apply(&mut loaded, &maps);
+    assert_eq!(SkirmishSavedSetup::capture(&loaded, &maps), saved);
+    let seated = |state: &SkirmishShellState| {
+        let session = pack_launch_session_without_start_validation(state, &maps, &modes).unwrap();
+        [1, 2, 3].map(|slot| session.computer_ai(slot))
+    };
+    assert_eq!(
+        seated(&loaded),
+        [AiProfile::Vera, AiProfile::OriginalFixed, AiProfile::Vera]
+    );
+
+    let preset = SkirmishSavedSetup::capture_named(&shell, &maps);
+    preset.apply(&mut loaded, &maps);
+    assert_eq!(
+        seated(&loaded),
+        [
+            AiProfile::Vera,
+            AiProfile::OriginalFixed,
+            AiProfile::Original
+        ]
+    );
+    apply_combo_selection_for_test(&mut loaded, Id::ComputerAi(1), Item::ComputerAi(None));
+    assert_eq!(seated(&loaded)[1], AiProfile::Vera);
+
+    apply_combo_selection_for_test(
+        &mut loaded,
+        Id::AiType(1),
+        Item::AiType(SkirmishAiRowType::Bot(0)),
+    );
+    assert!(!combo_open(&loaded, Id::ComputerAi(1)));
+}
+
 /// Keeping a setup and putting it back reach every computer row the map
 /// seats, not only the rows VERA's scrollbar shows.
 #[test]

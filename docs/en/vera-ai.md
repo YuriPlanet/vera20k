@@ -10,12 +10,78 @@ of the same country, plus 1 virtual Ore Purifier (`VirtualPurifiers=1`, +25% on
 ore and gems under retail `PurifierBonus=.25`, instead of Original Brutal's 4).
 Medium, Easy and Original AI use the retail difficulty rules.
 
-VERA AI is a VERA improvement and the default. The original game's AI is one
-switch away.
+VERA AI is a VERA improvement and the default. Each computer seat of a
+skirmish can play the original game's AI instead, with or without the fixes
+for its code bugs.
+
+## Choosing each computer's AI
+
+Each computer of a skirmish plays one of three AIs:
+
+| Choice | What it plays | Its fixes for original-AI bugs |
+| --- | --- | --- |
+| **Original AI** | The original game's AI exactly as shipped, known bugs included. | No |
+| **Original AI (bugfix)** | The original game's AI and its decisions, with its code bugs fixed. It plays no differently on purpose. | Yes |
+| **VERA AI** (default) | VERA's improved AI: its values, its decisions, its extra war factories and the Brutal commander, all on this page. | Yes |
+
+- **In the skirmish room.** Each ordinary computer has an AI list beside
+  its difficulty. The closed list shows the effective AI and the open list
+  offers the full names and Follow default. A Bot uses VERA AI for any
+  domains the module hands back to the engine.
+- **Options → Extensions → Default Computer AI** (`[VERA] ComputerAI=Original`,
+  `OriginalFixed` or `Vera` in VERA.INI) applies to ordinary computer seats
+  set to Follow default. An older `OriginalAI=yes` reads as Original AI
+  and `no` as VERA AI. The next save writes `ComputerAI=`.
+- **Saved setups** (`SkirmishSetups.ini`) keep explicit overrides in the
+  automatically restored last setup. Named presets capture the effective
+  AI for each ordinary computer. Older setups follow the default on rows
+  without an AI value.
+- **A launcher's one-human match** uses the Options choice for ordinary
+  computers.
+- **Online rooms and a launcher's network matches** offer no choice: every
+  computer there plays VERA AI, so a room has nothing new to agree on.
+- **Saves and replays** keep each computer's AI. A replay recorded with the
+  old Original AI box still plays every computer on Original AI.
+
+### Original AI (bugfix)
+
+This choice fixes code in the original AI that does not do what it plainly
+means to do, and nothing else: a step that runs on the wrong frame, an
+overflow, a check that reads the wrong field, or a flag that a path sets
+though it was never meant to. The intent has to show in the original itself:
+the code path it has, the rules key it reads, the variable it means to set,
+or a sibling case that works. Each fix names the original code it corrects.
+
+What the original AI never set out to do stays undone, however weak it looks:
+it does not mend bridges, does not add anti-air when fliers attack it, and
+aims its superweapons at factories. Better decisions are VERA AI's.
+
+The fixes so far, each also part of VERA AI:
+
+| Fix | Original code | What it meant to do |
+| --- | --- | --- |
+| [Harvesters from its war factory](#harvesters-from-its-war-factory) (#5742) | The no-ore write at `0x0073E911` (`House+0x242`; RA2 Mode `0x007028A9`, `House+0x189`), reached by a new harvester's scan while radio contact 0 is still its war factory, whose `WeaponsFactory=` arm of `UnitClass::Assign_Destination` (`0x00742D46`, RA2 `0x00706601`) only queues the ore it found | Latch "no ore" when a harvester finds none, not when it has found ore it cannot head for until it leaves the factory |
+| [Looking for ore again](#harvesters-from-its-war-factory) (#5746) | The no-ore latch (`House+0x242`, RA2 Mode `House+0x189`), which the harvester branch of `AI_Choose_Unit` and the AI arm of `Mission_Guard` (`0x00740922`) read as "no ore in reach", has no clearing writer: once set, it holds for the rest of the match | Stop choosing harvesters and leave idle ones parked while no ore lies in reach, not after ore has come back in reach |
+| [Enemy search](ai-nearest-enemy.md#what-the-original-does) | A computer without an enemy measures each house's distance from its own base (`HouseClass::AI_Building_Strategy`, `0x004FD538..0x004FD71E`), but the three reads at `0x004FD63A`, `0x004FD649` and `0x004FD651` take the searching house's own base centre where they mean the candidate's, so every distance is zero and the first house in the house list wins | Anger the nearest house: the search measures each distance and keeps the least (`0x004FD6A5..0x004FD6FC`), and Red Alert 2's same search (game.exe `0x004E8990`) reads each candidate's centre. Only the three reads change; allies, equal anger and the computers banding together stay as the original has them |
+
+Original AI (bugfix) reads the match's rules as Original AI does, with
+none of VERA AI's values, extra war factories or commander.
+
+The enemy-search fix changes how a match feels. Human players come first in
+the house list, so with the original's search every computer starts with a
+human as its enemy. With the fix each computer starts against the house whose
+base is nearest its own, so in a free-for-all the computers also fight each
+other from the start. Where the computers band together against the humans
+(`Computer_Paranoid`, see [nearest enemy](ai-nearest-enemy.md#what-the-original-does)),
+they still do. In RA2 Mode nothing changes: Red Alert 2's search already reads
+each house's own centre. `[General] AINearestEnemy=yes` goes further for every
+computer: it also leaves allies out, breaks equal anger by distance and stops
+the banding.
 
 ## Who plays it
 
-- Every computer seat of a skirmish or network match, at every difficulty.
+- Every computer seat of a skirmish or network match, at every difficulty,
+  unless the skirmish room seats it on another AI.
 - Not human players, campaign missions or a map's own houses: they play the
   original game's AI.
 - Not the computers in a game whose mod ships its own rules (`rulesmd.ini`).
@@ -37,20 +103,17 @@ apply as below, with two differences that follow what Red Alert 2 reads:
   match's.
 
 Set `[General] VeraAI=no` in the match rules to use Red Alert 2's original AI.
-For an offline match, you can also select the Original AI box.
+For a skirmish, you can also seat a computer on either Original AI. The two
+Original AIs and their fixes follow Red Alert 2 in RA2 Mode as VERA AI does.
 
 ## Turning it off
 
-- **Options, Game Options, Original AI** (`[VERA] OriginalAI=yes` in VERA.INI):
-  the computers of the next offline match, a launcher's one-human match among
-  them, play the original game's AI. Online rooms and a launcher's network matches
-  ignore the box, so every player there meets VERA AI and a room has nothing
-  new to agree on. The launcher probe's rules digest leaves the box out, as it
-  leaves out the Building Production Queue, so a one-human launch that checks
-  it (`ExpectedRulesDigest`) is refused while either is on, with the reason.
+- **Per seat** in the skirmish room, or for every new seat on the Options
+  page (see [Choosing each computer's AI](#choosing-each-computers-ai)).
 - **`[General] VeraAI=no`** in a mod's `rulesmd.ini` or a map turns VERA AI off
-  for every computer in that game, online too. The Original AI box writes this
-  key into the rules each offline scenario starts from.
+  for every computer in that game, online too: a seat on VERA AI plays Original
+  AI there. A seat the room put on Original AI (bugfix) keeps it, since its
+  fixes read no VERA AI value.
 
 ```ini
 [General]
@@ -138,23 +201,24 @@ orders, and the search counts as a miss. From then on the computer seldom
 replaces a harvester it loses, and each refinery it builds brings only the
 harvester that comes with it.
 
-A VERA AI computer ignores a miss by a harvester that is still leaving its
-war factory. Once out, the harvester looks again, so a computer with no ore in
-reach still stops building harvesters.
+A VERA AI or Original AI (bugfix) computer ignores a miss by a harvester
+that is still leaving its war factory. Once out, the harvester looks again, so
+a computer with no ore in reach still stops building harvesters. Original AI
+keeps the original game's behavior.
 
-A VERA AI computer that has stopped building harvesters also looks for ore
-again every 450 frames: within a harvester's long scan (`TiberiumLongScan=`,
-in RA2 Mode `TiberiumFarScan=`, or the harvester's Ares `Harvester.LongScan=`)
-of each of its refineries and harvesters, for ore a harvester could drive to
-and enter. This also works when it has no harvesters left. Once it finds
-some, for example after the ore grows back or a new refinery stands by a
-fresh field, it builds harvesters again, and its idle harvesters that have
-ore within their own long scan go back to it. A harvester still looks for ore
-only around itself, so one parked far from that ore stops again and the
-computer stops building harvesters until its next look. It does not destroy
-walls or expand to other islands to reach ore: ore behind a wall or across
-water counts once a way leads to it. Original AI keeps the original game's
-behavior.
+A VERA AI or Original AI (bugfix) computer that has stopped building
+harvesters also looks for ore again every 450 frames: within a harvester's
+long scan (`TiberiumLongScan=`, in RA2 Mode `TiberiumFarScan=`, or the
+harvester's Ares `Harvester.LongScan=`) of each of its refineries and
+harvesters, for ore a harvester could drive to and enter. This also works when
+it has no harvesters left. Once it finds some, for example after the ore grows
+back or a new refinery stands by a fresh field, it builds harvesters again,
+and its idle harvesters that have ore within their own long scan go back to
+it. A harvester still looks for ore only around itself, so one parked far from
+that ore stops again and the computer stops building harvesters until its next
+look. It does not destroy walls or expand to other islands to reach ore: ore
+behind a wall or across water counts once a way leads to it. Original AI keeps
+the original game's behavior.
 
 ## Brutal VERA AI's commander
 
@@ -374,12 +438,15 @@ each retreat, and a report every 900 frames.
 A save keeps the AI each computer plays. A save from before VERA AI loads its
 computers as Original AI. Saves from the earlier VERA AI keep their team-based
 Brutal opponent. New Brutal games store the commander’s scouting and plans.
-A replay keeps the player's
-rules, the Original AI box among them, so it plays back the AI it recorded. A
+A replay keeps the AI each computer seat chose, and the player's rules, the
+old Original AI box among them, so it plays back the AI it recorded. A
 skirmish or online replay from before VERA AI that has computers in it is
 refused when it starts, since its computers played Original AI. Recordings from the previous VERA AI rebuild their Brutal seats with the
 team controller they used at the time. A save or replay from the first
 adaptive commander retains that match's original economy, combat and factory rules.
+A replay plays back with this build's fixes for original-AI bugs: a VERA AI
+replay recorded before a fix that changes its play, such as the enemy search,
+no longer matches its recording from the frame the fix first acts.
 
 VERA AI changes no message between game, lobby and relay. Every player in an
 online room runs the same build (a different build is refused when it joins),

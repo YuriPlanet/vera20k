@@ -73,6 +73,10 @@ and executes the saved command before it accepts the fixture.
 | `phobos-falling-damage-868d0ea91.sav` | `868d0ea91` (Phobos custom falling damage, PR #6031) | `skirmish` |
 | `phobos-ore-gathering-b60ed8ef4.sav` | `b60ed8ef4` (Phobos custom harvester gather animations, PR #6054) | `skirmish` |
 | `phobos-crate-improvements-b4bac9ef9.sav` | `b4bac9ef9` (Phobos crate improvements) | `skirmish` |
+| `computer-ai-c8888605e.sav` | `c8888605e` (Original AI with its code bugs fixed, PR #5805) | `computer-ai` |
+
+The computer AI writer in PR #5805 saves a computer on Original AI (bugfix).
+Fetch `pull/5805/head` before checking out its writer revision.
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

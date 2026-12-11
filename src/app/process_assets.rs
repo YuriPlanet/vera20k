@@ -114,7 +114,7 @@ pub struct ProcessAssets {
     /// changed by the skirmish Game Options ([`Self::set_terrain_deformation`],
     /// [`Self::set_superweapon_limit`], [`Self::set_fix_original_bugs`]) and
     /// the Options page
-    /// ([`Self::set_building_production_queue`], [`Self::set_original_ai`],
+    /// ([`Self::set_building_production_queue`],
     /// [`Self::set_per_factory_queues`]).
     /// A network match plays its room's instead ([`Self::use_personal_rules`]).
     personal_rules: crate::rules::personal_rules::PersonalRules,
@@ -488,15 +488,6 @@ impl ProcessAssets {
         self.personal_rules.set_building_production_queue(on);
         if let Some(rules) = self.native_rules.as_mut() {
             rules.set_building_production_queue(on);
-        }
-    }
-
-    /// The Options page's Original AI (docs/en/vera-ai.md): the next offline
-    /// scenario's rules read it.
-    pub fn set_original_ai(&mut self, on: bool) {
-        self.personal_rules.set_original_ai(on);
-        if let Some(rules) = self.native_rules.as_mut() {
-            rules.set_original_ai(on);
         }
     }
 

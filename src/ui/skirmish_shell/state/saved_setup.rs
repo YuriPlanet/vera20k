@@ -41,6 +41,8 @@ pub struct SkirmishSetupSeat {
 pub struct SkirmishSetupComputer {
     pub row_type: SkirmishAiRowType,
     pub seat: SkirmishSetupSeat,
+    /// Explicit AI choice. A legacy or inherited seat follows Options.
+    pub ai: Option<crate::rules::vera_ai::AiProfile>,
 }
 
 /// A map's saved page: the player's row, the computer rows the map shows and
@@ -69,6 +71,7 @@ impl SkirmishSavedSetup {
             .map(|idx| SkirmishSetupComputer {
                 row_type: state.opponents[idx].row_type,
                 seat: seat_shown(state, idx + 1),
+                ai: state.opponents[idx].ai,
             })
             .collect();
         Self {
@@ -84,6 +87,17 @@ impl SkirmishSavedSetup {
             mcv_redeploy: state.mcv_redeploy,
             session: state.session,
         }
+    }
+
+    /// Named presets store the effective AI so they reproduce the same seating.
+    pub fn capture_named(state: &SkirmishShellState, maps: &[MapMenuEntry]) -> Self {
+        let mut setup = Self::capture(state, maps);
+        for (computer, row) in setup.computers.iter_mut().zip(&state.opponents) {
+            if row.uses_builtin_ai() {
+                computer.ai = Some(row.ai.unwrap_or(state.computer_ai_default));
+            }
+        }
+        setup
     }
 
     /// Leave every computer row's team as the page gives it when `apply`
@@ -123,6 +137,10 @@ impl SkirmishSavedSetup {
         for (idx, computer) in self.computers.iter().enumerate().take(rows) {
             let row_type = SkirmishComboItem::AiType(computer.row_type);
             pick(state, maps, SkirmishComboId::AiType(idx), row_type);
+            if let Some(ai) = computer.ai {
+                let ai = SkirmishComboItem::ComputerAi(Some(ai));
+                pick(state, maps, SkirmishComboId::ComputerAi(idx), ai);
+            }
             pick_seat(state, maps, idx + 1, computer.seat);
         }
 

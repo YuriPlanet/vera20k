@@ -36,8 +36,8 @@ pub use choose_map::{
     RANDOM_MAPS_ROW, SEARCH_MAX_CHARS, SkirmishModeSelection, ai_rows_beyond_limit_occupied,
     favorite_key,
 };
-pub use player_name::CountryMenuCatalog;
 pub use player_name::BotChoices;
+pub use player_name::CountryMenuCatalog;
 pub use player_name::{
     PLAYER_NAME_DEFAULT, PLAYER_NAME_EDIT_LIMIT_BYTES, SkirmishShellDialog, SkirmishShellState,
     accept_selected_map, fit_rows_to_selected_map, initialize_rows_for_selected_map,
@@ -101,6 +101,9 @@ pub enum SkirmishShellAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkirmishComboId {
     AiType(usize),
+    /// VERA: the AI computer row `opponents[index]` plays, beside its
+    /// difficulty (docs/en/vera-ai.md).
+    ComputerAi(usize),
     Side(usize),
     Color(usize),
     Start(usize),
@@ -124,6 +127,8 @@ pub enum SkirmishCountryChoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkirmishComboItem {
     AiType(SkirmishAiRowType),
+    /// VERA: a computer row's AI ([`SkirmishComboId::ComputerAi`]).
+    ComputerAi(Option<crate::rules::vera_ai::AiProfile>),
     Country(SkirmishCountryChoice),
     ColorSentinel(i32),
     Color(usize),
@@ -266,11 +271,20 @@ pub struct SkirmishShellOpponent {
     pub start_position: LaunchStartPosition,
     pub team: i32,
     pub difficulty: AiDifficulty,
+    /// An explicit AI choice. Ordinary computer seats otherwise follow Options.
+    pub ai: Option<crate::rules::vera_ai::AiProfile>,
 }
 
 impl SkirmishShellOpponent {
     pub const fn is_active(&self) -> bool {
         self.row_type.is_active()
+    }
+
+    pub const fn uses_builtin_ai(&self) -> bool {
+        matches!(
+            self.row_type,
+            SkirmishAiRowType::Easy | SkirmishAiRowType::Normal | SkirmishAiRowType::Hard
+        )
     }
 
     fn apply_inactive_combo_defaults(&mut self, team_default: i32) {
@@ -330,6 +344,7 @@ fn default_opponents(first_country: LaunchCountry) -> Vec<SkirmishShellOpponent>
                 start_position: LaunchStartPosition::Auto,
                 team,
                 difficulty: AiDifficulty::Easy,
+                ai: None,
             };
             if !row_type.is_active() {
                 opponent.apply_inactive_combo_defaults(team);

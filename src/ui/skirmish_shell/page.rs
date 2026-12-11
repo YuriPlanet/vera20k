@@ -94,8 +94,19 @@ pub const FLAG_ART: u16 = 0x7320;
 const NUMBER_TAKEN: Value = Value::Rgba(Rgba(0xFF, 0xFF, 0, 0xFF));
 const NUMBER_EMPTY: Value = Value::Rgba(Rgba(0x9F, 0, 0, 0xFF));
 /// The row slots' combos: `COMBO + kind * 0x20 + slot`, kind 0 the computer
-/// type, then Side, Color, Start and Team.
+/// type, then Side, Color, Start and Team, and kind 5 VERA's computer AI.
 const COMBO: u16 = 0x7200;
+/// The combo kinds a row slot has.
+const COMBO_KINDS: u16 = 6;
+/// The width a computer's AI list opens at, in 800x600 pixels: room for the
+/// longest choice's name beside the narrow face.
+const COMPUTER_AI_LIST_W: i32 = 220;
+const BOT_LIST_W: i32 = 220;
+
+/// Whether the player's own row has combo `kind`: none of a computer's.
+fn player_row_has(kind: u16) -> bool {
+    !matches!(kind, 0 | 5)
+}
 
 /// Whether control `id` is a row slot's Start or Team combo, whose short
 /// captions VERA's wide page centres as its game room does.
@@ -117,6 +128,7 @@ fn combo_id(state: &SkirmishShellState, kind: u16, slot: usize) -> Option<Skirmi
     let row = state.slot_row(slot);
     Some(match kind {
         0 => SkirmishComboId::AiType(row.checked_sub(1).filter(|_| slot > 0)?),
+        5 => SkirmishComboId::ComputerAi(row.checked_sub(1).filter(|_| slot > 0)?),
         1 => SkirmishComboId::Side(row),
         2 => SkirmishComboId::Color(row),
         3 => SkirmishComboId::Start(row),
@@ -181,6 +193,9 @@ use super::layout::HEADINGS;
 #[derive(Debug, Clone, Default)]
 pub struct SkirmishLabels {
     pub items: Vec<(SkirmishComboItem, String)>,
+    /// A computer's AI face: each choice's short name, in
+    /// [`crate::rules::vera_ai::AiProfile::ALL`] order.
+    pub computer_ai_faces: [String; 3],
     pub random_country: String,
     pub menus: [String; 2],
     pub checkboxes: [String; 5],
@@ -193,6 +208,26 @@ impl SkirmishLabels {
         let found = self.items.iter().find(|(i, _)| *i == item);
         found.map_or_else(String::new, |(_, label)| label.clone())
     }
+
+    /// What a combo's face shows for `item`: a computer's AI by its short
+    /// name, every other choice as its list row does.
+    fn face(
+        &self,
+        item: SkirmishComboItem,
+        default_ai: crate::rules::vera_ai::AiProfile,
+    ) -> String {
+        if let SkirmishComboItem::ComputerAi(ai) = item {
+            let ai = ai.unwrap_or(default_ai);
+            let index = crate::rules::vera_ai::AiProfile::ALL
+                .iter()
+                .position(|choice| *choice == ai);
+            return index
+                .and_then(|index| self.computer_ai_faces.get(index))
+                .cloned()
+                .unwrap_or_default();
+        }
+        self.item(item)
+    }
 }
 
 /// The page's widgets in paint order: the combos row by row, the option
@@ -200,9 +235,11 @@ impl SkirmishLabels {
 /// only carry status help.
 fn spec() -> NodeSpec {
     let combos = (0..SKIRMISH_LONG_ROW_COUNT).flat_map(|slot| {
-        (u16::from(slot == 0)..5).map(move |kind| {
-            NodeSpec::new(NodeKind::Combo).id(i32::from(COMBO + kind * 0x20) + slot as i32)
-        })
+        (0..COMBO_KINDS)
+            .filter(move |kind| slot > 0 || player_row_has(*kind))
+            .map(move |kind| {
+                NodeSpec::new(NodeKind::Combo).id(i32::from(COMBO + kind * 0x20) + slot as i32)
+            })
     });
     let flags = (0..SKIRMISH_LONG_ROW_COUNT).map(|slot| (FLAG + slot as u16, Target::FlagPicture));
     let controls = CONTROLS.into_iter().chain(flags).map(|(id, target)| {
@@ -287,9 +324,9 @@ pub fn show_flags<'a>(gui: &mut Gui, root: NodeId, flag: impl Fn(usize) -> Optio
     let nodes: [Option<NodeId>; SKIRMISH_LONG_ROW_COUNT] =
         std::array::from_fn(|slot| children.get(first + slot).copied());
     for (slot, node) in nodes.into_iter().enumerate() {
-        let Some(node) = node.filter(|node| {
-            gui.id_of(*node) == Some(i32::from(FLAG_ART) + slot as i32)
-        }) else {
+        let Some(node) =
+            node.filter(|node| gui.id_of(*node) == Some(i32::from(FLAG_ART) + slot as i32))
+        else {
             continue;
         };
         let art = flag(slot).unwrap_or_default();
@@ -358,7 +395,8 @@ pub fn sync_page(
         true => layout.status_help.y,
         false => i32::MAX,
     };
-    for (slot, kind) in (0..SKIRMISH_LONG_ROW_COUNT).flat_map(|slot| (0..5).map(move |k| (slot, k)))
+    for (slot, kind) in
+        (0..SKIRMISH_LONG_ROW_COUNT).flat_map(|slot| (0..COMBO_KINDS).map(move |k| (slot, k)))
     {
         let Some(id) = combo_id(state, kind, slot) else {
             continue;
@@ -368,7 +406,7 @@ pub fn sync_page(
             Some(SkirmishComboItem::Country(SkirmishCountryChoice::Random)) => {
                 labels.random_country.clone()
             }
-            Some(item) => labels.item(item),
+            Some(item) => labels.face(item, state.computer_ai_default),
             None => String::new(),
         };
         let swatches = items.iter().map(|item| match item {
@@ -379,6 +417,35 @@ pub fn sync_page(
         let node = COMBO + kind * 0x20 + slot as u16;
         // The control rect runs down over its list; only the face hits.
         let hit = combo_rect(layout, state, id).map(|rect| combo_face_rect(rect, layout.scale));
+        let popup = hit.and_then(|face| {
+            let width = match id {
+                SkirmishComboId::ComputerAi(_) => COMPUTER_AI_LIST_W,
+                SkirmishComboId::AiType(_) if state.bots.get(0).is_some() => BOT_LIST_W,
+                SkirmishComboId::AiType(_) => 100,
+                _ => return None,
+            };
+            let mut popup = vera20k_gui::shell::combobox::ComboPopup::new(
+                face,
+                layout.scale,
+                items.len(),
+                combo_dropdown_max_visible_rows(id) as usize,
+                0,
+            );
+            popup.rect.w = layout
+                .scale
+                .derive_rect(RectPx::new(0, 0, width, 0), |rect| rect)
+                .w
+                .max(face.w);
+            if popup.rect.y + popup.rect.h > layout.status_help.y {
+                popup.rect.y = (face.y - 1 - popup.rect.h).max(layout.screen.y);
+            }
+            Some(popup.rect)
+        });
+        // PopupWiden only applies to scrolling lists. Set the rectangle
+        // directly so both the captions and the hit areas get the full width.
+        if let Some(popup) = popup {
+            page::set(gui, root, node, Prop::PopupRect, Value::Rect(popup));
+        }
         for (prop, value) in [
             (Prop::HitRect, Value::Rect(hit.unwrap_or_default())),
             (
@@ -399,10 +466,9 @@ pub fn sync_page(
             // the rows instead).
             (
                 Prop::PopupWiden,
-                Value::Int(if matches!(kind, 3 | 4) {
-                    scrollbar_w
-                } else {
-                    0
+                Value::Int(match kind {
+                    3 | 4 => scrollbar_w,
+                    _ => 0,
                 }),
             ),
             (Prop::PopupFlipBelow, Value::Int(flip)),
@@ -962,6 +1028,59 @@ mod tests {
         match number_prop(slot, first_opponent, rows, |_| {}, Prop::Text)? {
             Value::Text(text) => Some(text),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn computer_ai_labels_fit_an_open_popup_at_both_retail_sizes() {
+        use crate::rules::vera_ai::AiProfile;
+        use SkirmishComboItem::ComputerAi;
+
+        let labels = SkirmishLabels {
+            items: vec![
+                (ComputerAi(None), "跟随默认".into()),
+                (ComputerAi(Some(AiProfile::Original)), "原版 AI".into()),
+                (
+                    ComputerAi(Some(AiProfile::OriginalFixed)),
+                    "原版 AI（修复版）".into(),
+                ),
+                (ComputerAi(Some(AiProfile::Vera)), "VERA AI".into()),
+            ],
+            computer_ai_faces: ["原版".into(), "修复".into(), "VERA".into()],
+            ..Default::default()
+        };
+        for (w, h) in [(640, 480), (800, 600)] {
+            let mut state = SkirmishShellState::default();
+            state.start_computer_rows_with(AiProfile::OriginalFixed);
+            let layout = crate::ui::skirmish_shell::layout::compute_layout(w, h);
+            let mut controller = DialogController::default();
+            let root = sync_page(&mut controller, &state, &layout, &[], &labels).unwrap();
+            let id = COMBO + 5 * 0x20 + 1;
+            let prop = |key| page::get(controller.gui(), root, id, key).cloned();
+            assert_eq!(prop(Prop::Text), Some(Value::Text("修复".into())));
+            assert_eq!(prop(Prop::Selected), Some(Value::Int(0)));
+            let Some(Value::Rect(face)) = prop(Prop::HitRect) else {
+                panic!("missing AI face");
+            };
+            let Some(Value::Rect(popup)) = prop(Prop::PopupRect) else {
+                panic!("missing AI popup layout");
+            };
+            assert!(popup.w >= 200 && popup.w > face.w, "{w}×{h}: {face:?} {popup:?}");
+            assert_eq!(
+                prop(Prop::Items),
+                Some(Value::Items(
+                    labels
+                        .items
+                        .iter()
+                        .map(|(_, label)| label.clone())
+                        .collect()
+                )),
+            );
+            let node = controller.gui().find_id(root, id.into()).unwrap();
+            controller.gui_mut().open_popup(node, 0).unwrap();
+            let open = controller.gui().combo_drop_down(node).unwrap().popup;
+            assert_eq!(open.rect, popup);
+            assert_eq!(open.row_at(popup.x + popup.w - 5, popup.y + 3), Some(0));
         }
     }
 

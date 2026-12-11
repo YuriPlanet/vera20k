@@ -5,13 +5,30 @@ use std::path::Path;
 #[test]
 #[ignore = "slow; authored retail Battle load and standalone replay reconstruction"]
 fn authored_ai_match_reconstructs_and_checks_actual_command_hashes() {
-    authored_match_reconstructs(crate::skirmish_launch::AiDifficulty::Normal, false, false);
+    authored_match_reconstructs(
+        crate::skirmish_launch::AiDifficulty::Normal,
+        false,
+        false,
+        crate::rules::vera_ai::AiProfile::Vera,
+    );
+}
+
+#[test]
+#[ignore = "slow; authored retail Battle load and standalone replay reconstruction"]
+fn authored_original_fixed_match_reconstructs_and_checks_actual_command_hashes() {
+    authored_match_reconstructs(
+        crate::skirmish_launch::AiDifficulty::Hard,
+        false,
+        false,
+        crate::rules::vera_ai::AiProfile::OriginalFixed,
+    );
 }
 
 fn authored_match_reconstructs(
     difficulty: crate::skirmish_launch::AiDifficulty,
     previous: bool,
     legacy_rules: bool,
+    ai: crate::rules::vera_ai::AiProfile,
 ) {
     use crate::sim::world::{FrameEffects, TickLane};
     let root = std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("retail RA2_DIR"));
@@ -19,6 +36,7 @@ fn authored_match_reconstructs(
         "XMP03T4.MAP",
         &[(crate::skirmish_launch::LaunchCountry::Russia, difficulty)],
     );
+    launch.set_computer_ai(launch.opponents[0].raw_slot_index, ai);
     launch.humans[0].name = "ReplayGuest".to_owned();
     if previous {
         launch
@@ -151,7 +169,8 @@ fn authored_match_reconstructs(
     )
     .unwrap();
     let marker = serde_json::to_value(&startup).unwrap();
-    let commander = difficulty == crate::skirmish_launch::AiDifficulty::Hard && !previous;
+    let commander =
+        difficulty == crate::skirmish_launch::AiDifficulty::Hard && !previous && ai.plays_vera();
     let expected = commander.then(|| serde_json::json!([launch.opponents[0].raw_slot_index]));
     assert_eq!(marker.get("vera_commander_slots"), expected.as_ref());
     let mut log = ReplayLog::new(ReplayHeader {
@@ -259,6 +278,7 @@ fn authored_match_reconstructs(
         "vera20k-replay-{}-{}-{previous}",
         std::process::id(),
         difficulty.as_i32()
+
     ));
     std::fs::create_dir_all(&beside).unwrap();
     let map = beside.join("XMP03T4.MAP");
@@ -277,7 +297,6 @@ fn authored_match_reconstructs(
             .contains("state hash mismatch")
     );
 }
-
 
 #[test]
 fn standalone_replay_rejects_missing_startup_before_opening_assets() {

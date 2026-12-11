@@ -592,12 +592,13 @@ impl LauncherOptionsLayout {
             .into_iter()
             .filter(|setting| match setting {
                 Setting::Slider(LauncherTrackbarId::GameSpeed) => game_speed,
-                // The clips play in a skirmish only (`app::commander_feedback`),
-                // and Original AI changes only offline games (docs/en/vera-ai.md);
-                // under FF's group a 640x480 page has no row left for either box.
-                Setting::Checkbox(
-                    LauncherCheckboxId::CommanderFeedback | LauncherCheckboxId::OriginalAi,
-                ) => !internet,
+                // The clips play in a skirmish only (`app::commander_feedback`);
+                // under FF's group a 640x480 page has no row left for the box.
+                Setting::Checkbox(LauncherCheckboxId::CommanderFeedback) => !internet,
+                // The Computer AI list sets only what the skirmish lobby's next
+                // computer seat starts with (docs/en/vera-ai.md): nothing a
+                // running match reads.
+                Setting::List(LauncherComboId::ComputerAi) => false,
                 _ => true,
             })
             .collect();
@@ -1086,6 +1087,12 @@ impl OptionsDialogState {
                 &v.kratos,
                 |s| super::kratos_label(*s),
                 E::KratosSelected,
+            ),
+            LauncherComboId::ComputerAi => LauncherList::new(
+                crate::rules::vera_ai::AiProfile::ALL.to_vec(),
+                &v.computer_ai,
+                |ai| super::computer_ai_label(*ai),
+                E::ComputerAiSelected,
             ),
             LauncherComboId::Npatch => LauncherList::new(
                 super::npatch_choices(),
@@ -1781,15 +1788,18 @@ mod tests {
 
     #[test]
     fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
-        use LauncherComboId::{Ares, HdLook, Kratos, Npatch, Phobos};
+        use LauncherComboId::{Ares, ComputerAi, HdLook, Kratos, Npatch, Phobos};
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, phobos, hd] =
-                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, hd, ai] =
+                [Ares, Kratos, Npatch, Phobos, HdLook, ComputerAi]
+                    .map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
+            assert_eq!((hd.x, hd.w), (ai.x, ai.w));
+            assert!(hd.y + hd.h < ai.y);
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
             assert!(npatch.y + npatch.h < phobos.y);
@@ -1799,7 +1809,7 @@ mod tests {
                     matches!(setting, Setting::Checkbox(_)).then_some(rect)
                 })
                 .collect();
-            assert_eq!(checks.len(), 5 + usize::from(cfg!(target_os = "android")));
+            assert_eq!(checks.len(), 4 + usize::from(cfg!(target_os = "android")));
             for rect in checks {
                 assert_eq!((rect.x, rect.w), (hd.x, hd.w));
                 assert!(npatch.y <= rect.y && rect.y + rect.h < hd.y);
@@ -1811,6 +1821,7 @@ mod tests {
                 (Npatch, npatch),
                 (Phobos, phobos),
                 (HdLook, hd),
+                (ComputerAi, ai),
             ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
@@ -1935,22 +1946,24 @@ mod tests {
         )
     }
 
-    /// A skirmish's Game Options page keeps the Commander Clips and Original
-    /// AI boxes; an Internet match's leaves them out, as no clip plays there
-    /// and its computers play VERA AI whatever the box says.
+    /// A skirmish's Game Options page keeps the Commander Clips box; an
+    /// Internet match's leaves it out, as no clip plays there. Neither has
+    /// the Computer AI list, which only the lobby's next seat reads.
     #[test]
     fn offline_boxes_stay_off_an_internet_match_page() {
-        for id in [
-            LauncherCheckboxId::CommanderFeedback,
-            LauncherCheckboxId::OriginalAi,
-        ] {
-            let has_box = |internet| {
+        let has_box = |internet| {
+            in_game((800, 600), Category::Gameplay, internet)
+                .checkbox_rect(LauncherCheckboxId::CommanderFeedback)
+                .is_some()
+        };
+        assert!(has_box(false));
+        assert!(!has_box(true));
+        for internet in [false, true] {
+            assert!(
                 in_game((800, 600), Category::Gameplay, internet)
-                    .checkbox_rect(id)
-                    .is_some()
-            };
-            assert!(has_box(false), "{id:?}");
-            assert!(!has_box(true), "{id:?}");
+                    .combo_rect(LauncherComboId::ComputerAi)
+                    .is_none()
+            );
         }
     }
 

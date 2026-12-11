@@ -10,7 +10,7 @@ use crate::sim::world::Simulation;
 use crate::skirmish_launch::{LaunchCountry, LaunchStartPosition, LaunchTeam};
 
 /// A Russian launch seat; a computer plays at Hard (Brutal).
-fn seat(rules: &RuleSet, name: &str, human: bool, original_ai: bool) -> NormalizedSkirmishSlot {
+fn seat(rules: &RuleSet, name: &str, human: bool, ai: AiProfile) -> NormalizedSkirmishSlot {
     let russians = rules
         .country_index("Russians")
         .expect("rules declare Russians");
@@ -30,7 +30,7 @@ fn seat(rules: &RuleSet, name: &str, human: bool, original_ai: bool) -> Normaliz
             HouseDifficulty::Hard
         },
         commander: None,
-        original_ai,
+        ai,
         previous_vera: false,
     }
 }
@@ -61,9 +61,10 @@ fn computer_seats_play_vera_ai_unless_seated_as_original() {
     let sim = launched(
         &rules,
         &[
-            seat(&rules, "Player", true, false),
-            seat(&rules, "Computer1", false, false),
-            seat(&rules, "Computer2", false, true),
+            seat(&rules, "Player", true, AiProfile::Vera),
+            seat(&rules, "Computer1", false, AiProfile::Vera),
+            seat(&rules, "Computer2", false, AiProfile::Original),
+            seat(&rules, "Computer3", false, AiProfile::OriginalFixed),
         ],
     );
     assert_eq!(house(&sim, "Player").ai_profile(), AiProfile::Original);
@@ -75,25 +76,48 @@ fn computer_seats_play_vera_ai_unless_seated_as_original() {
     assert_eq!(original.ai_profile(), AiProfile::Original);
     assert_eq!(original.team_creation().timer().duration(), 2000 + 2 * 175);
     assert_eq!(original.repair_delay(), f64::from(0.02f32));
+    // Original AI (bugfix) holds the retail values too, and no commander.
+    let fixed = house(&sim, "Computer3");
+    assert_eq!(fixed.ai_profile(), AiProfile::OriginalFixed);
+    assert_eq!(fixed.team_creation().timer().duration(), 2000 + 3 * 175);
+    assert_eq!(fixed.repair_delay(), f64::from(0.02f32));
+    assert!(!fixed.plays_commander());
 }
 
-/// `[General] VeraAI=no`, which the Original AI switch writes, keeps every
-/// computer house on Original AI; without the key it plays VERA AI.
+/// `[General] VeraAI=no`, which a mod's own rules and a replay of the old
+/// Original AI box write, keeps a computer seated on VERA AI on Original AI;
+/// without the key it plays VERA AI. A seat that chose another AI keeps it.
 #[test]
 fn vera_ai_no_keeps_every_computer_on_original_ai() {
-    for (general, profile) in [
-        ("", AiProfile::Vera),
-        ("[General]\nVeraAI=no\n", AiProfile::Original),
+    for (general, chosen, profile) in [
+        ("", AiProfile::Vera, AiProfile::Vera),
+        (
+            "[General]\nVeraAI=no\n",
+            AiProfile::Vera,
+            AiProfile::Original,
+        ),
+        ("", AiProfile::Original, AiProfile::Original),
+        (
+            "[General]\nVeraAI=no\n",
+            AiProfile::Original,
+            AiProfile::Original,
+        ),
+        ("", AiProfile::OriginalFixed, AiProfile::OriginalFixed),
+        (
+            "[General]\nVeraAI=no\n",
+            AiProfile::OriginalFixed,
+            AiProfile::OriginalFixed,
+        ),
     ] {
         let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
             "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n{general}"
         )))
         .expect("rules");
-        let sim = launched(&rules, &[seat(&rules, "Computer1", false, false)]);
+        let sim = launched(&rules, &[seat(&rules, "Computer1", false, chosen)]);
         assert_eq!(
             house(&sim, "Computer1").ai_profile(),
             profile,
-            "{general:?}"
+            "{general:?} {chosen:?}"
         );
     }
 }
@@ -104,16 +128,16 @@ fn only_brutal_vera_computer_seats_play_the_commander() {
         "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n",
     ))
     .unwrap();
-    let mut medium = seat(&rules, "Medium", false, false);
+    let mut medium = seat(&rules, "Medium", false, AiProfile::Vera);
     medium.difficulty = HouseDifficulty::Normal;
-    let mut easy = seat(&rules, "Easy", false, false);
+    let mut easy = seat(&rules, "Easy", false, AiProfile::Vera);
     easy.difficulty = HouseDifficulty::Easy;
     let sim = launched(
         &rules,
         &[
-            seat(&rules, "Human", true, false),
-            seat(&rules, "Brutal", false, false),
-            seat(&rules, "Original", false, true),
+            seat(&rules, "Human", true, AiProfile::Vera),
+            seat(&rules, "Brutal", false, AiProfile::Vera),
+            seat(&rules, "Original", false, AiProfile::Original),
             medium,
             easy,
         ],
@@ -135,10 +159,10 @@ fn each_brutal_commander_first_thinks_its_house_index_of_frames_in() {
     let sim = launched(
         &rules,
         &[
-            seat(&rules, "Human", true, false),
-            seat(&rules, "Brutal1", false, false),
-            seat(&rules, "Original", false, true),
-            seat(&rules, "Brutal2", false, false),
+            seat(&rules, "Human", true, AiProfile::Vera),
+            seat(&rules, "Brutal1", false, AiProfile::Vera),
+            seat(&rules, "Original", false, AiProfile::Original),
+            seat(&rules, "Brutal2", false, AiProfile::Vera),
         ],
     );
     let first_think = |name| {
@@ -161,20 +185,20 @@ fn brutal_vera_plays_with_the_players_cash_refunds_combat_multipliers_and_one_vi
          [BuildingTypes]\n0=REF\n1=PUR\n[REF]\nStrength=500\nCost=1000\n\
          [PUR]\nStrength=500\nOrePurifier=yes\n[Tiberiums]\n0=Riparius\n[Riparius]\nValue=20\n[Clear]\nBuildable=yes\n",
     )).unwrap();
-    let mut medium = seat(&rules, "Medium", false, false);
+    let mut medium = seat(&rules, "Medium", false, AiProfile::Vera);
     medium.difficulty = HouseDifficulty::Normal;
-    let mut easy = seat(&rules, "Easy", false, false);
+    let mut easy = seat(&rules, "Easy", false, AiProfile::Vera);
     easy.difficulty = HouseDifficulty::Easy;
-    let mut previous = seat(&rules, "Previous", false, false);
+    let mut previous = seat(&rules, "Previous", false, AiProfile::Vera);
     previous.previous_vera = true;
     let mut sim = launched(
         &rules,
         &[
-            seat(&rules, "Human", true, false),
-            seat(&rules, "Brutal", false, false),
+            seat(&rules, "Human", true, AiProfile::Vera),
+            seat(&rules, "Brutal", false, AiProfile::Vera),
             medium,
             easy,
-            seat(&rules, "Original", false, true),
+            seat(&rules, "Original", false, AiProfile::Original),
             previous,
         ],
     );
@@ -277,8 +301,8 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
     let mut sim = launched(
         &rules,
         &[
-            seat(&rules, "Human", true, false),
-            seat(&rules, "Brutal", false, false),
+            seat(&rules, "Human", true, AiProfile::Vera),
+            seat(&rules, "Brutal", false, AiProfile::Vera),
         ],
     );
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
@@ -448,8 +472,8 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         let mut ares_sim = launched(
             &ares_rules,
             &[
-                seat(&ares_rules, "Human", true, false),
-                seat(&ares_rules, "Brutal", false, false),
+                seat(&ares_rules, "Human", true, AiProfile::Vera),
+                seat(&ares_rules, "Brutal", false, AiProfile::Vera),
             ],
         );
         crate::sim::arena_fixture::flat_ground(&mut ares_sim, &ares_rules);
@@ -490,7 +514,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
     }
 
     // BenchHandicap::income_cut scales both base and virtual-purifier bonus proportionally.
-    let mut cut_sim = launched(&rules, &[seat(&rules, "Brutal", false, false)]);
+    let mut cut_sim = launched(&rules, &[seat(&rules, "Brutal", false, AiProfile::Vera)]);
     crate::sim::arena_fixture::flat_ground(&mut cut_sim, &rules);
     let cut_owner = cut_sim.interner.get("Brutal").unwrap();
     cut_sim.houses.get_mut(&cut_owner).unwrap().set_bench_handicap(
@@ -526,7 +550,10 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
     // RA2 Mode keeps the Brutal VERA commander's 1 virtual purifier (+25% = 625).
     let mut ra2_rules = rules.clone();
     ra2_rules.set_ra2_for_test(true);
-    let mut ra2_sim = launched(&ra2_rules, &[seat(&ra2_rules, "Brutal", false, false)]);
+    let mut ra2_sim = launched(
+        &ra2_rules,
+        &[seat(&ra2_rules, "Brutal", false, AiProfile::Vera)],
+    );
     crate::sim::arena_fixture::flat_ground(&mut ra2_sim, &ra2_rules);
     let ra2_ref = ra2_sim
         .spawn_object("REF", "Brutal", 8, 8, 0, &ra2_rules)
@@ -558,7 +585,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
     .unwrap();
     let mut no_vera_sim = launched(
         &no_vera_rules,
-        &[seat(&no_vera_rules, "Brutal", false, false)],
+        &[seat(&no_vera_rules, "Brutal", false, AiProfile::Vera)],
     );
     crate::sim::arena_fixture::flat_ground(&mut no_vera_sim, &no_vera_rules);
     let no_vera_ref = no_vera_sim
@@ -580,4 +607,20 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         house(&no_vera_sim, "Brutal").economy().available_money() - before,
         1000
     );
+}
+
+/// Each AI marks its houses in the world hash, Original AI with nothing, so a
+/// peer or replay that seats a house on another AI differs from its first
+/// hash on, though Original AI (bugfix) starts with Original AI's state.
+#[test]
+fn each_ai_hashes_its_houses_apart() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n",
+    ))
+    .unwrap();
+    let hashes = AiProfile::ALL
+        .map(|ai| launched(&rules, &[seat(&rules, "Computer1", false, ai)]).state_hash());
+    assert_ne!(hashes[0], hashes[1]);
+    assert_ne!(hashes[1], hashes[2]);
+    assert_ne!(hashes[0], hashes[2]);
 }

@@ -259,5 +259,12 @@ pub fn pack_launch_session_without_start_validation(
     session
         .set_bot_seats(bots)
         .map_err(LaunchValidationError::InvalidBotSeat)?;
+    // VERA: the AI each computer row plays (docs/en/vera-ai.md).
+    for (idx, opponent) in state.opponents.iter().enumerate() {
+        if opponent.uses_builtin_ai() {
+            let ai = opponent.ai.unwrap_or(state.computer_ai_default);
+            session.set_computer_ai((idx + 1) as u8, ai);
+        }
+    }
     Ok(session)
 }

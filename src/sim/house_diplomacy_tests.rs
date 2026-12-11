@@ -204,7 +204,7 @@ fn ra2_a_computer_on_the_humans_team_stays_its_ally() {
         handle: None,
         difficulty: crate::sim::house_state::HouseDifficulty::Normal,
         commander: None,
-        original_ai: false,
+        ai: crate::rules::vera_ai::AiProfile::Original,
         previous_vera: false,
     };
     let mut sim = Simulation::with_seed(9);
@@ -261,7 +261,7 @@ fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
         handle: None,
         difficulty: crate::sim::house_state::HouseDifficulty::Normal,
         commander: None,
-        original_ai: false,
+        ai: crate::rules::vera_ai::AiProfile::Original,
         previous_vera: false,
     };
     for (human_team, computer_team, paranoid_runs) in [

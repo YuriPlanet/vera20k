@@ -109,6 +109,12 @@ pub fn kratos_label(setting: crate::util::kratos_launch::KratosSetting) -> Strin
     })
 }
 
+/// The `[VERA] ComputerAI=` list's row text: the choice's name
+/// (`AiProfile::label_keys`).
+pub(crate) fn computer_ai_label(ai: crate::rules::vera_ai::AiProfile) -> String {
+    crate::i18n::tr(ai.label_keys().0)
+}
+
 /// The `[VERA] NPatch=` list's rows, top to bottom; the first is the default.
 pub fn npatch_choices() -> Vec<crate::util::npatch_launch::NpatchSetting> {
     use crate::util::npatch_launch::NpatchSetting;
@@ -1028,6 +1034,9 @@ pub enum LauncherComboId {
     LeftSupportPowerLayout,
     /// Experimental: cameo icon scale for the Left Support Powers sidebar (`75%` / `100%`).
     LeftSupportPowerScale,
+    /// VERA improvement: the `[VERA] ComputerAI=` list, the AI a computer
+    /// seat the skirmish lobby adds starts with (docs/en/vera-ai.md).
+    ComputerAi,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -1242,10 +1251,6 @@ pub enum LauncherCheckboxId {
     /// super weapon type instead of one per Super. Default off; the next
     /// timer draw reads it.
     GroupedSuperTimers,
-    /// VERA improvement: computer players play the original game's AI in
-    /// place of VERA AI, a rule switch the next offline scenario reads
-    /// (`rules::personal_rules`, docs/en/vera-ai.md).
-    OriginalAi,
     /// Android experimental: in 6-tab mode, non-production Touch HUD drawers
     /// keep the 4-tab width rules (`[VERA] TouchHudCompactDrawers=`), under
     /// `ExperimentalMaster` and `SidebarSixTabs`.
@@ -1409,7 +1414,7 @@ pub const ROWS: &[Row] = {
             Checkbox(BuildingProductionQueue),
             "BuildingProductionQueue"
         ),
-        row!(Gameplay, Checkbox(OriginalAi), "OriginalAI"),
+        row!(Gameplay, List(ComputerAi), "ComputerAI"),
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
         #[cfg(target_os = "android")]
         row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),
@@ -1670,6 +1675,8 @@ pub enum LauncherOptionsEvent {
     AresSelected(crate::util::ares_launch::AresSetting),
     /// Played from the next start.
     KratosSelected(crate::util::kratos_launch::KratosSetting),
+    /// The AI the next computer seat the skirmish lobby adds starts with.
+    ComputerAiSelected(crate::rules::vera_ai::AiProfile),
     NpatchSelected(crate::util::npatch_launch::NpatchSetting),
     /// Played from the next start.
     PhobosSelected(crate::util::phobos_launch::PhobosSetting),
@@ -1746,6 +1753,8 @@ pub struct LauncherOptionsValues {
     pub kratos: crate::util::kratos_launch::KratosSetting,
     pub npatch: crate::util::npatch_launch::NpatchSetting,
     pub phobos: crate::util::phobos_launch::PhobosSetting,
+    /// The default computer AI (`[VERA] ComputerAI=`).
+    pub computer_ai: crate::rules::vera_ai::AiProfile,
     /// The Graphics API list's choice; it applies from the next start.
     pub graphics_api: GraphicsApi,
     pub color_vision: ColorVisionMode,
@@ -1785,6 +1794,7 @@ impl Default for LauncherOptionsValues {
             health_bars: HealthBarMode::default(),
             ares: Default::default(),
             kratos: Default::default(),
+            computer_ai: crate::rules::vera_ai::AiProfile::Vera,
             npatch: Default::default(),
             phobos: Default::default(),
             graphics_api: GraphicsApi::default(),
@@ -2273,6 +2283,7 @@ impl OptionsDialogState {
             E::HealthBarModeSelected(mode) => v.health_bars = *mode,
             E::AresSelected(setting) => v.ares = *setting,
             E::KratosSelected(setting) => v.kratos = *setting,
+            E::ComputerAiSelected(ai) => v.computer_ai = *ai,
             E::NpatchSelected(setting) => v.npatch = *setting,
             E::PhobosSelected(setting) => v.phobos = *setting,
             E::GraphicsApiSelected(api) => v.graphics_api = *api,
@@ -2645,10 +2656,10 @@ mod tests {
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // Thirteen common lists, including Font, HD Art, and Left Support
+            // Fourteen common lists, including Font, HD Art, Computer AI, and Left Support
             // Power bar layout & scale, plus the platform-dependent Graphics
             // API and Output Device lists.
-            13 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            14 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");

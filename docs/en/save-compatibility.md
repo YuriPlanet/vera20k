@@ -229,6 +229,11 @@ frame where one of them first matters; such replays are not converted. Rules
 that set `[General] AlternateSingleBurstUnitSides=yes` keep their digest and
 play that key as before, and `=no` already had its own.
 
+Layout `0xDC7334CE` appends Original AI (bugfix) to the profiles a House can
+play. Conversion from `0xA0BBA6FD` preserves the original AI tags and adds
+no fields. The frozen computer-AI save exercises the new tag through load,
+simulation and save again.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

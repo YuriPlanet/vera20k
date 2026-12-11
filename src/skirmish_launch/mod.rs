@@ -1143,13 +1143,14 @@ pub struct SkirmishLaunchSession {
     /// controller; otherwise the native AI plays it. Left out while empty,
     /// so a launch without such seats serializes as before.
     pub mod_ai_slots: Vec<u8>,
-    /// VERA AI: the computer seats (their `raw_slot_index`) that play
-    /// Original AI whatever the match's `[General] VeraAI=` says
-    /// (docs/en/vera-ai.md). No room offers it yet; sim-bench seats one AI
-    /// against the other with it. Left out while empty, so a launch without
-    /// such seats serializes as before. A replay rebuilds its seats without
-    /// it, as it does the mod AI seats.
-    pub original_ai_slots: Vec<u8>,
+    /// VERA AI: the AI each computer seat plays (docs/en/vera-ai.md), by
+    /// `raw_slot_index`, sorted, and only for a seat that does not play VERA
+    /// AI ([`Self::set_computer_ai`]): a seat left out plays VERA AI. The
+    /// skirmish lobby's seats and sim-bench's `--original-ai`/`--fixed-ai`
+    /// fill it. Left out while empty, so a launch whose computers all play
+    /// VERA AI serializes as before. A replay records it
+    /// (`replay::blueprint`).
+    pub computer_ai: Vec<SeatAi>,
     /// VERA seats that use the pre-commander team AI. Historical replays
     /// and benchmark matches set this before the houses generate their bases.
     pub previous_vera_slots: Vec<u8>,
@@ -1158,6 +1159,15 @@ pub struct SkirmishLaunchSession {
     /// empty, so a launch without bots serializes, and so hashes, as before;
     /// with them every network peer's launch carries each seat's digest.
     bot_seats: Vec<BotSeat>,
+}
+
+/// One computer seat's AI ([`SkirmishLaunchSession::computer_ai`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeatAi {
+    /// The seat's [`SkirmishAiSlot::raw_slot_index`].
+    pub raw_slot_index: u8,
+    pub ai: crate::rules::vera_ai::AiProfile,
 }
 
 #[derive(Debug, Clone)]
@@ -1184,8 +1194,8 @@ struct LaunchSessionView<'a> {
     options: &'a SkirmishLaunchOptions,
     #[serde(skip_serializing_if = "no_seats")]
     mod_ai_slots: &'a [u8],
-    #[serde(skip_serializing_if = "no_seats")]
-    original_ai_slots: &'a [u8],
+    #[serde(skip_serializing_if = "<[SeatAi]>::is_empty")]
+    computer_ai: &'a [SeatAi],
     #[serde(skip_serializing_if = "no_seats")]
     previous_vera_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_bots")]
@@ -1242,6 +1252,9 @@ struct SkirmishLaunchSessionInput {
     options: SkirmishLaunchOptions,
     #[serde(default)]
     mod_ai_slots: Vec<u8>,
+    #[serde(default)]
+    computer_ai: Vec<SeatAi>,
+    /// The field `computer_ai` replaced: seats that play Original AI.
     #[serde(default)]
     original_ai_slots: Vec<u8>,
     #[serde(default)]
@@ -1310,7 +1323,17 @@ impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
         }
         session.retain_recorded_house_roster(input.pre_fill_house_roster);
         session.mod_ai_slots = input.mod_ai_slots;
-        session.original_ai_slots = input.original_ai_slots;
+        if !input.computer_ai.is_empty() && !input.original_ai_slots.is_empty() {
+            return Err(
+                "launch requires computer_ai or the legacy original_ai_slots, never both".into(),
+            );
+        }
+        for seat in input.computer_ai {
+            session.set_computer_ai(seat.raw_slot_index, seat.ai);
+        }
+        for raw_slot_index in input.original_ai_slots {
+            session.set_computer_ai(raw_slot_index, crate::rules::vera_ai::AiProfile::Original);
+        }
         session.previous_vera_slots = input.previous_vera_slots;
         session.set_bot_seats(input.bot_seats)?;
         Ok(session)
@@ -1476,7 +1499,7 @@ impl SkirmishLaunchSession {
             recorded_house_roster: None,
             options,
             mod_ai_slots: Vec::new(),
-            original_ai_slots: Vec::new(),
+            computer_ai: Vec::new(),
             previous_vera_slots: Vec::new(),
             bot_seats: Vec::new(),
         }
@@ -1538,6 +1561,28 @@ impl SkirmishLaunchSession {
             .collect()
     }
 
+    /// The AI computer seat `raw_slot_index` plays ([`Self::computer_ai`]):
+    /// VERA AI unless the seat chose another.
+    pub fn computer_ai(&self, raw_slot_index: u8) -> crate::rules::vera_ai::AiProfile {
+        self.computer_ai
+            .iter()
+            .find(|seat| seat.raw_slot_index == raw_slot_index)
+            .map_or(crate::rules::vera_ai::AiProfile::Vera, |seat| seat.ai)
+    }
+
+    /// Seat `raw_slot_index` plays `ai`. VERA AI takes the seat out of the
+    /// list, which stays sorted, so one choice has one form.
+    pub fn set_computer_ai(&mut self, raw_slot_index: u8, ai: crate::rules::vera_ai::AiProfile) {
+        self.computer_ai
+            .retain(|seat| seat.raw_slot_index != raw_slot_index);
+        if !ai.plays_vera() {
+            let at = self
+                .computer_ai
+                .partition_point(|seat| seat.raw_slot_index < raw_slot_index);
+            self.computer_ai.insert(at, SeatAi { raw_slot_index, ai });
+        }
+    }
+
     /// Whether the match seats a house the computer runs: a computer
     /// player, or Cooperative's, whose declared count can outlast its rows.
     /// VERA: a network match that seats none reads the original AI INI
@@ -1571,7 +1616,7 @@ impl SkirmishLaunchSession {
             pre_fill_house_roster: self.pre_fill_house_roster(),
             options: &self.options,
             mod_ai_slots: &self.mod_ai_slots,
-            original_ai_slots: &self.original_ai_slots,
+            computer_ai: &self.computer_ai,
             previous_vera_slots: &self.previous_vera_slots,
             bot_seats: &self.bot_seats,
         }
@@ -1974,6 +2019,46 @@ mod tests {
                 .is_empty()
         );
     }
+    /// Each computer seat plays VERA AI unless it chose another AI; a choice
+    /// has one form, the field stays out while every seat plays VERA AI, and
+    /// a launch from before it reads its `original_ai_slots` as Original AI.
+    #[test]
+    fn computer_seats_keep_their_ai_through_the_launch_json() {
+        use crate::rules::vera_ai::AiProfile;
+        let mut session = random_test_session();
+        let [first, second] = [0, 1].map(|index| session.opponents[index].raw_slot_index);
+        let plain = serde_json::to_value(&session).unwrap();
+        assert!(plain.get("computer_ai").is_none());
+        assert_eq!(session.computer_ai(first), AiProfile::Vera);
+
+        session.set_computer_ai(second, AiProfile::OriginalFixed);
+        session.set_computer_ai(first, AiProfile::Original);
+        session.set_computer_ai(second, AiProfile::Vera);
+        session.set_computer_ai(second, AiProfile::OriginalFixed);
+        let seats: Vec<_> = session
+            .computer_ai
+            .iter()
+            .map(|seat| seat.raw_slot_index)
+            .collect();
+        assert_eq!(seats, [first, second]);
+        assert_eq!(session.computer_ai(first), AiProfile::Original);
+        assert_eq!(session.computer_ai(second), AiProfile::OriginalFixed);
+        let json = serde_json::to_string(&session).unwrap();
+        let back: SkirmishLaunchSession = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, session);
+
+        let mut legacy = plain;
+        legacy["original_ai_slots"] = serde_json::json!([second]);
+        let old: SkirmishLaunchSession = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(old.computer_ai(first), AiProfile::Vera);
+        assert_eq!(old.computer_ai(second), AiProfile::Original);
+
+        // One form only: a launch naming both fields is refused.
+        let mut both = legacy;
+        both["computer_ai"] = serde_json::to_value(&session.computer_ai).unwrap();
+        assert!(serde_json::from_value::<SkirmishLaunchSession>(both).is_err());
+    }
+
     /// A room sends its host's Superweapon Limit as the number, and a guest
     /// plays one past the slider's end at the most it allows.
     #[test]

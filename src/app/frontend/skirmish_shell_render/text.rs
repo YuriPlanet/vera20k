@@ -83,6 +83,8 @@ pub(crate) fn combo_item_label(
             let (key, fallback) = row_type.label();
             strings.label(key, fallback)
         }
+        SkirmishComboItem::ComputerAi(Some(ai)) => tr(ai.label_keys().0),
+        SkirmishComboItem::ComputerAi(None) => tr("VERA:ComputerAIFollowDefault"),
         SkirmishComboItem::Country(SkirmishCountryChoice::Random) => {
             strings.label("GUI:RandomAsSymbols", "Random")
         }
@@ -380,7 +382,11 @@ fn label_items(
     let menus = [SkirmishComboId::TeamMenu, SkirmishComboId::SeatMenu]
         .into_iter()
         .flat_map(|menu| crate::ui::skirmish_shell::combo_items(shell, maps, menu));
+    let computer_ai = std::iter::once(None)
+        .chain(crate::rules::vera_ai::AiProfile::ALL.map(Some))
+        .map(SkirmishComboItem::ComputerAi);
     ai.into_iter()
+        .chain(computer_ai)
         .chain(shell.country_catalog.items().iter().copied())
         // VERA: the player's own list ends with Observer.
         .chain([SkirmishComboItem::Country(SkirmishCountryChoice::Observer)])
@@ -421,6 +427,7 @@ pub(crate) fn skirmish_labels(
         .collect();
     crate::ui::skirmish_shell::page::SkirmishLabels {
         items,
+        computer_ai_faces: crate::rules::vera_ai::AiProfile::ALL.map(|ai| tr(ai.short_label_key())),
         random_country: strings.label("GUI:RandomEx", "Random"),
         menus: [
             crate::ui::team_tools::TEAM_MENU_KEY,

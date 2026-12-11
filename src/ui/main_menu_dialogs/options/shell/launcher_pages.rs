@@ -228,7 +228,6 @@ pub(super) fn controls(
                 Check::CustomEndGameBanner,
                 Check::CustomEndGameScore,
                 Check::CustomEndGameMovie,
-                Check::OriginalAi,
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
             ];
@@ -241,12 +240,16 @@ pub(super) fn controls(
                     OPTIONS_COMBO_W,
                 );
             }
-            // VERA's HD art switch (`render::hd_switch`).
+            // VERA's HD art switch (`render::hd_switch`), and under its
+            // two-row list the AI a new lobby seat starts with
+            // (docs/en/vera-ai.md).
+            let hd_look = lower + 34 + vera_checks.len() as i32 * 24;
+            combo(&mut row, Combo::HdLook, right, hd_look);
             combo(
                 &mut row,
-                Combo::HdLook,
+                Combo::ComputerAi,
                 right,
-                lower + 34 + vera_checks.len() as i32 * 24,
+                hd_look + 21 + COMBO_FACE_H + 52,
             );
         }
         _ => unreachable!(),

@@ -450,12 +450,13 @@ pub struct RetailOptionsProfile {
     /// scenarios read it as `[General] BuildingProductionQueue=yes`; network
     /// rooms play without it. Off by default, so gamemd play is unchanged.
     building_production_queue: bool,
-    /// `[VERA] OriginalAI=`: computer houses play the original game's AI in
-    /// place of VERA AI (docs/en/vera-ai.md). A rule switch
-    /// (`rules::personal_rules`): offline scenarios read it as `[General]
-    /// VeraAI=no`; network rooms and a launcher's network matches play VERA
-    /// AI. Off by default, so computers play VERA AI.
-    original_ai: bool,
+    /// `[VERA] ComputerAI=`: the AI a computer seat the skirmish lobby adds
+    /// starts with (docs/en/vera-ai.md): `Original`, `OriginalFixed` or
+    /// `Vera`. Each seat can then pick its own; network rooms and a
+    /// launcher's network matches play VERA AI. VERA AI by default. A profile
+    /// from before the list keeps its `OriginalAI=` box: `yes` reads as
+    /// Original AI, `no` as VERA AI, and the writer drops the old key.
+    computer_ai: crate::rules::vera_ai::AiProfile,
     /// `[VERA] CompactSuperTimers=`: the battlefield's super weapon timer
     /// list shows at most six lines, the player's own first, with an arrow
     /// that opens and scrolls the rest
@@ -625,7 +626,7 @@ impl Default for RetailOptionsProfile {
             detailed_eva_text: false,
             convenience_help: false,
             building_production_queue: false,
-            original_ai: false,
+            computer_ai: crate::rules::vera_ai::AiProfile::Vera,
             compact_super_timers: false,
             grouped_super_timers: false,
             superweapon_building_timers: false,
@@ -968,7 +969,21 @@ impl RetailOptionsProfile {
             self.convenience_help = vera.read_bool("ConvenienceHelp", self.convenience_help);
             self.building_production_queue =
                 vera.read_bool("BuildingProductionQueue", self.building_production_queue);
-            self.original_ai = vera.read_bool("OriginalAI", self.original_ai);
+            // `OriginalAI=` was the box the list replaced; the writer drops it.
+            if vera.is_present("OriginalAI") {
+                self.computer_ai = if vera.read_bool("OriginalAI", false) {
+                    crate::rules::vera_ai::AiProfile::Original
+                } else {
+                    crate::rules::vera_ai::AiProfile::Vera
+                };
+            }
+            // Absent keeps the box's answer; an unknown value reads as VERA AI.
+            if vera.is_present("ComputerAI") {
+                self.computer_ai = crate::rules::vera_ai::AiProfile::from_ini_value(
+                    &vera.read_string("ComputerAI", "", 32),
+                )
+                .unwrap_or(crate::rules::vera_ai::AiProfile::Vera);
+            }
             self.compact_super_timers =
                 vera.read_bool("CompactSuperTimers", self.compact_super_timers);
             self.grouped_super_timers =
@@ -1247,7 +1262,7 @@ impl RetailOptionsProfile {
                     "BuildingProductionQueue",
                     format_bool(self.building_production_queue).to_string(),
                 ),
-                ("OriginalAI", format_bool(self.original_ai).to_string()),
+                ("ComputerAI", self.computer_ai.ini_value().to_string()),
                 (
                     "CompactSuperTimers",
                     format_bool(self.compact_super_timers).to_string(),
@@ -1362,8 +1377,9 @@ impl RetailOptionsProfile {
             crate::util::ini_writer::set_ini_byte_values(&output, NETWORK_SECTION, &network);
         let output = apply_formatted_section(&output, VERA_SECTION, &formatted.vera);
         // Keys earlier builds wrote: a windowed launch now always opens
-        // centred, at gamemd's startup size, and only shell captures select
-        // the offline WOL test service.
+        // centred, at gamemd's startup size, only shell captures select
+        // the offline WOL test service, and `ComputerAI=` replaced the
+        // Original AI box.
         crate::util::ini_writer::remove_ini_keys(
             &output,
             VERA_SECTION,
@@ -1371,6 +1387,7 @@ impl RetailOptionsProfile {
                 "RA2Look",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
+                "OriginalAI",
                 "WindowX",
                 "WindowY",
                 "WindowWidth",
@@ -1748,8 +1765,9 @@ impl RetailOptionsProfile {
     pub fn building_production_queue(&self) -> bool {
         self.building_production_queue
     }
-    pub fn original_ai(&self) -> bool {
-        self.original_ai
+    /// The AI a computer seat the skirmish lobby adds starts with.
+    pub fn computer_ai(&self) -> crate::rules::vera_ai::AiProfile {
+        self.computer_ai
     }
     pub fn compact_super_timers(&self) -> bool {
         self.compact_super_timers
@@ -1894,7 +1912,6 @@ macro_rules! stored_box {
             C::DetailedEvaText => $($borrow)+ $profile.detailed_eva_text,
             C::ConvenienceHelp => $($borrow)+ $profile.convenience_help,
             C::BuildingProductionQueue => $($borrow)+ $profile.building_production_queue,
-            C::OriginalAi => $($borrow)+ $profile.original_ai,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
             #[cfg(target_os = "android")]
@@ -1955,6 +1972,12 @@ impl RetailOptionsProfile {
     /// The Options page's Kratos list, read at the next start.
     pub fn choose_kratos(&mut self, setting: KratosSetting) {
         self.kratos = setting;
+    }
+
+    /// The Options page's Computer AI list: the AI the next computer seat
+    /// the skirmish lobby adds starts with.
+    pub fn choose_computer_ai(&mut self, ai: crate::rules::vera_ai::AiProfile) {
+        self.computer_ai = ai;
     }
 
     /// The Options page's NPatch list, read at the next start.
@@ -3420,6 +3443,52 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let written = profile.transform_settings(&written);
         assert!(!read(&written).building_production_queue);
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+    }
+
+    /// `[VERA] ComputerAI=` is VERA AI by default and round-trips each
+    /// choice. A profile from before the list keeps its Original AI box:
+    /// `OriginalAI=yes` reads as Original AI and `no` as VERA AI, and the next
+    /// save writes only the new key. An unknown value reads as VERA AI.
+    #[test]
+    fn computer_ai_reads_the_old_original_ai_box_and_writes_only_its_own_key() {
+        use crate::rules::vera_ai::AiProfile;
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert_eq!(read(b"").computer_ai(), AiProfile::Vera);
+        for (old, ai) in [
+            (&b"[VERA]\nOriginalAI=yes\n"[..], AiProfile::Original),
+            (b"[VERA]\nOriginalAI=no\n", AiProfile::Vera),
+            (
+                b"[VERA]\nComputerAI=OriginalFixed\n",
+                AiProfile::OriginalFixed,
+            ),
+            (
+                b"[VERA]\nOriginalAI=yes\nComputerAI=vera\n",
+                AiProfile::Vera,
+            ),
+            (b"[VERA]\nComputerAI=Smart\n", AiProfile::Vera),
+        ] {
+            let profile = read(old);
+            assert_eq!(
+                profile.computer_ai(),
+                ai,
+                "{}",
+                String::from_utf8_lossy(old)
+            );
+            let written = String::from_utf8(profile.transform_settings(old)).unwrap();
+            assert!(!written.contains("OriginalAI"), "{written}");
+            assert!(
+                written.contains(&format!("ComputerAI={}", ai.ini_value())),
+                "{written}"
+            );
+        }
+        for ai in AiProfile::ALL {
+            let mut profile = read(b"");
+            profile.choose_computer_ai(ai);
+            let written = profile.transform_settings(b"[VERA]\nUnowned=keep\n");
+            assert_eq!(read(&written).computer_ai(), ai);
+            assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+        }
     }
 
     #[test]

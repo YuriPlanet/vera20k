@@ -4,9 +4,11 @@
 //! `Map=` names its map by file name, in lower case with `%XX` for every byte
 //! outside `a-z`, `0-9`, `.`, `_` and `-`, so no semicolon or space reaches
 //! the line. Rows hold the `[Skirmish] SlotNN` codes, then a start and a team:
-//! `Player=side,colour,start,team`, and `Slot01=type,side,colour,start,team`
+//! `Player=side,colour,start,team`, and `Slot01=type,side,colour,start,team,ai`
 //! for each computer row the map shows, -2 standing for Random and for no
-//! team, and the player's side -3 for Observer. The options keep their `[Skirmish]` key names. `[Last Setup]` also
+//! team, and `ai` an optional AI override (`Original`, `OriginalFixed` or
+//! `Vera`). The player uses side -3 for Observer. The options keep their
+//! `[Skirmish]` key names. `[Last Setup]` also
 //! says whether RA2 Mode left it (`RA2Mode=`): the two editions seat their
 //! computers on different teams, and one file serves both.
 //!
@@ -198,11 +200,19 @@ fn setup_values(setup: &SkirmishSavedSetup) -> Vec<(String, String)> {
     for (index, computer) in setup.computers.iter().enumerate() {
         values.push((
             format!("Slot{:02}", index + 1),
-            format!(
-                "{},{}",
-                persisted_row_type(computer.row_type),
-                seat_value(computer.seat)
-            ),
+            match computer.ai {
+                Some(ai) => format!(
+                    "{},{},{}",
+                    persisted_row_type(computer.row_type),
+                    seat_value(computer.seat),
+                    ai.ini_value()
+                ),
+                None => format!(
+                    "{},{}",
+                    persisted_row_type(computer.row_type),
+                    seat_value(computer.seat)
+                ),
+            },
         ));
     }
     for (key, value) in [
@@ -262,6 +272,9 @@ fn read_setup(section: &IniSection) -> Option<SkirmishSavedSetup> {
         .map(|tokens| SkirmishSetupComputer {
             row_type: ai_row_type_from_persisted(tokens.first().map_or(1, |type_| crt_atoi(type_))),
             seat: read_seat(tokens.get(1..).unwrap_or_default()),
+            ai: tokens
+                .get(5)
+                .and_then(|ai| crate::rules::vera_ai::AiProfile::from_ini_value(ai)),
         })
         .collect();
     // Load checks every value against the page; a missing key reads as the
@@ -414,6 +427,7 @@ mod tests {
                             LaunchStartPosition::Auto,
                             -2,
                         ),
+                        ai: Some(crate::rules::vera_ai::AiProfile::OriginalFixed),
                     },
                     SkirmishSetupComputer {
                         row_type: SkirmishAiRowType::None,
@@ -423,6 +437,7 @@ mod tests {
                             LaunchStartPosition::Auto,
                             3,
                         ),
+                        ai: Some(crate::rules::vera_ai::AiProfile::Vera),
                     },
                 ],
                 game_speed: 2,
@@ -459,5 +474,18 @@ mod tests {
         // A file from before `RA2Mode=` was left in Yuri's Revenge.
         let older = text.replace("RA2Mode=yes", "");
         assert!(!read_last_setup(older.as_bytes()).unwrap().ra2);
+        // Each computer row keeps its AI; a row saved before the choice has
+        // none, so the page gives it the Options page's.
+        assert!(
+            text.contains("Slot01=4,") && text.contains(",OriginalFixed"),
+            "{text}"
+        );
+        let older = text.replace(",OriginalFixed", "");
+        let read = read_last_setup(older.as_bytes()).unwrap();
+        assert_eq!(read.setup.computers[0].ai, None);
+        assert_eq!(
+            read.setup.computers[1].ai,
+            Some(crate::rules::vera_ai::AiProfile::Vera)
+        );
     }
 }
