@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-用 `--features phobos` 构建后，电脑控制的“类 GI”步兵在交火时会展开部署，就像它们在《红色警戒 2》里那样。
+每个构建都包含这个 Phobos 扩展，并由游戏数据通过 Phobos 开关启用。它让电脑控制的“类 GI”步兵在交火时展开部署，就像它们在《红色警戒 2》里那样。使用原版规则、两个键都未设置时，部署分支像《尤里的复仇》一样保持死路。
 
 ```ini
 [General]
@@ -26,8 +26,8 @@ InfantryAutoDeploy=       ; 布尔值，默认取 [General]
 
 ## VERA20K 的归属
 
-- `rules/ruleset.rs` — `[General] InfantryAutoDeploy` 与 `RuleSet::infantry_auto_deploy_for`。
-- `rules/object_type.rs` — 逐类型的键，只对 `InfantryTypes` 读取。
+- `rules/ruleset.rs` — `[General] InfantryAutoDeploy`，经 `phobos_read` 读取，因此该键会打开开关；以及 `RuleSet::infantry_auto_deploy_for`，它还要求 Phobos 开关。
+- `rules/object_type.rs` — 逐类型的键，只对 `InfantryTypes` 读取，并且也经 `phobos_read`。
 - `sim/movement/foot_approach.rs` — `approach_target` 会进入 `approach_infantry_deploy_arm`，它是 `0x00522378..0x005224C6` 的唯一移植，原版 Doing 27..30 的入口同样走它；当键解析为 true 时，在 Foot 主体之后调用。
 
 ## 残留

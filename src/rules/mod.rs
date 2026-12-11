@@ -139,7 +139,7 @@ pub mod phobos_switch;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_ai_base_building_tests.rs"]
 mod phobos_ai_base_building_tests;
-#[cfg(all(test, tests_rules_o_z, feature = "phobos"))]
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_infantry_deploy_tests.rs"]
 mod phobos_infantry_deploy_tests;
 #[cfg(all(test, tests_rules_o_z, feature = "phobos"))]

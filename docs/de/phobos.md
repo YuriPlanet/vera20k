@@ -31,6 +31,7 @@ Diese Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und sp
 - [Benutzerdefinierte Pip-Größen und -Frames](phobos-pip-scale.md)
 - [Sprengkopf-Selbstschaden](phobos-allow-damage-on-self.md)
 - [Gebäudetypauswahl](phobos-building-type-selectable.md)
+- [Infanterie-Auto-Deploy](phobos-infantry-auto-deploy.md)
 
 Der Rest ist noch nicht portiert, daher hat ihn kein Build. Sein Code liegt weiterhin hinter `cfg(feature = "phobos")`, was keine Cargo-Funktion mehr ist; jedes Stück wandert beim Portieren in jeden Build hinter den Phobos-Schalter. Dieser Schalter hat die drei Ebenen von NPatch: die Schlüssel oben, den Datenhauptschalter des Spiels und die Starteinstellung.
 

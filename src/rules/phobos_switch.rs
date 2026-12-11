@@ -69,7 +69,9 @@
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
 //! `ShowSpawnsPips`), crate improvements (`[CrateRules]` `CrateOnlyOnLand`,
 //! `UnitCrateVehicleCap`, `HealBaseNoScatter`, `FreeMCV.CreditsThreshold`, and
-//! a VehicleType's `CrateGoodie.RerollChance`), and the warhead animation enhancements (a
+//! a VehicleType's `CrateGoodie.RerollChance`), the infantry auto-deploy key
+//! (`[General] InfantryAutoDeploy` and an InfantryType's
+//! `InfantryAutoDeploy`), and the warhead animation enhancements (a
 //! WarheadType's `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
 //! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
 //! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,

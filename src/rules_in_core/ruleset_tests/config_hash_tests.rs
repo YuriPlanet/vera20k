@@ -757,6 +757,45 @@ fn simulation_config_hash_covers_phobos_create_unit_owner() {
     );
 }
 
+#[test]
+fn simulation_config_hash_covers_phobos_infantry_auto_deploy() {
+    let make = |general: &str, infantry: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n{general}[InfantryTypes]\n0=GI\n[GI]\nStrength=100\n{infantry}"
+        )))
+        .unwrap()
+    };
+    let base = make("", "");
+    let mut global = make("InfantryAutoDeploy=yes\n", "");
+    global.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        global.simulation_config_hash(),
+        "the global key changes the simulation config"
+    );
+
+    let mut type_off = make("InfantryAutoDeploy=yes\n", "InfantryAutoDeploy=no\n");
+    type_off.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        global.simulation_config_hash(),
+        type_off.simulation_config_hash(),
+        "a per-type override changes the resolved setting"
+    );
+
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=GI\n[GI]\nStrength=100\n",
+    ))
+    .unwrap();
+    let mut stock_changed = stock.clone();
+    stock_changed.general.infantry_auto_deploy = true;
+    stock_changed.source_ini_hash = stock.source_ini_hash;
+    assert_eq!(
+        stock.simulation_config_hash(),
+        stock_changed.simulation_config_hash(),
+        "without Phobos the key is inert"
+    );
+}
+
 #[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_warhead_jumpjet_overrides() {

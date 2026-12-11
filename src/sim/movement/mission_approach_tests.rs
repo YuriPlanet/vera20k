@@ -502,13 +502,13 @@ fn a_night_hawks_approach_picks_a_cell_in_range() {
 /// enters the deploy arm, where a computer's still GI with the tank in his
 /// deploy weapon's reach deploys (Do_Action(0x1B), `0x00522472`). Without
 /// the key he takes only the Foot body.
-#[cfg(feature = "phobos")]
 #[test]
 fn a_computers_gi_auto_deploys_with_a_target_in_reach() {
     use crate::sim::movement::infantry_action::DO_DEPLOY;
     let Some(mut rules) = retail_rules() else {
         return;
     };
+    rules.set_phobos_for_test(true);
     for auto_deploy in [false, true] {
         rules.general.infantry_auto_deploy = auto_deploy;
         let mut sim = arena(&rules);

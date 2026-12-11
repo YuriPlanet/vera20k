@@ -1,8 +1,9 @@
 # Optional Phobos InfantryAutoDeploy
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-let computer-controlled GI-like infantry deploy when they engage, as they did in
-Red Alert 2.
+This Phobos extension is in every build and switches on from the game's data
+through the Phobos switch. It lets computer-controlled GI-like infantry deploy
+when they engage, as they did in Red Alert 2. With retail rules, where neither
+key is set, the deploy arm stays dead as it does in Yuri's Revenge.
 
 ```ini
 [General]
@@ -35,9 +36,11 @@ Source: `src/Ext/Infantry/Hooks.cpp`, `src/Ext/InfantryType/Body.cpp` and
 
 ## Where VERA20K owns it
 
-- `rules/ruleset.rs` — `[General] InfantryAutoDeploy` and
-  `RuleSet::infantry_auto_deploy_for`.
-- `rules/object_type.rs` — the per-type key, read for `InfantryTypes` only.
+- `rules/ruleset.rs` — `[General] InfantryAutoDeploy`, read through
+  `phobos_read` so the key opens the switch, and
+  `RuleSet::infantry_auto_deploy_for`, which also requires the switch.
+- `rules/object_type.rs` — the per-type key, read for `InfantryTypes` only
+  through `phobos_read`.
 - `sim/movement/foot_approach.rs` — `approach_target` enters
   `approach_infantry_deploy_arm`, the one port of `0x00522378..0x005224C6`
   that the retail Doing 27..30 entry also uses, after the Foot body when the
