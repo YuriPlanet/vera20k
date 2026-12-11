@@ -1378,13 +1378,24 @@ fn build_planning_draw_graph(
     }
     let custom = session.has_custom_control_grants();
     let control = control_projection(session, houses);
+    let entity_visible = |actor: u64, entity: &crate::sim::game_entity::GameEntity| {
+        alliances.is_allied(interner, entity.owner(), viewer)
+            || (custom
+                && control.can_order(entity.owner())
+                && techno_select_admits(entities, session, houses, actor))
+    };
     let visible = |actor: u64| {
-        entities.get(actor).is_some_and(|entity| {
-            alliances.is_allied(interner, entity.owner(), viewer)
-                || (custom
-                    && control.can_order(entity.owner())
-                    && techno_select_admits(entities, session, houses, actor))
-        })
+        entities
+            .get(actor)
+            .is_some_and(|entity| entity_visible(actor, entity))
+    };
+    let entity_house = |entity: &crate::sim::game_entity::GameEntity| {
+        let owner = entity.owner();
+        if house_is_human_player(session, houses, owner) {
+            session.current_house().unwrap_or(owner)
+        } else {
+            owner
+        }
     };
     let record_coord = |record: &CommandRecord| {
         planning_record_target(record).and_then(|target| {
@@ -1510,12 +1521,10 @@ fn build_planning_draw_graph(
         if !has_nodes && !selected && !is_deliberate {
             continue;
         }
-        if !visible(actor_id) {
+        if !entity_visible(actor_id, entity) {
             continue;
         }
-        let Some(owner) = planning_actor_house(entities, session, houses, actor_id) else {
-            continue;
-        };
+        let owner = entity_house(entity);
         let actor_coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
         // While a unit with a planning token waits for a popped planned order
         // to begin, show that pending leg alone (even if it was the last node

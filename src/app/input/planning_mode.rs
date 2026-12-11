@@ -491,25 +491,35 @@ fn set_active(
     active: bool,
     intro_source: Option<bool>,
 ) {
-    // 0x00731A50/0x00731A78 test Session+300 before 63A120.
-    let defeated = bus
+    // Key repeats and redundant focus releases are no-ops; skip `write_sim`
+    // so holding the Planning Mode key does not reclaim lent ticks or
+    // invalidate the presentation frame cache on every repeat.
+    if input.planning().active() == active && intro_source.is_none() {
+        return;
+    }
+    let mut defeated = bus
         .sim_runtime
         .runtime()
         .is_some_and(|rt| rt.simulation.local_player_defeated());
-    let shell_rules = bus.message_env.shell_rules;
-    let rt = bus.sim_runtime.write_sim(SimWrite::Command);
-    let (planning, selection_state) = input.planning_and_selection_mut();
-    let command = planning.set_active(
-        active,
-        rt.as_ref().map(|rt| rt.simulation.client_world()),
-        rt.as_ref()
-            .map(|rt| &rt.resources.rules)
-            .or(shell_rules.rules()),
-        selection_state,
-        match_audio.sound_events_mut(),
-    );
-    if let (Some(rt), Some(command)) = (rt, command) {
-        rt.simulation.issue_local_command(command);
+    if input.planning().active() != active && !(active && defeated) {
+        let shell_rules = bus.message_env.shell_rules;
+        let rt = bus.sim_runtime.write_sim(SimWrite::Command);
+        defeated = rt
+            .as_ref()
+            .is_some_and(|rt| rt.simulation.local_player_defeated());
+        let (planning, selection_state) = input.planning_and_selection_mut();
+        let command = planning.set_active(
+            active,
+            rt.as_ref().map(|rt| rt.simulation.client_world()),
+            rt.as_ref()
+                .map(|rt| &rt.resources.rules)
+                .or(shell_rules.rules()),
+            selection_state,
+            match_audio.sound_events_mut(),
+        );
+        if let (Some(rt), Some(command)) = (rt, command) {
+            rt.simulation.issue_local_command(command);
+        }
     }
     if let Some(button) = intro_source
         && !defeated

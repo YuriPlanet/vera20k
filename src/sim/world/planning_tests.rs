@@ -2982,3 +2982,236 @@ fn deliberate_waiting_unit_draws_popped_order_leg_even_after_last_node() {
     );
     assert!(actor2.connection.is_none());
 }
+
+#[test]
+fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_rules() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::{
+        combat::TargetKind,
+        components::{DriveCoord, NavTargetRef},
+        mission::{MissionId, MissionType},
+    };
+    let (mut sim, _rules, owner) = fixture();
+    let ally = sim.interner.intern("British");
+    let granted = sim.interner.intern("French");
+    let enemy = sim.interner.intern("Russians");
+    for (house, idx, allied_with_owner) in [(ally, 1, true), (granted, 2, false), (enemy, 3, false)]
+    {
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                house, idx, None, false, 0, 10,
+            ));
+        if allied_with_owner {
+            let map = sim.house_alliances.as_map_mut_for_test();
+            map.entry("AMERICANS".to_string())
+                .or_default()
+                .insert("BRITISH".to_string());
+            map.entry("BRITISH".to_string())
+                .or_default()
+                .insert("AMERICANS".to_string());
+        }
+    }
+
+    // Spawn a friendly structure (id 4) and aircraft (id 5).
+    assert_eq!(sim.substrate.allocate_stable_id(), 4);
+    crate::sim::world::lifecycle_tests::insert_entity(&mut sim, 4, EntityCategory::Structure);
+    assert_eq!(sim.substrate.allocate_stable_id(), 5);
+    crate::sim::world::lifecycle_tests::insert_entity(&mut sim, 5, EntityCategory::Aircraft);
+    for id in [4, 5] {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .lifecycle
+            .set_in_limbo_for_test(false);
+    }
+
+    // Actor 1 = allied teammate moving (selected), Actor 2 = custom-granted moving (selected),
+    // Actor 3 = enemy (target), Actor 4 = own structure attacking Actor 3 (selected),
+    // Actor 5 = own aircraft moving (selected).
+    sim.change_owner(1, ally);
+    sim.change_owner(2, granted);
+    sim.change_owner(3, enemy);
+
+    for (id, dest) in [(1, (15, 16)), (2, (19, 20)), (5, (28, 29))] {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(dest.0, dest.1)));
+        entity.seldom.selection.select();
+    }
+    {
+        let structure = sim.substrate.entities.get_mut(4).unwrap();
+        structure
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        structure
+            .attack_target
+            .set_for_test(Some(TargetKind::Entity(3)));
+        structure.seldom.selection.select();
+    }
+
+    // Without custom grants: ally (1), attacking structure (4), and aircraft (5) draw;
+    // non-allied house (2) does not.
+    let graph = sim.planning_draw_graph(owner, None, None);
+    let ids: Vec<_> = graph.actors.iter().map(|a| a.actor_id).collect();
+    assert_eq!(ids, vec![1, 4, 5]);
+    assert_eq!(graph.actors[0].owner, ally);
+    assert_eq!(
+        graph.actors[0].current_leg.as_ref().unwrap().target,
+        DriveCoord::cell(15, 16, 0)
+    );
+    let enemy_coord = crate::sim::movement::ground_pose::object_get_coords(
+        sim.substrate.entities.get(3).unwrap(),
+        None,
+    );
+    assert_eq!(
+        graph.actors[1].current_leg.as_ref().unwrap().target,
+        enemy_coord
+    );
+    assert_eq!(
+        graph.actors[2].current_leg.as_ref().unwrap().target,
+        DriveCoord::cell(28, 29, 0)
+    );
+
+    // Idle Guard and AreaGuard structures draw nothing even when selected.
+    for idle in [MissionType::Guard, MissionType::AreaGuard] {
+        sim.substrate
+            .entities
+            .get_mut(4)
+            .unwrap()
+            .mission
+            .set_current_for_test(MissionId::from_known(idle), 0);
+        let ids: Vec<_> = sim
+            .planning_draw_graph(owner, None, None)
+            .actors
+            .into_iter()
+            .map(|a| a.actor_id)
+            .collect();
+        assert_eq!(ids, vec![1, 5]);
+    }
+
+    // With a custom control grant on `granted` (house 2) for local source 0,
+    // an undiscovered actor stays hidden and a discovered actor is admitted.
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+    sim.session.install_network_timing(10);
+    sim.session
+        .install_shared_house_sources(vec![0, 0], Some(0));
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        sim.replaying_recorded_commands,
+    )
+    .install_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
+    install_control_grants(
+        &mut sim.session,
+        &sim.houses,
+        vec![crate::sim::control_authority::ControlGrant {
+            source: 0,
+            house: 2,
+            level: crate::sim::control_authority::ControlGrantLevel::FullControl,
+        }],
+    )
+    .unwrap();
+    let ids: Vec<_> = sim
+        .planning_draw_graph(owner, None, None)
+        .actors
+        .into_iter()
+        .map(|a| a.actor_id)
+        .collect();
+    assert_eq!(ids, vec![1, 5]);
+
+    sim.substrate
+        .entities
+        .get_mut(2)
+        .unwrap()
+        .seldom
+        .discovery
+        .set_discovered_by_current_house_for_test(true);
+    let ids: Vec<_> = sim
+        .planning_draw_graph(owner, None, None)
+        .actors
+        .into_iter()
+        .map(|a| a.actor_id)
+        .collect();
+    assert_eq!(ids, vec![1, 2, 5]);
+}
+
+#[test]
+fn deliberate_edge_cases_cover_token_fallback_dead_target_and_no_token() {
+    use crate::sim::mission::{MissionId, MissionType};
+    let (mut sim, rules, owner) = fixture();
+
+    // Actor 1: registered token with no popped order, waiting in Deliberate ->
+    // falls back to actor's own coordinate.
+    super::initialize_planning_token(&mut sim.planning, 1);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::Deliberate), 0);
+
+    // Actor 2: popped planned Attack targeting actor 3, then actor 3 is removed ->
+    // falls back to actor 2's own coordinate.
+    let order = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Attack {
+            attacker_id: 2,
+            target_id: 3,
+        },
+        None,
+    )
+    .unwrap();
+    apply(&mut sim, &rules, order);
+    sim.substrate
+        .entities
+        .get_mut(2)
+        .unwrap()
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    sim.substrate.entities.remove(3);
+
+    // Actor 4: unselected unit in Deliberate with no token or path -> excluded.
+    assert_eq!(sim.substrate.allocate_stable_id(), 4);
+    crate::sim::world::lifecycle_tests::insert_entity(
+        &mut sim,
+        4,
+        crate::map::entities::EntityCategory::Unit,
+    );
+    {
+        let entity = sim.substrate.entities.get_mut(4).unwrap();
+        entity.lifecycle.set_in_limbo_for_test(false);
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Deliberate), 0);
+    }
+
+    let graph = sim.planning_draw_graph(owner, None, None);
+    let ids: Vec<_> = graph.actors.iter().map(|a| a.actor_id).collect();
+    assert_eq!(ids, vec![1, 2]);
+    for (&actor_id, draw) in [1u64, 2u64].iter().zip(&graph.actors) {
+        let own = crate::sim::movement::ground_pose::object_get_coords(
+            sim.substrate.entities.get(actor_id).unwrap(),
+            None,
+        );
+        let leg = draw.current_leg.as_ref().expect("fallback leg");
+        assert_eq!(leg.source, own);
+        assert_eq!(leg.target, own);
+        assert!(draw.connection.is_none());
+    }
+}

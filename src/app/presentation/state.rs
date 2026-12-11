@@ -374,6 +374,16 @@ impl MatchPresentationState {
         self.effects.frame_cache_mut().ensure_frame(host);
     }
 
+    /// Enable or disable capturing the local player's planning graph on the
+    /// cached [`PresentationFrame`].
+    pub fn capture_planning(
+        &mut self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+        on: bool,
+    ) {
+        self.effects.frame_cache_mut().capture_planning(host, on);
+    }
+
     /// Explicitly retire any cached presentation frame when a world is removed.
     pub fn retire_frame(&mut self) {
         self.effects.frame_cache_mut().retire_frame();
