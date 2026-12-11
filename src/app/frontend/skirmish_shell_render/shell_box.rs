@@ -38,18 +38,18 @@ use crate::ui::shell::modal::{BoxParts, ShellBox, body_node};
 /// body's text may sit apart from the captions'), and the host's overlays
 /// its texts give way to.
 #[derive(Clone, Copy)]
-pub(crate) struct BoxLook<'a> {
-    pub(crate) background: Option<SkirmishShellChromeEntry>,
-    pub(crate) depths: ModalDepths,
-    pub(crate) body_depth: f32,
-    pub(crate) covered: &'a [RectPx],
+pub struct BoxLook<'a> {
+    pub background: Option<SkirmishShellChromeEntry>,
+    pub depths: ModalDepths,
+    pub body_depth: f32,
+    pub covered: &'a [RectPx],
     /// A greyed button's caption colour: the type-3 buttons' packed
     /// `0x9F` red, or VERA's own lists' darker one where a box asks.
-    pub(crate) disabled_rgb: [f32; 3],
+    pub disabled_rgb: [f32; 3],
 }
 
 impl BoxLook<'_> {
-    pub(crate) fn new(background: Option<SkirmishShellChromeEntry>, depths: ModalDepths) -> Self {
+    pub fn new(background: Option<SkirmishShellChromeEntry>, depths: ModalDepths) -> Self {
         let body_depth = depths.text;
         BoxLook {
             background,
@@ -61,7 +61,7 @@ impl BoxLook<'_> {
     }
 
     /// The Skirmish family's boxes, over its open drop-down.
-    pub(crate) fn skirmish(background: Option<SkirmishShellChromeEntry>) -> Self {
+    pub fn skirmish(background: Option<SkirmishShellChromeEntry>) -> Self {
         BoxLook {
             background,
             depths: ModalDepths {
@@ -77,7 +77,7 @@ impl BoxLook<'_> {
 
     /// [`Self::skirmish`] with the body at the captions' depth (the Choose
     /// Map and saved-file prompts).
-    pub(crate) fn prompt(background: Option<SkirmishShellChromeEntry>) -> Self {
+    pub fn prompt(background: Option<SkirmishShellChromeEntry>) -> Self {
         let look = Self::skirmish(background);
         BoxLook {
             body_depth: look.depths.text,
@@ -88,10 +88,10 @@ impl BoxLook<'_> {
 
 /// A box's widgets ([`ShellBox::sync`]): the gui of the controller its input
 /// hits and the dialog root they hang under; none while its dialog is not up.
-pub(crate) type BoxTree<'a> = Option<(&'a Gui, NodeId)>;
+pub type BoxTree<'a> = Option<(&'a Gui, NodeId)>;
 
 /// `dialog`'s widgets in `ui`'s live instance.
-pub(crate) fn controller_tree(ui: &DialogController, dialog: DialogResourceId) -> BoxTree<'_> {
+pub fn controller_tree(ui: &DialogController, dialog: DialogResourceId) -> BoxTree<'_> {
     ui.root_in(dialog).map(|root| (ui.gui(), root))
 }
 
@@ -170,7 +170,7 @@ fn paint_box_into(
 
 /// `shell_box` on `parts` from its widgets in `tree`, `pressed` telling
 /// which buttons show pushed. Without `atlas` only its texts paint.
-pub(crate) fn paint_shell_box(
+pub fn paint_shell_box(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -198,7 +198,7 @@ pub(crate) fn paint_shell_box(
 /// A Skirmish-family box's draws: its sprites, its texts, and its rect,
 /// which the texts queued before them give up when the host asks
 /// ([`Self::push_texts`]).
-pub(crate) struct SkirmishBoxDraw {
+pub struct SkirmishBoxDraw {
     paint: HudPaint,
     dialog: RectPx,
     raster: TextRaster,
@@ -206,13 +206,13 @@ pub(crate) struct SkirmishBoxDraw {
 
 impl SkirmishBoxDraw {
     /// Its sprites after `out`'s.
-    pub(crate) fn push_sprites(&mut self, out: &mut Vec<SpriteInstance>) {
+    pub fn push_sprites(&mut self, out: &mut Vec<SpriteInstance>) {
         self.paint.drain_lane(Material::Controls, out);
     }
 
     /// Its texts after `out`'s, which give up the box's rect first when
     /// `exclude_under`.
-    pub(crate) fn push_texts(&mut self, out: &mut Vec<ShellTextDraw>, exclude_under: bool) {
+    pub fn push_texts(&mut self, out: &mut Vec<ShellTextDraw>, exclude_under: bool) {
         if exclude_under {
             super::text::exclude_text_under(out, self.dialog, self.raster);
         }
@@ -221,7 +221,7 @@ impl SkirmishBoxDraw {
 }
 
 /// A Skirmish-family box's rects at retail size in a `w`x`h` window.
-pub(crate) fn skirmish_parts(shell_box: &ShellBox, (w, h): (i32, i32)) -> BoxParts {
+pub fn skirmish_parts(shell_box: &ShellBox, (w, h): (i32, i32)) -> BoxParts {
     shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE)
 }
 
@@ -271,7 +271,7 @@ fn skirmish_box_into(
 /// A Skirmish-family box on `parts` from its widgets in `tree`
 /// ([`SkirmishBoxDraw`]).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn skirmish_box(
+pub fn skirmish_box(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -295,7 +295,7 @@ pub(crate) fn skirmish_box(
 /// [`skirmish_box`]'s sprites into `sprites` and its texts into `texts`,
 /// which give up the box's rect first when `exclude_under`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn push_skirmish_box(
+pub fn push_skirmish_box(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -320,7 +320,7 @@ pub(crate) fn push_skirmish_box(
 }
 
 /// The window a Skirmish-family box centres in: the render size.
-pub(crate) fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32, i32) {
+pub fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32, i32) {
     (
         renderer.window_chrome_width(screen) as i32,
         renderer.window_chrome_height(screen) as i32,
@@ -329,7 +329,7 @@ pub(crate) fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32
 
 /// Use Map's two-button box over the chooser as it shows: its body and
 /// captions in the current language.
-pub(crate) fn choose_map_prompt_shell_box(
+pub fn choose_map_prompt_shell_box(
     maps: &Maps,
     strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
@@ -344,7 +344,7 @@ pub(crate) fn choose_map_prompt_shell_box(
 /// random-map failure draw gamemd's art; VERA's map-library download boxes
 /// Red Alert 2's, with how much has arrived under the text. Its texts give
 /// up the box's rect.
-pub(crate) fn choose_map_prompt_box(
+pub fn choose_map_prompt_box(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -388,7 +388,7 @@ pub(crate) fn choose_map_prompt_box(
     )
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use crate::render::shell_text::{TextRect, draw_in_rect_scaled};

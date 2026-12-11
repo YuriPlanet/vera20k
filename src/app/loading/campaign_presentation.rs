@@ -15,7 +15,7 @@ use crate::ui::shell::geom::{RectPx, ShellScale};
 /// The three original campaign rectangles and the meter's base point, in
 /// loading-destination pixels. Progress-row frame insets belong to its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CampaignLoadingLayout {
+pub struct CampaignLoadingLayout {
     pub title: RectPx,
     pub body: RectPx,
     pub bar: RectPx,
@@ -26,7 +26,7 @@ impl CampaignLoadingLayout {
     /// The chrome a stretched page draws: the authored rectangles and meter point
     /// grown together, so the title band, body and bar still meet. Identity at
     /// retail.
-    pub(crate) fn scaled(self, scale: ShellScale) -> Self {
+    pub fn scaled(self, scale: ShellScale) -> Self {
         Self {
             title: scale.scale_rect(self.title),
             body: scale.scale_rect(self.body),
@@ -36,7 +36,7 @@ impl CampaignLoadingLayout {
     }
 
     /// The executed rectangles in the viewport they are authored in.
-    pub(crate) fn for_authored_size(authored: [u32; 2]) -> Self {
+    pub fn for_authored_size(authored: [u32; 2]) -> Self {
         let [x, y] = loading_base_origin(authored);
         let [art_width, art_height] = loading_art_viewport_size(authored[0]);
         let title = RectPx::new(x, y, art_width, 40);
@@ -59,7 +59,7 @@ impl CampaignLoadingLayout {
 /// Immutable projection of the retained MISSION fields and initialized CSF
 /// table for one render size. Rebuild when its metadata, CSF or size changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CampaignLoadingPresentation {
+pub struct CampaignLoadingPresentation {
     pub width: LoadingScreenWidth,
     pub layout: CampaignLoadingLayout,
     pub background_name: String,
@@ -74,7 +74,7 @@ impl CampaignLoadingPresentation {
     /// `DrawLoading @ 0x00552D60` resolves nonempty labels with the existing
     /// initialized CSF lookup. An empty selected background exits before any
     /// campaign chrome or copy is drawn, including these localized strings.
-    pub(crate) fn new(
+    pub fn new(
         metadata: &CampaignLoadingMetadata,
         csf: &CsfFile,
         render_size: [u32; 2],
@@ -112,14 +112,14 @@ impl CampaignLoadingPresentation {
     }
 
     /// BitFontMeasureText's native width cap is 400 at both resolutions.
-    pub(crate) const BRIEFING_WRAP_WIDTH: i32 = 400;
+    pub const BRIEFING_WRAP_WIDTH: i32 = 400;
 
     /// `DrawLoading` expands measured briefing bounds through
     /// `RectAdjust @ 0x0072A9E0` with -4 before the black alpha-159 backing.
-    pub(crate) const BRIEFING_BACKING_PADDING: i32 = 4;
+    pub const BRIEFING_BACKING_PADDING: i32 = 4;
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::CampaignLoadingLayout;
     use crate::ui::shell::geom::RectPx;

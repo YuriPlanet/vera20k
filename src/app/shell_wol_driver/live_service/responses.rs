@@ -42,8 +42,8 @@ pub(super) fn apply_response(
         | http::Response::MapFailure { .. }
         | http::Response::MapPending { .. }) => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             maps::response(
                 &mut state.shell_art,
@@ -184,8 +184,8 @@ pub(super) fn apply_response(
             ) {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -221,8 +221,8 @@ pub(super) fn apply_response(
             ) {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -247,8 +247,8 @@ pub(super) fn apply_response(
             if let Some(text) = service.outdated_notice(message.as_deref()) {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -279,8 +279,8 @@ pub(super) fn apply_response(
         http::Response::WatchListFailed => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -341,8 +341,8 @@ pub(super) fn apply_response(
                 {
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -368,8 +368,8 @@ pub(super) fn apply_response(
                 {
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -411,8 +411,8 @@ pub(super) fn apply_response(
                 };
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -469,8 +469,8 @@ pub(super) fn apply_response(
                     }
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -498,8 +498,8 @@ pub(super) fn apply_response(
             "visit_lobby" => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -526,8 +526,8 @@ pub(super) fn apply_response(
             "watch" => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -570,8 +570,8 @@ pub(super) fn apply_response(
                 }
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -601,8 +601,8 @@ pub(super) fn apply_response(
                     // lists matches, so the capability check below cannot tell.
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -623,8 +623,8 @@ pub(super) fn apply_response(
                 } else if service.is_room_publication(id) {
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -659,8 +659,8 @@ pub(super) fn apply_response(
                 restore_accepted_options(state, service);
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -717,8 +717,8 @@ pub(super) fn apply_response(
                 if service.finish_failed(id, failure, Instant::now()) {
                     // No room comes back: the waiting runner goes to the lobby.
                     let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     );
                     lobby::room_refused(
                         &mut state.frontend,
@@ -735,8 +735,8 @@ pub(super) fn apply_response(
                 } else if first_failure && failure != http::CommandFailure::AlreadyFinished {
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -770,8 +770,8 @@ pub(super) fn apply_response(
                 if !service.report_failed(id, failure, Instant::now()) {
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -794,8 +794,8 @@ pub(super) fn apply_response(
             _ => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -821,8 +821,8 @@ pub(super) fn apply_response(
             {
                 let mut sounds = UiSounds::default();
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 translation::show(
                     &mut state.frontend,
@@ -846,8 +846,8 @@ pub(super) fn apply_response(
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -881,8 +881,8 @@ pub(super) fn apply_response(
         http::Response::Failure(label) => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -904,8 +904,8 @@ pub(super) fn apply_response(
         http::Response::LobbyUnreachable => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -927,8 +927,8 @@ pub(super) fn apply_response(
         http::Response::LobbyReachable => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -952,7 +952,7 @@ pub(super) fn apply_response(
             // again after it.
             if in_match(state.frontend.wol.as_ref())
                 || crate::app::loading::pump::network_loading_active(
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.loading,
                 )
             {
@@ -991,8 +991,8 @@ pub(super) fn apply_response(
             {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1057,8 +1057,8 @@ pub(super) fn apply_response(
             log::warn!("Online lobby update rejected: kind={kind}: {error:#}");
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),

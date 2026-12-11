@@ -451,11 +451,11 @@ pub fn sync_page(
     for (prop, value) in [
         (Prop::RowCount, rows),
         (Prop::VisibleRows, shown),
-        (Prop::Top, state.first_opponent),
+        (Prop::Top, state.first_opponent()),
     ] {
         page::set(gui, root, OPPONENT_SCROLL, prop, Value::Int(value as i32));
     }
-    let name = Value::Text(state.player_name.clone());
+    let name = Value::Text(state.player_name().to_owned());
     page::set(gui, root, PLAYER_NAME, Prop::Text, name);
     for (index, heading) in (HEADINGS..).zip(&labels.headings) {
         page::set(gui, root, index, Prop::Text, Value::Text(heading.clone()));
@@ -468,7 +468,7 @@ pub fn sync_page(
         let row = state.slot_row(slot);
         let taken = row == 0
             || state
-                .opponents
+                .opponents()
                 .get(row - 1)
                 .is_some_and(super::state::SkirmishShellOpponent::is_active);
         let node = ROW_NUMBER + slot as u16;
@@ -501,17 +501,11 @@ pub fn sync_page(
             Target::Checkbox(checkbox) => {
                 let caption = captions.next().cloned().unwrap_or_default();
                 page::set(gui, root, id, Prop::Text, Value::Text(caption));
-                let checked = match checkbox {
-                    SkirmishCheckboxId::ShortGame0x54e => state.short_game,
-                    SkirmishCheckboxId::McvRepacks0x693 => state.mcv_redeploy,
-                    SkirmishCheckboxId::CratesAppear0x696 => state.crates,
-                    SkirmishCheckboxId::SuperWeapons0x69a => state.super_weapons,
-                    SkirmishCheckboxId::BuildOffAlly0x69d => state.build_off_ally,
-                };
+                let checked = state.checkbox(checkbox);
                 page::set(gui, root, id, Prop::Checked, Value::Bool(checked));
             }
             Target::Trackbar(trackbar) => {
-                let range = state.trackbar_bounds.visual_range(trackbar);
+                let range = state.trackbar_bounds().visual_range(trackbar);
                 for (prop, value) in [
                     (Prop::Min, range.min),
                     (Prop::Max, range.max),
@@ -529,48 +523,27 @@ pub fn sync_page(
     Some(root)
 }
 
-fn checkbox_value(state: &mut SkirmishShellState, id: SkirmishCheckboxId) -> &mut bool {
-    match id {
-        SkirmishCheckboxId::ShortGame0x54e => &mut state.short_game,
-        SkirmishCheckboxId::McvRepacks0x693 => &mut state.mcv_redeploy,
-        SkirmishCheckboxId::CratesAppear0x696 => &mut state.crates,
-        SkirmishCheckboxId::SuperWeapons0x69a => &mut state.super_weapons,
-        SkirmishCheckboxId::BuildOffAlly0x69d => &mut state.build_off_ally,
-    }
-}
-
 /// A slider's thumb position and its value text: the speed's name, the
 /// credits the dialog reads back ([`SkirmishShellState::credits`]) or the
 /// unit count.
 fn trackbar_value(state: &SkirmishShellState, id: SkirmishTrackbarId) -> (i32, String) {
-    let bounds = state.trackbar_bounds;
+    let bounds = state.trackbar_bounds();
     match id {
         SkirmishTrackbarId::GameSpeed0x529 => (
-            SpeedContext::Offline.visual_position(state.game_speed),
-            SpeedContext::Offline.value_text(state.game_speed),
+            SpeedContext::Offline.visual_position(state.game_speed()),
+            SpeedContext::Offline.value_text(state.game_speed()),
         ),
         SkirmishTrackbarId::Credits0x511 => (
-            bounds.credits_visual_position(state.starting_credits),
+            bounds.credits_visual_position(state.starting_credits()),
             state.credits().to_string(),
         ),
-        SkirmishTrackbarId::UnitCount0x50c => (state.unit_count, state.unit_count.to_string()),
+        SkirmishTrackbarId::UnitCount0x50c => (state.unit_count(), state.unit_count().to_string()),
     }
 }
 
 /// Stores the slider's new thumb position; whether the value changed.
 fn set_trackbar_value(state: &mut SkirmishShellState, id: SkirmishTrackbarId, visual: i32) -> bool {
-    let (value, stored) = match id {
-        SkirmishTrackbarId::GameSpeed0x529 => (
-            SpeedContext::Offline.stored_speed(visual),
-            &mut state.game_speed,
-        ),
-        SkirmishTrackbarId::Credits0x511 => (
-            state.trackbar_bounds.credits_from_visual_position(visual),
-            &mut state.starting_credits,
-        ),
-        SkirmishTrackbarId::UnitCount0x50c => (visual, &mut state.unit_count),
-    };
-    std::mem::replace(stored, value) != value
+    state.set_trackbar_visual(id, visual)
 }
 
 /// What the page's widget events do to the session, in order: the cues to
@@ -585,7 +558,7 @@ fn handle(
         match event {
             PageEvent::Cue(cue) => cues.push(cue),
             PageEvent::TextChanged(PLAYER_NAME, name) => {
-                state.player_name = crate::util::native_string::acp_round_trip(&name);
+                state.set_player_name(crate::util::native_string::acp_round_trip(&name));
             }
             PageEvent::Activated(id) => {
                 if let Some(Target::OwnerDrawButton(button)) = control(id) {
@@ -600,19 +573,8 @@ fn handle(
                 }
             }
             PageEvent::Toggled(id, on) => {
-                match control(id) {
-                    // VERA: the page ties Short Game to the Bases its Game
-                    // Options hold, as C2 does (`0x0078FB8D`).
-                    Some(Target::Checkbox(SkirmishCheckboxId::ShortGame0x54e))
-                        if state.short_game != on =>
-                    {
-                        crate::skirmish_launch::click_short_game(
-                            &mut state.short_game,
-                            &mut state.session.bases,
-                        );
-                    }
-                    Some(Target::Checkbox(checkbox)) => *checkbox_value(state, checkbox) = on,
-                    _ => {}
+                if let Some(Target::Checkbox(checkbox)) = control(id) {
+                    state.set_checkbox(checkbox, on);
                 }
             }
             PageEvent::Picked(id, row) => {
@@ -683,7 +645,7 @@ fn take_scroll(
         && let Some(root) = controller.root_in(DIALOG)
         && let Some(top) = page::int(controller.gui(), root, OPPONENT_SCROLL, Prop::Top)
     {
-        state.first_opponent = top.max(0) as usize;
+        state.set_first_opponent(top.max(0) as usize);
     }
 }
 
@@ -884,14 +846,14 @@ pub fn hover_target(
     x: i32,
     y: i32,
 ) -> Option<Target> {
-    if state.choose_map_modal.is_some() || state.validation_modal.is_some() {
+    if state.choose_map_modal().is_some() || state.validation_modal().is_some() {
         return None;
     }
     // The Superweapons page covers Game Options and keeps its own hover.
-    if state.superweapons.is_some() {
+    if state.superweapons().is_some() {
         return None;
     }
-    if state.game_options.is_some() {
+    if state.game_options().is_some() {
         return super::game_options::hovered(gui).map(Target::GameOptions);
     }
     if let Some(open) = open_combo(gui, state)
@@ -944,7 +906,7 @@ mod tests {
         prop: Prop,
     ) -> Option<Value> {
         let mut state = SkirmishShellState::default();
-        state.first_opponent = first_opponent;
+        state.set_first_opponent(first_opponent);
         edit(&mut state);
         let layout = crate::ui::skirmish_shell::layout::compute_layout_for_rows(800, 600, rows);
         let mut controller = DialogController::default();
@@ -1021,7 +983,7 @@ mod tests {
     #[test]
     fn filling_an_empty_seat_turns_its_number_yellow() {
         let fill_second = |state: &mut SkirmishShellState| {
-            state.opponents[1].row_type = crate::ui::skirmish_shell::state::SkirmishAiRowType::Hard;
+            state.opponents_mut()[1].row_type = crate::ui::skirmish_shell::state::SkirmishAiRowType::Hard;
         };
         assert_eq!(
             number_prop(2, 0, 8, fill_second, Prop::Color),

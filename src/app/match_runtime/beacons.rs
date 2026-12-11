@@ -437,7 +437,7 @@ pub fn place_beacon(
                 rules.and_then(|rules| Some(rules.sound_name(rules.general.place_beacon_sound.as_deref()?)))
             {
                 match_audio
-                    .sound_events
+                    .sound_events_mut()
                     .push(crate::audio::events::GameSoundEvent::UiSound { sound_id });
             }
             send(

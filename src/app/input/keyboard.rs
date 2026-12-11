@@ -163,7 +163,7 @@ pub fn sync(
     )?;
     let dialog_ref = dialog.as_ref()?;
     let catalog = registered_commands();
-    let bindings = &input.hotkey_bindings;
+    let bindings = input.hotkey_bindings();
     let selected = dialog_ref
         .selected()
         .and_then(|row| dialog_ref.rows.get(row).copied());
@@ -308,7 +308,7 @@ fn reload(
     let archive = process_assets
         .manager()
         .and_then(|a| a.get_archive_ref("KEYBOARDMD.INI"));
-    input.hotkey_bindings = if reset {
+    *input.hotkey_bindings_mut() = if reset {
         crate::app::persistence::keyboard::reset(config.paths.settings_dir(), archive)
     } else {
         crate::app::persistence::keyboard::reload(config.paths.settings_dir(), archive)
@@ -381,7 +381,7 @@ pub fn commit_close(
         if let Some(config) = config.game_config()
             && let Err(error) = crate::app::persistence::keyboard::save(
                 config.paths.settings_dir(),
-                &input.hotkey_bindings,
+                input.hotkey_bindings(),
             )
         {
             log::warn!("Could not save VERA.INI keyboard settings: {error}");
@@ -423,7 +423,7 @@ fn activate(
             else {
                 return None;
             };
-            let result = input.hotkey_bindings.assign(command, dialog.captured);
+            let result = input.hotkey_bindings_mut().assign(command, dialog.captured);
             dialog.error = result.err().map(|error| match error {
                 BindingAssignmentError::CannotMap => "Error:CannotMap",
                 BindingAssignmentError::CannotRemap => "Error:CannotRemap",

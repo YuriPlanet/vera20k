@@ -1,36 +1,31 @@
 //! Initial main-menu shell render glue for dialog 0xE2.
 
-use crate::app::frontend::shell_art::ShellArt;
 use crate::util::time::{Duration, Instant};
 use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::app::BUILD_STAMP;
-use crate::app::external_launch::ExternalLaunch;
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::frontend_owners::{
+    CampaignShellOwner, MainMenuOwner, ShellMessageBox, ShellMessageBoxPurpose,
+};
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, PanelState, encode_family_page, help_text, paint_shell_monitor,
     paint_shell_status_line,
 };
-use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::{ExternalMenuWait, ShellChromeOwner};
+use crate::app::frontend::shell_cursor::{ShellCursorContext, shell_cursor_sprite};
 use crate::app::frontend::shell_layout;
-use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
-use crate::app::frontend::shell_transition::{
-    ColumnDraw, ExternalMenuWait, ShellFrameWave, external_menu_wait,
-};
-use crate::app::frontend::state::FrontendState;
-use crate::app::frontend::state::ShellMessageBox;
-use crate::app::types::ImeState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
 use crate::app::mods::Mods;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::app::types::ImeState;
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::bink_file::BinkHeader;
 use crate::render::batch::SpriteInstance;
@@ -45,11 +40,13 @@ use crate::render::shell_text_reveal::PathAReveal;
 use crate::render::shell_ui_style_assets::{
     ShellUiAssetLocator, ShellUiAssetPair, ShellUiAssetResolver, mod_art_candidates,
 };
+use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_shell::{MAIN_MENU_PAGE, MainMenuMovieBase, MainMenuShellLayout};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page::MenuPageLayout;
+use crate::ui::shell::slide::{ColumnDraw, ShellFrameWave};
 use crate::ui::shell::static_reveal::Kind1RevealWindow;
 
 /// Archive holding the Red Alert 2 menu loop used by the unchecked default.
@@ -59,14 +56,14 @@ use crate::ui::shell::static_reveal::Kind1RevealWindow;
 /// the 640-wide loop, ships only here, so both looks play it.
 const RA2_MOVIE_ARCHIVE: &str = "language.mix";
 
-pub(crate) enum MainMenuShellRenderResult {
+pub enum MainMenuShellRenderResult {
     Rendered,
     Fallback,
 }
 
 /// Dialog whose child static `0x71A` owns the active RA2TS movie handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ra2tsDialogOwner {
+pub enum Ra2tsDialogOwner {
     MainMenu0xE2,
     SinglePlayer0x100,
     MoviesAndCredits0x101,
@@ -79,7 +76,7 @@ pub(crate) enum Ra2tsDialogOwner {
 /// which game's copy of the movie the session plays, so it is part of the
 /// identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Ra2tsMovieSessionIdentity {
+pub struct Ra2tsMovieSessionIdentity {
     owner: Ra2tsDialogOwner,
     base: MainMenuMovieBase,
     yr_original_style: bool,
@@ -98,11 +95,11 @@ impl Ra2tsMovieSessionIdentity {
         }
     }
 
-    pub(crate) const fn owner(self) -> Ra2tsDialogOwner {
+    pub const fn owner(self) -> Ra2tsDialogOwner {
         self.owner
     }
 
-    pub(crate) const fn base(self) -> MainMenuMovieBase {
+    pub const fn base(self) -> MainMenuMovieBase {
         self.base
     }
 }
@@ -117,13 +114,13 @@ fn ra2ts_movie_session_is_reusable(
 
 /// Time between consecutive paints of a playing menu movie.
 #[derive(Default)]
-pub(crate) struct MenuMovieClock {
+pub struct MenuMovieClock {
     last_paint: Option<Instant>,
 }
 
 impl MenuMovieClock {
     /// A focus or visibility change can pass without a single menu redraw.
-    pub(crate) fn pause(&mut self) {
+    pub fn pause(&mut self) {
         self.last_paint = None;
     }
 
@@ -140,10 +137,10 @@ impl MenuMovieClock {
 ///
 /// This models destruction of the owning dialog's child static `0x71A`. The
 /// next movie-bearing dialog reconstructs its own session lazily on first paint.
-pub(crate) fn clear_ra2ts_movie_session(frontend: &mut FrontendState) {
-    frontend.main_menu_movie = None;
-    frontend.main_menu_movie_identity = None;
-    frontend.main_menu_movie_clock.pause();
+pub fn clear_ra2ts_movie_session(main_menu: &mut MainMenuOwner) {
+    main_menu.set_movie(None);
+    main_menu.set_movie_identity(None);
+    main_menu.movie_clock_mut().pause();
 }
 
 /// The slide a painted `0xE2` frame belongs to.
@@ -166,7 +163,7 @@ impl MainMenuSlide {
     }
 }
 
-pub(crate) fn main_menu_title_text(strings: &Strings) -> std::borrow::Cow<'_, str> {
+pub fn main_menu_title_text(strings: &Strings) -> std::borrow::Cow<'_, str> {
     strings.text(MAIN_MENU_PAGE.title_key).into()
 }
 
@@ -194,22 +191,26 @@ impl MainMenuCover {
         }
     }
 
-    fn of(frontend: &FrontendState, external_launch: &ExternalLaunch) -> Self {
+    fn of(
+        main_menu: &MainMenuOwner,
+        quit_cascade_active: bool,
+        update_check_holds: bool,
+        external_wait: Option<ExternalMenuWait>,
+    ) -> Self {
         Self::new(
-            frontend
-                .shell_message_box
-                .as_ref()
+            main_menu
+                .shell_message_box()
                 .is_some_and(|message_box| !message_box.keeps_page())
-                || frontend.quit_cascade.is_some()
-                || crate::app::frontend::shell_transition::update_check_holds_main_menu(frontend),
-            external_menu_wait(frontend, external_launch),
+                || quit_cascade_active
+                || update_check_holds,
+            external_wait,
         )
     }
 }
 
 /// Path-A tint for a right-panel kind-1 static (heading `0x694`, status line
 /// `0x695`): yellow text with a white highlight trail.
-pub(crate) fn shell_reveal_path_a(window: Kind1RevealWindow) -> PathAReveal {
+pub fn shell_reveal_path_a(window: Kind1RevealWindow) -> PathAReveal {
     PathAReveal {
         count: window.count,
         range: window.range,
@@ -224,13 +225,17 @@ pub(crate) fn shell_reveal_path_a(window: Kind1RevealWindow) -> PathAReveal {
 /// and updates compare, on the status line's baseline rather than gamemd's
 /// version-line top, so the two bottom texts line up. The teardown slide
 /// leaves it blank.
-fn version_labels(mods: &Mods, layout: &MainMenuShellLayout) -> Vec<PaintLabel<'static>> {
+fn version_labels<'a>(
+    build_stamp: &'a str,
+    mods: &Mods,
+    layout: &MainMenuShellLayout,
+) -> Vec<PaintLabel<'a>> {
     let version_rect = RectPx {
         y: layout.tooltip_line.y,
         ..layout.version_line
     };
     let mut out = vec![PaintLabel {
-        text: BUILD_STAMP.into(),
+        text: build_stamp.into(),
         rect: version_rect,
         align: ShellAlign::H_CENTER,
         rgb: SHELL_TEXT_RGB_ENABLED,
@@ -238,7 +243,7 @@ fn version_labels(mods: &Mods, layout: &MainMenuShellLayout) -> Vec<PaintLabel<'
     }];
     // VERA: the mod in use (`app::mods`), on the same line, between the
     // status help and the right panel. Retail 640x480 has no room there.
-    if let Some(active) = mods.active.as_ref() {
+    if let Some(active) = mods.active() {
         // As far from the panel as the status help is from the strip's left.
         let gap = layout.tooltip_line.x - layout.lower_strip.x;
         let left = layout.tooltip_line.x + layout.tooltip_line.w;
@@ -261,7 +266,7 @@ fn version_labels(mods: &Mods, layout: &MainMenuShellLayout) -> Vec<PaintLabel<'
 /// movie and chrome, and in the RA2TS area of the menu pages while no movie
 /// is drawn. The retail layout draws the canvas at the centred dialog origin;
 /// a scaled page grows it with the page.
-pub(crate) fn shell_parent_background_instances(
+pub fn shell_parent_background_instances(
     atlas: &MainMenuShellChromeAtlas,
     screen_w: i32,
     screen_h: i32,
@@ -288,7 +293,7 @@ pub(crate) fn shell_parent_background_instances(
 
 /// A family list box `window` over that parent background
 /// ([`push_list_backing`]).
-pub(crate) fn push_family_list_backing(
+pub fn push_family_list_backing(
     out: &mut Vec<SpriteInstance>,
     atlas: &MainMenuShellChromeAtlas,
     (screen_w, screen_h): (i32, i32),
@@ -314,7 +319,7 @@ pub(crate) fn push_family_list_backing(
 /// background one RGB565 unit darker (translucency 0), and, when the list
 /// has a scrollbar `bar`, `plain` inside the bar. Both come from the texels
 /// the background draws there.
-pub(crate) fn push_list_backing(
+pub fn push_list_backing(
     out: &mut Vec<SpriteInstance>,
     (plain, dark): (
         Option<crate::render::main_menu_shell_chrome::MainMenuShellChromeEntry>,
@@ -353,11 +358,11 @@ pub(crate) fn push_list_backing(
 }
 
 /// The RA2TS movie filling `rect`, once its session is loaded.
-pub(crate) fn movie_draw(
-    main_menu_movie: &Option<BinkMovieSurface>,
+pub fn movie_draw(
+    main_menu_movie: Option<&BinkMovieSurface>,
     rect: RectPx,
 ) -> Option<TexturedDraw<'_>> {
-    let movie = main_menu_movie.as_ref()?;
+    let movie = main_menu_movie?;
     Some(TexturedDraw {
         texture: movie.batch_texture(),
         instances: vec![SpriteInstance {
@@ -389,12 +394,12 @@ fn wide_picture<'a>(
 pub(super) fn sync_wide_backdrop(
     renderer: &RendererState,
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
+    main_menu: &mut MainMenuOwner,
     layout: &MenuPageLayout,
     page: WidePage,
 ) {
     let blurred = layout.is_wide() && wide_picture(renderer, shell_art, page).is_none();
-    if let Some(movie) = frontend.main_menu_movie.as_mut() {
+    if let Some(movie) = main_menu.movie_mut() {
         movie.show_backdrop(&renderer.gpu, &renderer.batch_renderer, blurred);
     }
 }
@@ -407,7 +412,7 @@ pub(super) fn sync_wide_backdrop(
 pub(super) fn wide_backdrop_draws<'a>(
     renderer: &RendererState,
     shell_art: &'a ShellArt,
-    frontend: &'a FrontendState,
+    movie: Option<&'a BinkMovieSurface>,
     layout: &MenuPageLayout,
     page: WidePage,
 ) -> Option<Vec<TexturedDraw<'a>>> {
@@ -421,7 +426,7 @@ pub(super) fn wide_backdrop_draws<'a>(
             w: layout.right_panel.top.x,
             ..layout.movie
         };
-        let backdrop = frontend.main_menu_movie.as_ref()?.backdrop()?;
+        let backdrop = movie?.backdrop()?;
         Some((backdrop, vec![backdrop.instance(beside_panel, depth)]))
     };
     let shown = wide_picture(renderer, shell_art, page)
@@ -442,10 +447,10 @@ pub(super) fn wide_backdrop_draws<'a>(
 /// ([`beside_panel`]), or a blurred background over the window: Campaign's
 /// and the online pages' own, or the shell's. None on a page that is not
 /// wide.
-pub(super) fn wide_still_draws<'a>(
+pub fn wide_still_draws<'a>(
     renderer: &RendererState,
     shell_art: &'a ShellArt,
-    frontend: &'a FrontendState,
+    own_wide_background: Option<&'a crate::render::movie_backdrop::MovieBackdrop>,
     layout: &MenuPageLayout,
     page: WidePage,
 ) -> Option<Vec<TexturedDraw<'a>>> {
@@ -453,21 +458,8 @@ pub(super) fn wide_still_draws<'a>(
         return None;
     }
     let blurred = || {
-        let campaign = || frontend.campaign_art.as_ref()?.wide_background.as_ref();
-        let online = |dialog| {
-            let art = crate::app::shell_wol::leaf::art(&frontend.wol_art, dialog)?;
-            art.wide_background.as_ref()
-        };
-        let own = match page {
-            WidePage::Campaign | WidePage::CampaignRa2 => campaign(),
-            WidePage::OnlineLogin => online(crate::ui::wol_login::DIALOG),
-            WidePage::OnlineLobby => online(crate::ui::wol_lobby::DIALOG),
-            WidePage::OnlineOptions => online(crate::ui::wol_options::DIALOG),
-            WidePage::OnlineQuickMatch => online(crate::ui::wol_quick_match::DIALOG),
-            _ => None,
-        };
         let atlas = shell_art.skirmish_chrome()?;
-        let background = own.or(atlas.wide_shell_background.as_ref())?;
+        let background = own_wide_background.or(atlas.wide_shell_background.as_ref())?;
         Some((background, layout.screen))
     };
     let area = beside_panel(layout.right_panel.top.x, layout.scale);
@@ -541,7 +533,7 @@ pub(super) fn wide_list_backing(shell_art: &ShellArt, window: RectPx) -> Option<
 }
 
 /// [`wide_list_backing`] behind each of `windows`.
-pub(super) fn wide_grounds<'a>(
+pub fn wide_grounds<'a>(
     shell_art: &'a ShellArt,
     windows: &[RectPx],
 ) -> Option<TexturedDraw<'a>> {
@@ -570,9 +562,9 @@ pub(super) fn wide_score_ground(
     })
 }
 
-pub(crate) fn ensure_movie_for_current_layout(
+pub fn ensure_movie_for_current_layout(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    main_menu: &mut MainMenuOwner,
     process_assets: &ProcessAssets,
     options_profile: &RetailOptionsProfile,
     requested_owner: Ra2tsDialogOwner,
@@ -582,18 +574,16 @@ pub(crate) fn ensure_movie_for_current_layout(
     let requested_identity =
         Ra2tsMovieSessionIdentity::new(requested_owner, layout.movie_base, yr_original_style);
     if ra2ts_movie_session_is_reusable(
-        frontend.main_menu_movie.is_some(),
-        frontend.main_menu_movie_identity,
+        main_menu.movie().is_some(),
+        main_menu.movie_identity().copied(),
         requested_identity,
     ) {
         return Ok(());
     }
-    clear_ra2ts_movie_session(frontend);
+    clear_ra2ts_movie_session(main_menu);
 
     let Some(assets) = process_assets.manager() else {
-        frontend
-            .main_menu_shell_error
-            .get_or_insert_with(|| crate::i18n::tr("VERA:GameArchivesUnavailable"));
+        main_menu.ensure_shell_error(|| crate::i18n::tr("VERA:GameArchivesUnavailable"));
         return Ok(());
     };
     let load_movie = |bytes: &[u8], source: &str| {
@@ -622,24 +612,24 @@ pub(crate) fn ensure_movie_for_current_layout(
         let asset_name = layout.movie_base.asset_name();
         let Some((bytes, source)) = menu_movie_bytes(assets, asset_name, yr_original_style) else {
             log::warn!("Missing main-menu movie asset {asset_name}");
-            frontend.main_menu_shell_error = Some(crate::i18n::tr_fill(
+            main_menu.set_shell_error(Some(crate::i18n::tr_fill(
                 "VERA:MenuMovieMissing",
                 &[("movie", &asset_name)],
-            ));
+            )));
             return Ok(());
         };
         match load_movie(bytes, source) {
             Ok(movie) => (asset_name, movie),
             Err(err) => {
                 log::warn!("Failed to load main-menu movie {asset_name} from {source}: {err:#}");
-                frontend.main_menu_shell_error = Some(crate::i18n::tr_fill(
+                main_menu.set_shell_error(Some(crate::i18n::tr_fill(
                     "VERA:MenuMovieUnreadable",
                     &[
                         ("movie", &asset_name),
                         ("source", &source),
                         ("error", &format!("{err:#}")),
                     ],
-                ));
+                )));
                 return Ok(());
             }
         }
@@ -648,8 +638,8 @@ pub(crate) fn ensure_movie_for_current_layout(
         "Loaded {asset_name} for main menu from {}",
         movie.source_archive()
     );
-    frontend.main_menu_movie = Some(movie);
-    frontend.main_menu_movie_identity = Some(requested_identity);
+    main_menu.set_movie(Some(movie));
+    main_menu.set_movie_identity(Some(requested_identity));
     Ok(())
 }
 
@@ -683,14 +673,12 @@ fn mod_menu_movie_candidates(
 pub(super) fn step_ra2ts_movie(
     platform: &PlatformState,
     gpu: &GpuContext,
-    frontend: &mut FrontendState,
+    main_menu: &mut MainMenuOwner,
     shown: bool,
 ) -> bool {
     let playing = shown && platform.focus.movie_activity(None).runs();
-    let elapsed = frontend
-        .main_menu_movie_clock
-        .elapsed(Instant::now(), playing);
-    let Some(movie) = frontend.main_menu_movie.as_mut() else {
+    let elapsed = main_menu.movie_clock_mut().elapsed(Instant::now(), playing);
+    let Some(movie) = main_menu.movie_mut() else {
         return true;
     };
     let Some(elapsed) = elapsed else {
@@ -700,10 +688,10 @@ pub(super) fn step_ra2ts_movie(
     };
     if let Err(err) = movie.step(gpu, elapsed.as_secs_f64()) {
         log::warn!("Failed to step RA2TS menu movie: {err:#}");
-        frontend.main_menu_shell_error = Some(crate::i18n::tr_fill(
+        main_menu.set_shell_error(Some(crate::i18n::tr_fill(
             "VERA:MenuMovieFailed",
             &[("error", &format!("{err:#}"))],
-        ));
+        )));
         return false;
     }
     true
@@ -738,41 +726,43 @@ fn menu_movie_bytes<'a>(
 }
 
 /// Paint 0xE2, sliding in, sliding out or steady.
-pub(crate) fn render_main_menu_shell<R>(
+pub fn render_main_menu_shell(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    campaign_shell: &CampaignShellOwner,
+    mods: &Mods,
+    quit_cascade_active: bool,
+    update_check_holds: bool,
+    external_wait: Option<ExternalMenuWait>,
+    build_stamp: &str,
+    exit_wave: Option<&ShellFrameWave>,
     dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    cursor_ctx: ShellCursorContext,
+    smooth_art: bool,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
-    external_launch: &ExternalLaunch,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MainMenuShellRenderResult> {
-    let slide = match crate::app::frontend::shell_transition::shell_exit_wave(
-        &frontend.shell_exit,
-        crate::app::frontend::shell_transition::ShellSlideKind::MainMenu,
-    ) {
+    let slide = match exit_wave {
         Some(wave) => MainMenuSlide::Exit(wave.clone()),
-        None => frontend
-            .shell_first_paint_slide
-            .clone()
+        None => chrome
+            .first_paint_slide()
+            .cloned()
             .map_or(MainMenuSlide::Steady, MainMenuSlide::Entry),
     };
     // Either slide leaves the heading blank.
     let title_window = if matches!(slide, MainMenuSlide::Steady) {
         let heading = main_menu_title_text(strings);
         crate::app::frontend::menu_page_render::paint_shell_page_title(
-            &mut frontend.shell_page_title,
+            chrome.page_title_mut(),
             &heading,
             Instant::now(),
         )
@@ -784,19 +774,23 @@ pub(crate) fn render_main_menu_shell<R>(
             platform,
             renderer,
             shell_art,
-            frontend,
-            movie_player,
-            movies,
+            chrome,
+            main_menu,
+            campaign_shell,
+            mods,
+            quit_cascade_active,
+            update_check_holds,
+            external_wait,
+            build_stamp,
             dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
+            input,
+            match_presentation,
+            cursor_ctx,
+            smooth_art,
+            rules,
             process_assets,
             strings,
             settings,
-            saved_games,
-            external_launch,
             encoder,
             destination,
             title_window,
@@ -811,23 +805,27 @@ pub(crate) fn render_main_menu_shell<R>(
 
 /// 0xE2 on the family shell over its MNSCRN parent background and RA2TS
 /// movie; false when its art is missing.
-fn render_main_menu<R>(
+fn render_main_menu(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    campaign_shell: &CampaignShellOwner,
+    mods: &Mods,
+    quit_cascade_active: bool,
+    update_check_holds: bool,
+    external_wait: Option<ExternalMenuWait>,
+    build_stamp: &str,
     dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    cursor_ctx: ShellCursorContext,
+    smooth_art: bool,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
-    external_launch: &ExternalLaunch,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     title_window: Option<Kind1RevealWindow>,
@@ -838,24 +836,27 @@ fn render_main_menu<R>(
     // (`0x0052FEC0`). Retail leaves the destroyed box's last image on screen
     // through the quit fade (nothing repaints after OK); here the backdrop
     // shows alone (evidence note residual).
-    sync_shell_menu_settings(renderer, &mut frontend.shell_message_box);
-    let cover = MainMenuCover::of(frontend, external_launch);
+    sync_shell_menu_settings(renderer, main_menu.shell_message_box_mut());
+    let cover = MainMenuCover::of(
+        main_menu,
+        quit_cascade_active,
+        update_check_holds,
+        external_wait,
+    );
     let backdrop = cover != MainMenuCover::Live;
     if !backdrop {
         ensure_movie_for_current_layout(
             renderer,
-            frontend,
+            main_menu,
             process_assets,
             settings,
             Ra2tsDialogOwner::MainMenu0xE2,
         )?;
     }
-    if frontend.main_menu_shell_error.is_some()
+    if main_menu.shell_error().is_some()
         || !super::menu_page_render::family_art_ready(renderer, shell_art, process_assets, settings)
     {
-        frontend
-            .main_menu_shell_error
-            .get_or_insert_with(|| crate::i18n::tr("VERA:MenuArtworkUnavailable"));
+        main_menu.ensure_shell_error(|| crate::i18n::tr("VERA:MenuArtworkUnavailable"));
         return Ok(false);
     }
 
@@ -865,14 +866,14 @@ fn render_main_menu<R>(
     let sliding = !matches!(slide, MainMenuSlide::Steady);
     let leaving = matches!(slide, MainMenuSlide::Exit(_));
     let movie_shown = !sliding && !backdrop;
-    if !step_ra2ts_movie(platform, &renderer.gpu, frontend, movie_shown) {
+    if !step_ra2ts_movie(platform, &renderer.gpu, main_menu, movie_shown) {
         return Ok(false);
     }
 
     let wide_main_menu = settings.wide_main_menu();
     let layout = shell_layout::main_menu_layout(&renderer.gpu, wide_main_menu);
     let page = layout.page();
-    sync_wide_backdrop(renderer, shell_art, frontend, &page, WidePage::MainMenu);
+    sync_wide_backdrop(renderer, shell_art, main_menu, &page, WidePage::MainMenu);
     // The teardown slide starts with a full dialog repaint (`0x00622C4F`)
     // that covers the children, and the engine pumps no messages until it
     // ends: the heading, status and version statics stay blank and the
@@ -880,7 +881,7 @@ fn render_main_menu<R>(
     let monitor = if backdrop || leaving {
         None
     } else {
-        paint_shell_monitor(shell_art, frontend)
+        paint_shell_monitor(shell_art, chrome, sliding)
     };
     let status = if leaving || cover == MainMenuCover::Backdrop {
         None
@@ -890,7 +891,7 @@ fn render_main_menu<R>(
             _ => FamilyPage::MainMenu.status_key(dialogs),
         };
         let text = help_text(strings, key.as_deref());
-        paint_shell_status_line(&mut frontend.shell_status_line, text, page.status_help)
+        paint_shell_status_line(chrome.status_line_mut(), text, page.status_help)
     };
     let panel = PanelState {
         leaving,
@@ -905,9 +906,15 @@ fn render_main_menu<R>(
         title: title_window.filter(|_| !backdrop),
         status,
     };
-    let tree = FamilyPage::MainMenu.tree(&renderer.gpu, frontend, dialogs, wide_main_menu);
+    let tree = FamilyPage::MainMenu.tree(
+        &renderer.gpu,
+        main_menu.single_player_shell_state(),
+        campaign_shell.state(),
+        dialogs,
+        wide_main_menu,
+    );
     // An open box paints over the page next, with the cursor above it.
-    let boxed = frontend.shell_message_box.is_some();
+    let boxed = main_menu.shell_message_box().is_some();
     let title = MAIN_MENU_PAGE.title_key;
     let mut frame = FamilyFrame::new("Main Menu Shell", &page, panel, title).on(
         dialogs,
@@ -915,29 +922,31 @@ fn render_main_menu<R>(
         &tree,
     );
     frame.backdrop = true;
-    frame.wide = wide_backdrop_draws(renderer, shell_art, frontend, &page, WidePage::MainMenu);
+    frame.wide = wide_backdrop_draws(
+        renderer,
+        shell_art,
+        main_menu.movie(),
+        &page,
+        WidePage::MainMenu,
+    );
     frame
         .under
-        .extend(movie_draw(&frontend.main_menu_movie, page.movie).filter(|_| movie_shown));
+        .extend(movie_draw(main_menu.movie(), page.movie).filter(|_| movie_shown));
     if !backdrop && !leaving {
-        frame.labels = version_labels(&frontend.mods, &layout);
+        frame.labels = version_labels(build_stamp, mods, &layout);
     }
     frame.cursor = !boxed;
     encode_family_page(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        chrome,
         dialogs,
-        shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        input,
+        match_presentation,
+        cursor_ctx,
+        rules,
         strings,
-        settings,
-        saved_games,
         encoder,
         destination,
         frame,
@@ -947,17 +956,15 @@ fn render_main_menu<R>(
             platform,
             renderer,
             shell_art,
-            frontend,
-            movie_player,
-            movies,
+            chrome.screen(),
+            main_menu,
             dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
+            input,
+            match_presentation,
+            cursor_ctx,
+            smooth_art,
+            rules,
             strings,
-            settings,
-            saved_games,
             encoder,
             destination,
         );
@@ -977,49 +984,43 @@ const EXIT_CONFIRM_MODAL_DEPTHS: shell_paint::ModalDepths = shell_paint::ModalDe
 /// Paint the open message box over a page that keeps showing: the page has
 /// been composed on the shell surface, so the box and the cursor go on top
 /// and the surface is presented again.
-pub(crate) fn render_shell_message_box_over_page<R>(
+pub fn render_shell_message_box_over_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    screen: &GameScreen,
+    main_menu: &mut MainMenuOwner,
     dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    cursor_ctx: ShellCursorContext,
+    smooth_art: bool,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) {
-    sync_shell_menu_settings(renderer, &mut frontend.shell_message_box);
-    let parts = sync_shell_message_box(&renderer.gpu, frontend, dialogs);
+    sync_shell_menu_settings(renderer, main_menu.shell_message_box_mut());
+    let parts = sync_shell_message_box(&renderer.gpu, main_menu, dialogs);
     // The box's lists keep their widgets on the box as it lays out now.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let _ = crate::app::updater::notes::sync(&renderer.gpu, frontend, dialogs);
+    let _ = crate::app::updater::notes::sync(&renderer.gpu, main_menu, dialogs);
     #[cfg(any(
         windows,
         target_os = "macos",
         target_os = "linux",
         target_os = "android"
     ))]
-    let _ = crate::app::shell_mod_import::sync(renderer, frontend, dialogs);
+    let _ = crate::app::shell_mod_import::sync(renderer, main_menu, dialogs);
     let (Some(overlay), Some(chrome)) = (
         parts.and_then(|parts| {
             build_shell_message_box_overlay(
                 &platform.ime,
                 renderer,
                 shell_art,
-                frontend,
+                main_menu,
                 dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                rules,
                 strings,
                 &parts,
             )
@@ -1032,30 +1033,6 @@ pub(crate) fn render_shell_message_box_over_page<R>(
         texture: &chrome.texture,
         instances: overlay.sprites,
     }];
-    // Over the online client's pages the box matches the page. Read before
-    // the cursor's sprite borrows the match state.
-    let smooth_art = settings.draws_smooth_online_menus(shell_layout.native_controls())
-        && matches!(
-            crate::app::input::precedence::presented(
-                platform,
-                renderer,
-                shell_art,
-                frontend,
-                movie_player,
-                movies,
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules()
-                ),
-                settings,
-                saved_games,
-            )
-            .1,
-            crate::app::input::precedence::ScreenPage::Wol
-                | crate::app::input::precedence::ScreenPage::NetworkSetup
-        );
     crate::app::frontend::shell_pass::encode_shell_pass_over_page(
         renderer,
         encoder,
@@ -1064,19 +1041,14 @@ pub(crate) fn render_shell_message_box_over_page<R>(
         crate::app::frontend::shell_pass::ShellComposition {
             draws: &draws,
             text: &overlay.text,
-            cursor: crate::app::frontend::shell_cursor::top_software_cursor(
+            cursor: shell_cursor_sprite(
                 platform,
                 renderer,
-                shell_art,
-                frontend,
-                movie_player,
-                movies,
-                shell_layout,
-                match_state,
-                rules_source,
-                shell_rules,
-                settings,
-                saved_games,
+                screen,
+                input,
+                match_presentation,
+                cursor_ctx,
+                true,
                 CURSOR_DEPTH,
             ),
             effects: None,
@@ -1090,12 +1062,12 @@ pub(crate) fn render_shell_message_box_over_page<R>(
 /// Its rects; none while no box is open.
 fn sync_shell_message_box(
     gpu: &GpuContext,
-    frontend: &FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut DialogController,
 ) -> Option<crate::ui::shell::modal::BoxParts> {
-    let message_box = frontend.shell_message_box.as_ref()?;
+    let message_box = main_menu.shell_message_box()?;
     let parts = shell_layout::shell_box_parts(gpu, &message_box.shell_box);
-    if let Some(message_box) = frontend.shell_message_box.as_ref() {
+    if let Some(message_box) = main_menu.shell_message_box() {
         let controller = dialogs;
         crate::ui::shell::menu_page::sync_box(controller, &message_box.shell_box, &parts);
     }
@@ -1106,23 +1078,19 @@ fn sync_shell_message_box(
 /// paints.
 fn sync_shell_menu_settings(
     renderer: &RendererState,
-    shell_message_box: &mut Option<ShellMessageBox>,
+    shell_message_box: Option<&mut ShellMessageBox>,
 ) {
-    if shell_message_box
-        .as_ref()
-        .and_then(crate::app::frontend::state::ShellMessageBox::menu_settings)
-        .is_none()
-    {
+    let Some(shell_message_box) = shell_message_box else {
+        return;
+    };
+    if shell_message_box.menu_settings().is_none() {
         return;
     }
     let controls = shell_layout::shell_menu_settings_layout(
         shell_layout::shell_screen_size(&renderer.gpu),
         &renderer.bit_font,
     );
-    if let Some(settings) = shell_message_box
-        .as_mut()
-        .and_then(crate::app::frontend::state::ShellMessageBox::menu_settings_mut)
-    {
+    if let Some(settings) = shell_message_box.menu_settings_mut() {
         settings.shell_sync(&controls);
     }
 }
@@ -1136,14 +1104,13 @@ fn build_shell_message_box_overlay(
     ime: &ImeState,
     renderer: &RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     parts: &crate::ui::shell::modal::BoxParts,
 ) -> Option<shell_paint::ModalDraw> {
-    use crate::app::frontend::state::ShellMessageBoxPurpose;
-    let message_box = frontend.shell_message_box.as_ref()?;
+    let message_box = main_menu.shell_message_box()?;
     let atlas = shell_art.skirmish_chrome()?;
     // VERA's own boxes pick their art: the Esc menu the Allied eagle, the
     // updater's Red Alert 2's. The others draw gamemd's neutral art, which in
@@ -1236,7 +1203,7 @@ fn build_shell_message_box_overlay(
     // the box's and their text after its own.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     let notes =
-        crate::app::updater::notes::node(&renderer.gpu, frontend, dialogs).map(|(node, notes)| {
+        crate::app::updater::notes::node(&renderer.gpu, main_menu, dialogs).map(|(node, notes)| {
             use crate::app::frontend::skirmish_shell_render::gui_paint::{
                 GuiStyle, paint_gui_styled,
             };
@@ -1296,7 +1263,7 @@ fn build_shell_message_box_overlay(
         target_os = "android"
     ))]
     let import_parts =
-        crate::app::shell_mod_import::node(&renderer.gpu, frontend, dialogs).map(|node| {
+        crate::app::shell_mod_import::node(&renderer.gpu, main_menu, dialogs).map(|node| {
             use crate::app::frontend::skirmish_shell_render::gui_paint::{
                 GuiStyle, paint_gui_styled,
             };
@@ -1342,7 +1309,7 @@ fn build_shell_message_box_overlay(
     Some(draw)
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use crate::assets::asset_manager::MediaArchiveMode;

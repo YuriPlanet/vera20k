@@ -40,8 +40,8 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
         if game {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -95,8 +95,8 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
         close_wait(&mut state.frontend, &mut state.dialogs);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -253,8 +253,8 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         close_wait(&mut state.frontend, &mut state.dialogs);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -288,8 +288,8 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         );
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -309,8 +309,8 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -379,8 +379,8 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
         if quick_match_runner(state.frontend.wol.as_ref()) {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -405,8 +405,8 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
         if modern && let Some(line) = joined_game_line(&users, &room) {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -499,8 +499,8 @@ fn join_error(state: &mut AppState, code: u32) {
         let text = state.strings.text(key);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -556,8 +556,8 @@ fn join_error(state: &mut AppState, code: u32) {
                     .replacen("%X", &format!("{code:X}"), 1);
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),

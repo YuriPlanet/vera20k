@@ -8,7 +8,7 @@
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::shell_movies_credits::MovieReturn;
+use crate::app::shell_driver::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 use std::ffi::OsString;
@@ -2390,24 +2390,24 @@ impl MainMenuCaptureSnapshot {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Self {
-        let movie_identity = frontend.main_menu_movie_identity;
+        let movie_identity = frontend.main_menu.movie_identity();
         Self {
             width: renderer.gpu.config().width,
             height: renderer.gpu.config().height,
-            main_menu_screen: frontend.screen == GameScreen::MainMenu,
-            shell_failed: frontend.main_menu_shell_error.is_some(),
-            single_player_active: frontend.shell_route == ShellRoute::SinglePlayer,
-            skirmish_active: frontend.shell_route == ShellRoute::Skirmish,
+            main_menu_screen: *frontend.chrome.screen() == GameScreen::MainMenu,
+            shell_failed: frontend.main_menu.shell_error().is_some(),
+            single_player_active: frontend.chrome.shell_route() == ShellRoute::SinglePlayer,
+            skirmish_active: frontend.chrome.shell_route() == ShellRoute::Skirmish,
             // The legacy skirmish-setup flag was write-dead (never set after
             // startup); the capture snapshot keeps the field as literal false.
             legacy_skirmish_setup_active: false,
             modal_open: frontend.main_menu_dialog_open(),
             quit_active: frontend.quit_cascade.is_some(),
-            first_paint_slide_active: frontend.shell_first_paint_slide.is_some(),
-            active_slide_is_main_menu: frontend.shell_slide_active_shell
+            first_paint_slide_active: frontend.chrome.first_paint_slide().is_some(),
+            active_slide_is_main_menu: frontend.chrome.slide_active_shell()
                 == Some(ShellSlideKind::MainMenu),
-            title_terminal_persistent: frontend.shell_page_title.is_terminal(),
-            movie_loaded: frontend.main_menu_movie.is_some(),
+            title_terminal_persistent: frontend.chrome.page_title().is_terminal(),
+            movie_loaded: frontend.main_menu.movie().is_some(),
             movie_owner_is_main_menu: movie_identity
                 .is_some_and(|identity| identity.owner() == Ra2tsDialogOwner::MainMenu0xE2),
             movie_base_is_large: movie_identity
@@ -2800,7 +2800,7 @@ impl ShellCaptureSession {
             .language
             .clone()
             .unwrap_or_else(|| crate::i18n::DEFAULT_LANGUAGE.to_owned());
-        if !crate::app::shell_main_menu::use_language(
+        if !crate::app::shell_driver::use_language(
             frontend,
             maps,
             match_state,
@@ -3166,8 +3166,7 @@ impl ShellCaptureSession {
             "entry sequence production shell identity is incomplete"
         );
         let tick = frontend
-            .shell_first_paint_slide
-            .as_ref()
+            .chrome.first_paint_slide()
             .context("entry sequence rendered without its wave")?
             .tick();
         let identity = EntrySequenceFrameIdentity {
@@ -3441,7 +3440,7 @@ impl ShellCaptureSession {
     pub(crate) fn complete_entry_sequence_after_wave(
         &mut self,
         gpu: &GpuContext,
-        shell_first_paint_slide: &Option<ShellFrameWave>,
+        shell_first_paint_slide: Option<&ShellFrameWave>,
     ) -> Result<()> {
         ensure!(
             self.request.checkpoint == ShellCaptureCheckpoint::MainMenu0xE2EntrySequence,

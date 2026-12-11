@@ -126,7 +126,7 @@ pub(super) fn visit_joined(
             .unwrap_or_default();
         // Read on the lobby page the visit just showed.
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+            crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen()),
             shell_rules,
             match_state.sim_runtime.rules(),
         );
@@ -164,7 +164,7 @@ fn show_visit(
     dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     // Read on the lobby page just shown.
     let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen()),
         shell_rules,
         match_state.sim_runtime.rules(),
     );
@@ -395,8 +395,8 @@ pub(super) fn visit_room_left(state: &mut AppState) {
         "VERA:VisitedRoomClosed"
     };
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     visit_settles(
         &mut state.shell_art,

@@ -222,54 +222,7 @@ fn startup_asset_or_error<T>(result: Result<T>, error: &mut Option<String>) -> O
 }
 
 /// A startup failure in the language in use, for the error card.
-///
-/// `std::io::Error`'s own message is in the host's language, which need not
-/// be the player's. This walks the `anyhow` chain and states each I/O link
-/// from the language files, as our own context strings already are.
-pub(super) fn describe_startup_error(err: &anyhow::Error) -> String {
-    use crate::assets::error::AssetError;
-
-    let mut parts: Vec<String> = Vec::new();
-    for cause in err.chain() {
-        let part = if let Some(asset) = cause.downcast_ref::<AssetError>() {
-            match asset {
-                AssetError::Io(io) => describe_io_error(io),
-                other => other.to_string(),
-            }
-        } else if let Some(io) = cause.downcast_ref::<std::io::Error>() {
-            describe_io_error(io)
-        } else {
-            cause.to_string()
-        };
-        // The same I/O failure arrives through several context layers; say it
-        // once.
-        if parts.last() != Some(&part) {
-            parts.push(part);
-        }
-    }
-    parts.join(": ")
-}
-
-/// One I/O failure in the language in use, with the numeric code kept for
-/// the log search.
-fn describe_io_error(err: &std::io::Error) -> String {
-    use std::io::ErrorKind;
-
-    let text = crate::i18n::tr(match err.kind() {
-        ErrorKind::NotFound => "VERA:IoNotFound",
-        ErrorKind::PermissionDenied => "VERA:IoPermissionDenied",
-        ErrorKind::AlreadyExists => "VERA:IoAlreadyExists",
-        ErrorKind::InvalidData => "VERA:IoInvalidData",
-        ErrorKind::InvalidInput => "VERA:IoInvalidInput",
-        ErrorKind::UnexpectedEof => "VERA:IoTruncated",
-        ErrorKind::WouldBlock => "VERA:IoInUse",
-        _ => "VERA:IoUnreadable",
-    });
-    match err.raw_os_error() {
-        Some(code) => crate::i18n::tr_fill("VERA:IoOsError", &[("text", &text), ("code", &code)]),
-        None => text,
-    }
-}
+pub(super) use crate::app::shell_main_menu::describe_startup_error;
 
 fn select_startup_options_load<LoadProfile>(
     capture_dimensions: Option<(u32, u32)>,
@@ -1002,7 +955,7 @@ impl App {
                 startup_audio.load_audio_indices,
             )
             .with_resources(resources)
-            .with_mod_name(mods.active.as_ref().map(|active| active.folder.clone()))
+            .with_mod_name(mods.active().map(|active| active.folder.clone()))
             .with_personal_rules(personal_rules)
             .with_ares_setting(ares_setting)
             .with_kratos_setting(kratos_setting)
@@ -1108,10 +1061,11 @@ impl App {
                 // shifts the slider extents like gamemd does (it reads them from Rules at
                 // dialog-build time); without assets we keep the stock-default ranges.
                 if let Some(rules_projection) = startup_rules_projection.as_ref() {
-                    skirmish_shell_state.trackbar_bounds =
-                crate::ui::skirmish_shell::SkirmishTrackbarBounds::from_multiplayer_dialog_settings(
-                    rules_projection,
-                );
+                    skirmish_shell_state.set_trackbar_bounds(
+                        crate::ui::skirmish_shell::SkirmishTrackbarBounds::from_multiplayer_dialog_settings(
+                            rules_projection,
+                        ),
+                    );
                     // Seed the per-match option values (Money/UnitCount/TechLevel/
                     // GameSpeed and the checkbox toggles) from the merged rules
                     // [MultiplayerDialogSettings], so a mod that changes a default opens
@@ -1150,8 +1104,9 @@ impl App {
                     .as_ref()
                     .and_then(|config| config.profile.player_name())
                 {
-                    skirmish_shell_state.player_name =
-                        crate::ui::skirmish_shell::player_name_from_profile(profile_name);
+                    skirmish_shell_state.set_player_name(
+                        crate::ui::skirmish_shell::player_name_from_profile(profile_name),
+                    );
                 }
                 crate::ui::skirmish_shell::repair_teams_for_selected_mode(
                     &mut skirmish_shell_state,
@@ -1279,7 +1234,6 @@ impl App {
                         session: Default::default(),
                         network_wait: Default::default(),
                         network_failure: None,
-                        frame_stopped: false,
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
@@ -1318,69 +1272,37 @@ impl App {
                         report_history: Default::default(),
                         #[cfg(feature = "telemetry-dashboard")]
                         telemetry_tick_rate: Default::default(),
-                        map_basic: BasicSection::default(),
-                        map_ranking: crate::map::ranking::RankingSection::default(),
-                        loaded_map_source: None,
-                        loaded_map_hash: None,
+                        map_meta: Default::default(),
+                        control: crate::app::match_runtime::state::MatchControlState::new(
+                            input_delay_ticks,
+                        ),
                         scenario_outcome: None,
                         scenario_exit: None,
-                        scenario_restart_requested: false,
                         scenario_elapsed_clock:
                             crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::new(),
-                        configured_input_delay_ticks: input_delay_ticks,
-                        sandbox_full_visibility: false,
-                        debug_pause: false,
-                        // A dashboard launch's hold is taken when a match
-                        // installs (`app::match_hold::arm`): a save load and a
-                        // netgame must never wait for it.
-                        spectate_hold: false,
-                        spectate_pause: false,
                         ui_modules: None,
                         cheat_panel: crate::app::cheat_panel::CheatPanelState::new(),
                     },
 
                     frontend: crate::app::frontend::state::FrontendState {
-                        screen: GameScreen::default(),
-                        random_map_generation: None,
-                        random_map_retention: RandomMapGenerationRetention::default(),
-                        preview_zoom: None,
+                        chrome: crate::app::frontend::shell_chrome::ShellChromeOwner::new(
+                            GameScreen::default(),
+                            Default::default(),
+                        ),
+                        main_menu: crate::app::frontend::frontend_owners::MainMenuOwner::new(
+                            main_menu_shell_error,
+                        ),
+                        campaign_shell: Default::default(),
+                        scores: Default::default(),
+                        skirmish_aux: Default::default(),
                         login_info: Default::default(),
                         mods,
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         updater: Default::default(),
                         skirmish_shell_state,
-                        choose_map_last_mode_row: None,
                         multiplayer_shell_runtime,
-                        main_menu_shell_state:
-                            crate::ui::main_menu_shell::MainMenuShellState::default(),
-                        single_player_shell_state:
-                            crate::ui::single_player_shell::SinglePlayerShellState::default(),
-
-                        main_menu_movie: None,
-                        main_menu_movie_identity: None,
-                        main_menu_movie_clock: Default::default(),
-                        main_menu_shell_error,
-
-                        shell_first_paint_slide: None,
-                        shell_slide_active_shell: None,
-                        shell_monitor: Default::default(),
-                        shell_page_title:
-                            crate::ui::shell::static_reveal::PresentedKind1Static::new(
-                                crate::ui::shell::static_reveal::HEADING_KIND1,
-                            ),
-                        shell_status_line:
-                            crate::ui::shell::static_reveal::PresentedKind1Static::new(
-                                crate::ui::shell::static_reveal::STATUS_LINE_KIND1,
-                            ),
-                        panel_statics: Default::default(),
                         shell_exit: None,
                         quit_cascade: None,
-                        shell_message_box: None,
-                        options_dialog: None,
-                        options_reopen_at: None,
-                        keyboard_dialog: None,
-                        campaign: None,
-                        campaign_art: None,
                         wol: None,
                         online_cleanup: Default::default(),
                         launcher_sign_in,
@@ -1400,13 +1322,7 @@ impl App {
                         wol_test_guest: Default::default(),
                         wol_lobby_globals: Default::default(),
                         wol_preferences: Default::default(),
-                        score_page: None,
                         replays: Default::default(),
-                        campaign_score_page: None,
-                        coop_score_page: None,
-                        score_art: None,
-                        campaign_score_art: None,
-                        shell_route: Default::default(),
                     },
                     renderer: crate::app::renderer_state::RendererState::assemble(
                         gpu,
@@ -1479,13 +1395,13 @@ impl App {
                 // `Init_Game` plays the logo through Play_Movie (`0x0052C5E2`),
                 // then presents the splash (`0x0052C5F3`); the frame loop
                 // starts the first-run intro once the splash hold ends.
-                if process_movies && state.frontend.screen == GameScreen::MainMenu {
+                if process_movies && *state.frontend.chrome.screen() == GameScreen::MainMenu {
                     state.startup.queue_intro(play_intro);
                     if play_startup {
                         Self::start_fullscreen_movie(
                             &mut state,
                             crate::app::frontend::fullscreen_movie::STARTUP_LOGO_MOVIE,
-                            crate::app::shell_movies_credits::MovieReturn::StartupLogo,
+                            crate::app::shell_driver::MovieReturn::StartupLogo,
                         );
                     }
                 }
@@ -1515,9 +1431,9 @@ impl App {
                 }
 
                 state.frontend.mods.finish_start(
-                    state.frontend.main_menu_shell_error.is_some(),
+                    state.frontend.main_menu.shell_error().is_some(),
                     state.process_assets.has_native_rules(),
-                    external_launch || state.frontend.screen != GameScreen::MainMenu,
+                    external_launch || *state.frontend.chrome.screen() != GameScreen::MainMenu,
                 );
                 Ok(InitializationStep::Ready(Box::new(state), Vec::new()))
             })

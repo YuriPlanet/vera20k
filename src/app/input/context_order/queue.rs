@@ -354,7 +354,7 @@ fn queue_context_order(
     let mut rally_announce = false;
     let mut consumed_attack_action = false;
     let mut planning_cell = None;
-    let planning = input.planning.active();
+    let planning = input.planning().active();
 
     if let Some(rt) = bus.sim_runtime.write_sim(SimWrite::Command) {
         let resources = &rt.resources;
@@ -1597,7 +1597,7 @@ fn queue_context_order(
             .then(|| {
                 locked_move_cells(
                     sim,
-                    &input.formation_locks,
+                    input.formation_locks(),
                     &selected_units,
                     (target_rx, target_ry),
                 )

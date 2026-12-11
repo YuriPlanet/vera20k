@@ -63,7 +63,7 @@ impl SlotInputs {
                 .collect(),
             nodes,
             current: frontend.multiplayer_shell_runtime.scenario_index(),
-            chooser_on_top: frontend.skirmish_shell_state.choose_map_modal.is_some(),
+            chooser_on_top: frontend.skirmish_shell_state.choose_map_modal().is_some(),
         }
     }
 
@@ -315,71 +315,8 @@ fn select_scenario(
     frontend.multiplayer_shell_runtime.set_scenario_index(index);
     let metadata = super::local_map_metadata(game_config, maps.catalog(), process_assets, &file)?;
     session.accept_network_map_metadata(metadata, None, true)?;
-    frontend.random_map_retention.select_map(&file);
+    frontend.skirmish_aux.random_map_retention_mut().select_map(&file);
     Ok(())
-}
-
-/// Choose Map's list in Cooperative (`+0x4C`): one `"%d. %s"` row per
-/// campaign whose reserve's map is among `records` (the mode's valid
-/// scenarios), with that record as the row's data, then the saved
-/// campaign's `TXT_COOP_USE_SAVE` row when coopsave.ini holds the pair's
-/// section and its next map is among them. A game-type click
-/// (`0x005E6C14..0x005E6C9B`) first rebuilds the reserves (`+0x0C` true,
-/// `+0x10`). None when `mode_id` is not Cooperative or no setup is open.
-pub(crate) fn chooser_rows(
-    frontend: &mut FrontendState,
-    maps: &Maps,
-    session: &MatchSession,
-    strings: &Strings,
-    mode_id: i32,
-    records: &[usize],
-    clicked: bool,
-) -> Option<Vec<(usize, String)>> {
-    if !is_cooperative(maps.modes(), mode_id)
-        || !setup_open(frontend.network_setup_protocol.as_ref())
-    {
-        return None;
-    }
-    let inputs = SlotInputs::read(frontend, maps, session);
-    let files: Vec<(usize, String)> = records
-        .iter()
-        .filter_map(|&index| {
-            let record = maps.catalog().records().get(index)?;
-            Some((index, record.file_name.clone()))
-        })
-        .collect();
-    let files: Vec<(usize, &str)> = files
-        .iter()
-        .map(|(index, file)| (*index, file.as_str()))
-        .collect();
-    let save = frontend.multiplayer_shell_runtime.cooperative_save();
-    let rows = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
-        if clicked {
-            parts.progress.rebuild_reserves(parts.registry, parts.rng);
-        }
-        inputs.with(|_, nodes| {
-            parts
-                .progress
-                .chooser_rows(parts.registry, parts.rng, nodes, &files, save.as_ref())
-        })
-    };
-    Some(
-        rows.into_iter()
-            .map(|row| {
-                let Some(campaign) = row.campaign else {
-                    return (row.record, saved_row_label(strings));
-                };
-                let key = frontend
-                    .multiplayer_shell_runtime
-                    .cooperative_campaign_name(campaign)
-                    .unwrap_or_default()
-                    .to_owned();
-                let name = strings.label(&key, &key);
-                (row.record, format!("{}. {}", campaign + 1, name))
-            })
-            .collect(),
-    )
 }
 
 fn saved_row_label(strings: &Strings) -> String {
@@ -516,7 +453,7 @@ pub(super) fn guest_joined(
         }
         SavedCampaignJoin::Row(record) => {
             let label = saved_row_label(strings);
-            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
                 modal.push_row(record, label);
             }
         }
@@ -527,7 +464,7 @@ pub(super) fn guest_joined(
 /// The mode a join or departure calls (`0x005E2FA0`, `0x005E11DC`): Choose
 /// Map's selected game type while it is on top, else the current mode.
 fn peer_mode_cooperative(frontend: &FrontendState, maps: &Maps, session: &MatchSession) -> bool {
-    let mode_id = match frontend.skirmish_shell_state.choose_map_modal.as_ref() {
+    let mode_id = match frontend.skirmish_shell_state.choose_map_modal() {
         Some(modal) => modal.selected_mode.id,
         None => match session.network_setup() {
             Some(launch) => launch.mode.id,
@@ -555,7 +492,7 @@ pub(super) fn guest_left(
     if !peer_mode_cooperative(frontend, maps, session) {
         return Ok(());
     }
-    let chooser_on_top = frontend.skirmish_shell_state.choose_map_modal.is_some();
+    let chooser_on_top = frontend.skirmish_shell_state.choose_map_modal().is_some();
     let leave = {
         let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
         parts
@@ -565,7 +502,7 @@ pub(super) fn guest_left(
     match leave {
         SavedCampaignLeave::Nothing => {}
         SavedCampaignLeave::RemoveRow => {
-            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
+            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
                 modal.pop_row();
             }
         }

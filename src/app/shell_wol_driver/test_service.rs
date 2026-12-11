@@ -102,7 +102,7 @@ fn setup_requests(
     match_state: &MatchState,
 ) -> Vec<NetworkSetupRequest> {
     if match_state.session_mode() != SessionMode::Wol
-        || !(frontend.shell_route == ShellRoute::NetworkSetup
+        || !(frontend.chrome.shell_route() == ShellRoute::NetworkSetup
             || lobby::visiting(frontend.wol.as_ref())
             || crate::app::shell_network_setup::quick_match(
                 frontend.network_setup_protocol.as_ref(),
@@ -815,8 +815,8 @@ fn match_requested(state: &mut AppState) {
     let local = nickname(&state.frontend.wol_account);
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),

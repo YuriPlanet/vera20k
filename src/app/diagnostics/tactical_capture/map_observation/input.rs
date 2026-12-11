@@ -246,7 +246,7 @@ impl MapLocalInputObservation {
             selection_voice_enabled: input.selection_voice_enabled(),
             selection_voice_requests: match_state
                 .match_audio
-                .sound_events
+                .sound_events()
                 .iter()
                 .filter_map(|event| match event {
                     crate::audio::events::GameSoundEvent::UnitSelected { speaker_id, .. } => {
@@ -261,8 +261,8 @@ impl MapLocalInputObservation {
                 })
                 .collect(),
             selection_scope: MapSelectionScopeObservation::capture(
-                &input.type_select,
-                &input.category_navigation,
+                input.type_select(),
+                input.category_navigation(),
             ),
             hud_messages: match_state
                 .messages
@@ -297,7 +297,7 @@ impl MapInputObservation {
             selection_pending: match_state.input.selection_order_pending(),
             target_line_remaining: lines.remaining_frames(sim.session().binary_frame()),
             target_line_active: lines.is_selected_action_active(sim.session().binary_frame()),
-            planning_active: match_state.input.planning.active(),
+            planning_active: match_state.input.planning().active(),
             planning_paths: sim
                 .session()
                 .current_house()
@@ -609,7 +609,7 @@ impl MapCommandBarThumbState {
             closed: presentation.sidebar().gadgets().command_bar_closed,
             pressed: gui.shows_pressed_in(nodes.layer, handle),
             sticky: gui.pressed_in(nodes.layer) == Some(handle),
-            left_held: match_state.input.tactical_mouse.left_held(),
+            left_held: match_state.input.tactical_mouse().left_held(),
             gadget_id: control.id,
             rect: [
                 control.rect.x,
@@ -731,7 +731,7 @@ impl MapCommandBarGestureReceipt {
             crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.presentation_view(),
                 rules,
                 settings,
@@ -745,15 +745,15 @@ impl MapCommandBarGestureReceipt {
             &slots,
             (gui, nodes.command_bar),
             [
-                renderer.render_width(&frontend.screen),
-                renderer.render_height(&frontend.screen),
+                renderer.render_width(frontend.chrome.screen()),
+                renderer.render_height(frontend.chrome.screen()),
             ],
         )?;
         if command == "Thumb" {
             ensure!(
-                frontend.screen == crate::ui::game_screen::GameScreen::InGame
+                *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
                     && !match_state.paused()
-                    && frontend.keyboard_dialog.is_none(),
+                    && frontend.main_menu.keyboard_dialog().is_none(),
                 "thumb gesture requires ordinary unpaused in-game input"
             );
             receipt.thumb = Some(MapCommandBarThumbReceipt {
@@ -859,13 +859,13 @@ impl MapKeyboardGestureReceipt {
         use winit::event::ElementState;
         use winit::keyboard::KeyLocation;
         ensure!(
-            state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
+            *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
                 && !state.match_state.paused()
-                && state.frontend.keyboard_dialog.is_none(),
+                && state.frontend.main_menu.keyboard_dialog().is_none(),
             "key gesture requires ordinary unpaused in-game input"
         );
         let (physical, logical) = literal_key(key)?;
-        let planning_before = state.match_state.input.planning.active();
+        let planning_before = state.match_state.input.planning().active();
         let modifier_keys = literal_modifiers(modifiers)?;
         literal_modifier_edges(
             &mut state.platform,
@@ -876,7 +876,7 @@ impl MapKeyboardGestureReceipt {
         let location = KeyLocation::Standard;
         let encoded_key = hotkeys::logical_virtual_key(&logical, location)
             .context("literal key has no production virtual-key identity")?;
-        let resolution = state.match_state.input.hotkey_bindings.resolve_event(
+        let resolution = state.match_state.input.hotkey_bindings().resolve_event(
             &logical,
             location,
             state.match_state.input.hotkey_modifiers(),
@@ -884,7 +884,7 @@ impl MapKeyboardGestureReceipt {
         if key_edge.is_some() {
             ensure!(
                 resolution == HotkeyResolution::Command(hotkeys::HotkeyCommand::PlanningMode)
-                    || state.match_state.input.planning.owns_key(physical),
+                    || state.match_state.input.planning().owns_key(physical),
                 "separate key edges require the production planning binding or its owned release"
             );
         }
@@ -936,9 +936,9 @@ impl MapKeyboardGestureReceipt {
             "key gesture did not traverse ordinary held-key edges"
         );
         ensure!(
-            state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
+            *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
                 && !state.match_state.paused()
-                && state.frontend.keyboard_dialog.is_none(),
+                && state.frontend.main_menu.keyboard_dialog().is_none(),
             "key gesture left ordinary unpaused in-game input"
         );
         Ok(Self {
@@ -947,7 +947,7 @@ impl MapKeyboardGestureReceipt {
             press_held,
             release_cleared,
             planning_before,
-            planning_after: state.match_state.input.planning.active(),
+            planning_after: state.match_state.input.planning().active(),
         })
     }
 }

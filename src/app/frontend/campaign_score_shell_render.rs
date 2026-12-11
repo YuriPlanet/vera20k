@@ -9,28 +9,23 @@
 //! cells and the SCRA emblem `0x72B` paint from the dialog's nodes
 //! ([`CampaignScoreDialog::nodes`]).
 
-use crate::app::frontend::shell_art::ShellArt;
-use crate::util::time::Instant;
-
-use anyhow::Result;
-use vera20k_gui::Prop;
-
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::frontend_owners::ScorePagesOwner;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, PanelState, encode_family_page, family_art_ready, page_tree,
 };
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::score_shell_render::static_reveal;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::ShellChromeOwner;
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, PageArt, paint_gui_into};
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -44,29 +39,34 @@ use crate::ui::campaign_score_shell::{
 use crate::ui::score_shell::sync_static_texts;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::menu_page::hovered_id;
+use crate::ui::shell::slide::ShellFrameWave;
+use crate::util::time::Instant;
+
+use anyhow::Result;
+use vera20k_gui::Prop;
 
 /// Paint campaign dialog `0x103` or `0xBC7`. It needs the shared shell chrome,
 /// but no Skirmish score art: each template has its own static controls.
-pub(crate) fn render_campaign_score_page<R>(
+pub fn render_campaign_score_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    chrome: &mut ShellChromeOwner,
+    scores: &mut ScorePagesOwner,
+    exit_wave: Option<ShellFrameWave>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    cursor_ctx: ShellCursorContext,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if frontend.campaign_score_page.is_none()
+    if scores.campaign_score_page().is_none()
         || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
@@ -78,18 +78,12 @@ pub(crate) fn render_campaign_score_page<R>(
     // `0x006071E0` owns both slides; `SetSlideChildSuppressProc` hides the
     // dialog's statics (including the SCRA kind-4 static) until SHOW completes,
     // and the teardown repaint covers them while the column slides out.
-    let dialog = frontend
-        .campaign_score_page
-        .as_ref()
+    let dialog = scores
+        .campaign_score_page()
         .expect("checked before render")
         .dialog;
-    let exit_wave = crate::app::frontend::shell_transition::shell_exit_wave(
-        &frontend.shell_exit,
-        crate::app::frontend::shell_transition::ShellSlideKind::campaign_score(dialog),
-    )
-    .cloned();
     let leaving = exit_wave.is_some();
-    let wave = exit_wave.or_else(|| frontend.shell_first_paint_slide.clone());
+    let wave = exit_wave.or_else(|| chrome.first_paint_slide().cloned());
     let children = wave.is_none();
     // `0x006071E0` composites SCRT itself during a slide: frames 5..0 on SHOW,
     // 0..5 on CLOSE, then SCRBK at the dialog origin. Steady WM_PAINT draws
@@ -101,15 +95,13 @@ pub(crate) fn render_campaign_score_page<R>(
             _ => None,
         }),
     };
-    let animation_frames = frontend
-        .campaign_score_art
-        .as_ref()
+    let animation_frames = scores
+        .campaign_score_art()
         .and_then(|art| art.scra.as_ref())
         .map_or(0, |strip| strip.frames.len());
     let (layout, emblem_frame) = {
-        let page = frontend
-            .campaign_score_page
-            .as_mut()
+        let page = scores
+            .campaign_score_page_mut()
             .expect("checked before render");
         // Production always arms a SHOW wave; if one cannot be created (or a
         // future route reuses the page without a new target edge), show the
@@ -131,7 +123,9 @@ pub(crate) fn render_campaign_score_page<R>(
     let mut tree = page_tree(dialogs, dialog.id(), || dialog.nodes(), rect_of, &[]);
     // `0xBC7`'s monitor `0x71C` runs the shared kind-4 timer.
     let monitor_frame = (children && dialog == CampaignScoreDialog::CampaignEnd)
-        .then(|| crate::app::frontend::menu_page_render::paint_shell_monitor(shell_art, frontend))
+        .then(|| {
+            crate::app::frontend::menu_page_render::paint_shell_monitor(shell_art, chrome, false)
+        })
         .flatten();
     let controller = &*dialogs;
     let active = controller.top_id() == Some(dialog.id());
@@ -145,9 +139,8 @@ pub(crate) fn render_campaign_score_page<R>(
         .unwrap_or_default();
 
     {
-        let page = frontend
-            .campaign_score_page
-            .as_mut()
+        let page = scores
+            .campaign_score_page_mut()
             .expect("checked before render");
         if children {
             page.statics.set_text(STATUS_HELP_STATIC, &status, now);
@@ -172,11 +165,10 @@ pub(crate) fn render_campaign_score_page<R>(
 
     // The statics while they reveal, then `0xBC7`'s score cells whole in
     // their row colour, and the SCRA frame the kind-4 timer selected.
-    let campaign_page = frontend
-        .campaign_score_page
-        .as_ref()
+    let campaign_page = scores
+        .campaign_score_page()
         .expect("checked before render");
-    let scra = (frontend.campaign_score_art.as_ref()).and_then(|art| art.scra.as_ref());
+    let scra = scores.campaign_score_art().and_then(|art| art.scra.as_ref());
     let text_of = |id: i32| {
         let id = u16::try_from(id).ok()?;
         let cell = children && campaign_page.cell(id).is_some();
@@ -214,11 +206,7 @@ pub(crate) fn render_campaign_score_page<R>(
             &renderer.bit_font,
             shell_art,
             dialogs,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            rules,
             strings,
             None,
             gui,
@@ -248,7 +236,7 @@ pub(crate) fn render_campaign_score_page<R>(
         &tree,
     );
     frame.over = paint;
-    let art = frontend.campaign_score_art.as_ref();
+    let art = scores.campaign_score_art();
     // VERA's wide page has the player's picture for the side in SCRBK's
     // place, or else SCRBK and that blurred beside it.
     let picture = layout.page.is_wide().then(|| {
@@ -318,17 +306,13 @@ pub(crate) fn render_campaign_score_page<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        chrome,
         dialogs,
-        shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        input,
+        match_presentation,
+        cursor_ctx,
+        rules,
         strings,
-        settings,
-        saved_games,
         encoder,
         destination,
         frame,

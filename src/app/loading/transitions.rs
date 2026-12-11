@@ -164,10 +164,9 @@ pub(crate) fn install_world_presentation(
     if let Some(names) = map.campaign_names {
         match_state.campaign_names = names;
     }
-    match_state.map_basic = map.basic;
-    match_state.map_ranking = map.ranking;
-    match_state.loaded_map_source = Some(map.source);
-    match_state.loaded_map_hash = map.map_hash;
+    match_state
+        .map_meta
+        .install(map.basic, map.ranking, Some(map.source), map.map_hash);
     match_state.match_presentation.map_view_mut().install_map(
         map.terrain_grid,
         map.overlays,
@@ -525,8 +524,8 @@ pub(crate) fn build_shroud_buffer(
             renderer.gpu.device(),
             renderer.gpu.queue(),
             [
-                renderer.render_width(&frontend.screen),
-                renderer.render_height(&frontend.screen),
+                renderer.render_width(frontend.chrome.screen()),
+                renderer.render_height(frontend.chrome.screen()),
             ],
             [grid.width(), grid.height()],
             frame_pixels,
@@ -563,7 +562,7 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
     result
         .scenario
         .basic
-        .resolve_retained_destinations(&state.match_state.map_basic);
+        .resolve_retained_destinations(state.match_state.map_meta.basic());
     let action_movie = result.scenario.startup.campaign().and_then(|startup| {
         // Start_Scenario683D9C tests its DL argument before the movie.
         if !startup.plays_action_movie() {
@@ -585,7 +584,7 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
         crate::app::App::start_fullscreen_movie(
             state,
             &movie,
-            crate::app::shell_movies_credits::MovieReturn::CampaignLoaded(Box::new(result)),
+            crate::app::shell_driver::MovieReturn::CampaignLoaded(Box::new(result)),
         );
     } else {
         apply_map_load_result(state, result);
@@ -603,8 +602,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .reset_pause_and_narrative();
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let frontend_view = state
         .frontend
@@ -624,7 +623,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         wall_ms,
     );
     crate::app::chrono_screen::retire(
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &mut state.match_state.presentation_mut(),
         &mut state.audio,
         wall_ms,
@@ -663,8 +662,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     let reset_screen_shake =
         crate::app::should_reset_scenario_screen_shake(crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -688,7 +687,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         // cancelled attempts retain it in RandomMapGenerationRetention.
         state
             .frontend
-            .random_map_retention
+            .skirmish_aux
+            .random_map_retention_mut()
             .discard_pending_mapgen_on_simulation_install();
     } else if let Some(outgoing) = state.match_state.sim_runtime.take_runtime() {
         state.match_state.match_presentation.retire_frame();
@@ -697,7 +697,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         let continuation = outgoing.simulation.mapgen_continuation_for_fresh_load();
         state
             .frontend
-            .random_map_retention
+            .skirmish_aux
+            .random_map_retention_mut()
             .publish_mapgen_continuation(None, continuation);
         // GameMode is process-global too; the shell takes it back.
         state
@@ -746,8 +747,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .write_sim(SimWrite::Presentation)
         .map(|runtime| runtime.simulation.take_lighting_events());
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     install_world_presentation(
         &state.platform,
@@ -780,8 +781,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
     if let Some(rules) = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -833,7 +834,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
         runtime
             .simulation
-            .set_input_delay_ticks(state.match_state.configured_input_delay_ticks);
+            .set_input_delay_ticks(state.match_state.control.configured_input_delay_ticks());
     }
 
     // Map load hands over a world anchor point; the transition applies the
@@ -842,14 +843,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         crate::app::input::camera::tactical_viewport_px(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             state.match_state.match_presentation.sidebar_layout_spec(),
             &state.settings,
         );
     let (centring_width, centring_height) = crate::app::input::camera::tactical_centring_size(
         &state.platform,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
     );
@@ -863,7 +864,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         state.match_state.input.zoom_level(),
     );
     crate::app::input::camera::reset_camera_for_new_scenario(&mut state.match_state.input);
-    state.match_state.input.cursor_visibility.reset();
+    state.match_state.input.cursor_visibility_mut().reset();
     crate::app::input::camera::set_camera_position(
         &mut state.match_state.input,
         (camera_x, camera_y),
@@ -874,7 +875,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     crate::app::input::camera::seed_view_bookmarks_from_opening_view(
         &state.platform,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         input,
         world,
         &state.settings,
@@ -894,8 +895,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     let mut message_list = crate::ui::messages::MessageList::scenario();
     let shell = crate::app::persistence::options_profile::RETAIL_SHELL_SIZE;
     if (
-        state.renderer.render_width(&state.frontend.screen),
-        state.renderer.render_height(&state.frontend.screen),
+        state.renderer.render_width(state.frontend.chrome.screen()),
+        state.renderer.render_height(state.frontend.chrome.screen()),
     ) != (shell.width, shell.height)
     {
         message_list.set_width(tactical_width as i32);
@@ -903,8 +904,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     state.match_state.messages.replace_list(message_list);
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     {
         let mode = state.match_state.session_mode();
@@ -919,7 +920,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             scroll_text,
             match_state.match_presentation.sidebar_layout_spec(),
             &match_state.match_diagnostics,
@@ -939,8 +940,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -960,7 +961,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .gadgets_mut()
         .clear_for_new_scenario();
     state.match_state.input.cancel_minimap_press();
-    state.match_state.input.tactical_mouse.reset_for_new_view();
+    state.match_state.input.tactical_mouse_mut().reset_for_new_view();
     state.match_state.input.clear_held_keys();
     state.match_state.input.set_cursor_position(tactical_x as f32 + tactical_width as f32 * 0.5, tactical_y as f32 + tactical_height as f32 * 0.5);
     state.platform.frame_pacer.reset_for_new_world();
@@ -973,15 +974,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .input
         .set_queued_order_mode(render::OrderMode::Move);
     state.match_state.match_audio.reset_for_new_match();
-    state.match_state.sandbox_full_visibility = result.scenario.sandbox_full_visibility;
+    state.match_state.control.set_sandbox_full_visibility(result.scenario.sandbox_full_visibility);
     // The match's client modules, now that the world, its rules modules and
     // its chrome exist: loaded and `client_init` run here, `client_on_start`
     // with the first frame the match draws (`ui_modules::render_frame`).
     let mod_key = state
         .frontend
         .mods
-        .active
-        .as_ref()
+        .active()
         .map(|active| crate::app::mods::name_and_version(active.dir.path(), &active.folder).0)
         .unwrap_or_else(|| "RA2".to_owned());
     let frontend = state
@@ -1017,7 +1017,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
     if let Some(assets) = state.process_assets.manager() {
         state.audio.request_scenario_theme(
-            state.match_state.map_basic.theme.as_deref(),
+            state.match_state.map_meta.basic().theme.as_deref(),
             assets,
             music_now_ms,
         );
@@ -1033,7 +1033,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     .sim_runtime
                     .runtime()
                     .map(|rt| &rt.simulation),
-                matches!(state.frontend.screen, GameScreen::Loading),
+                matches!(state.frontend.chrome.screen(), GameScreen::Loading),
             );
             // GameExit::Victory (`0x00685D7A`), the restart (`0x00686506`)
             // and the defeat retry (`0x0068639A`) write the carry-over record
@@ -1056,7 +1056,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     .sim_runtime
                     .runtime()
                     .map(|rt| &rt.simulation),
-                matches!(state.frontend.screen, GameScreen::Loading),
+                matches!(state.frontend.chrome.screen(), GameScreen::Loading),
             )
         }
         crate::app::match_bootstrap::LoadingStartup::Network(prepared) => {
@@ -1083,8 +1083,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             );
             if installed.is_ok() {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 install_watcher(
                     &state.platform,
@@ -1102,8 +1102,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             state.match_state.startup.clear();
             let playback = match (
                 state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle),
-                state.match_state.loaded_map_source.as_ref(),
-                state.match_state.loaded_map_hash,
+                state.match_state.map_meta.source(),
+                state.match_state.map_meta.hash(),
             ) {
                 (Some(runtime), Some(source), Some(map_hash)) => state
                     .match_state
@@ -1149,11 +1149,11 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             state.match_state.scenario_elapsed_clock.start(now_ms);
             // Main_Game 0x0048CE7E: State_Machine's admission latch.
             state.match_state.menus.set_modal_latch(true);
-            state.frontend.screen = GameScreen::InGame;
+            state.frontend.chrome.set_screen(GameScreen::InGame);
             if state.frontend.replays.playing() {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 crate::app::input_driver::begin_replay_observer_view(
                     &state.platform,
@@ -1175,8 +1175,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // keeps until it retires (`App::retire_finished_scenario`).
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -1185,7 +1185,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 &state.renderer,
                 &mut state.shell_art,
                 &state.shell_layout,
-                &state.match_state,
+                &state.match_state.sim_runtime,
+                &state.match_state.match_presentation,
                 rules,
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
@@ -1210,16 +1211,16 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         }
         Err(err) => {
             state.match_state.startup.clear();
-            state.frontend.screen = GameScreen::MissionResult {
+            state.frontend.chrome.set_screen(GameScreen::MissionResult {
                 title: crate::i18n::tr("VERA:StartupRejected"),
                 detail: err.clone(),
-            };
+            });
             log::error!("Scenario installation rejected startup: {err}");
         }
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let frontend_view = state
         .frontend

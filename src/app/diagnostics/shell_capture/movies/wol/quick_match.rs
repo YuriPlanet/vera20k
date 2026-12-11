@@ -405,8 +405,8 @@ impl WolCapture {
             state.config.game_config(),
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -472,7 +472,7 @@ impl WolCapture {
                 state.frontend.network_setup_protocol.as_ref()
             ) && state.match_state.session.host()
                 && qm::dialog(state.frontend.wol.as_ref()).is_some()
-                && state.frontend.shell_route != ShellRoute::NetworkSetup,
+                && state.frontend.chrome.shell_route() != ShellRoute::NetworkSetup,
             "the create did not run the host's nodes headless under 0x117"
         );
         if self.target == WolTarget::QmHostWaiting {
@@ -660,8 +660,8 @@ impl WolCapture {
             state.config.game_config(),
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -749,7 +749,7 @@ impl WolCapture {
                 )
                 && !state.match_state.session.host()
                 && qm::dialog(state.frontend.wol.as_ref()).is_some()
-                && state.frontend.shell_route != ShellRoute::NetworkSetup,
+                && state.frontend.chrome.shell_route() != ShellRoute::NetworkSetup,
             "the join did not run the guest's nodes headless under 0x117 at stage 9"
         );
         let opened = setup_requests(&mut state.frontend.network_setup_protocol);

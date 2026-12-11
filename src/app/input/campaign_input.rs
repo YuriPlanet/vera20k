@@ -49,7 +49,7 @@ fn lock_input(input: &mut MatchInputState, locked: bool, was_locked: bool) {
     if locked {
         input.cancel_tactical_drag();
     }
-    input.cursor_visibility.apply_input_lock(locked, was_locked);
+    input.cursor_visibility_mut().apply_input_lock(locked, was_locked);
     input.clear_command_latches();
 }
 
@@ -93,17 +93,17 @@ mod tests {
                 },
             ));
             assert!(input.begin_minimap_press(winit::event::MouseButton::Left));
-            input.selection_state.begin_drag(10.0, 20.0);
-            input.selection_state.update_drag(40.0, 50.0);
-            assert!(input.tactical_mouse.begin_left_press());
-            input.tactical_mouse.set_right_threshold_crossed_for_test(true);
+            input.selection_state_mut().begin_drag(10.0, 20.0);
+            input.selection_state_mut().update_drag(40.0, 50.0);
+            assert!(input.tactical_mouse_mut().begin_left_press());
+            input.tactical_mouse_mut().set_right_threshold_crossed_for_test(true);
             input.replace_selection_order(vec![11, 12], false);
             input.set_follow_target(Some(12));
             input.set_camera_position(30.0, 60.0);
             input.press_held_key(KeyCode::ArrowLeft);
             input.press_held_key(KeyCode::KeyT);
             input
-                .type_select
+                .type_select_mut()
                 .press(KeyCode::KeyT, std::time::Instant::now(), false);
             input.set_queued_order_mode(OrderMode::AttackMove);
 
@@ -112,17 +112,17 @@ mod tests {
             assert!(input.targeting_mode().is_some());
             assert!(input.building_placement_preview().is_some());
             assert!(!input.minimap_press_active());
-            assert!(!input.selection_state.is_dragging());
-            assert!(!input.tactical_mouse.is_captured());
-            assert!(input.tactical_mouse.left_held());
-            assert!(input.tactical_mouse.right_threshold_crossed());
+            assert!(!input.selection_state().is_dragging());
+            assert!(!input.tactical_mouse().is_captured());
+            assert!(input.tactical_mouse().left_held());
+            assert!(input.tactical_mouse().right_threshold_crossed());
             assert_eq!(input.selection_order(), [11, 12]);
             assert_eq!(input.follow_target(), Some(12));
             assert_eq!((input.camera_x(), input.camera_y()), (30.0, 60.0));
             assert!(input.is_key_held(KeyCode::ArrowLeft));
             assert!(input.is_key_held(KeyCode::KeyT));
             // TypeSelect's latch 0x00B0FE65 survives the lock.
-            assert!(input.type_select.held());
+            assert!(input.type_select().held());
             assert_eq!(input.queued_order_mode(), OrderMode::Move);
         }
     }
@@ -165,17 +165,17 @@ mod tests {
             ));
             // All three latches the swallowed release used to strand.
             assert!(input.begin_minimap_press(winit::event::MouseButton::Left));
-            input.selection_state.begin_drag(10.0, 20.0);
-            input.selection_state.update_drag(40.0, 50.0);
-            assert!(input.tactical_mouse.begin_left_press());
+            input.selection_state_mut().begin_drag(10.0, 20.0);
+            input.selection_state_mut().update_drag(40.0, 50.0);
+            assert!(input.tactical_mouse_mut().begin_left_press());
 
             input.cancel_tactical_drag();
 
             assert!(!input.minimap_press_active());
-            assert!(!input.selection_state.is_dragging());
-            assert!(!input.tactical_mouse.is_captured());
+            assert!(!input.selection_state().is_dragging());
+            assert!(!input.tactical_mouse().is_captured());
             assert!(
-                input.tactical_mouse.left_held(),
+                input.tactical_mouse().left_held(),
                 "physical button state survives — the OS still holds it",
             );
             assert!(

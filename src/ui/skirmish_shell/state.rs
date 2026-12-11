@@ -39,10 +39,10 @@ pub use choose_map::{
 pub use player_name::CountryMenuCatalog;
 pub use player_name::BotChoices;
 pub use player_name::{
-    PLAYER_NAME_DEFAULT, PLAYER_NAME_EDIT_LIMIT_BYTES, SkirmishShellDialog, SkirmishShellState,
-    accept_selected_map, fit_rows_to_selected_map, initialize_rows_for_selected_map,
-    player_name_from_profile, player_row_visible, repair_teams_for_selected_mode,
-    selected_player_rows, skirmish_session_options,
+    PLAYER_NAME_DEFAULT, PLAYER_NAME_EDIT_LIMIT_BYTES, SkirmishShellDialog, accept_selected_map,
+    fit_rows_to_selected_map, initialize_rows_for_selected_map, player_name_from_profile,
+    player_row_visible, repair_teams_for_selected_mode, selected_player_rows,
+    skirmish_session_options,
 };
 pub use random_map_extras::{
     EXTRAS_ROWS, ExtrasAction, ExtrasOutcome, ExtrasRow, ExtrasValue, extras_page_count,
@@ -70,6 +70,488 @@ use crate::skirmish_launch::{
 
 use self::player_name::inactive_ai_team_default;
 use super::layout::{ChooseMapModalButton, SkirmishCheckboxId, SkirmishTrackbarId};
+use super::statics::SkirmishStatics;
+use crate::skirmish_launch::SkirmishLaunchOptions;
+
+#[derive(Debug)]
+pub struct SkirmishShellState {
+    country_catalog: CountryMenuCatalog,
+    /// The colours the loaded rules list for a lobby: every colour combo,
+    /// claim and random draw of the shell reads this copy.
+    lobby_colors: crate::rules::skirmish_colors::SkirmishColorMode,
+    selected_map_idx: usize,
+    selected_mode: SkirmishModeSelection,
+    /// The name box's text; the page's edit types into it.
+    player_name: String,
+    player_country: LaunchCountry,
+    player_country_random: bool,
+    /// VERA: the player picked Observer in their Side list
+    /// ([`SkirmishCountryChoice::Observer`]). The country above stays what it
+    /// was, for when they play again; their row claims no colour, start or
+    /// team, and the map seats one more computer row.
+    player_observer: bool,
+    player_color_index: usize,
+    player_color_claimed: bool,
+    player_start_position: LaunchStartPosition,
+    player_team: i32,
+    starting_credits: i32,
+    game_speed: i32,
+    unit_count: i32,
+    /// Credits/Unit Count slider ranges, seeded from `[MultiplayerDialogSettings]`
+    /// at lobby construction (stock-default constants until then).
+    trackbar_bounds: SkirmishTrackbarBounds,
+    /// Per-match option base, seeded from `[MultiplayerDialogSettings]` at lobby
+    /// construction (stock defaults until then).
+    launch_options_base: SkirmishLaunchOptions,
+    short_game: bool,
+    super_weapons: bool,
+    build_off_ally: bool,
+    crates: bool,
+    mcv_redeploy: bool,
+    /// Session options shown by VERA's Game Options box, overriding
+    /// `launch_options_base` at Start.
+    session: crate::skirmish_launch::SessionOptions,
+    /// Player rows 1.. : the retail seven, then VERA's rows up to thirty
+    /// players for maps with more starts.
+    opponents: Vec<SkirmishShellOpponent>,
+    /// Index in `opponents` of the first computer row the page shows.
+    first_opponent: usize,
+    /// Whether VERA's wide page is in use ([`Self::set_wide`]).
+    wide: bool,
+    /// `[VERA] SkirmishPanelMap=`: wide page places its map preview in the
+    /// right panel rather than large under the player rows.
+    panel_map: bool,
+    selected_mode_allies_allowed: bool,
+    selected_mode_must_ally: bool,
+    /// Whether the selected mode's class admits observers.
+    selected_mode_observers_allowed: bool,
+    choose_map_modal: Option<ChooseMapModalState>,
+    /// The Create Random Map dialog, opened over the choose-map modal.
+    random_map_setup_modal: Option<RandomMapSetupModalState>,
+    /// The Load / Save / Delete browser opened over the random-map setup dialog.
+    saved_seed_browser: Option<SavedSeedBrowserState>,
+    /// VERA's Setups page over the Skirmish page, its rows named by setup.
+    setups_browser: Option<SavedSeedBrowserState<String>>,
+    /// The item last picked from Quick Team Setup or Bulk Seat Actions.
+    menu_pick: Option<MenuPick>,
+    validation_modal: Option<crate::ui::shell::modal::ShellBox>,
+    /// VERA's Game Options box, open over the page.
+    game_options: Option<super::game_options::GameOptionsBox>,
+    /// VERA's Superweapons page, open over Game Options.
+    superweapons: Option<super::superweapons::SuperweaponBox>,
+    /// The kind-1 statics; the status line holds the hover help.
+    statics: SkirmishStatics,
+    /// VERA: the bot modules a computer row may pick.
+    bots: BotChoices,
+}
+
+impl SkirmishShellState {
+    pub fn country_catalog(&self) -> &CountryMenuCatalog {
+        &self.country_catalog
+    }
+
+    pub fn selected_map_idx(&self) -> usize {
+        self.selected_map_idx
+    }
+
+    pub fn set_selected_map_idx(&mut self, idx: usize) {
+        self.selected_map_idx = idx;
+    }
+
+    pub fn selected_mode(&self) -> SkirmishModeSelection {
+        self.selected_mode
+    }
+
+    pub fn set_selected_mode(&mut self, mode: SkirmishModeSelection) {
+        self.selected_mode = mode;
+    }
+
+    pub fn player_name(&self) -> &str {
+        &self.player_name
+    }
+
+    pub fn player_name_mut(&mut self) -> &mut String {
+        &mut self.player_name
+    }
+
+    pub fn set_player_name(&mut self, name: String) {
+        self.player_name = name;
+    }
+
+    pub fn player_country(&self) -> LaunchCountry {
+        self.player_country
+    }
+
+    pub fn set_player_country(&mut self, country: LaunchCountry) {
+        self.player_country = country;
+    }
+
+    pub fn player_country_random(&self) -> bool {
+        self.player_country_random
+    }
+
+    pub fn set_player_country_random(&mut self, random: bool) {
+        self.player_country_random = random;
+    }
+
+    pub fn player_observer(&self) -> bool {
+        self.player_observer
+    }
+
+    pub fn set_player_observer(&mut self, observer: bool) {
+        self.player_observer = observer;
+    }
+
+    pub fn player_color_index(&self) -> usize {
+        self.player_color_index
+    }
+
+    pub fn set_player_color_index(&mut self, index: usize) {
+        self.player_color_index = index;
+    }
+
+    pub fn player_color_claimed(&self) -> bool {
+        self.player_color_claimed
+    }
+
+    pub fn set_player_color_claimed(&mut self, claimed: bool) {
+        self.player_color_claimed = claimed;
+    }
+
+    pub fn player_start_position(&self) -> LaunchStartPosition {
+        self.player_start_position
+    }
+
+    pub fn set_player_start_position(&mut self, start: LaunchStartPosition) {
+        self.player_start_position = start;
+    }
+
+    pub fn player_team(&self) -> i32 {
+        self.player_team
+    }
+
+    pub fn set_player_team(&mut self, team: i32) {
+        self.player_team = team;
+    }
+
+    pub fn starting_credits(&self) -> i32 {
+        self.starting_credits
+    }
+
+    pub fn set_starting_credits(&mut self, credits: i32) {
+        self.starting_credits = credits;
+    }
+
+    pub fn game_speed(&self) -> i32 {
+        self.game_speed
+    }
+
+    pub fn set_game_speed(&mut self, speed: i32) {
+        self.game_speed = speed;
+    }
+
+    pub fn unit_count(&self) -> i32 {
+        self.unit_count
+    }
+
+    pub fn set_unit_count(&mut self, count: i32) {
+        self.unit_count = count;
+    }
+
+    pub fn trackbar_bounds(&self) -> SkirmishTrackbarBounds {
+        self.trackbar_bounds
+    }
+
+    pub fn set_trackbar_bounds(&mut self, bounds: SkirmishTrackbarBounds) {
+        self.trackbar_bounds = bounds;
+    }
+
+    pub fn launch_options_base(&self) -> &SkirmishLaunchOptions {
+        &self.launch_options_base
+    }
+
+    pub fn launch_options_base_mut(&mut self) -> &mut SkirmishLaunchOptions {
+        &mut self.launch_options_base
+    }
+
+    pub fn short_game(&self) -> bool {
+        self.short_game
+    }
+
+    pub fn set_short_game(&mut self, on: bool) {
+        self.short_game = on;
+    }
+
+    pub fn super_weapons(&self) -> bool {
+        self.super_weapons
+    }
+
+    pub fn set_super_weapons(&mut self, on: bool) {
+        self.super_weapons = on;
+    }
+
+    pub fn build_off_ally(&self) -> bool {
+        self.build_off_ally
+    }
+
+    pub fn set_build_off_ally(&mut self, on: bool) {
+        self.build_off_ally = on;
+    }
+
+    pub fn crates(&self) -> bool {
+        self.crates
+    }
+
+    pub fn set_crates(&mut self, on: bool) {
+        self.crates = on;
+    }
+
+    pub fn mcv_redeploy(&self) -> bool {
+        self.mcv_redeploy
+    }
+
+    pub fn set_mcv_redeploy(&mut self, on: bool) {
+        self.mcv_redeploy = on;
+    }
+
+    pub fn session(&self) -> &crate::skirmish_launch::SessionOptions {
+        &self.session
+    }
+
+    pub fn session_mut(&mut self) -> &mut crate::skirmish_launch::SessionOptions {
+        &mut self.session
+    }
+
+    pub fn set_session(&mut self, session: crate::skirmish_launch::SessionOptions) {
+        self.session = session;
+    }
+
+    pub fn opponents(&self) -> &[SkirmishShellOpponent] {
+        &self.opponents
+    }
+
+    pub fn opponents_mut(&mut self) -> &mut [SkirmishShellOpponent] {
+        &mut self.opponents
+    }
+
+    pub fn first_opponent(&self) -> usize {
+        self.first_opponent
+    }
+
+    pub fn set_first_opponent(&mut self, first: usize) {
+        self.first_opponent = first;
+    }
+
+    pub fn panel_map(&self) -> bool {
+        self.panel_map
+    }
+
+    pub fn set_panel_map(&mut self, panel_map: bool) {
+        self.panel_map = panel_map;
+    }
+
+    pub fn selected_mode_allies_allowed(&self) -> bool {
+        self.selected_mode_allies_allowed
+    }
+
+    pub fn set_selected_mode_allies_allowed(&mut self, allowed: bool) {
+        self.selected_mode_allies_allowed = allowed;
+    }
+
+    pub fn selected_mode_must_ally(&self) -> bool {
+        self.selected_mode_must_ally
+    }
+
+    pub fn set_selected_mode_must_ally(&mut self, must_ally: bool) {
+        self.selected_mode_must_ally = must_ally;
+    }
+
+    pub fn selected_mode_observers_allowed(&self) -> bool {
+        self.selected_mode_observers_allowed
+    }
+
+    pub fn set_selected_mode_observers_allowed(&mut self, allowed: bool) {
+        self.selected_mode_observers_allowed = allowed;
+    }
+
+    pub fn choose_map_modal(&self) -> Option<&ChooseMapModalState> {
+        self.choose_map_modal.as_ref()
+    }
+
+    pub fn choose_map_modal_mut(&mut self) -> Option<&mut ChooseMapModalState> {
+        self.choose_map_modal.as_mut()
+    }
+
+    pub fn choose_map_modal_slot_mut(&mut self) -> &mut Option<ChooseMapModalState> {
+        &mut self.choose_map_modal
+    }
+
+    pub fn set_choose_map_modal(&mut self, modal: Option<ChooseMapModalState>) {
+        self.choose_map_modal = modal;
+    }
+
+    pub fn random_map_setup_modal(&self) -> Option<&RandomMapSetupModalState> {
+        self.random_map_setup_modal.as_ref()
+    }
+
+    pub fn random_map_setup_modal_mut(&mut self) -> Option<&mut RandomMapSetupModalState> {
+        self.random_map_setup_modal.as_mut()
+    }
+
+    pub fn random_map_setup_modal_slot_mut(&mut self) -> &mut Option<RandomMapSetupModalState> {
+        &mut self.random_map_setup_modal
+    }
+
+    pub fn set_random_map_setup_modal(&mut self, modal: Option<RandomMapSetupModalState>) {
+        self.random_map_setup_modal = modal;
+    }
+
+    pub fn saved_seed_browser(&self) -> Option<&SavedSeedBrowserState> {
+        self.saved_seed_browser.as_ref()
+    }
+
+    pub fn saved_seed_browser_mut(&mut self) -> Option<&mut SavedSeedBrowserState> {
+        self.saved_seed_browser.as_mut()
+    }
+
+    pub fn saved_seed_browser_slot_mut(&mut self) -> &mut Option<SavedSeedBrowserState> {
+        &mut self.saved_seed_browser
+    }
+
+    pub fn set_saved_seed_browser(&mut self, browser: Option<SavedSeedBrowserState>) {
+        self.saved_seed_browser = browser;
+    }
+
+    pub fn setups_browser(&self) -> Option<&SavedSeedBrowserState<String>> {
+        self.setups_browser.as_ref()
+    }
+
+    pub fn setups_browser_mut(&mut self) -> Option<&mut SavedSeedBrowserState<String>> {
+        self.setups_browser.as_mut()
+    }
+
+    pub fn set_setups_browser(&mut self, browser: Option<SavedSeedBrowserState<String>>) {
+        self.setups_browser = browser;
+    }
+
+    pub fn menu_pick(&self) -> Option<MenuPick> {
+        self.menu_pick
+    }
+
+    pub fn set_menu_pick(&mut self, pick: Option<MenuPick>) {
+        self.menu_pick = pick;
+    }
+
+    pub fn take_menu_pick(&mut self) -> Option<MenuPick> {
+        self.menu_pick.take()
+    }
+
+    pub fn validation_modal(&self) -> Option<&crate::ui::shell::modal::ShellBox> {
+        self.validation_modal.as_ref()
+    }
+
+    pub fn validation_modal_mut(&mut self) -> Option<&mut crate::ui::shell::modal::ShellBox> {
+        self.validation_modal.as_mut()
+    }
+
+    pub fn set_validation_modal(&mut self, modal: Option<crate::ui::shell::modal::ShellBox>) {
+        self.validation_modal = modal;
+    }
+
+    pub fn game_options(&self) -> Option<&super::game_options::GameOptionsBox> {
+        self.game_options.as_ref()
+    }
+
+    pub fn game_options_mut(&mut self) -> Option<&mut super::game_options::GameOptionsBox> {
+        self.game_options.as_mut()
+    }
+
+    pub fn game_options_slot_mut(
+        &mut self,
+    ) -> &mut Option<super::game_options::GameOptionsBox> {
+        &mut self.game_options
+    }
+
+    pub fn set_game_options(&mut self, dialog: Option<super::game_options::GameOptionsBox>) {
+        self.game_options = dialog;
+    }
+
+    pub fn superweapons(&self) -> Option<&super::superweapons::SuperweaponBox> {
+        self.superweapons.as_ref()
+    }
+
+    pub fn superweapons_mut(&mut self) -> Option<&mut super::superweapons::SuperweaponBox> {
+        self.superweapons.as_mut()
+    }
+
+    pub fn superweapons_slot_mut(
+        &mut self,
+    ) -> &mut Option<super::superweapons::SuperweaponBox> {
+        &mut self.superweapons
+    }
+
+    pub fn set_superweapons(&mut self, dialog: Option<super::superweapons::SuperweaponBox>) {
+        self.superweapons = dialog;
+    }
+
+    pub fn statics(&self) -> &SkirmishStatics {
+        &self.statics
+    }
+
+    pub fn statics_mut(&mut self) -> &mut SkirmishStatics {
+        &mut self.statics
+    }
+
+    pub fn bots(&self) -> &BotChoices {
+        &self.bots
+    }
+
+    pub fn set_bots(&mut self, bots: BotChoices) {
+        self.bots = bots;
+    }
+
+    pub fn checkbox(&self, id: SkirmishCheckboxId) -> bool {
+        match id {
+            SkirmishCheckboxId::ShortGame0x54e => self.short_game,
+            SkirmishCheckboxId::McvRepacks0x693 => self.mcv_redeploy,
+            SkirmishCheckboxId::CratesAppear0x696 => self.crates,
+            SkirmishCheckboxId::SuperWeapons0x69a => self.super_weapons,
+            SkirmishCheckboxId::BuildOffAlly0x69d => self.build_off_ally,
+        }
+    }
+
+    pub fn set_checkbox(&mut self, id: SkirmishCheckboxId, on: bool) {
+        match id {
+            SkirmishCheckboxId::ShortGame0x54e => {
+                if self.short_game != on {
+                    crate::skirmish_launch::click_short_game(
+                        &mut self.short_game,
+                        &mut self.session.bases,
+                    );
+                }
+            }
+            SkirmishCheckboxId::McvRepacks0x693 => self.mcv_redeploy = on,
+            SkirmishCheckboxId::CratesAppear0x696 => self.crates = on,
+            SkirmishCheckboxId::SuperWeapons0x69a => self.super_weapons = on,
+            SkirmishCheckboxId::BuildOffAlly0x69d => self.build_off_ally = on,
+        }
+    }
+
+    pub fn set_trackbar_visual(&mut self, id: SkirmishTrackbarId, visual: i32) -> bool {
+        let (value, stored) = match id {
+            SkirmishTrackbarId::GameSpeed0x529 => (
+                crate::ui::shell::game_speed::SpeedContext::Offline.stored_speed(visual),
+                &mut self.game_speed,
+            ),
+            SkirmishTrackbarId::Credits0x511 => (
+                self.trackbar_bounds.credits_from_visual_position(visual),
+                &mut self.starting_credits,
+            ),
+            SkirmishTrackbarId::UnitCount0x50c => (visual, &mut self.unit_count),
+        };
+        std::mem::replace(stored, value) != value
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnerDrawButton {

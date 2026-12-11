@@ -560,7 +560,7 @@ fn saved_camera_center_and_new_viewport_match_original_load_and_resize() {
         );
         let point = tactical_camera_top_left(center, viewport[0] as f32, viewport[1] as f32, 1.0);
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        input.pending_camera_scroll.request(pending.into());
+        input.pending_camera_scroll_mut().request(pending.into());
         set_camera_position(&mut input, clamp_in(viewport)(point));
         for (expected, dimensions) in [
             (&row["loaded"], viewport),
@@ -613,7 +613,7 @@ fn saved_camera_center_and_new_viewport_match_original_load_and_resize() {
                 "{name}"
             );
             assert_eq!(expected["committed"], expected["requested"], "{name}");
-            assert!(input.pending_camera_scroll.is_idle(), "{name}");
+            assert!(input.pending_camera_scroll().is_idle(), "{name}");
             checked += 1;
         }
     }
