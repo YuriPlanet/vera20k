@@ -1705,6 +1705,7 @@ fn mouse_scroll_step(
     if !match_state.input.tactical_mouse.captured
         && !match_state.input.minimap_press_active()
         && !touch_owns_pointer(&match_state.input)
+        && !match_state.cheat_panel().is_dragging()
     {
         let scroll_rate = match_state.match_presentation.in_game_options.scroll_rate;
         let active_direction = edge_scroll_intent(
@@ -3208,7 +3209,7 @@ pub(crate) fn edge_scroll_cursor_state(
 ) -> Option<(ScrollDir, bool)> {
     // The band is inhibited for motion (`poll_mouse_scroll`), so it must not
     // light its arrow either.
-    if touch_owns_pointer(&match_state.input) {
+    if touch_owns_pointer(&match_state.input) || match_state.cheat_panel().is_dragging() {
         return None;
     }
     let sw = renderer.render_width(screen) as f32;

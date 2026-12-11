@@ -430,6 +430,9 @@ pub(crate) fn pointer_over_panel(
     if !panel.admitted() || menu_open {
         return false;
     }
+    if panel.is_dragging() {
+        return true;
+    }
     let (wx, wy) = window_cursor(renderer, screen, input);
     panel.contains_point(wx, wy)
 }

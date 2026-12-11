@@ -542,12 +542,14 @@ fn build_view(
     view.outline(panel.inset(2.0 * s, 2.0 * s), pal.accent_trim, (1.5 * s).max(1.0));
     view.corner_brackets(panel, pal.bracket);
 
-    // Command Header (title bar + CRT credits counter + close button).
+    // Command Header (title bar + grip dots + CRT credits counter + close button).
+    let title_active =
+        state.hovered == Some(HitTarget::TitleBar) || state.is_dragging();
     view.bevel_plate(
         layout.title_bar,
         pal.header_bg,
         Some(pal.header_sheen),
-        pal.bevel_hi,
+        if title_active { RA2_YELLOW } else { pal.bevel_hi },
         pal.bevel_lo,
         false,
     );
@@ -560,10 +562,20 @@ fn build_view(
         ),
         pal.accent_trim,
     );
+    // Subtle 2x3 metallic drag-grip pips on the left of the header.
+    let grip_color = if title_active { RA2_YELLOW } else { pal.bevel_hi };
+    let pip = (2.0 * s).max(1.5);
+    for col in 0..2 {
+        for row in 0..3 {
+            let gx = layout.title_bar.x + 7.0 * s + col as f32 * 4.0 * s;
+            let gy = layout.title_bar.y + 8.0 * s + row as f32 * 5.0 * s;
+            view.fill(PanelRect::new(gx, gy, pip, pip), grip_color);
+        }
+    }
     let title_rect = PanelRect::new(
-        layout.title_bar.x + 10.0 * s,
+        layout.title_bar.x + 18.0 * s,
         layout.title_bar.y,
-        (layout.credits_meter.x - layout.title_bar.x - 16.0 * s).max(20.0),
+        (layout.credits_meter.x - layout.title_bar.x - 24.0 * s).max(20.0),
         layout.title_bar.h,
     );
     view.text_at(font, title_rect, state.snapshot.theme.title(), RA2_YELLOW, false);

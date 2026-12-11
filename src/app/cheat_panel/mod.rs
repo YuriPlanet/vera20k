@@ -415,7 +415,10 @@ pub(super) struct CheatPanelData {
     pub(super) open: bool,
     pub(super) tab: CheatTab,
     pos_override: Option<[f32; 2]>,
+    chip_pos_override: Option<[f32; 2]>,
     dragging: Option<[f32; 2]>,
+    chip_drag_pending: Option<([f32; 2], [f32; 2])>,
+    chip_dragging: Option<[f32; 2]>,
     dragging_scrollbar: bool,
     pub(super) focused_field: Option<TextFieldId>,
     pub(super) hovered: Option<HitTarget>,
@@ -430,6 +433,7 @@ pub(super) struct CheatPanelData {
     pub(super) selected_spawn_id: Option<String>,
     pub(super) selected_spawn_owner: Option<String>,
     last_row_click: Option<(usize, Instant)>,
+    last_title_click: Option<Instant>,
     pub(super) catalog: Vec<SpawnCatalogEntry>,
     catalog_rules_hash: Option<u64>,
     pub(super) filtered_indices: Vec<usize>,
@@ -474,6 +478,10 @@ impl CheatPanelState {
 
     pub(crate) fn is_typing(&self) -> bool {
         self.data.is_typing()
+    }
+
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.data.is_dragging()
     }
 
     pub(crate) fn revision(&self) -> u64 {
@@ -608,7 +616,10 @@ impl CheatPanelData {
             open: false,
             tab: CheatTab::General,
             pos_override: None,
+            chip_pos_override: None,
             dragging: None,
+            chip_drag_pending: None,
+            chip_dragging: None,
             dragging_scrollbar: false,
             focused_field: None,
             hovered: None,
@@ -623,6 +634,7 @@ impl CheatPanelData {
             selected_spawn_id: None,
             selected_spawn_owner: None,
             last_row_click: None,
+            last_title_click: None,
             catalog: Vec::new(),
             catalog_rules_hash: None,
             filtered_indices: Vec::new(),
@@ -639,6 +651,11 @@ impl CheatPanelData {
 
     fn is_typing(&self) -> bool {
         self.is_open() && self.focused_field.is_some()
+    }
+
+    pub(super) fn is_dragging(&self) -> bool {
+        self.admitted
+            && (self.dragging.is_some() || self.chip_dragging.is_some() || self.dragging_scrollbar)
     }
 
     fn revision(&self) -> u64 {
@@ -661,6 +678,8 @@ impl CheatPanelData {
 
     fn cancel_gesture(&mut self) {
         let changed = self.dragging.take().is_some()
+            | self.chip_drag_pending.take().is_some()
+            | self.chip_dragging.take().is_some()
             | std::mem::take(&mut self.dragging_scrollbar)
             | self.pressed.take().is_some()
             | (self.consumed_buttons != 0)
@@ -676,6 +695,8 @@ impl CheatPanelData {
         self.open = false;
         self.tab = CheatTab::General;
         self.dragging = None;
+        self.chip_drag_pending = None;
+        self.chip_dragging = None;
         self.dragging_scrollbar = false;
         self.focused_field = None;
         self.hovered = None;
@@ -689,6 +710,7 @@ impl CheatPanelData {
         self.spawn_scroll = 0;
         self.selected_spawn_owner = None;
         self.last_row_click = None;
+        self.last_title_click = None;
         self.catalog.clear();
         self.catalog_rules_hash = None;
         self.filtered_indices.clear();
@@ -708,6 +730,8 @@ impl CheatPanelData {
         if cleared {
             self.open = false;
             self.dragging = None;
+            self.chip_drag_pending = None;
+            self.chip_dragging = None;
             self.dragging_scrollbar = false;
             self.blur_focused_field();
             self.hovered = None;
@@ -728,6 +752,8 @@ impl CheatPanelData {
             if !open {
                 self.blur_focused_field();
                 self.dragging = None;
+                self.chip_drag_pending = None;
+                self.chip_dragging = None;
                 self.dragging_scrollbar = false;
                 self.pressed = None;
                 self.hovered = None;
@@ -999,8 +1025,13 @@ impl CheatPanelData {
         let chip_max_x = (bounds.right() - chip_w - 4.0).max(chip_min_x);
         let chip_min_y = bounds.y + 4.0;
         let chip_max_y = (bounds.bottom() - chip_h - 4.0).max(chip_min_y);
-        let chip_x = (vp.right() - chip_w - 8.0 * s).clamp(chip_min_x, chip_max_x);
-        let chip_y = (vp.y + 8.0 * s).clamp(chip_min_y, chip_max_y);
+        let default_chip_x = (vp.right() - chip_w - 8.0 * s).clamp(chip_min_x, chip_max_x);
+        let default_chip_y = (vp.y + 8.0 * s).clamp(chip_min_y, chip_max_y);
+        let [raw_chip_x, raw_chip_y] = self
+            .chip_pos_override
+            .unwrap_or([default_chip_x, default_chip_y]);
+        let chip_x = raw_chip_x.clamp(chip_min_x, chip_max_x);
+        let chip_y = raw_chip_y.clamp(chip_min_y, chip_max_y);
         let collapsed_chip = PanelRect::new(chip_x, chip_y, chip_w, chip_h);
         let banner_h = 24.0 * s;
         let banner_right = (chip_x + chip_w).min(bounds.right() - 4.0);
@@ -1017,15 +1048,30 @@ impl CheatPanelData {
 
         let panel_w = PANEL_LOGICAL_W * s;
         let panel_h = logical_h * s;
-        let min_x = bounds.x + 4.0;
-        let max_x = (bounds.right() - panel_w - 4.0).max(min_x);
-        let min_y = bounds.y + 4.0;
-        let max_y = (bounds.bottom() - panel_h - 4.0).max(min_y);
-        let default_x = (vp.right() - panel_w - 10.0 * s).clamp(min_x, max_x);
-        let default_y = (vp.y + 10.0 * s).clamp(min_y, max_y);
-        let [raw_x, raw_y] = self.pos_override.unwrap_or([default_x, default_y]);
-        let panel_x = raw_x.clamp(min_x, max_x);
-        let panel_y = raw_y.clamp(min_y, max_y);
+        let fit_min_x = bounds.x + 4.0;
+        let fit_max_x = (bounds.right() - panel_w - 4.0).max(fit_min_x);
+        let fit_min_y = bounds.y + 4.0;
+        let fit_max_y = (bounds.bottom() - panel_h - 4.0).max(fit_min_y);
+        let default_x = (vp.right() - panel_w - 10.0 * s).clamp(fit_min_x, fit_max_x);
+        let default_y = (vp.y + 10.0 * s).clamp(fit_min_y, fit_max_y);
+        let (panel_x, panel_y) = match self.pos_override {
+            None => (default_x, default_y),
+            Some([raw_x, raw_y]) => {
+                // Free movement across the entire battle frame (including over
+                // the sidebar and partially tucked past left/right/bottom edges)
+                // while always keeping a grabbable portion of the title bar on screen.
+                let keep_x = (110.0 * s).min(panel_w);
+                let keep_y = (36.0 * s).min(panel_h);
+                let free_min_x = bounds.x + keep_x - panel_w;
+                let free_max_x = bounds.right() - keep_x;
+                let free_min_y = bounds.y;
+                let free_max_y = (bounds.bottom() - keep_y).max(free_min_y);
+                (
+                    raw_x.clamp(free_min_x, free_max_x),
+                    raw_y.clamp(free_min_y, free_max_y),
+                )
+            }
+        };
         let panel = PanelRect::new(panel_x, panel_y, panel_w, panel_h);
 
         let pad = 12.0 * s;
@@ -1535,7 +1581,7 @@ impl CheatPanelData {
         None
     }
 
-    /// Update hover state, title-bar dragging, or scrollbar thumb dragging.
+    /// Update hover state, panel/chip dragging, or scrollbar thumb dragging.
     /// Returns `true` only while actively dragging so hovering never freezes
     /// an ongoing battlefield selection drag or right-drag camera pan.
     fn pointer_moved(&mut self, px: f32, py: f32) -> bool {
@@ -1549,6 +1595,26 @@ impl CheatPanelData {
                 self.touch();
             }
             return true;
+        }
+        if let Some([dx, dy]) = self.chip_dragging {
+            let next = [px - dx, py - dy];
+            if self.chip_pos_override != Some(next) {
+                self.chip_pos_override = Some(next);
+                self.touch();
+            }
+            return true;
+        }
+        if let Some(([start_x, start_y], [origin_x, origin_y])) = self.chip_drag_pending {
+            let threshold = 4.0 * self.layout().scale;
+            if (px - start_x).abs() > threshold || (py - start_y).abs() > threshold {
+                self.chip_drag_pending = None;
+                self.pressed = None;
+                let offset = [start_x - origin_x, start_y - origin_y];
+                self.chip_dragging = Some(offset);
+                self.chip_pos_override = Some([px - offset[0], py - offset[1]]);
+                self.touch();
+                return true;
+            }
         }
         if self.dragging_scrollbar {
             self.scroll_to_track_y(py);
@@ -1584,6 +1650,7 @@ impl CheatPanelData {
                 }
                 if button == MouseButton::Left {
                     self.pressed = None;
+                    self.chip_drag_pending = None;
                 }
                 return (false, None);
             }
@@ -1598,7 +1665,30 @@ impl CheatPanelData {
             self.hovered = hit;
             self.pressed = hit;
             match hit {
+                Some(HitTarget::CollapsedChip) => {
+                    let chip = self.layout().collapsed_chip;
+                    self.chip_drag_pending = Some(([px, py], [chip.x, chip.y]));
+                }
                 Some(HitTarget::TitleBar) => {
+                    let now = Instant::now();
+                    let double_clicked = self.last_title_click.is_some_and(|at| {
+                        now.saturating_duration_since(at) <= DOUBLE_CLICK_WINDOW
+                    });
+                    if double_clicked {
+                        self.last_title_click = None;
+                        self.pos_override = None;
+                        self.dragging = None;
+                        self.blur_focused_field();
+                    } else {
+                        self.last_title_click = Some(now);
+                        let panel = self.layout().panel;
+                        self.dragging = Some([px - panel.x, py - panel.y]);
+                        self.blur_focused_field();
+                    }
+                }
+                None if self.open => {
+                    // Dragging any non-interactive panel surface (borders, group
+                    // headers, empty background, footer) moves the console freely.
                     let panel = self.layout().panel;
                     self.dragging = Some([px - panel.x, py - panel.y]);
                     self.blur_focused_field();
@@ -1628,8 +1718,10 @@ impl CheatPanelData {
         if button != MouseButton::Left {
             return (owned, None);
         }
-        let was_dragging =
-            self.dragging.take().is_some() | std::mem::take(&mut self.dragging_scrollbar);
+        self.chip_drag_pending = None;
+        let was_dragging = self.dragging.take().is_some()
+            | self.chip_dragging.take().is_some()
+            | std::mem::take(&mut self.dragging_scrollbar);
         let started = self.pressed.take();
         let hit = self.hit_test(px, py);
         if self.hovered != hit {
@@ -2367,19 +2459,37 @@ Strength=150
                     houses: sample_houses(),
                     ..Default::default()
                 });
-                for override_pos in [None, Some([0.0, 0.0]), Some([window_size[0], window_size[1]])]
-                {
+                for override_pos in [
+                    None,
+                    Some([-200.0, -50.0]),
+                    Some([window_size[0] + 200.0, window_size[1] + 200.0]),
+                ] {
                     state.data.pos_override = override_pos;
                     let l = state.layout();
-                    assert!(
-                        l.panel.x >= frame_bounds.x
-                            && l.panel.y >= frame_bounds.y
-                            && l.panel.right() <= frame_bounds.right() + 0.01
-                            && l.panel.bottom() <= frame_bounds.bottom() + 0.01,
-                        "panel {:?} escaped frame {:?}",
-                        l.panel,
-                        frame_bounds
-                    );
+                    if override_pos.is_none() {
+                        assert!(
+                            l.panel.x >= frame_bounds.x
+                                && l.panel.y >= frame_bounds.y
+                                && l.panel.right() <= frame_bounds.right() + 0.01
+                                && l.panel.bottom() <= frame_bounds.bottom() + 0.01,
+                            "default panel {:?} escaped frame {:?}",
+                            l.panel,
+                            frame_bounds
+                        );
+                    } else {
+                        // Freely dragged panel always keeps a grabbable portion of
+                        // its title bar inside `frame_bounds`.
+                        let visible_x0 = l.title_bar.x.max(frame_bounds.x);
+                        let visible_x1 = l.title_bar.right().min(frame_bounds.right());
+                        assert!(
+                            visible_x1 - visible_x0 >= 80.0 * l.scale
+                                && l.title_bar.y >= frame_bounds.y
+                                && l.title_bar.bottom() <= frame_bounds.bottom() + 0.01,
+                            "dragged title bar {:?} lost outside frame {:?}",
+                            l.title_bar,
+                            frame_bounds
+                        );
+                    }
                     assert!(
                         l.collapsed_chip.x >= frame_bounds.x
                             && l.collapsed_chip.y >= frame_bounds.y
@@ -2513,13 +2623,50 @@ Strength=150
             state.pointer_button(tb.x + 12.0, tb.y + 10.0, MouseButton::Left, true),
             (true, None)
         );
+        assert!(state.is_dragging());
         assert!(state.pointer_moved(tb.x + 24.0, tb.y + 20.0));
         state.cancel_gesture();
+        assert!(!state.is_dragging());
         assert!(!state.pointer_moved(tb.x + 30.0, tb.y + 20.0));
         assert_eq!(
             state.pointer_button(tb.x + 30.0, tb.y + 20.0, MouseButton::Left, false),
             (false, None)
         );
+
+        // Grabbing empty panel background/frame also moves the console freely.
+        let before = state.layout().panel;
+        assert_eq!(
+            state.pointer_button(before.x + 3.0, before.y + before.h * 0.5, MouseButton::Left, true),
+            (true, None)
+        );
+        assert!(state.is_dragging());
+        assert!(state.pointer_moved(before.x - 47.0, before.y + before.h * 0.5 + 35.0));
+        let moved = state.layout().panel;
+        assert!((moved.x - (before.x - 50.0)).abs() < 0.5);
+        assert!((moved.y - (before.y + 35.0)).abs() < 0.5);
+        assert_eq!(
+            state.pointer_button(before.x - 47.0, before.y + before.h * 0.5 + 35.0, MouseButton::Left, false),
+            (true, None)
+        );
+        assert!(!state.is_dragging());
+
+        // Collapsed [CHEATS] chip can also be dragged freely without opening it.
+        state.set_open(false);
+        let chip = state.layout().collapsed_chip;
+        assert_eq!(
+            state.pointer_button(chip.x + 10.0, chip.y + 10.0, MouseButton::Left, true),
+            (true, None)
+        );
+        assert!(state.pointer_moved(chip.x - 80.0, chip.y + 60.0));
+        assert!(state.is_dragging());
+        assert_eq!(
+            state.pointer_button(chip.x - 80.0, chip.y + 60.0, MouseButton::Left, false),
+            (true, None)
+        );
+        assert!(!state.is_open());
+        let chip_after = state.layout().collapsed_chip;
+        assert!((chip_after.x - (chip.x - 90.0)).abs() < 0.5);
+        assert!((chip_after.y - (chip.y + 50.0)).abs() < 0.5);
     }
 
     #[test]

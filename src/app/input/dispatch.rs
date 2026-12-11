@@ -2481,6 +2481,25 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         }
         Some(ModalPage::ShellError | ModalPage::ShellMessageBox) | None => {}
     }
+    // Floating offline Cheat Panel tracks hover & free dragging before sidebar
+    // chrome hover so dragging over the sidebar never flickers sidebar buttons
+    // and requests an immediate redraw for silky-smooth motion.
+    if !state.match_state.paused()
+        && !crate::app::input::layout_edit::active(&state.match_state.match_presentation)
+    {
+        let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+        let (input, panel) = state.match_state.input_and_cheat_panel_mut();
+        if crate::app::cheat_panel_runtime::pointer_moved(
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            panel,
+            menu_open,
+        ) {
+            state.platform.window.request_redraw();
+            return;
+        }
+    }
     // The chrome's hover and its held button's pushed look follow the
     // cursor (G7, G22 rows 2/3), the layout edit mode included.
     if !state.match_state.paused() {
@@ -2559,20 +2578,6 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             }
         }
         return;
-    }
-    // Floating offline Cheat Panel tracks hover & title-bar dragging first.
-    {
-        let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
-        let (input, panel) = state.match_state.input_and_cheat_panel_mut();
-        if crate::app::cheat_panel_runtime::pointer_moved(
-            &state.renderer,
-            &state.frontend.screen,
-            input,
-            panel,
-            menu_open,
-        ) {
-            return;
-        }
     }
     // Client module nodes follow the pointer (`Hover`) before the game does.
     crate::app::ui_modules::pointer_moved(state);

@@ -151,7 +151,8 @@ pub(crate) fn still_frame<R>(
                     settings,
                 ) && input.software_cursor_step_due())
                 || crate::app::presentation::super_timers::blink_due(diag, match_state)
-                || match_state.cheat_panel().has_pending_actions();
+                || match_state.cheat_panel().has_pending_actions()
+                || match_state.cheat_panel().is_dragging();
             (!moving).then(|| StillFrame::Battlefield {
                 revision,
                 composite: presentation.tactical_composite.ticks(),
