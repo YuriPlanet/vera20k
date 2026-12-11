@@ -1558,12 +1558,14 @@ async function boot(): Promise<void> {
     if (humanSeat) humanSeat.name = state.user.name;
     state.user.activeMod = cfg.activeMod;
     const parsedCfgLang = normalizeUiLang(cfg.uiLang);
+    state.savedUiLang = parsedCfgLang;
     if (!parsedUrlLang) {
       state.lang = parsedCfgLang ?? detectSystemUiLang();
     }
     state.translateLang = normalizeTranslateLang(cfg.translateLang || state.translateLang);
     document.documentElement.lang = state.lang;
   } else {
+    state.savedUiLang = null;
     if (!parsedUrlLang) {
       state.lang = detectSystemUiLang();
       document.documentElement.lang = state.lang;

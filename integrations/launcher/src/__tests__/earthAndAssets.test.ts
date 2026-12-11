@@ -316,6 +316,9 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(normalizeUiLang('zh-HK')).toBe('zh-TW');
     expect(normalizeUiLang('zh-MO')).toBe('zh-TW');
     expect(normalizeUiLang('zh_Hant_TW')).toBe('zh-TW');
+    expect(normalizeUiLang('zh_TW.UTF-8')).toBe('zh-TW');
+    expect(normalizeUiLang('de_DE.UTF-8@euro')).toBe('de');
+    expect(normalizeUiLang('de.UTF-8')).toBe('de');
     expect(normalizeUiLang('es')).toBe('es');
     expect(normalizeUiLang('es-MX')).toBe('es');
     expect(normalizeUiLang('pt')).toBe('pt-BR');
@@ -373,9 +376,29 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       const translatedDisplayLang = pickLang(lang, 'Display Language', '界面语言', 'Anzeigesprache');
       expect(translatedDisplayLang).not.toBe('Display Language');
       expect(translatedDisplayLang.length).toBeGreaterThan(0);
+      for (const requiredKey of [
+        'Cycle Display Language',
+        'Switch Display Language',
+        'Competitive Standard',
+        'Fast Chaos',
+        'No Superweapons',
+        'Special Ops',
+      ]) {
+        const val = pickLang(lang, requiredKey, requiredKey, requiredKey);
+        expect(val, `${lang} phrase "${requiredKey}" must translate`).not.toBe(requiredKey);
+        expect(val, `${lang} phrase "${requiredKey}" must not leak old 5-lang list`).not.toContain('中文 / EN / DE');
+      }
       const translatedCurrent = pickLang(lang, 'Current: English', '当前：English', 'Aktuell: English');
       expect(translatedCurrent).not.toBe('Current: English');
       expect(translatedCurrent).toContain('English');
+      const translatedAudio = pickLang(
+        lang,
+        'Lobby Audio Cues: On (70%) — Click to mute',
+        '大厅提示音：开启 (70%) — 点击静音',
+        'Lobby-Signaltöne: Ein (70 %) — Klicken zum Stummschalten'
+      );
+      expect(translatedAudio).not.toBe('Lobby Audio Cues: On (70%) — Click to mute');
+      expect(translatedAudio).toContain('70%');
       expect(pickLang(lang, 'constructor', 'z', 'd')).toBe('constructor');
       expect(pickLang(lang, 'toString', 'z', 'd')).toBe('toString');
     }
@@ -393,6 +416,7 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(cssText).toContain('html[lang="zh-CN"] .text-\\[11px\\]');
     expect(cssText).toContain('html[lang="ko"] body');
     expect(cssText).toContain('html[lang="ar"] body');
+    expect(cssText).toContain('html[lang="ar"] :is(');
     expect(cssText).toContain('unicode-bidi: plaintext');
     expect(cssText).toContain('html[lang="ar"] .top-nav-tab');
     expect(cssText).toContain('html[lang="th"] .top-nav-tab');

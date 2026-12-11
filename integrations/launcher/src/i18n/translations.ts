@@ -149,6 +149,17 @@ const SAVED_SEEDS_FMT: Record<ExtraUiLang, (n: string) => string> = {
   sv: (n) => `Sparade VR1-kartfrön (${n})`,
 };
 
+const AUDIO_CUES_ON_FMT: Record<ExtraUiLang, (vol: string) => string> = {
+  'zh-TW': (v) => `大廳提示音：開啟 (${v}%) — 點擊靜音`,
+  es: (v) => `Avisos sonoros de sala: Activados (${v}%) — Haz clic para silenciar`,
+  'pt-BR': (v) => `Alertas sonoros da sala: Ligados (${v}%) — Clique para silenciar`,
+  ru: (v) => `Звуковые сигналы лобби: Вкл. (${v}%) — Нажмите, чтобы выключить`,
+  ko: (v) => `로비 알림음: 켜짐 (${v}%) — 클릭하여 음소거`,
+  ar: (v) => `تنبيهات الردهة الصوتية: مفعلة (${v}%) — انقر لكتم الصوت`,
+  tr: (v) => `Lobi Sesli Uyarıları: Açık (${v}%) — Sessize almak için tıklayın`,
+  sv: (v) => `Lobbyljudsignaler: På (${v}%) — Klicka för att tysta`,
+};
+
 const SEASON_STANDINGS_FMT: Record<ExtraUiLang, (season: string, count: string) => string> = {
   'zh-TW': (s, c) => `第 ${s} 賽季 · ${c} 名排位指揮官`,
   es: (s, c) => `Temporada ${s} · ${c} comandantes clasificados`,
@@ -192,6 +203,8 @@ function translateCommonDynamicPhrase(lang: ExtraUiLang, text: string): string |
   if (m) return TEAMS_FORMING_FMT[lang](m[1]);
   m = /^Saved VR1 Map Seeds \((\d+)\)$/.exec(text);
   if (m) return SAVED_SEEDS_FMT[lang](m[1]);
+  m = /^Lobby Audio Cues: On \((\d+)%\) — Click to mute$/.exec(text);
+  if (m) return AUDIO_CUES_ON_FMT[lang](m[1]);
   m = /^Season (\d+) · (\d+) ranked commanders$/.exec(text);
   if (m) return SEASON_STANDINGS_FMT[lang](m[1], m[2]);
   return null;

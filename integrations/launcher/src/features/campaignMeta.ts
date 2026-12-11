@@ -842,10 +842,16 @@ export function resolveLocalizedMissionBriefing(
     }
     return fallbackHint;
   }
+  const hasNonLatinScript = (text: string): boolean =>
+    HAS_CJK_RE.test(text) ||
+    HAS_CYRILLIC_RE.test(text) ||
+    HAS_HANGUL_RE.test(text) ||
+    HAS_ARABIC_RE.test(text) ||
+    HAS_THAI_RE.test(text);
+
   if (lang === 'en') {
     const isNonEnglishRetail =
-      HAS_CJK_RE.test(rawBriefing) ||
-      HAS_THAI_RE.test(rawBriefing) ||
+      hasNonLatinScript(rawBriefing) ||
       HAS_VI_DIACRITICS_RE.test(rawBriefing) ||
       /\b(?:Ziel|Mục\s+tiêu)\s+1\s*:/i.test(rawBriefing);
     if (
@@ -860,6 +866,12 @@ export function resolveLocalizedMissionBriefing(
   if (textAlreadyMatchesTargetScript(rawBriefing, lang)) {
     return rawBriefing;
   }
+  // If this UI language does not carry its own offline retail briefing copy
+  // (pickLang fell back to English), never overwrite a non-empty live localized
+  // retail briefing from `--probe --lang <tag>` or a localized CSF.
+  if (localizedBriefing === flavor.briefingEn) {
+    return rawBriefing;
+  }
   if (
     localizedBriefing &&
     isRetailMissionTitleMatch(mission.name || '', mission.scenario, flavor, false)
@@ -869,8 +881,7 @@ export function resolveLocalizedMissionBriefing(
     if (lang === 'de') {
       const isEnglishOrForeignRetail =
         (/\bObjective\s+1\s*:/i.test(rawBriefing) && !/\bZiel\s+1\s*:/i.test(rawBriefing)) ||
-        HAS_CJK_RE.test(rawBriefing) ||
-        HAS_THAI_RE.test(rawBriefing) ||
+        hasNonLatinScript(rawBriefing) ||
         HAS_VI_DIACRITICS_RE.test(rawBriefing);
       if (isEnglishOrForeignRetail) {
         return localizedBriefing;

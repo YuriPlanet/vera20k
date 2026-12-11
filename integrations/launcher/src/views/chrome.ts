@@ -111,10 +111,14 @@ export function closeLangMenu(): void {
 export function setUiLang(lang: UiLang, ctx: ChromeViewContext): void {
   const next = normalizeUiLang(lang) ?? DEFAULT_UI_LANG;
   closeLangMenu();
-  if (state.lang === next) return;
+  const changedLang = state.lang !== next;
+  const changedSaved = state.savedUiLang !== next;
+  if (!changedLang && !changedSaved) return;
   state.lang = next;
+  state.savedUiLang = next;
   document.documentElement.lang = state.lang;
   void persistConfig();
+  if (!changedLang) return;
   ctx.renderAll();
   ctx.refreshCreditsLocale();
   if (
@@ -196,6 +200,7 @@ export function toggleLangMenu(ctx: ChromeViewContext): void {
   btn.setAttribute('aria-expanded', 'true');
   const activeItem = items.find((el) => el.dataset.langChoice === state.lang) || items[0];
   activeItem?.focus?.({ preventScroll: true });
+  activeItem?.scrollIntoView?.({ block: 'nearest' });
 
   const onDocPointerDown = (ev: MouseEvent) => {
     const target = ev.target as Node | null;
@@ -519,11 +524,11 @@ export function renderChrome(ctx: ChromeViewContext): void {
   const langBtn = document.getElementById('lang-toggle-btn');
   if (langBtn) {
     const langTitle = L(
-      'Language (中文 / EN / DE / ไทย / VI)',
-      '切换界面语言 (中文 / EN / DE / ไทย / VI)',
-      'Sprache wählen (中文 / EN / DE / ไทย / VI)',
-      'เลือกภาษา (中文 / EN / DE / ไทย / VI)',
-      'Chọn ngôn ngữ (中文 / EN / DE / ไทย / VI)'
+      'Switch Display Language',
+      '切换界面语言',
+      'Anzeigesprache wechseln',
+      'เปลี่ยนภาษาที่แสดง',
+      'Đổi ngôn ngữ hiển thị'
     );
     if (langBtn.dataset.renderedLang !== state.lang) {
       langBtn.dataset.renderedLang = state.lang;

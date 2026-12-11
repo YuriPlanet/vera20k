@@ -37,7 +37,11 @@ export const UI_LANG_OPTIONS: ReadonlyArray<{
 ];
 
 export function normalizeUiLang(raw: string | null | undefined): UiLang | null {
-  const s = (raw || '').trim().toLowerCase().replace(/_/g, '-');
+  const s = (raw || '')
+    .trim()
+    .split(/[.@]/, 1)[0]
+    .toLowerCase()
+    .replace(/_/g, '-');
   if (!s) return null;
   if (s === 'en' || s.startsWith('en-')) return 'en';
   if (

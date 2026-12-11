@@ -323,12 +323,9 @@ pub struct LauncherConfig {
     pub menu_music_extra_tracks: bool,
 }
 
-pub fn default_ui_lang() -> String {
-    "en".to_string()
-}
-
 pub fn normalize_ui_lang_opt(raw: &str) -> Option<String> {
-    let s = raw.trim().to_ascii_lowercase().replace('_', "-");
+    let base = raw.trim().split(['.', '@']).next().unwrap_or("");
+    let s = base.to_ascii_lowercase().replace('_', "-");
     if s.is_empty() {
         return None;
     }
@@ -369,10 +366,6 @@ pub fn normalize_ui_lang_opt(raw: &str) -> Option<String> {
     } else {
         None
     }
-}
-
-pub fn normalize_ui_lang(raw: &str) -> String {
-    normalize_ui_lang_opt(raw).unwrap_or_else(default_ui_lang)
 }
 
 pub fn default_lobby_url() -> String {
@@ -1065,25 +1058,26 @@ mod tests {
         assert_eq!(normalize_ui_lang_opt(""), None);
         assert_eq!(normalize_ui_lang_opt("   "), None);
         assert_eq!(normalize_ui_lang_opt("fr"), None);
-        assert_eq!(normalize_ui_lang(""), "en");
-        assert_eq!(normalize_ui_lang("   "), "en");
-        assert_eq!(normalize_ui_lang("fr"), "en");
-        assert_eq!(normalize_ui_lang("zh"), "zh-CN");
-        assert_eq!(normalize_ui_lang("ZH_CN"), "zh-CN");
-        assert_eq!(normalize_ui_lang("  zh-TW  "), "zh-TW");
-        assert_eq!(normalize_ui_lang("zh-Hant-HK"), "zh-TW");
-        assert_eq!(normalize_ui_lang("  en-US  "), "en");
-        assert_eq!(normalize_ui_lang("DE_AT"), "de");
-        assert_eq!(normalize_ui_lang("es-MX"), "es");
-        assert_eq!(normalize_ui_lang("pt-PT"), "pt-BR");
-        assert_eq!(normalize_ui_lang("pt_BR"), "pt-BR");
-        assert_eq!(normalize_ui_lang("ru-RU"), "ru");
-        assert_eq!(normalize_ui_lang("ko_KR"), "ko");
-        assert_eq!(normalize_ui_lang("ar-EG"), "ar");
-        assert_eq!(normalize_ui_lang("th-TH"), "th");
-        assert_eq!(normalize_ui_lang("vi_VN"), "vi");
-        assert_eq!(normalize_ui_lang("tr-TR"), "tr");
-        assert_eq!(normalize_ui_lang("sv_SE"), "sv");
+        assert_eq!(normalize_ui_lang_opt("zh").as_deref(), Some("zh-CN"));
+        assert_eq!(normalize_ui_lang_opt("ZH_CN").as_deref(), Some("zh-CN"));
+        assert_eq!(normalize_ui_lang_opt("  zh-TW  ").as_deref(), Some("zh-TW"));
+        assert_eq!(normalize_ui_lang_opt("zh-Hant-HK").as_deref(), Some("zh-TW"));
+        assert_eq!(normalize_ui_lang_opt("zh_TW.UTF-8").as_deref(), Some("zh-TW"));
+        assert_eq!(normalize_ui_lang_opt("zh_HK.UTF-8").as_deref(), Some("zh-TW"));
+        assert_eq!(normalize_ui_lang_opt("  en-US  ").as_deref(), Some("en"));
+        assert_eq!(normalize_ui_lang_opt("DE_AT").as_deref(), Some("de"));
+        assert_eq!(normalize_ui_lang_opt("de_DE.UTF-8@euro").as_deref(), Some("de"));
+        assert_eq!(normalize_ui_lang_opt("de.UTF-8").as_deref(), Some("de"));
+        assert_eq!(normalize_ui_lang_opt("es-MX").as_deref(), Some("es"));
+        assert_eq!(normalize_ui_lang_opt("pt-PT").as_deref(), Some("pt-BR"));
+        assert_eq!(normalize_ui_lang_opt("pt_BR").as_deref(), Some("pt-BR"));
+        assert_eq!(normalize_ui_lang_opt("ru-RU").as_deref(), Some("ru"));
+        assert_eq!(normalize_ui_lang_opt("ko_KR").as_deref(), Some("ko"));
+        assert_eq!(normalize_ui_lang_opt("ar-EG").as_deref(), Some("ar"));
+        assert_eq!(normalize_ui_lang_opt("th-TH").as_deref(), Some("th"));
+        assert_eq!(normalize_ui_lang_opt("vi_VN").as_deref(), Some("vi"));
+        assert_eq!(normalize_ui_lang_opt("tr-TR").as_deref(), Some("tr"));
+        assert_eq!(normalize_ui_lang_opt("sv_SE").as_deref(), Some("sv"));
         assert!(cfg.saved_map_seeds.is_empty());
         assert!(cfg.auto_check_updates);
         assert!(cfg.skipped_engine_version.is_none());

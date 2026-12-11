@@ -1760,10 +1760,34 @@ html[lang="ko"] .top-nav-tab.top-nav-tab {
 }
 
 /* Arabic script: native Arabic UI font priority, zero letter-spacing so cursive
-   glyphs stay joined, and plaintext bidi while preserving unmirrored layout
-   geometry (matching the VERA20k engine and map spawn-pin coordinates). */
+   glyphs stay joined, and plaintext bidi on text-bearing elements (since
+   unicode-bidi is not inherited) while preserving unmirrored layout geometry
+   (matching the VERA20k engine and map spawn-pin coordinates). */
 html[lang="ar"] body {
   font-family: -apple-system, BlinkMacSystemFont, "Geeza Pro", "Segoe UI", "Tahoma", "Noto Sans Arabic", "Inter", sans-serif;
+}
+
+html[lang="ar"] :is(
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  p,
+  span,
+  a,
+  button,
+  label,
+  li,
+  td,
+  th,
+  option,
+  input,
+  textarea,
+  .vera-select-item,
+  .vera-select-group
+) {
   unicode-bidi: plaintext;
 }
 

@@ -333,6 +333,8 @@ export interface ActiveRoomState {
 
 export interface LauncherState {
   lang: UiLang;
+  /** Explicitly persisted UI language from config.json or user choice (`null` = follow OS locale). */
+  savedUiLang: UiLang | null;
   topSection: string;
   subTab: string;
   inspectorTab: 'map' | 'mod';
@@ -403,6 +405,7 @@ export interface LauncherState {
 export function createInitialLauncherState(): LauncherState {
   return {
     lang: detectSystemUiLang(),
+    savedUiLang: null,
     topSection: 'multiplayer',
     subTab: 'lobbies',
     inspectorTab: 'map',

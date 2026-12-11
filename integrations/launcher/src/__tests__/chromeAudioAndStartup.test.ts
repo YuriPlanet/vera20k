@@ -997,6 +997,8 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     expect(document.documentElement.lang).toBe('de');
     const langBtn = document.getElementById('lang-toggle-btn') as HTMLButtonElement;
     expect(langBtn.textContent).toContain('DE');
+    expect(langBtn.title).not.toContain('中文 / EN / DE');
+    expect(langBtn.getAttribute('aria-label')).not.toContain('中文 / EN / DE');
     expect(langBtn.querySelector('[data-flag-icon="de"]')).not.toBeNull();
     expect(langBtn.getAttribute('aria-expanded')).toBe('false');
 
@@ -1453,11 +1455,16 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
 
     try {
       // Cold boot without persisted config auto-detects OS locale (German, Traditional Chinese, Korean, Portuguese)
+      // and leaves savedUiLang null so unrelated settings edits do not freeze the auto-detected locale
       await coldBoot(null, ['de-DE', 'en-US']);
       expect(app.state.lang).toBe('de');
+      expect(app.state.savedUiLang).toBeNull();
       expect(document.documentElement.lang).toBe('de');
       expect(document.querySelector('#lang-toggle-btn [data-flag-icon="de"]')).not.toBeNull();
       expect(document.getElementById('primary-nav')!.textContent).toContain('GEFECHT');
+      mocks.saveConfig.mockClear();
+      await app.persistConfig();
+      expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ uiLang: null }));
 
       await coldBoot(null, ['zh-Hant-TW', 'en-US']);
       expect(app.state.lang).toBe('zh-TW');
@@ -1554,8 +1561,36 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
         ['en-US']
       );
       expect(app.state.lang).toBe('ar');
+      expect(app.state.savedUiLang).toBe('ar');
       expect(document.documentElement.lang).toBe('ar');
       expect(document.querySelector('#lang-toggle-btn [data-flag-icon="sa"]')).not.toBeNull();
+
+      // ?lang=de URL override over saved uiLang: 'en' renders German without overwriting saved 'en' on persistConfig()
+      const origHref = window.location.href;
+      window.history.replaceState({}, '', `${window.location.pathname}?lang=de`);
+      try {
+        await coldBoot(
+          {
+            veraBin: '/usr/local/bin/vera20k',
+            ra2Dir: '/Games/RA2',
+            customMapsDir: null,
+            playerName: 'Commander',
+            activeMod: null,
+            uiLang: 'en',
+            translateLang: 'Off',
+            lobbyUrl: 'https://lobby.vera20k.org',
+            avatarId: 'vanguard',
+          },
+          ['en-US']
+        );
+        expect(app.state.lang).toBe('de');
+        expect(app.state.savedUiLang).toBe('en');
+        mocks.saveConfig.mockClear();
+        await app.persistConfig();
+        expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ uiLang: 'en' }));
+      } finally {
+        window.history.replaceState({}, '', origHref);
+      }
     } finally {
       if (origLangDesc) {
         Object.defineProperty(navigator, 'language', origLangDesc);
