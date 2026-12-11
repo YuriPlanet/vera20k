@@ -23,8 +23,8 @@ HoverLocomotorMakesWake=true      ; 布尔，默认是
 DriveLocomotorMakesWake=true      ; 布尔，默认是
 ShipLocomotorMakesWake=true       ; 布尔，默认是
 
-[UNIT]                            ; [VehicleTypes]、[InfantryTypes] 或
-                                  ; [AircraftTypes] 里的一项
+[TechnoType]                      ; 移动尾迹取 [VehicleTypes] 或
+                                  ; [InfantryTypes] 的一项；寄生受害者可为任意 TechnoType
 MakesWake=                        ; 布尔，默认取当前 Locomotor 对应的全局开关
 Wake=                             ; AnimationType，默认取 [General] Wake
 Wake.Grapple=                     ; AnimationType，默认取 [General]
@@ -34,6 +34,8 @@ Wake.Sinking=                     ; AnimationType，默认取 [General]
 ```
 
 `MakesWake` 是 Phobos 的 `Nullable<bool>`：缺失、空值或无效值按单位当前使用的 Locomotor 取 `[AudioVisual]` 开关；`yes` 让四种受支持的 Locomotor 都产生尾迹；`no` 即使全局开关打开也会压掉尾迹。三个动画键都是 `Nullable` 动画名：`<default>`、`none` 和 `<none>` 清空本层并落到下一层；空值保留上一层。
+
+移动尾迹只为 Unit 与 Infantry 生成。Aircraft 不产生移动尾迹，但作为寄生受害者时会读取其 `Wake.Grapple`。`Wake.Sinking` 只作用于 Unit 船体；Aircraft 沉没仍使用 `[General] Wake`。
 
 回退链如下：
 
@@ -58,7 +60,7 @@ Phobos 开启时，四个 `[AudioVisual]` 开关按上面的默认值读取，�
 - 寄生：受害者在 `0x629E9B` 存入指针，动画在 `0x629FA3` 选择，hook 在 `0x629FA9` 返回。
 - 沉没：`0x7365AD`（Unit AI）与 `0x737F05`（ReceiveDamage），分别在 `0x7365B3`、`0x737F0B` 返回。
 
-来源：`src/Ext/Techno/Hooks.cpp`、`src/Ext/TechnoType/Body.cpp` 与 `src/Ext/Rules/Body.cpp`（作者 Noble Fish）。
+来源：`src/Ext/Techno/Hooks.Misc.cpp`、`src/Ext/TechnoType/Body.cpp` 与 `src/Ext/Rules/Body.cpp`（作者 Noble Fish）。
 
 ## VERA20K 的归属
 

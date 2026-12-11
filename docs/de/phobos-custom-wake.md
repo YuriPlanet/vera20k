@@ -28,8 +28,9 @@ HoverLocomotorMakesWake=true      ; Boolean, Standard ja
 DriveLocomotorMakesWake=true      ; Boolean, Standard ja
 ShipLocomotorMakesWake=true       ; Boolean, Standard ja
 
-[UNIT]                            ; ein [VehicleTypes]-, [InfantryTypes]- oder
-                                  ; [AircraftTypes]-Eintrag
+[TechnoType]                      ; für die Bewegungswache ein [VehicleTypes]-
+                                  ; oder [InfantryTypes]-Eintrag; Parasitenopfer
+                                  ; kann jeder TechnoType sein
 MakesWake=                        ; Boolean, Standard: Schalter des aktuellen
                                   ; Fortbewegungstyps
 Wake=                             ; AnimationType, Standard [General] Wake
@@ -46,6 +47,11 @@ Fortbewegungstyp; `yes` erzeugt bei allen vier unterstützten Typen eine Wache,
 Animationsschlüssel sind `Nullable`-Animationsnamen: `<default>`, `none` und
 `<none>` leeren diese Ebene und lassen die nächste greifen; ein leerer Wert
 behält die vorherige Ebene.
+
+Bewegungswachen entstehen nur für Unit- und Infantry-Objekte. Ein Aircraft
+hinterlässt keine Bewegungswache; sein `Wake.Grapple` wird aber gelesen, wenn es
+Opfer eines Parasiten-Grapples ist. `Wake.Sinking` gilt für Unit-Rümpfe; ein
+sinkendes Aircraft behält `[General] Wake`.
 
 Die Ketten lauten:
 
@@ -89,7 +95,7 @@ Drive/Hover/Ship-Wachen und erhalten keine Walk-Wache. Die Typschlüssel
 - Sinken: `0x7365AD` (Unit AI) und `0x737F05` (ReceiveDamage), Rückkehr bei
   `0x7365B3` und `0x737F0B`.
 
-Quelle: `src/Ext/Techno/Hooks.cpp`, `src/Ext/TechnoType/Body.cpp` und
+Quelle: `src/Ext/Techno/Hooks.Misc.cpp`, `src/Ext/TechnoType/Body.cpp` und
 `src/Ext/Rules/Body.cpp` (von Noble Fish).
 
 ## Zuständigkeit in VERA20K

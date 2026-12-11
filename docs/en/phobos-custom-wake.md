@@ -25,8 +25,9 @@ HoverLocomotorMakesWake=true      ; boolean, default yes
 DriveLocomotorMakesWake=true      ; boolean, default yes
 ShipLocomotorMakesWake=true       ; boolean, default yes
 
-[UNIT]                            ; a [VehicleTypes], [InfantryTypes] or
-                                  ; [AircraftTypes] entry
+[TechnoType]                      ; a [VehicleTypes] or [InfantryTypes]
+                                  ; entry for movement; any TechnoType as a
+                                  ; parasite victim
 MakesWake=                        ; boolean, defaults to the switch for the
                                   ; active locomotor
 Wake=                             ; AnimationType, defaults to [General] Wake
@@ -42,6 +43,11 @@ follows the `[AudioVisual]` switch for the locomotor the unit is using now,
 suppresses it even where the global switch is on. The three animation keys are
 `Nullable` animation names: `<default>`, `none` and `<none>` clear that layer
 and fall through to the next one; an empty value keeps the earlier layer.
+
+Movement wakes are produced for Unit and Infantry objects only. An Aircraft does
+not leave a movement wake, but its `Wake.Grapple` is read when it is the victim
+of a parasite grapple. `Wake.Sinking` applies to Unit hulls; an Aircraft sink
+keeps `[General] Wake`.
 
 The fallback chains are:
 
@@ -83,7 +89,7 @@ otherwise do.
 - Sinking: `0x7365AD` (Unit AI) and `0x737F05` (ReceiveDamage), resuming at
   `0x7365B3` and `0x737F0B`.
 
-Source: `src/Ext/Techno/Hooks.cpp`, `src/Ext/TechnoType/Body.cpp` and
+Source: `src/Ext/Techno/Hooks.Misc.cpp`, `src/Ext/TechnoType/Body.cpp` and
 `src/Ext/Rules/Body.cpp` (by Noble Fish).
 
 ## Where VERA20K owns it
