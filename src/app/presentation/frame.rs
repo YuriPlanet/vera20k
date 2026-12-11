@@ -1526,6 +1526,9 @@ pub struct PresentationFrame {
     /// Object+88's held canopy identities, copied from GameEntity at capture.
     /// The frame rebuilds this sparse lookup each time; ordinary objects add no entry.
     parachute_animations: crate::util::lookup_hash::LookupMap<u64, u64>,
+    /// Retained vehicle deployment animation ids, copied sparsely at capture
+    /// so animation tinting and lighting never read the detached entity store.
+    deploy_animations: crate::util::lookup_hash::LookupMap<u64, crate::sim::anim_class::AnimId>,
     /// Each control group's members, with the queued assignments
     /// (`Simulation::projected_control_groups`), for the group digits
     /// (`ui_overlays`).
@@ -1614,22 +1617,22 @@ impl PresentationFrame {
         // captured here.
         let mut display_order = None;
         let mut anim_coords = Default::default();
-        let mut parachute_animations = Default::default();
+        let mut parachute_animations = crate::util::lookup_hash::LookupMap::default();
+        let mut deploy_animations = crate::util::lookup_hash::LookupMap::default();
         let mut control_groups = Default::default();
         let mut records = None;
         let mut scene = None;
         let sort = || display_order = Some(NativeDisplayOrder::from_world(sim, Some(at.rules())));
         let gather = || {
             anim_coords = sim.anim_absolute_coords().collect();
-            parachute_animations = sim
-                .entities()
-                .values()
-                .filter_map(|entity| {
-                    entity
-                        .parachute_animation()
-                        .map(|animation| (entity.stable_id(), animation))
-                })
-                .collect();
+            for entity in sim.entities().values() {
+                if let Some(animation) = entity.parachute_animation() {
+                    parachute_animations.insert(entity.stable_id(), animation);
+                }
+                if let Some(animation) = entity.deploy_anim() {
+                    deploy_animations.insert(entity.stable_id(), animation);
+                }
+            }
             control_groups = sim.projected_control_groups();
         };
         let record = || {
@@ -1672,6 +1675,7 @@ impl PresentationFrame {
             display_order,
             anim_coords,
             parachute_animations,
+            deploy_animations,
             control_groups,
             scene,
             psychic_detection,
@@ -1731,6 +1735,11 @@ impl PresentationFrame {
     /// `GameEntity::parachute_animation` of object `id` at capture.
     pub(crate) fn parachute_animation(&self, id: u64) -> Option<u64> {
         self.parachute_animations.get(&id).copied()
+    }
+
+    /// Retained deployment animation of object `id` at capture.
+    pub(crate) fn deploy_animation(&self, id: u64) -> Option<crate::sim::anim_class::AnimId> {
+        self.deploy_animations.get(&id).copied()
     }
 
     /// Each control group's members at capture, with the queued assignments

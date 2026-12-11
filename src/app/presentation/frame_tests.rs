@@ -207,3 +207,96 @@ fn an_shp_body_reads_primary_facing_through_the_games_current() {
         [0x3FFC, 0x4000]
     );
 }
+
+/// Capturing a presentation frame resolves Ares alpha-image glows against live
+/// objects so rendering beside a presentation copy preserves cloak-transition,
+/// disguise and invisibility hiding as well as directional facing frames.
+#[test]
+fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy() {
+    use crate::rules::alpha_image_assets::AlphaImage;
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime};
+
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=LAMPUNIT\n\
+         [BuildingTypes]\n0=INVISLAMP\n\
+         [LAMPUNIT]\nAlphaImage=GLOW\nStrength=100\nSpeed=6\nImmuneToAbduction=yes\n\
+         [INVISLAMP]\nAlphaImage=GLOW\nStrength=100\nFoundation=1x1\nInvisibleInGame=yes\n",
+    ))
+    .unwrap();
+    assert!(rules.ares());
+    rules.supply_alpha_image_for_test(
+        "GLOW",
+        AlphaImage::frames_for_test(
+            [60, 30],
+            vec![
+                ([0, 0, 1, 1], vec![254]),
+                ([0, 0, 1, 1], vec![254]),
+                ([0, 0, 1, 1], vec![254]),
+                ([0, 0, 1, 1], vec![254]),
+            ],
+        ),
+    );
+
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let visible = sim
+        .spawn_object("LAMPUNIT", "Americans", 10, 10, 0, &rules)
+        .expect("visible vehicle");
+    let cloaked = sim
+        .spawn_object("LAMPUNIT", "Americans", 12, 10, 0, &rules)
+        .expect("cloaked vehicle");
+    let disguised = sim
+        .spawn_object("LAMPUNIT", "Americans", 14, 10, 0, &rules)
+        .expect("disguised vehicle");
+    let invisible = sim
+        .spawn_object("INVISLAMP", "Russians", 16, 10, 0, &rules)
+        .expect("invisible enemy building");
+
+    let binary_frame = sim.session().binary_frame();
+    sim.entities_mut_for_test()
+        .get_mut_for_test(visible)
+        .unwrap()
+        .body_facing
+        .snap(0x8000, binary_frame);
+    {
+        let mut cloak = CloakRuntime::new(binary_frame as i32);
+        cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .get_mut_for_test(cloaked)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(cloak)));
+    }
+    {
+        let mut disguise = DisguiseRuntime::new(binary_frame);
+        disguise.acquire(binary_frame, None, None);
+        sim.entities_mut_for_test()
+            .get_mut_for_test(disguised)
+            .unwrap()
+            .seldom
+            .disguise = Some(disguise);
+    }
+    assert!(
+        !sim.entities()
+            .get(invisible)
+            .unwrap()
+            .seldom
+            .discovery
+            .owned_by_current_house(),
+        "enemy InvisibleInGame building is not owned by the current house"
+    );
+
+    let frame = PresentationFrame::of_test(&sim, &rules);
+    let _presentation = sim.presentation_copy(sim.session().current_house(), None);
+    let expected_image = rules.alpha_image("GLOW").expect("supplied alpha image");
+    assert_eq!(frame.scene.alpha_shapes.len(), 1);
+    let draw = &frame.scene.alpha_shapes[0];
+    assert!(std::sync::Arc::ptr_eq(&draw.image, expected_image));
+    assert_eq!(
+        draw.frame,
+        expected_image.facing_frame(0x8000),
+        "captured glow preserves the visible vehicle's directional facing frame"
+    );
+    assert_ne!(draw.frame, 0);
+}

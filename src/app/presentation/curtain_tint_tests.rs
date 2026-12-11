@@ -1125,11 +1125,12 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
         .unwrap()
         .retain_deploy_anim_for_test(anim);
     let frame = PresentationFrame::of_test(&sim, &rules);
-    let object = sim.anim(anim).unwrap();
-    let unit_record = phobos_deploying_anim_unit(object, &frame, &sim, &rules)
+    let presentation = sim.presentation_copy(sim.session().current_house(), None);
+    let object = presentation.anim(anim).unwrap();
+    let unit_record = phobos_deploying_anim_unit(object, &frame, &rules)
         .expect("the retained DeployAnim is the Unit's");
     assert_eq!(
-        shp_colour_word(unit_record, &sim, &rules, || false),
+        shp_colour_word(unit_record, &presentation, &rules, || false),
         rules.color_add.phobos_word(1, false) | rules.color_add.phobos_word(4, false)
     );
 
@@ -1149,10 +1150,12 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
             },
         )
         .unwrap();
-    assert!(phobos_deploying_anim_unit(sim.anim(other).unwrap(), &frame, &sim, &rules).is_none());
+    let frame = PresentationFrame::of_test(&sim, &rules);
+    let presentation = sim.presentation_copy(sim.session().current_house(), None);
+    assert!(phobos_deploying_anim_unit(presentation.anim(other).unwrap(), &frame, &rules).is_none());
     rules.set_phobos_for_test(false);
     assert!(
-        phobos_deploying_anim_unit(sim.anim(anim).unwrap(), &frame, &sim, &rules).is_none(),
+        phobos_deploying_anim_unit(presentation.anim(anim).unwrap(), &frame, &rules).is_none(),
         "stock does not enter the Phobos Unit deployment branch"
     );
 }
