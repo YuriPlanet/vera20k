@@ -39,6 +39,11 @@ AirburstWeapon.RadialFireSegments=0
 loop draws no coordinate. A Phobos `Splits=` wins over Ares' key when Phobos
 plays; without Phobos the Ares split arm remains available.
 
+`Airburst.RandomClusters=yes` draws each cluster as
+`RandomRanged(0, Count)` inclusive of `Count`; the extra value is the
+`ProjectileTarget::None` sentinel that skips that cluster, matching Phobos'
+own out-of-range draw rather than a unique-random shuffle.
+
 ## Scatter
 
 ```ini
@@ -59,6 +64,33 @@ both bounds.
 `Gravity=` is a Phobos-only override of the projectile's ballistic gravity.
 The key is retained when Phobos is off, but the native `[General] Gravity=`
 path is used then; the override applies only while `rules.phobos()` is on.
+Phobos parses the value through binary32, so `1e39` becomes infinity and is
+accepted. VERA keeps those authored bits for configuration identity but treats
+a non-finite value as unset at run time, because its deterministic x87 subset
+has no infinity; the stock `[General] Gravity=` then applies.
+
+## Laser tracking
+
+```ini
+[AudioVisual]
+LaserPositionUpdate.StopOnFirerConvert=no   ; global default
+
+[SOMEWEAPON]
+LaserPositionUpdate=none                    ; none | firer | target | all
+LaserPositionUpdate.StopOnFirerConvert=     ; per-weapon nullable override
+```
+
+`LaserPositionUpdate=` re-reads a live laser's endpoints every frame. `firer`
+follows the firing object's world FLH plus the offset saved at creation,
+`target` follows the target object, and `all` follows both. A building whose
+type has `MaxNumberOccupants > 0` never tracks its firer, matching Phobos'
+occupant arm. `LaserPositionUpdate.StopOnFirerConvert=yes` clears the firer
+endpoint when its type changes after the shot; the per-weapon key overrides the
+`[AudioVisual]` default. A removed object clears its endpoint but keeps the last
+drawn coordinate. Shrapnel lasers and airburst/split child lasers pass
+`IgnoreShooter=true` and therefore track only their target. `DiskLaser`'s
+activated main beam uses the same tracking data; its rotating segment beams keep
+fixed endpoints.
 
 ## Shrapnel
 
@@ -87,11 +119,15 @@ fragments from targeting a multi-cell building already hit by this emission.
 `UseWeaponTargeting` replaces the stock ally test with the shrapnel weapon's
 own `LegalTarget`, `Verses`, `CanTargetHouses`, `CanTarget` health/veterancy and
 AttachEffect gates. Phobos derives `SkipWeaponPicking` for a weapon whose
-`CanTarget`, `CanTargetHouses`, health range, `CanTargetVeterancy` and
-AttachEffect lists all hold their defaults; such a weapon keeps `LegalTarget`
-and `Verses` but skips the rest, including cell eligibility. Terrain is walked
-through the same arm: it has no Techno, so the house, category, health,
-veterancy and AttachEffect gates never apply. `ObeyWarheadTriggerConditions`
+`CanTarget`, `CanTargetHouses`, health range, `CanTargetVeterancy`,
+`CanTarget.DriverKilled` and AttachEffect lists all hold their defaults; such a
+weapon keeps `LegalTarget` and `Verses` but skips the rest, including cell
+eligibility. `CanTarget.DriverKilled` defaults to yes, so only an explicit `no`
+disables the fast path; the shrapnel and splits hooks do not test driver-killed
+state themselves. (Phobos' `CanFire`/`PickWeaponIndex` hooks do reject such a
+target, but those weapon-selection hooks are outside this chain.) Terrain is
+walked through the same arm: it has no Techno, so the house, category, health,
+veterancy, driver-killed and AttachEffect gates never apply. `ObeyWarheadTriggerConditions`
 applies the warhead's
 `AffectsAbovePercent`/`AffectsBelowPercent`, `AffectsVeterancy`, neutral and
 `AffectsInvokerOnly` conditions to a Techno impact before the shake draws and
@@ -106,3 +142,7 @@ the warhead body; failing them jumps to the impact extras (`0x469AA4`).
 - `Splits.UseWeaponTargeting` applies the child projectile's `AA`/`AAOnly`
   after the weapon's own filters, as Phobos does; the shrapnel arm reads only
   the child weapon.
+- A `Gravity=` whose binary32 cast is infinite (for example `1e39`) is accepted
+  and hashed as authored data, but VERA's finite x87 subset refuses it at run
+  time and falls back to `[General] Gravity=`. Phobos would carry the infinity
+  into its launch arithmetic.

@@ -1526,7 +1526,7 @@ impl RuleSet {
                 self.phobos_airburst.hash(&mut hasher);
             }
             if self.phobos_globals != Default::default() {
-                b"phobos-shrapnel-globals-v1".hash(&mut hasher);
+                b"phobos-shrapnel-globals-v2".hash(&mut hasher);
                 self.phobos_globals.hash(&mut hasher);
             }
             let trigger_warheads = Self::by_upper_id(
@@ -1566,6 +1566,38 @@ impl RuleSet {
                 if !can_target_houses.is_empty() {
                     b"phobos-weapon-can-target-houses-v1".hash(&mut hasher);
                     can_target_houses.hash(&mut hasher);
+                }
+                let driver_killed = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| !weapon.can_target_driver_killed())
+                        .map(|(id, weapon)| (id, weapon.can_target_driver_killed())),
+                );
+                if !driver_killed.is_empty() {
+                    b"phobos-weapon-can-target-driver-killed-v1".hash(&mut hasher);
+                    driver_killed.hash(&mut hasher);
+                }
+                let laser_position = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| {
+                            weapon.phobos_laser_position_update
+                                != crate::rules::weapon_type::PhobosLaserPositionUpdate::None
+                                || weapon
+                                    .phobos_laser_position_update_stop_on_firer_convert
+                                    .is_some()
+                        })
+                        .map(|(id, weapon)| {
+                            (
+                                id,
+                                (
+                                    weapon.phobos_laser_position_update,
+                                    weapon.phobos_laser_position_update_stop_on_firer_convert,
+                                ),
+                            )
+                        }),
+                );
+                if !laser_position.is_empty() {
+                    b"phobos-weapon-laser-position-v1".hash(&mut hasher);
+                    laser_position.hash(&mut hasher);
                 }
                 let weapon_targeting = Self::by_upper_id(
                     self.weapon_entries()

@@ -1108,7 +1108,8 @@ impl ProjectilePayload {
 
     /// Carry another bullet's captured firepower multiplier, as Phobos's
     /// airburst children do.
-    pub fn with_firepower_multiplier(        mut self,
+    pub fn with_firepower_multiplier(
+        mut self,
         firepower_multiplier: crate::util::native_x87::NativeF64Bits,
     ) -> Self {
         self.firepower_multiplier = firepower_multiplier;
@@ -3103,17 +3104,17 @@ pub(crate) fn projectile_final_snap_admitted(
 }
 
 /// Live Rules +16B8 or the Phobos `[Projectile] Gravity=` bits, with the Type
-/// +295 Floater override (4671B9/48ACF0).
+/// +295 Floater override (4671B9/48ACF0). A non-finite authored value falls
+/// back to Rules gravity: Phobos accepts the binary32-cast infinity, while
+/// VERA's x87 subset has no infinities.
 pub fn projectile_gravity(
     rules_gravity: i32,
     type_gravity: Option<crate::util::native_x87::NativeF64Bits>,
     floater: bool,
 ) -> crate::util::native_x87::NativeF64Bits {
     use crate::util::native_x87::{NativeF64Bits, X87Chop53};
-    let gravity = match type_gravity {
-        Some(bits) => {
-            X87Chop53::load_f64(bits).expect("the Phobos Gravity= reader drops a non-finite value")
-        }
+    let gravity = match type_gravity.filter(|bits| bits.is_finite()) {
+        Some(bits) => X87Chop53::load_f64(bits).expect("a filtered finite Phobos Gravity= loads"),
         None => X87Chop53::load_i32(rules_gravity),
     };
     let gravity = if floater {

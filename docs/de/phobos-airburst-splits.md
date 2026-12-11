@@ -40,6 +40,11 @@ Cluster-Schleife keine Koordinate mehr zieht. Bei aktivem Phobos gewinnt
 Phobos' `Splits=` über den Ares-Schlüssel; ohne Phobos bleibt der
 Ares-Split-Zweig verfügbar.
 
+`Airburst.RandomClusters=yes` zieht jeden Cluster als `RandomRanged(0, Count)`
+einschließlich `Count`; der Zusatzwert ist der `ProjectileTarget::None`-Sentinel,
+der diesen Cluster überspringt. Das entspricht Phobos' Aus-dem-Bereich-Ziehen
+und nicht einem eindeutigen Zufalls-Shuffle.
+
 ## Streuung
 
 ```ini
@@ -60,7 +65,34 @@ für beide Grenzen.
 `Gravity=` ist eine Phobos-spezifische Überschreibung der
 Projektil-Gravitation. Der Schlüssel wird auch bei ausgeschaltetem Phobos
 gelesen, aber dann läuft der native Pfad über `[General] Gravity=`; die
-Überschreibung gilt nur bei aktivem `rules.phobos()`.
+Überschreibung gilt nur bei aktivem `rules.phobos()`. Phobos parst den Wert
+über binary32, sodass `1e39` unendlich wird und akzeptiert wird. VERA behält
+diese Autor-Bits für die Konfigurationsidentität, behandelt einen nicht-finiten
+Wert zur Laufzeit aber als nicht gesetzt, weil die deterministische x87-Teilmenge
+keine Unendlichkeit kennt; dann gilt `[General] Gravity=`.
+
+## Laser-Tracking
+
+```ini
+[AudioVisual]
+LaserPositionUpdate.StopOnFirerConvert=no   ; globaler Standard
+
+[SOMEWEAPON]
+LaserPositionUpdate=none                    ; none | firer | target | all
+LaserPositionUpdate.StopOnFirerConvert=     ; waffenweite Nullable-Überschreibung
+```
+
+`LaserPositionUpdate=` liest die Endpunkte eines lebenden Lasers in jedem Frame
+neu. `firer` folgt dem Welt-FLH des Schützen plus dem beim Erzeugen gespeicherten
+Offset, `target` folgt dem Zielobjekt und `all` beiden. Ein Gebäude mit
+`MaxNumberOccupants > 0` verfolgt seinen Schützen nie, entsprechend Phobos'
+Besatzungszweig. `LaserPositionUpdate.StopOnFirerConvert=yes` löscht den
+Schützen-Endpunkt, wenn sein Typ nach dem Schuss wechselt; der Waffenschlüssel
+überschreibt den `[AudioVisual]`-Standard. Ein entferntes Objekt löscht nur
+seinen Endpunkt und behält die zuletzt gezeichnete Koordinate. Shrapnel-Laser
+und Airburst-/Split-Kindlaser übergeben `IgnoreShooter=true` und verfolgen daher
+nur ihr Ziel. Der aktivierte Hauptstrahl eines `DiskLaser` nutzt dieselben
+Tracking-Daten; seine rotierenden Segmentstrahlen behalten feste Endpunkte.
 
 ## Shrapnel
 
@@ -87,14 +119,18 @@ Die nullbaren Projektil-Schlüssel überschreiben die `[CombatDamage]`-Werte.
 Gebäude, das spätere Ringfragmente überspringen. `IgnoreHitBuildings`
 verhindert, dass spätere Fragmente dasselbe mehrzellige Gebäude erneut
 anvisieren. `UseWeaponTargeting` ersetzt den Alliierten-Test durch
-`LegalTarget`, `Verses`, `CanTargetHouses`, `CanTarget`-Lebens-/Veteranzen-
-und AttachEffect-Filter der Shrapnel-Waffe. Phobos leitet
-`SkipWeaponPicking` für eine Waffe ab, deren `CanTarget`, `CanTargetHouses`,
-Lebensbereich, `CanTargetVeterancy` und AttachEffect-Listen alle ihre
+`LegalTarget`, `Verses`, `CanTargetHouses`, `CanTarget`-Lebens-/Veteranzen- und
+AttachEffect-Filter der Shrapnel-Waffe. Phobos leitet `SkipWeaponPicking` für
+eine Waffe ab, deren `CanTarget`, `CanTargetHouses`, Lebensbereich,
+`CanTargetVeterancy`, `CanTarget.DriverKilled` und AttachEffect-Listen alle ihre
 Standardwerte haben; dann bleiben `LegalTarget` und `Verses`, der Rest
-einschließlich der Zellprüfung entfällt. Terrain läuft durch denselben Zweig:
-Ohne Techno entfallen Haus-, Kategorie-, Lebens-, Veteranzen- und
-AttachEffect-Prüfungen.
+einschließlich der Zellprüfung entfällt. `CanTarget.DriverKilled` ist
+standardmäßig yes; nur ein explizites `no` schaltet den Schnellpfad ab, und die
+Shrapnel-/Split-Hooks prüfen den DriverKilled-Zustand selbst nicht. (Phobos'
+`CanFire`/`PickWeaponIndex`-Hooks lehnen ein solches Ziel ab, aber diese
+Waffenauswahl-Hooks liegen außerhalb dieser Kette.) Terrain läuft durch
+denselben Zweig: Ohne Techno entfallen Haus-, Kategorie-, Lebens-, Veteranzen-,
+DriverKilled- und AttachEffect-Prüfungen.
 `ObeyWarheadTriggerConditions` prüft vor den Shake-Zügen und dem
 Warhead-Körper die Bedingungen `AffectsAbovePercent`/`AffectsBelowPercent`,
 `AffectsVeterancy`, neutral und `AffectsInvokerOnly`; bei Fehlschlag springt
@@ -108,3 +144,8 @@ die Detonation zu den Einschlag-Extras (`0x469AA4`).
   Phobos-Verhalten und keine zusätzlich fehlende Prüfung.
 - `Splits.UseWeaponTargeting` wendet `AA`/`AAOnly` des Kindprojektils nach den
   Waffenfiltern an; der Shrapnel-Zweig liest nur die Kindwaffe.
+- Ein `Gravity=`, dessen binary32-Cast unendlich ist (etwa `1e39`), wird als
+  Autorwert gelesen und gehasht, aber VERA lehnt ihn zur Laufzeit ab und fällt
+  auf `[General] Gravity=` zurück, weil seine finite x87-Teilmenge keine
+  Unendlichkeit darstellt. Phobos würde die Unendlichkeit in die
+  Startberechnung übernehmen.

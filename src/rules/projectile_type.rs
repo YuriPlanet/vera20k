@@ -377,13 +377,13 @@ impl ProjectileArtState {
 }
 
 /// Phobos `BulletTypeExt::Gravity` (`Nullable<double>`) as exact binary64
-/// bits, shared by the type reader and the weapon speed pass. RESIDUAL: a
-/// value the float parse makes infinite (such as `1e39`) counts as unset;
-/// Phobos would carry the infinity through its x87 gravity arithmetic.
+/// bits, shared by the type reader and the weapon speed pass. Phobos parses
+/// through binary32, so `1e39` becomes infinity and is accepted; the bits stay
+/// here for configuration identity. The finite simulation paths refuse a
+/// non-finite value at [`ProjectileType::gravity`].
 pub(crate) fn read_phobos_gravity(section: &IniSection) -> Option<NativeF64Bits> {
     section
         .read_phobos_nullable_double("Gravity", None)
-        .filter(|value| value.is_finite())
         .map(|value| NativeF64Bits::from_bits(value.to_bits()))
 }
 
@@ -403,12 +403,18 @@ impl ProjectileType {
         }
     }
 
-    /// Phobos `BulletTypeExt::Gravity`, unset when the key is absent and when
-    /// the Phobos switch is off. With the switch off the key is still read
-    /// into the type (so the configuration identity is stable), but the
-    /// native `[General] Gravity=` path must not see it.
+    /// Phobos `BulletTypeExt::Gravity`, unset when the key is absent, when the
+    /// Phobos switch is off, and when the authored value is non-finite. Phobos
+    /// accepts a binary32-cast infinity, but VERA's x87 subset is finite-only;
+    /// refusing it here keeps the simulation alive instead of passing an
+    /// infinity its stores cannot represent. The authored bits remain in
+    /// [`Self::authored_gravity`] for configuration identity.
     pub fn gravity(&self, phobos: bool) -> Option<NativeF64Bits> {
-        if phobos { self.gravity } else { None }
+        if phobos {
+            self.gravity.filter(|bits| bits.is_finite())
+        } else {
+            None
+        }
     }
 
     /// The type's own `Gravity=` value, independent of the switch. The
@@ -646,21 +652,31 @@ mod tests {
 
     /// Phobos `Nullable<double> Gravity`: absent keeps the Rules fallback
     /// (None), `<default>` clears it, a value keeps its exact binary64, an
-    /// infinite one is dropped, and the switch off hides a retained value.
+    /// infinite binary32 cast stays authored but the finite simulation path
+    /// refuses it, and the switch off hides a retained value.
     #[test]
     fn phobos_gravity_reads_nullable_double_and_clears() {
         let ini =
             IniFile::from_str("[P]\nGravity=6.5\n[Q]\nGravity=<default>\n[R]\nGravity=1e39\n");
-        let gravity = |name: &str, phobos| {
-            ProjectileType::from_ini_section(name, ini.section(name).unwrap(), None).gravity(phobos)
-        };
+        let projectile =
+            |name: &str| ProjectileType::from_ini_section(name, ini.section(name).unwrap(), None);
+        let gravity = |name: &str, phobos| projectile(name).gravity(phobos);
         assert_eq!(
             gravity("P", true),
             Some(NativeF64Bits::from_bits(6.5f64.to_bits()))
         );
         assert_eq!(gravity("P", false), None);
         assert_eq!(gravity("Q", true), None);
-        assert_eq!(gravity("R", true), None);
+        assert_eq!(
+            projectile("R").authored_gravity(),
+            Some(NativeF64Bits::from_bits(f64::INFINITY.to_bits())),
+            "Phobos' binary32 cast accepts 1e39 as infinity"
+        );
+        assert_eq!(
+            gravity("R", true),
+            None,
+            "the finite simulation path refuses the authored infinity"
+        );
     }
 
     #[test]

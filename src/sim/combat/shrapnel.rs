@@ -292,7 +292,7 @@ pub(super) fn emit_projectile_shrapnel(
                     ry,
                 );
             }
-            let _ = laser::create(
+            let _ = laser::create_with_options(
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
@@ -306,6 +306,7 @@ pub(super) fn emit_projectile_shrapnel(
                 0,
                 child_weapon,
                 Some(location),
+                true,
             );
         }
         if child_weapon.is_electric_bolt {

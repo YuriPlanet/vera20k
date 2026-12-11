@@ -295,10 +295,14 @@ impl RulesPassProcessor {
                 // The effective switch was fixed before the passes so an
                 // authored key can participate without a build feature.
                 let gravity = if self.phobos_art_image_swap {
-                    crate::rules::projectile_type::read_phobos_gravity(bullet).map_or(
-                        crate::util::native_ballistics::BallisticGravity::Rules(self.rules_gravity),
-                        crate::util::native_ballistics::BallisticGravity::Value,
-                    )
+                    crate::rules::projectile_type::read_phobos_gravity(bullet)
+                        .filter(|bits| bits.is_finite())
+                        .map_or(
+                            crate::util::native_ballistics::BallisticGravity::Rules(
+                                self.rules_gravity,
+                            ),
+                            crate::util::native_ballistics::BallisticGravity::Value,
+                        )
                 } else {
                     crate::util::native_ballistics::BallisticGravity::Rules(self.rules_gravity)
                 };

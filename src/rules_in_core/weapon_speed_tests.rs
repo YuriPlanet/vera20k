@@ -157,19 +157,19 @@ fn per_projectile_gravity_drives_weapon_speed_only_while_phobos_plays() {
     use crate::util::native_ballistics::{BallisticGravity, ballistic_launch_speed};
     use crate::util::native_x87::NativeF64Bits;
 
-    let rules = |phobos: &str| {
+    let rules = |phobos: &str, gravity: &str| {
         let processed = RulesLayerStack::new(IniFile::from_str(&format!(
             "[General]\nPhobos={phobos}\n[AudioVisual]\nGravity=3\n\
              [VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n\
              [GUN]\nSpeed=1\nRange=4\nProjectile=SHELL\n\
-             [SHELL]\nROT=0\nFloater=no\nGravity=12\n"
+             [SHELL]\nROT=0\nFloater=no\nGravity={gravity}\n"
         )))
         .process()
         .unwrap();
         RuleSet::from_processed_rules(&processed).unwrap()
     };
 
-    let on = rules("yes");
+    let on = rules("yes", "12");
     assert!(on.phobos());
     assert_eq!(
         on.weapon("GUN").unwrap().speed,
@@ -180,7 +180,7 @@ fn per_projectile_gravity_drives_weapon_speed_only_while_phobos_plays() {
         )
     );
 
-    let off = rules("no");
+    let off = rules("no", "12");
     assert!(!off.phobos());
     assert_eq!(
         off.weapon("GUN").unwrap().speed,
@@ -193,6 +193,20 @@ fn per_projectile_gravity_drives_weapon_speed_only_while_phobos_plays() {
     assert_ne!(
         on.weapon("GUN").unwrap().speed,
         off.weapon("GUN").unwrap().speed
+    );
+
+    // Phobos' binary32 cast makes 1e39 infinite; the finite speed pass refuses
+    // it and keeps `[AudioVisual] Gravity=`. The projectile reader keeps the
+    // authored bits for configuration identity (its own unit test asserts
+    // that).
+    let infinite = rules("yes", "1e39");
+    assert_eq!(
+        infinite.weapon("GUN").unwrap().speed,
+        ballistic_launch_speed(
+            infinite.weapon("GUN").unwrap().range_leptons,
+            BallisticGravity::Rules(3),
+            false
+        )
     );
 }
 

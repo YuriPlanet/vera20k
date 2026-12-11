@@ -17,28 +17,29 @@
 //! order (`AbstractClass::operator<`).
 //!
 //! Determinism: Phobos' RNG call order is preserved for defined selections.
-//! Random-cluster selection uses `RandomRanged(0, Count - 1)`; Phobos' literal
-//! `0..Count` can draw `Count` and read one past the vector (the loop then
-//! terminates but may add a null or repeat a target). This port keeps the
-//! intended unique-random selection without the out-of-range read, so its
-//! draws and picks differ whenever Phobos would draw `Count`. Trigonometry uses the
-//! retail table and x87 wrappers; Phobos' CRT `sin`/`cos`/`atan2` are not
-//! available bit-for-bit across platforms.
+//! Random-cluster selection draws `RandomRanged(0, Count)` inclusive and maps
+//! the extra `Count` draw to `ProjectileTarget::None`, reproducing Phobos'
+//! out-of-range pick and its `count > targetCount` admission without reading
+//! past the cell vector. Trigonometry uses the retail table and x87 wrappers:
+//! Phobos' `Math::sin`/`cos`/`atan2` jump to gamemd `0x4CACB0`/`0x4CAD00`/
+//! `0x4CAE30`, which VERA already ports, not to platform CRT functions.
 //!
 //! `Splits.UseWeaponTargeting` reads `LegalTarget`, `Verses`,
 //! `CanTargetHouses`, WeaponTypeExt's `CanTarget`,
-//! `CanTarget.MinHealth/MaxHealth` and `CanTargetVeterancy`, the AttachEffect
-//! gates (through the shared `Simulation::weapon_attach_effects_allow`) and
-//! the split projectile's `AA`/`AAOnly`. `SkipWeaponPicking` is derived from
-//! the weapon's target filters; when it is set, the individual TechnoType
-//! filters are skipped as Phobos' early return does. The default filters
-//! accept every target, so the all-default case still passes the same way.
+//! `CanTarget.MinHealth/MaxHealth`, `CanTargetVeterancy`, the AttachEffect
+//! gates (through the shared `Simulation::weapon_attach_effects_allow`) and the
+//! split projectile's
+//! `AA`/`AAOnly`. `SkipWeaponPicking` is derived from the weapon's target
+//! filters; when it is set, the individual TechnoType filters are skipped as
+//! Phobos' early return does. `CanTarget.DriverKilled` only enters that derived
+//! gate here: the split/shrapnel hooks do not test driver-killed state
+//! themselves. The default filters accept every target, so the all-default case
+//! still passes the same way.
 //!
-//! RESIDUAL (visual): `LaserPositionUpdate` tracking is not modeled. Phobos
-//! updates a tracked laser's endpoints every frame through LaserRT (FLH,
-//! burst index, building occupancy and the stop-on-convert latch); VERA's
-//! lasers are copied births with fixed endpoints, so a child laser follows
-//! neither its firer nor its target.
+//! `LaserPositionUpdate` is modeled by `super::laser::LaserFollow`: ordinary
+//! SpawnLaser shots track firer and/or target, while shrapnel and split child
+//! lasers pass `IgnoreShooter=true` and track only their target. The
+//! presentation owner re-reads each endpoint before LaserDraw's lifetime step.
 //!
 //! `CellRangeIterator`'s square is clipped to the loaded map's real cells
 //! before it is walked, so an arbitrarily large `AirburstSpread` costs the
@@ -1359,6 +1360,8 @@ fn admit_firing_effects(
             origin,
             effect_to,
             context.weapon,
+            target,
+            rules.phobos(),
         );
     }
     if context.weapon.is_electric_bolt {
