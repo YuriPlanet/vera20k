@@ -225,6 +225,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/match_runtime/telemetry.rs", Layer::Leaf),
     ("app/match_runtime/watching.rs", Layer::Input),
     ("app/menus_driver.rs", Layer::Entry),
+    ("app/menus_layer/", Layer::Menus),
     ("app/mobile_hud.rs", Layer::Presentation),
     ("app/mod.rs", Layer::Entry),
     ("app/network_goodbye.rs", Layer::Entry),

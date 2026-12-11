@@ -144,7 +144,7 @@ pub fn prepare(
     true
 }
 
-#[cfg(all(test, tests_app_input_a_c))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
     use crate::rules::rule_policy::RulePolicy;

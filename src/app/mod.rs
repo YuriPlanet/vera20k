@@ -178,7 +178,7 @@ pub(crate) mod shell_network_setup;
 mod shell_random_map;
 pub(crate) use vera20k_app_leaf::app::shell_route;
 pub(crate) use vera20k_app_leaf::app::shell_rules;
-mod shell_saved_games;
+pub(crate) use vera20k_app_menus::app::shell_saved_games;
 mod shell_saved_seeds;
 mod shell_skirmish;
 mod shell_skirmish_setups;

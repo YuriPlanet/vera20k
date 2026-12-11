@@ -686,6 +686,6 @@ fn toggle_chat_box(
     sounds.push(UiSound::GuiCheckbox);
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_menus))]
 #[path = "diplomacy_tests.rs"]
 mod tests;

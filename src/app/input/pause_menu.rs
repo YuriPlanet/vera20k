@@ -1097,7 +1097,7 @@ pub fn resume_internet_events(
     }
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
 

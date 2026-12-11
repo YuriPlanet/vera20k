@@ -107,7 +107,7 @@ pub fn on_open(
     }
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
 

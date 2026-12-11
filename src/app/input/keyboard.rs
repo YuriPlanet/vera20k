@@ -789,7 +789,7 @@ fn capture_key(before: u16, vk: u16, modifiers: u16, pressed: bool, extended: bo
     }
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
     #[cfg(not(windows))]

@@ -3891,6 +3891,7 @@ dependencies = [
  "vera20k-app-input",
  "vera20k-app-leaf",
  "vera20k-app-match",
+ "vera20k-app-menus",
  "vera20k-app-presentation",
  "vera20k-app-services",
  "vera20k-asset-tools",
@@ -4007,6 +4008,25 @@ dependencies = [
  "vera20k-i18n",
  "vera20k-render",
  "vera20k-ui",
+]
+
+[[package]]
+name = "vera20k-app-menus"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde_json",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-app-presentation",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+ "winit",
 ]
 
 [[package]]

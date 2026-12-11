@@ -15,7 +15,6 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::menus_state::MatchMenusState;
 use crate::app::input::pause_menu::{OptionsPageOutput, PauseMenuAction};
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -1071,7 +1070,7 @@ pub(crate) fn keyboard_key(state: &mut AppState, event: &KeyEvent) {
 #[cfg(target_os = "android")]
 pub(crate) fn keyboard_cancel(state: &mut AppState) {
     let req = crate::app::input::keyboard::plan_close(
-        state.frontend.keyboard_dialog.as_deref(),
+        state.frontend.keyboard_dialog.as_ref(),
         crate::app::input::keyboard::KeyboardExit::Cancel,
     );
     apply_keyboard_close(state, req);

@@ -429,6 +429,17 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(plan.client_groups, ('app', 'app-input-d-z'))
 
+    def test_real_repo_menus_edit_runs_menus_and_root_app_group(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/input/pause_menu.rs', 'src/app/shell_saved_games.rs'],
+        )
+        self.assertEqual(
+            {run.package: run.groups for run in plan.crate_runs},
+            {'vera20k-app-menus': ('app-menus',)},
+        )
+        self.assertEqual(plan.client_groups, ('app',))
+
     def test_real_repo_rules_change_also_runs_the_rules_tests_that_need_the_engine(self):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])
         self.assertEqual(

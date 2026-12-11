@@ -228,7 +228,7 @@ pub fn pointer(
     outcomes
 }
 
-#[cfg(all(test, tests_app_input_a_c))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
     use crate::sim::house_state::HouseState;

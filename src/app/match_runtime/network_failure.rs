@@ -441,7 +441,7 @@ pub fn mouse(
     }
 }
 
-#[cfg(all(test, tests_app_match_host))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
 
