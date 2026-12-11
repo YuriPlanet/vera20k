@@ -485,7 +485,39 @@ impl Simulation {
             ) else {
                 return Ok(false);
             };
-            if !crate::sim::veinhole::anim_attack(self, rules, location, frame_effects) {
+            let plan = crate::sim::veinhole::plan_anim_attack(
+                &self.map,
+                &self.substrate,
+                &mut self.interner,
+                &self.session,
+                &mut self.terrain_objects,
+                rules,
+                location,
+            );
+            if let Some(warhead) = plan.warhead {
+                let registry = rules.overlay_registry();
+                for target_id in plan.targets {
+                    let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                        target_id,
+                        plan.damage,
+                        0,
+                        crate::sim::combat::RAD_NO_ATTACKER,
+                        None,
+                        warhead,
+                        crate::sim::combat::ReceiverCallFlags {
+                            ignore_defenses: false,
+                            arg6: false,
+                        },
+                    );
+                    self.commit_direct_damage_receiver(
+                        rules,
+                        Some(registry),
+                        event,
+                        frame_effects,
+                    );
+                }
+            }
+            if !plan.keep_alive {
                 if let Some(anim) = self.substrate.anims.get_mut(id) {
                     anim.runtime.inactive = true;
                 }

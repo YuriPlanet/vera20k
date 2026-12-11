@@ -615,7 +615,25 @@ impl Simulation {
             )?,
             FrameStep::Veinhole => {
                 if let Some(registry) = overlay_registry {
-                    crate::sim::veinhole::tick(self, rules, registry);
+                    let mut vein_world = crate::sim::veinhole::VeinWorld {
+                        placement_scope_depth: self.object_placement_scope.depth(),
+                        substrate: &mut self.substrate,
+                        interner: &mut self.interner,
+                        terrain_objects: &mut self.terrain_objects,
+                        ore_growth_config: &self.ore_growth_config,
+                        ore_growth_state: &mut self.ore_growth_state,
+                        session: &self.session,
+                        scenario_rng: &mut self.scenario_rng,
+                        native_unique_ids: &mut self.native_unique_ids,
+                        lifecycle_test_events: &mut self.lifecycle_test_events,
+                        sound_events: &mut self.sound_events,
+                        projectiles: &mut self.projectiles,
+                        waves: &mut self.waves,
+                        map: &mut self.map,
+                        dirty_cells: &mut self.dirty_cells,
+                        alpha_shapes: &mut self.alpha_shapes,
+                    };
+                    crate::sim::veinhole::tick(&mut vein_world, rules, registry);
                 }
             }
             FrameStep::IceSolidify => solidify_ice(
