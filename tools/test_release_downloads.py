@@ -322,8 +322,9 @@ class ReleaseDownloadsTests(unittest.TestCase):
                 self.assertNotIn("latest.json", self.puts())
 
     def test_roll_back_moves_the_pointer_back_only_to_githubs_latest_release(self):
-        # Back from a release with an Intel Mac image to one from before them.
-        newer = self.prior_pointer("0.2.3", ("windows", "macos", "macos-x64", "linux"))
+        # Back from a release with an Intel Mac image and desktop launcher
+        # installers (`launcher_files`) to one from before both.
+        newer = self.prior_pointer("0.2.3", ("windows", "macos", "macos-x64", "linux"), with_launcher=True)
         self.config["latest_tag"] = "v0.2.3"
         result = self.run_publisher(roll_back=True)
         self.assertNotEqual(result.returncode, 0)
@@ -334,6 +335,7 @@ class ReleaseDownloadsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = self.root / "objects/releases/v0.2.2/manifest.json"
         self.assertEqual((self.root / "objects/latest.json").read_bytes(), manifest.read_bytes())
+        self.assertNotIn("launcher_files", json.loads(manifest.read_bytes()))
 
     def test_failed_pointer_update_preserves_previous_pointer(self):
         old_pointer = self.prior_pointer()

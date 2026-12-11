@@ -932,6 +932,7 @@ const state = {
     checking: false,
     result: null,
     downloading: false,
+    installing: null,
     downloadTarget: null,
     downloadProgress: null,
     downloadedInstaller: null,
@@ -3049,68 +3050,95 @@ async function refreshUpdates(silent = true): Promise<UpdateCheckResult | null> 
 }
 
 async function applyDownloadedEngineInstaller(path: string): Promise<void> {
-  const outcome = await installEngineInstaller(path, state.engine.veraBin, state.engine.ra2Dir);
-  if (outcome.mode === 'installed') {
-    if (outcome.installedBin) {
-      state.engine.veraBin = outcome.installedBin;
-      lastVersionProbedBin = null;
-      void persistConfig();
+  if (state.updates.downloading || state.updates.installing) return;
+  state.updates.installing = 'engine';
+  refreshActiveModal();
+  try {
+    const outcome = await installEngineInstaller(path, state.engine.veraBin, state.engine.ra2Dir);
+    if (outcome.mode === 'installed') {
+      if (outcome.installedBin) {
+        state.engine.veraBin = outcome.installedBin;
+        lastVersionProbedBin = null;
+        void persistConfig();
+      }
+      await refreshEngineProbe(true);
+      await refreshUpdates(true);
+      showToast(
+        L(
+          'VERA20k engine installed & verified ✓',
+          'VERA20k 引擎已自动安装并就绪 ✓',
+          'VERA20k-Engine installiert & geprüft ✓',
+          'ติดตั้งเอนจิน VERA20k สำเร็จ ✓',
+          'Đã cài đặt VERA20k Engine thành công ✓'
+        ),
+        'success'
+      );
+    } else {
+      showToast(
+        L(
+          'Opened verified VERA20k installer — complete setup to finish updating',
+          '已启动官方校验安装包 — 请按向导完成安装',
+          'Verifizierter VERA20k-Installer geöffnet — Setup abschließen',
+          'เปิดตัวติดตั้ง VERA20k ที่ตรวจสอบแล้ว — ทำตามขั้นตอนให้เสร็จ',
+          'Đã mở bộ cài VERA20k chính thức — hoàn tất cài đặt'
+        ),
+        'info'
+      );
     }
-    await refreshEngineProbe(true);
-    await refreshUpdates(true);
-    showToast(
-      L(
-        'VERA20k engine installed & verified ✓',
-        'VERA20k 引擎已自动安装并就绪 ✓',
-        'VERA20k-Engine installiert & geprüft ✓',
-        'ติดตั้งเอนจิน VERA20k สำเร็จ ✓',
-        'Đã cài đặt VERA20k Engine thành công ✓'
-      ),
-      'success'
-    );
-  } else {
-    showToast(
-      L(
-        'Opened verified VERA20k installer — complete setup to finish updating',
-        '已启动官方校验安装包 — 请按向导完成安装',
-        'Verifizierter VERA20k-Installer geöffnet — Setup abschließen',
-        'เปิดตัวติดตั้ง VERA20k ที่ตรวจสอบแล้ว — ทำตามขั้นตอนให้เสร็จ',
-        'Đã mở bộ cài VERA20k chính thức — hoàn tất cài đặt'
-      ),
-      'info'
-    );
+  } finally {
+    state.updates.installing = null;
+    refreshActiveModal();
   }
 }
 
 async function applyDownloadedLauncherInstaller(path: string): Promise<void> {
-  const outcome = await installLauncherInstaller(path);
-  if (outcome.mode === 'restarting') {
-    showToast(
-      L(
-        'Applying launcher update & restarting…',
-        '正在应用启动器更新并自动重启…',
-        'Launcher-Update wird installiert & neu gestartet…',
-        'กำลังติดตั้งอัปเดตลอนเชอร์และรีสตาร์ท…',
-        'Đang áp dụng bản cập nhật & khởi động lại Launcher…'
-      ),
-      'success'
-    );
-  } else {
-    showToast(
-      L(
-        'Opened verified launcher package — complete installation and restart',
-        '已打开校验通过的启动器安装包 — 安装后重启即可',
-        'Verifiziertes Launcher-Paket geöffnet — installieren & neu starten',
-        'เปิดแพ็กเกจลอนเชอร์แล้ว — ติดตั้งและเปิดใหม่อีกครั้ง',
-        'Đã mở gói cài đặt Launcher — cài đặt rồi khởi động lại'
-      ),
-      'info'
-    );
+  if (state.updates.downloading || state.updates.installing) return;
+  state.updates.installing = 'launcher';
+  refreshActiveModal();
+  try {
+    const outcome = await installLauncherInstaller(path);
+    if (outcome.mode === 'restarting') {
+      showToast(
+        L(
+          'Applying launcher update & restarting…',
+          '正在应用启动器更新并自动重启…',
+          'Launcher-Update wird installiert & neu gestartet…',
+          'กำลังติดตั้งอัปเดตลอนเชอร์และรีสตาร์ท…',
+          'Đang áp dụng bản cập nhật & khởi động lại Launcher…'
+        ),
+        'success'
+      );
+    } else if (outcome.mode === 'installed') {
+      showToast(
+        L(
+          'Launcher updated — restart the launcher to use the new version ✓',
+          '启动器已更新完成 — 请重启启动器以使用新版本 ✓',
+          'Launcher aktualisiert — zum Nutzen neu starten ✓',
+          'อัปเดตลอนเชอร์แล้ว — เปิดโปรแกรมใหม่เพื่อใช้งาน ✓',
+          'Đã cập nhật Launcher — khởi động lại để dùng bản mới ✓'
+        ),
+        'success'
+      );
+    } else {
+      showToast(
+        L(
+          'Opened verified launcher package — complete installation and restart',
+          '已打开校验通过的启动器安装包 — 安装后重启即可',
+          'Verifiziertes Launcher-Paket geöffnet — installieren & neu starten',
+          'เปิดแพ็กเกจลอนเชอร์แล้ว — ติดตั้งและเปิดใหม่อีกครั้ง',
+          'Đã mở gói cài đặt Launcher — cài đặt rồi khởi động lại'
+        ),
+        'info'
+      );
+    }
+  } finally {
+    state.updates.installing = null;
+    refreshActiveModal();
   }
 }
 
 async function startEngineInstallerDownload(): Promise<void> {
-  if (!isTauriRuntime() || state.updates.downloading) return;
+  if (!isTauriRuntime() || state.updates.downloading || state.updates.installing) return;
   state.updates.downloading = true;
   state.updates.downloadTarget = 'engine';
   state.updates.downloadError = null;
@@ -3148,7 +3176,7 @@ async function startEngineInstallerDownload(): Promise<void> {
 }
 
 async function startLauncherInstallerDownload(): Promise<void> {
-  if (!isTauriRuntime() || state.updates.downloading) return;
+  if (!isTauriRuntime() || state.updates.downloading || state.updates.installing) return;
   state.updates.downloading = true;
   state.updates.downloadTarget = 'launcher';
   state.updates.launcherDownloadError = null;

@@ -189,4 +189,91 @@ describe('updateModal', () => {
     expect((document.getElementById('upd-ln-dl-bar') as HTMLElement).style.width).toBe('50%');
     expect(document.getElementById('upd-ln-dl-label')?.textContent).toBe('12.0 MB / 24.0 MB (50%)');
   });
+
+  it('hides duplicate download/install buttons while a blocking install is in progress', () => {
+    const { host, openModal } = makeHost();
+    openUpdateModal({
+      lang: 'en',
+      isTauri: true,
+      updates: {
+        checking: false,
+        downloading: false,
+        installing: 'launcher',
+        downloadProgress: null,
+        downloadedInstaller: {
+          path: '/tmp/downloads/vera20k-0.5.0-macos-arm64.dmg',
+          filename: 'vera20k-0.5.0-macos-arm64.dmg',
+          sha256: 'a'.repeat(64),
+          sizeBytes: 52_428_800,
+          reusedCached: true,
+        },
+        downloadedLauncherInstaller: {
+          path: '/tmp/downloads/vera20k-launcher-0.5.0-macos-universal.dmg',
+          filename: 'vera20k-launcher-0.5.0-macos-universal.dmg',
+          sha256: 'b'.repeat(64),
+          sizeBytes: 25_165_824,
+          reusedCached: true,
+        },
+        downloadError: null,
+        result: {
+          checkedEpochMs: 1_733_875_200_000,
+          platform: 'macos',
+          engine: {
+            currentVersion: '0.4.9',
+            latestVersion: '0.5.0',
+            latestTag: 'v0.5.0',
+            updateAvailable: true,
+            verified: true,
+            verificationStatus: 'verified',
+            notes: [],
+            installerName: 'vera20k-0.5.0-macos-arm64.dmg',
+            installerUrl: 'https://downloads.vera20k.org/releases/v0.5.0/vera20k-0.5.0-macos-arm64.dmg',
+            installerSha256: 'a'.repeat(64),
+            installerSize: 52_428_800,
+            releasePageUrl: 'https://github.com/YuriPlanet/vera20k/releases/latest',
+            error: null,
+          },
+          launcher: {
+            currentVersion: '0.4.9',
+            latestVersion: '0.5.0',
+            latestTag: 'v0.5.0',
+            updateAvailable: true,
+            verified: true,
+            verificationStatus: 'verified',
+            notes: [],
+            assetName: 'vera20k-launcher-0.5.0-macos-universal.dmg',
+            assetUrl:
+              'https://downloads.vera20k.org/releases/v0.5.0/vera20k-launcher-0.5.0-macos-universal.dmg',
+            installerSha256: 'b'.repeat(64),
+            installerSize: 25_165_824,
+            releasePageUrl: 'https://github.com/YuriPlanet/vera20k/releases/latest',
+            publishedAt: null,
+            error: null,
+          },
+        },
+      },
+      autoCheckUpdates: true,
+      skippedEngineVersion: null,
+      skippedLauncherVersion: null,
+      openModal,
+      isModalActive: () => true,
+      closeModal: () => {},
+      onCheckNow: async () => {},
+      onDownloadEngine: async () => {},
+      onDownloadLauncher: async () => {},
+      onCancelDownload: async () => {},
+      onOpenInstaller: async () => {},
+      onRevealInstaller: async () => {},
+      onOpenExternalUrl: async () => {},
+      onToggleAutoCheck: () => {},
+      onSkipEngineVersion: () => {},
+      onSkipLauncherVersion: () => {},
+    });
+
+    expect(host.textContent).toContain('Applying verified launcher update…');
+    expect(host.querySelector('#upd-download-engine')).toBeNull();
+    expect(host.querySelector('#upd-open-installer')).toBeNull();
+    expect(host.querySelector('#upd-download-launcher')).toBeNull();
+    expect(host.querySelector('#upd-open-launcher-installer')).toBeNull();
+  });
 });

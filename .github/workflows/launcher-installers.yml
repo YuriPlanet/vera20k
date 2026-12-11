@@ -367,8 +367,9 @@ jobs:
           $setup = [IO.Path]::GetFullPath($env:IMAGE)
           $installDir = Join-Path $env:RUNNER_TEMP 'launcher-smoke-install'
           Remove-Item -Recurse -Force $installDir -ErrorAction SilentlyContinue
-          # /D= must come last and unquoted per NSIS command-line rules.
-          $proc = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList '/S', '/NS', "/D=$installDir"
+          # /D= must come last and unquoted per NSIS command-line rules; pass a
+          # single command-line string so PowerShell never re-quotes it.
+          $proc = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList "/S /NS /D=$installDir"
           if ($proc.ExitCode -ne 0) {
             throw "Silent NSIS install failed with exit code $($proc.ExitCode)"
           }
@@ -383,7 +384,7 @@ jobs:
             throw "Unexpected Windows launcher --version output: '$banner'"
           }
           # _?=$installDir runs the uninstaller synchronously in place.
-          $uninst = Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -Wait -PassThru -ArgumentList '/S', "_?=$installDir"
+          $uninst = Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -Wait -PassThru -ArgumentList "/S _?=$installDir"
           if ($uninst.ExitCode -ne 0) {
             throw "Silent NSIS uninstall failed with exit code $($uninst.ExitCode)"
           }

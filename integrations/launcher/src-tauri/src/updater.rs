@@ -886,14 +886,6 @@ async fn fetch_verified_engine_offer(
     verify_engine_manifest(&manifest_bytes, &sig_bytes, ENGINE_UPDATE_PUBKEY_B64, platform)
 }
 
-async fn fetch_verified_launcher_offer(
-    client: &reqwest::Client,
-    platform: &str,
-) -> Result<Option<ManifestOffer>, String> {
-    let (manifest_bytes, sig_bytes) = fetch_raw_r2_manifest_and_sig(client).await?;
-    verify_launcher_manifest(&manifest_bytes, &sig_bytes, ENGINE_UPDATE_PUBKEY_B64, platform)
-}
-
 fn engine_info_from_offer(
     offer: Result<ManifestOffer, String>,
     current_engine_version: Option<&str>,
@@ -1461,49 +1453,69 @@ pub async fn download_verified_launcher_installer(
     let platform = current_platform_key();
 
     let r2_client = build_http_client(20, false)?;
-    let r2_offer = tokio::select! {
-        res = fetch_verified_launcher_offer(&r2_client, platform) => res,
+    let r2_fetched = tokio::select! {
+        res = fetch_raw_r2_manifest_and_sig(&r2_client) => res,
         _ = guard.cancelled() => return Err("Download cancelled.".to_string()),
     };
 
-    match r2_offer {
-        Ok(Some(ManifestOffer::Verified(release))) => {
-            let download_url = format!("{ENGINE_DOWNLOAD_BASE}{}", release.key);
-            return download_verified_asset(
-                app,
-                &guard,
-                VerifiedAssetSpec {
-                    target: "launcher",
-                    filename: &release.name,
-                    download_url: &download_url,
-                    allow_redirects: false,
-                    expected_size: release.size,
-                    expected_sha256: &release.sha256,
-                },
-            )
-            .await;
+    if let Ok((manifest_bytes, sig_bytes)) = r2_fetched {
+        // Fail closed on any Ed25519 verification or schema error from R2; only
+        // fall back to GitHub when the signed manifest genuinely predates `launcher_files`.
+        match verify_launcher_manifest(
+            &manifest_bytes,
+            &sig_bytes,
+            ENGINE_UPDATE_PUBKEY_B64,
+            platform,
+        )? {
+            Some(ManifestOffer::Verified(release)) => {
+                let download_url = format!("{ENGINE_DOWNLOAD_BASE}{}", release.key);
+                return download_verified_asset(
+                    app,
+                    &guard,
+                    VerifiedAssetSpec {
+                        target: "launcher",
+                        filename: &release.name,
+                        download_url: &download_url,
+                        allow_redirects: false,
+                        expected_size: release.size,
+                        expected_sha256: &release.sha256,
+                    },
+                )
+                .await;
+            }
+            Some(ManifestOffer::Manual { version, .. }) => {
+                return Err(format!(
+                    "Launcher v{version} requires manual download from GitHub Releases for this platform."
+                ));
+            }
+            Some(ManifestOffer::NewKey { version, .. }) => {
+                return Err(format!(
+                    "Launcher v{version} uses a rotated signing key; please download it directly from GitHub Releases."
+                ));
+            }
+            None => {}
         }
-        Ok(Some(ManifestOffer::Manual { version, .. })) => {
-            return Err(format!(
-                "Launcher v{version} requires manual download from GitHub Releases for this platform."
-            ));
-        }
-        Ok(Some(ManifestOffer::NewKey { version, .. })) => {
-            return Err(format!(
-                "Launcher v{version} uses a rotated signing key; please download it directly from GitHub Releases."
-            ));
-        }
-        Ok(None) | Err(_) => {}
     }
 
     // Fallback: GitHub Releases API with verified SHA-256 asset digest.
     let gh_client = build_http_client(20, true)?;
+    let current_ver_str = env!("CARGO_PKG_VERSION");
     let info = tokio::select! {
-        res = check_launcher_update_github(&gh_client, env!("CARGO_PKG_VERSION"), platform) => res,
+        res = check_launcher_update_github(&gh_client, current_ver_str, platform) => res,
         _ = guard.cancelled() => return Err("Download cancelled.".to_string()),
     };
     if let Some(err) = info.error {
         return Err(err);
+    }
+    if let (Some(cur), Some(latest)) = (
+        SemVer::parse(current_ver_str),
+        info.latest_version.as_deref().and_then(SemVer::parse),
+    ) {
+        if latest < cur {
+            return Err(format!(
+                "Refusing to download older launcher release v{latest} over installed v{cur}."
+            ));
+        }
     }
     let name = info
         .asset_name
@@ -1757,20 +1769,74 @@ fn run_checked(cmd: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn spawn_unix_relaunch_and_exit(
+    app: &AppHandle,
+    cleanup: Option<&Path>,
+    program: &Path,
+    extra_args: &[&Path],
+) -> bool {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let mut restart = Command::new("/bin/sh");
+    restart
+        .arg("-c")
+        .arg(
+            "cleanup=$1; shift\n\
+             while read -r _line; do :; done\n\
+             [ -z \"$cleanup\" ] || rm -rf -- \"$cleanup\"\n\
+             exec \"$@\" </dev/null",
+        )
+        .arg("vera20k-launcher-restart")
+        .arg(cleanup.map_or_else(Default::default, Path::as_os_str))
+        .arg(program);
+    for arg in extra_args {
+        restart.arg(arg);
+    }
+    restart
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+
+    let Ok(mut child) = restart.spawn() else {
+        return false;
+    };
+    // Keep the write end of stdin open until the kernel closes all descriptors
+    // on process exit, so relaunch happens only after single-instance releases.
+    std::mem::forget(child.stdin.take());
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        handle.exit(0);
+    });
+    true
+}
+
+#[cfg(target_os = "macos")]
+enum DmgInstallError {
+    SignatureInvalid(String),
+    Other(String),
+}
+
 #[cfg(target_os = "macos")]
 fn install_app_from_dmg(
     dmg_path: &Path,
     source_app_name: &str,
     dest_bundle: &Path,
     keep_staging_for_restart: bool,
-) -> Result<PathBuf, String> {
-    let parent = dest_bundle
-        .parent()
-        .ok_or_else(|| "Destination app bundle has no parent directory.".to_string())?;
+) -> Result<PathBuf, DmgInstallError> {
+    let parent = dest_bundle.parent().ok_or_else(|| {
+        DmgInstallError::Other("Destination app bundle has no parent directory.".to_string())
+    })?;
     fs::create_dir_all(parent)
-        .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+        .map_err(|e| DmgInstallError::Other(format!("Cannot create {}: {e}", parent.display())))?;
     if !writable_folder(parent) {
-        return Err(format!("{} is not writable.", parent.display()));
+        return Err(DmgInstallError::Other(format!(
+            "{} is not writable.",
+            parent.display()
+        )));
     }
 
     let staging = parent.join(format!(
@@ -1779,12 +1845,20 @@ fn install_app_from_dmg(
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging)
-        .map_err(|e| format!("Cannot create staging directory {}: {e}", staging.display()))?;
+    fs::create_dir_all(&staging).map_err(|e| {
+        DmgInstallError::Other(format!(
+            "Cannot create staging directory {}: {e}",
+            staging.display()
+        ))
+    })?;
 
     let mount = staging.join("mount");
-    fs::create_dir_all(&mount)
-        .map_err(|e| format!("Cannot create mount point {}: {e}", mount.display()))?;
+    fs::create_dir_all(&mount).map_err(|e| {
+        DmgInstallError::Other(format!(
+            "Cannot create mount point {}: {e}",
+            mount.display()
+        ))
+    })?;
 
     if let Err(e) = run_checked(
         Command::new("/usr/bin/hdiutil")
@@ -1799,7 +1873,7 @@ fn install_app_from_dmg(
             .arg(dmg_path),
     ) {
         let _ = fs::remove_dir_all(&staging);
-        return Err(e);
+        return Err(DmgInstallError::Other(e));
     }
 
     let staged_bundle = staging.join(source_app_name);
@@ -1815,7 +1889,7 @@ fn install_app_from_dmg(
     );
     if let Err(e) = copy_res {
         let _ = fs::remove_dir_all(&staging);
-        return Err(e);
+        return Err(DmgInstallError::Other(e));
     }
 
     if let Err(e) = run_checked(
@@ -1824,7 +1898,9 @@ fn install_app_from_dmg(
             .arg(&staged_bundle),
     ) {
         let _ = fs::remove_dir_all(&staging);
-        return Err(format!("Downloaded app signature check failed: {e}"));
+        return Err(DmgInstallError::SignatureInvalid(format!(
+            "Downloaded app signature check failed: {e}"
+        )));
     }
 
     let backup = staging.join("previous.app");
@@ -1832,7 +1908,10 @@ fn install_app_from_dmg(
     if had_existing {
         if let Err(e) = fs::rename(dest_bundle, &backup) {
             let _ = fs::remove_dir_all(&staging);
-            return Err(format!("Cannot move existing {}: {e}", dest_bundle.display()));
+            return Err(DmgInstallError::Other(format!(
+                "Cannot move existing {}: {e}",
+                dest_bundle.display()
+            )));
         }
     }
     if let Err(e) = fs::rename(&staged_bundle, dest_bundle) {
@@ -1840,7 +1919,10 @@ fn install_app_from_dmg(
             let _ = fs::rename(&backup, dest_bundle);
         }
         let _ = fs::remove_dir_all(&staging);
-        return Err(format!("Cannot install {}: {e}", dest_bundle.display()));
+        return Err(DmgInstallError::Other(format!(
+            "Cannot install {}: {e}",
+            dest_bundle.display()
+        )));
     }
 
     if !keep_staging_for_restart {
@@ -1904,8 +1986,10 @@ pub fn install_downloaded_engine(
                     installed_bin: Some(bin.to_string_lossy().to_string()),
                 })
             }
-            Err(_) => {
-                open_downloaded_installer(raw_path)?;
+            Err(DmgInstallError::SignatureInvalid(err)) => Err(err),
+            Err(DmgInstallError::Other(reason)) => {
+                open_downloaded_installer(raw_path)
+                    .map_err(|open_err| format!("{reason} ({open_err})"))?;
                 Ok(InstallApplyResult {
                     mode: "launched_installer".to_string(),
                     installed_bin: None,
@@ -2002,16 +2086,14 @@ pub fn install_downloaded_engine(
             if let Some(ra2) = valid_ra2 {
                 cmd.arg(format!("/GAMEDIR={ra2}"));
             }
-            if let Ok(status) = cmd.status() {
-                if status.success() {
-                    let exe = target_dir.join("vera20k.exe");
-                    if exe.is_file() {
-                        persist_installed_vera_bin(&exe);
-                        return Ok(InstallApplyResult {
-                            mode: "installed".to_string(),
-                            installed_bin: Some(exe.to_string_lossy().to_string()),
-                        });
-                    }
+            if cmd.status().is_ok_and(|s| s.success()) {
+                let exe = target_dir.join("vera20k.exe");
+                if exe.is_file() {
+                    persist_installed_vera_bin(&exe);
+                    return Ok(InstallApplyResult {
+                        mode: "installed".to_string(),
+                        installed_bin: Some(exe.to_string_lossy().to_string()),
+                    });
                 }
             }
         }
@@ -2065,40 +2147,33 @@ pub fn install_downloaded_launcher(
             .filter(|b| b.parent().is_some_and(writable_folder));
 
         if let Some(bundle) = running_bundle {
-            if let Ok(staging) =
-                install_app_from_dmg(&canon_file, "VERA 20000 LAUNCHER.app", &bundle, true)
-            {
-                use std::os::unix::process::CommandExt;
-                use std::process::Stdio;
-
-                let mut restart = Command::new("/bin/sh");
-                restart
-                    .arg("-c")
-                    .arg(
-                        "cleanup=$1; bundle=$2\n\
-                         while read -r _line; do :; done\n\
-                         [ -z \"$cleanup\" ] || rm -rf -- \"$cleanup\"\n\
-                         exec /usr/bin/open -- \"$bundle\" </dev/null",
-                    )
-                    .arg("vera20k-launcher-restart")
-                    .arg(&staging)
-                    .arg(&bundle)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .process_group(0);
-
-                if let Ok(mut child) = restart.spawn() {
-                    // Keep the write end of stdin open until the OS closes all descriptors
-                    // on process exit, so `open` launches only after single-instance releases.
-                    std::mem::forget(child.stdin.take());
-                    let handle = app.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(250));
-                        handle.exit(0);
-                    });
+            match install_app_from_dmg(&canon_file, "VERA 20000 LAUNCHER.app", &bundle, true) {
+                Ok(staging) => {
+                    let open_bin = Path::new("/usr/bin/open");
+                    let dash_dash = Path::new("--");
+                    if spawn_unix_relaunch_and_exit(
+                        app,
+                        Some(&staging),
+                        open_bin,
+                        &[dash_dash, bundle.as_path()],
+                    ) {
+                        return Ok(InstallApplyResult {
+                            mode: "restarting".to_string(),
+                            installed_bin: None,
+                        });
+                    }
+                    let _ = fs::remove_dir_all(&staging);
                     return Ok(InstallApplyResult {
-                        mode: "restarting".to_string(),
+                        mode: "installed".to_string(),
+                        installed_bin: None,
+                    });
+                }
+                Err(DmgInstallError::SignatureInvalid(err)) => return Err(err),
+                Err(DmgInstallError::Other(reason)) => {
+                    open_downloaded_installer(raw_path)
+                        .map_err(|open_err| format!("{reason} ({open_err})"))?;
+                    return Ok(InstallApplyResult {
+                        mode: "launched_installer".to_string(),
                         installed_bin: None,
                     });
                 }
@@ -2114,7 +2189,6 @@ pub fn install_downloaded_launcher(
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = app;
         if lower_name.ends_with(".deb") {
             let has_tool = |bin: &str| {
                 std::env::var_os("PATH").is_some_and(|paths| {
@@ -2122,16 +2196,52 @@ pub fn install_downloaded_launcher(
                 })
             };
             if has_tool("pkexec") && has_tool("apt-get") {
-                if Command::new("pkexec")
-                    .args(["apt-get", "install", "-y", "--allow-downgrades"])
+                match Command::new("pkexec")
+                    .args([
+                        "/usr/bin/env",
+                        "DEBIAN_FRONTEND=noninteractive",
+                        "apt-get",
+                        "install",
+                        "-y",
+                        "--allow-downgrades",
+                    ])
                     .arg(&canon_file)
-                    .spawn()
-                    .is_ok()
+                    .stdin(std::process::Stdio::null())
+                    .output()
                 {
-                    return Ok(InstallApplyResult {
-                        mode: "launched_installer".to_string(),
-                        installed_bin: None,
-                    });
+                    Ok(out) if out.status.success() => {
+                        let installed_exe = Path::new("/usr/bin/vera20k-desktop-launcher");
+                        if installed_exe.is_file()
+                            && spawn_unix_relaunch_and_exit(app, None, installed_exe, &[])
+                        {
+                            return Ok(InstallApplyResult {
+                                mode: "restarting".to_string(),
+                                installed_bin: None,
+                            });
+                        }
+                        return Ok(InstallApplyResult {
+                            mode: "installed".to_string(),
+                            installed_bin: None,
+                        });
+                    }
+                    Ok(out) if matches!(out.status.code(), Some(126 | 127)) => {
+                        return Err("Administrator authorization was cancelled.".to_string());
+                    }
+                    Ok(out) => {
+                        let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        if Command::new("xdg-open").arg(&canon_file).spawn().is_ok() {
+                            return Ok(InstallApplyResult {
+                                mode: "launched_installer".to_string(),
+                                installed_bin: None,
+                            });
+                        }
+                        return Err(if detail.is_empty() {
+                            format!("Package installation failed ({}).", out.status)
+                        } else {
+                            format!("Package installation failed: {detail}")
+                        });
+                    }
+                    Err(_) => {}
                 }
             }
             if Command::new("xdg-open").arg(&canon_file).spawn().is_ok() {

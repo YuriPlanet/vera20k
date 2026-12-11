@@ -9,6 +9,7 @@ export interface UpdatesUiState {
   checking: boolean;
   result: UpdateCheckResult | null;
   downloading: boolean;
+  installing?: 'engine' | 'launcher' | null;
   downloadTarget?: 'engine' | 'launcher' | null;
   downloadProgress: InstallerDownloadProgress | null;
   downloadedInstaller: InstallerDownloadResult | null;
@@ -99,6 +100,9 @@ export function openUpdateModal(ctx: UpdateModalContext): void {
     const activeTarget = u.downloadTarget ?? (u.downloadProgress?.target === 'launcher' ? 'launcher' : 'engine');
     const downloadingEngine = u.downloading && activeTarget !== 'launcher';
     const downloadingLauncher = u.downloading && activeTarget === 'launcher';
+    const installingEngine = u.installing === 'engine';
+    const installingLauncher = u.installing === 'launcher';
+    const busy = Boolean(u.downloading || u.installing);
 
     const checkedStr = res?.checkedEpochMs
       ? new Date(res.checkedEpochMs).toLocaleTimeString(
@@ -146,15 +150,31 @@ export function openUpdateModal(ctx: UpdateModalContext): void {
         </div>`
       : '';
 
+    const installingEngineHtml = installingEngine
+      ? `<div class="rounded-[2px] px-3 py-2 bg-[#123361]/80 border border-[#52a0f2]/40 text-xs font-mono text-[#a7d4ff]">${esc(
+          L(
+            'Applying verified VERA20k engine update…',
+            '正在自动安装已校验的 VERA20k 引擎…',
+            'Verifiziertes VERA20k-Engine-Update wird installiert…',
+            'กำลังติดตั้งเอนจิน VERA20k ที่ตรวจสอบแล้ว…',
+            'Đang cài đặt bản cập nhật VERA20k Engine…'
+          )
+        )}</div>`
+      : '';
+
     const downloadedHtml =
-      u.downloadedInstaller && !downloadingEngine
+      u.downloadedInstaller && !downloadingEngine && !installingEngine
         ? `<div class="rounded-[2px] px-3 py-2 bg-[#0c3120]/80 border border-[#34d399]/40 flex flex-wrap items-center justify-between gap-2">
             <div class="text-xs text-[#6ee7b7]">
               <div class="font-semibold">${esc(L('Installer downloaded & SHA-256 verified ✓', '安装包已就绪并通过 SHA-256 校验 ✓', 'Installer heruntergeladen & per SHA-256 geprüft ✓', 'ดาวน์โหลดตัวติดตั้งและตรวจสอบ SHA-256 แล้ว ✓', 'Đã tải bộ cài & xác minh SHA-256 ✓'))}</div>
               <div class="font-mono text-[11px] text-[#a7f3d0] truncate">${esc(u.downloadedInstaller.filename)} (${esc(fmtBytes(u.downloadedInstaller.sizeBytes))})</div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <button id="upd-open-installer" class="btn-amber h-7 px-3 rounded-[2px] text-xs font-bold cursor-pointer">${esc(L('Install Engine', '安装 / 应用更新', 'Engine installieren', 'ติดตั้งเอนจิน', 'Cài đặt Engine'))}</button>
+              ${
+                !busy
+                  ? `<button id="upd-open-installer" class="btn-amber h-7 px-3 rounded-[2px] text-xs font-bold cursor-pointer">${esc(L('Install Engine', '安装 / 应用更新', 'Engine installieren', 'ติดตั้งเอนจิน', 'Cài đặt Engine'))}</button>`
+                  : ''
+              }
               <button id="upd-reveal-installer" class="btn-steel h-7 px-2.5 rounded-[2px] text-xs cursor-pointer">${esc(L('Reveal', '打开所在目录', 'Im Ordner zeigen', 'แสดงในโฟลเดอร์', 'Hiện trong thư mục'))}</button>
             </div>
           </div>`
@@ -204,15 +224,31 @@ export function openUpdateModal(ctx: UpdateModalContext): void {
         </div>`
       : '';
 
+    const installingLauncherHtml = installingLauncher
+      ? `<div class="rounded-[2px] px-3 py-2 bg-[#3a2508]/80 border border-[#f59e0b]/40 text-xs font-mono text-[#fcd34d]">${esc(
+          L(
+            'Applying verified launcher update…',
+            '正在应用启动器更新…',
+            'Verifiziertes Launcher-Update wird installiert…',
+            'กำลังติดตั้งอัปเดตลอนเชอร์…',
+            'Đang cài đặt bản cập nhật Launcher…'
+          )
+        )}</div>`
+      : '';
+
     const lnDownloadedHtml =
-      u.downloadedLauncherInstaller && !downloadingLauncher
+      u.downloadedLauncherInstaller && !downloadingLauncher && !installingLauncher
         ? `<div class="rounded-[2px] px-3 py-2 bg-[#0c3120]/80 border border-[#34d399]/40 flex flex-wrap items-center justify-between gap-2">
             <div class="text-xs text-[#6ee7b7]">
               <div class="font-semibold">${esc(L('Launcher update downloaded & SHA-256 verified ✓', '启动器更新包已下载并通过 SHA-256 校验 ✓', 'Launcher-Update heruntergeladen & per SHA-256 geprüft ✓', 'ดาวน์โหลดอัปเดตลอนเชอร์และตรวจสอบ SHA-256 แล้ว ✓', 'Đã tải cập nhật Launcher & xác minh SHA-256 ✓'))}</div>
               <div class="font-mono text-[11px] text-[#a7f3d0] truncate">${esc(u.downloadedLauncherInstaller.filename)} (${esc(fmtBytes(u.downloadedLauncherInstaller.sizeBytes))})</div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <button id="upd-open-launcher-installer" class="btn-amber h-7 px-3 rounded-[2px] text-xs font-bold cursor-pointer">${esc(L('Install & Restart', '安装并重启', 'Installieren & Neustarten', 'ติดตั้งและรีสตาร์ท', 'Cài đặt & Khởi động lại'))}</button>
+              ${
+                !busy
+                  ? `<button id="upd-open-launcher-installer" class="btn-amber h-7 px-3 rounded-[2px] text-xs font-bold cursor-pointer">${esc(L('Install & Restart', '安装并重启', 'Installieren & Neustarten', 'ติดตั้งและรีสตาร์ท', 'Cài đặt & Khởi động lại'))}</button>`
+                  : ''
+              }
               <button id="upd-reveal-launcher-installer" class="btn-steel h-7 px-2.5 rounded-[2px] text-xs cursor-pointer">${esc(L('Reveal', '打开所在目录', 'Im Ordner zeigen', 'แสดงในโฟลเดอร์', 'Hiện trong thư mục'))}</button>
             </div>
           </div>`
@@ -280,12 +316,13 @@ export function openUpdateModal(ctx: UpdateModalContext): void {
             ${u.downloadError ? `<div class="text-xs text-[#fca5a5]">${esc(u.downloadError)}</div>` : ''}
             ${engNotesHtml}
             ${dlProgressHtml}
+            ${installingEngineHtml}
             ${downloadedHtml}
 
             <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div class="flex flex-wrap items-center gap-2">
                 ${
-                  ctx.isTauri && eng?.verified && eng.installerUrl && !u.downloading
+                  ctx.isTauri && eng?.verified && eng.installerUrl && !busy
                     ? `<button id="upd-download-engine" class="btn-cobalt h-8 px-3.5 rounded-[2px] text-xs font-bold cursor-pointer">${esc(engineActionLabel)}</button>`
                     : ''
                 }
@@ -327,12 +364,13 @@ export function openUpdateModal(ctx: UpdateModalContext): void {
             ${u.launcherDownloadError ? `<div class="text-xs text-[#fca5a5]">${esc(u.launcherDownloadError)}</div>` : ''}
             ${lnNotesHtml}
             ${lnProgressHtml}
+            ${installingLauncherHtml}
             ${lnDownloadedHtml}
 
             <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div class="flex flex-wrap items-center gap-2">
                 ${
-                  ln?.updateAvailable && ln.assetUrl && !u.downloading
+                  ln?.updateAvailable && ln.assetUrl && !busy
                     ? `<button id="upd-download-launcher" class="btn-amber h-8 px-3.5 rounded-[2px] text-xs font-bold cursor-pointer">${esc(
                         ctx.isTauri && ln.verified && ctx.onDownloadLauncher
                           ? L(
