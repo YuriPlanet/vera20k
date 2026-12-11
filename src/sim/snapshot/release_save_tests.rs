@@ -102,6 +102,7 @@ released_saves! {
     phobos_crate_improvements_b4bac9ef9: "phobos-crate-improvements-b4bac9ef9", 0xA0BB_A6FD, Skirmish;
     phobos_heal_base_no_scatter: "phobos-heal-base-no-scatter", 0xE73C_0D54, Skirmish;
     phobos_alternate_flh_and_heal_base: "phobos-alternate-flh-and-heal-base", 0x84E5_8A65, Skirmish;
+    phobos_airburst_splits: "phobos-airburst-splits", 0xFD8B_B179, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
