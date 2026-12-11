@@ -261,8 +261,8 @@ pub struct LauncherConfig {
     pub player_name: String,
     #[serde(default = "default_avatar_id")]
     pub avatar_id: String,
-    #[serde(default = "default_ui_lang")]
-    pub ui_lang: String,
+    #[serde(default)]
+    pub ui_lang: Option<String>,
     pub translate_lang: String,
     pub active_mod: Option<String>,
     #[serde(default)]
@@ -323,24 +323,48 @@ pub struct LauncherConfig {
     pub menu_music_extra_tracks: bool,
 }
 
-pub fn default_ui_lang() -> String {
-    "zh-CN".to_string()
-}
-
-pub fn normalize_ui_lang(raw: &str) -> String {
-    let s = raw.trim().to_ascii_lowercase().replace('_', "-");
-    if s == "zh" || s == "zh-cn" || s.starts_with("zh-") {
-        "zh-CN".to_string()
-    } else if s == "en" || s.starts_with("en-") {
-        "en".to_string()
+pub fn normalize_ui_lang_opt(raw: &str) -> Option<String> {
+    let base = raw.trim().split(['.', '@']).next().unwrap_or("");
+    let s = base.to_ascii_lowercase().replace('_', "-");
+    if s.is_empty() {
+        return None;
+    }
+    if s == "en" || s.starts_with("en-") {
+        Some("en".to_string())
+    } else if s == "zh-tw"
+        || s == "zh-hk"
+        || s == "zh-mo"
+        || s == "zh-hant"
+        || s.starts_with("zh-hant-")
+        || s.starts_with("zh-tw-")
+        || s.starts_with("zh-hk-")
+        || s.starts_with("zh-mo-")
+    {
+        Some("zh-TW".to_string())
+    } else if s == "zh" || s == "zh-cn" || s.starts_with("zh-") {
+        Some("zh-CN".to_string())
     } else if s == "de" || s.starts_with("de-") {
-        "de".to_string()
+        Some("de".to_string())
+    } else if s == "es" || s.starts_with("es-") {
+        Some("es".to_string())
+    } else if s == "pt" || s == "pt-br" || s.starts_with("pt-") {
+        Some("pt-BR".to_string())
+    } else if s == "ru" || s.starts_with("ru-") {
+        Some("ru".to_string())
+    } else if s == "ko" || s.starts_with("ko-") {
+        Some("ko".to_string())
+    } else if s == "ar" || s.starts_with("ar-") {
+        Some("ar".to_string())
     } else if s == "th" || s.starts_with("th-") {
-        "th".to_string()
+        Some("th".to_string())
     } else if s == "vi" || s.starts_with("vi-") {
-        "vi".to_string()
+        Some("vi".to_string())
+    } else if s == "tr" || s.starts_with("tr-") {
+        Some("tr".to_string())
+    } else if s == "sv" || s.starts_with("sv-") {
+        Some("sv".to_string())
     } else {
-        default_ui_lang()
+        None
     }
 }
 
@@ -355,7 +379,7 @@ impl Default for LauncherConfig {
             ra2_dir: None,
             player_name: "Commander".to_string(),
             avatar_id: default_avatar_id(),
-            ui_lang: default_ui_lang(),
+            ui_lang: None,
             translate_lang: "EN".to_string(),
             active_mod: None,
             custom_maps_dir: None,
@@ -536,7 +560,7 @@ pub fn load_config() -> LauncherConfig {
                 }
             }
             cfg.avatar_id = normalize_avatar_id(&cfg.avatar_id);
-            cfg.ui_lang = normalize_ui_lang(&cfg.ui_lang);
+            cfg.ui_lang = cfg.ui_lang.as_deref().and_then(normalize_ui_lang_opt);
             if let Some(setup) = cfg.skirmish_setup.as_mut() {
                 setup.seats.truncate(120);
             }
@@ -570,7 +594,7 @@ pub fn save_config(cfg: &LauncherConfig) -> Result<(), String> {
         }
     }
     normalized.avatar_id = normalize_avatar_id(&normalized.avatar_id);
-    normalized.ui_lang = normalize_ui_lang(&normalized.ui_lang);
+    normalized.ui_lang = normalized.ui_lang.as_deref().and_then(normalize_ui_lang_opt);
     if let Some(setup) = normalized.skirmish_setup.as_mut() {
         setup.seats.truncate(120);
     }
@@ -1018,29 +1042,42 @@ mod tests {
         assert!(cfg.favorite_replays.is_empty());
 
         let mut with_recents = LauncherConfig::default();
-        assert_eq!(with_recents.ui_lang, "zh-CN");
+        assert_eq!(with_recents.ui_lang, None);
         with_recents.recent_maps = vec!["/maps/heck.map".to_string(), "/maps/bay.yrm".to_string()];
         let serialized = serde_json::to_string(&with_recents).unwrap();
         assert!(serialized.contains("\"recentMaps\""));
         let round_trip: LauncherConfig = serde_json::from_str(&serialized).unwrap();
         assert_eq!(round_trip.recent_maps, with_recents.recent_maps);
-        assert_eq!(round_trip.ui_lang, "zh-CN");
+        assert_eq!(round_trip.ui_lang, None);
 
-        // Missing uiLang field in partial JSON falls back to zh-CN, while explicit en is preserved
-        assert_eq!(cfg.ui_lang, "en");
+        // Missing uiLang field in partial JSON stays None so frontend auto-detects OS locale, while explicit en is preserved
+        assert_eq!(cfg.ui_lang.as_deref(), Some("en"));
         let no_lang_raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Commander","translateLang":"EN","activeMod":null}"#;
         let no_lang_cfg: LauncherConfig = serde_json::from_str(no_lang_raw).unwrap();
-        assert_eq!(no_lang_cfg.ui_lang, "zh-CN");
-        assert_eq!(normalize_ui_lang(""), "zh-CN");
-        assert_eq!(normalize_ui_lang("   "), "zh-CN");
-        assert_eq!(normalize_ui_lang("fr"), "zh-CN");
-        assert_eq!(normalize_ui_lang("zh"), "zh-CN");
-        assert_eq!(normalize_ui_lang("ZH_CN"), "zh-CN");
-        assert_eq!(normalize_ui_lang("  zh-TW  "), "zh-CN");
-        assert_eq!(normalize_ui_lang("  en-US  "), "en");
-        assert_eq!(normalize_ui_lang("DE_AT"), "de");
-        assert_eq!(normalize_ui_lang("th-TH"), "th");
-        assert_eq!(normalize_ui_lang("vi_VN"), "vi");
+        assert_eq!(no_lang_cfg.ui_lang, None);
+        assert_eq!(normalize_ui_lang_opt(""), None);
+        assert_eq!(normalize_ui_lang_opt("   "), None);
+        assert_eq!(normalize_ui_lang_opt("fr"), None);
+        assert_eq!(normalize_ui_lang_opt("zh").as_deref(), Some("zh-CN"));
+        assert_eq!(normalize_ui_lang_opt("ZH_CN").as_deref(), Some("zh-CN"));
+        assert_eq!(normalize_ui_lang_opt("  zh-TW  ").as_deref(), Some("zh-TW"));
+        assert_eq!(normalize_ui_lang_opt("zh-Hant-HK").as_deref(), Some("zh-TW"));
+        assert_eq!(normalize_ui_lang_opt("zh_TW.UTF-8").as_deref(), Some("zh-TW"));
+        assert_eq!(normalize_ui_lang_opt("zh_HK.UTF-8").as_deref(), Some("zh-TW"));
+        assert_eq!(normalize_ui_lang_opt("  en-US  ").as_deref(), Some("en"));
+        assert_eq!(normalize_ui_lang_opt("DE_AT").as_deref(), Some("de"));
+        assert_eq!(normalize_ui_lang_opt("de_DE.UTF-8@euro").as_deref(), Some("de"));
+        assert_eq!(normalize_ui_lang_opt("de.UTF-8").as_deref(), Some("de"));
+        assert_eq!(normalize_ui_lang_opt("es-MX").as_deref(), Some("es"));
+        assert_eq!(normalize_ui_lang_opt("pt-PT").as_deref(), Some("pt-BR"));
+        assert_eq!(normalize_ui_lang_opt("pt_BR").as_deref(), Some("pt-BR"));
+        assert_eq!(normalize_ui_lang_opt("ru-RU").as_deref(), Some("ru"));
+        assert_eq!(normalize_ui_lang_opt("ko_KR").as_deref(), Some("ko"));
+        assert_eq!(normalize_ui_lang_opt("ar-EG").as_deref(), Some("ar"));
+        assert_eq!(normalize_ui_lang_opt("th-TH").as_deref(), Some("th"));
+        assert_eq!(normalize_ui_lang_opt("vi_VN").as_deref(), Some("vi"));
+        assert_eq!(normalize_ui_lang_opt("tr-TR").as_deref(), Some("tr"));
+        assert_eq!(normalize_ui_lang_opt("sv_SE").as_deref(), Some("sv"));
         assert!(cfg.saved_map_seeds.is_empty());
         assert!(cfg.auto_check_updates);
         assert!(cfg.skipped_engine_version.is_none());

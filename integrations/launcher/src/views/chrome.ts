@@ -111,10 +111,14 @@ export function closeLangMenu(): void {
 export function setUiLang(lang: UiLang, ctx: ChromeViewContext): void {
   const next = normalizeUiLang(lang) ?? DEFAULT_UI_LANG;
   closeLangMenu();
-  if (state.lang === next) return;
+  const changedLang = state.lang !== next;
+  const changedSaved = state.savedUiLang !== next;
+  if (!changedLang && !changedSaved) return;
   state.lang = next;
+  state.savedUiLang = next;
   document.documentElement.lang = state.lang;
   void persistConfig();
+  if (!changedLang) return;
   ctx.renderAll();
   ctx.refreshCreditsLocale();
   if (
@@ -156,12 +160,12 @@ export function toggleLangMenu(ctx: ChromeViewContext): void {
     L('Display Language', '界面语言', 'Anzeigesprache', 'ภาษาที่แสดง', 'Ngôn ngữ hiển thị')
   );
   menu.className =
-    'fixed z-50 glass-modal rounded-[4px] p-1 min-w-[176px] border border-[#52a0f2]/50 shadow-[0_12px_32px_rgba(2,8,20,0.75)] flex flex-col gap-0.5';
+    'fixed z-50 glass-modal rounded-[4px] p-1 min-w-[216px] max-h-[min(72vh,460px)] overflow-y-auto border border-[#52a0f2]/50 shadow-[0_12px_32px_rgba(2,8,20,0.75)] flex flex-col gap-0.5';
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
-  const topPx = Math.min(Math.max(8, Math.round((rect.bottom || 56) + 6)), Math.max(8, vh - 208));
+  const topPx = Math.min(Math.max(8, Math.round((rect.bottom || 56) + 6)), Math.max(8, vh - 320));
   const rawRight = Math.round(vw - (rect.right || vw - 160));
-  const rightPx = Math.min(Math.max(8, rawRight), Math.max(8, vw - 184));
+  const rightPx = Math.min(Math.max(8, rawRight), Math.max(8, vw - 224));
   menu.style.top = `${topPx}px`;
   menu.style.right = `${rightPx}px`;
   menu.innerHTML = UI_LANG_OPTIONS.map((opt) => {
@@ -196,6 +200,7 @@ export function toggleLangMenu(ctx: ChromeViewContext): void {
   btn.setAttribute('aria-expanded', 'true');
   const activeItem = items.find((el) => el.dataset.langChoice === state.lang) || items[0];
   activeItem?.focus?.({ preventScroll: true });
+  activeItem?.scrollIntoView?.({ block: 'nearest' });
 
   const onDocPointerDown = (ev: MouseEvent) => {
     const target = ev.target as Node | null;
@@ -519,11 +524,11 @@ export function renderChrome(ctx: ChromeViewContext): void {
   const langBtn = document.getElementById('lang-toggle-btn');
   if (langBtn) {
     const langTitle = L(
-      'Language (中文 / EN / DE / ไทย / VI)',
-      '切换界面语言 (中文 / EN / DE / ไทย / VI)',
-      'Sprache wählen (中文 / EN / DE / ไทย / VI)',
-      'เลือกภาษา (中文 / EN / DE / ไทย / VI)',
-      'Chọn ngôn ngữ (中文 / EN / DE / ไทย / VI)'
+      'Switch Display Language',
+      '切换界面语言',
+      'Anzeigesprache wechseln',
+      'เปลี่ยนภาษาที่แสดง',
+      'Đổi ngôn ngữ hiển thị'
     );
     if (langBtn.dataset.renderedLang !== state.lang) {
       langBtn.dataset.renderedLang = state.lang;

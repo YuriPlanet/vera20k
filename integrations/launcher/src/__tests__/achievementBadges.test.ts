@@ -31,7 +31,7 @@ import {
   togglePinnedAchievement,
   type AchievementEvalContext,
 } from '../features/achievementBadges';
-import type { UiLang } from '../i18n/translations';
+import { UI_LANG_OPTIONS, type UiLang } from '../i18n/translations';
 
 function emptyCtx(overrides: Partial<AchievementEvalContext> = {}): AchievementEvalContext {
   return {
@@ -76,11 +76,11 @@ describe('achievementBadges feature module', () => {
     }
   });
 
-  it('defines 24 unique badges with complete 5-language metadata', () => {
+  it('defines 24 unique badges with complete 13-language metadata', () => {
     expect(ACHIEVEMENT_DEFS).toHaveLength(24);
     const ids = new Set(ACHIEVEMENT_DEFS.map((d) => d.id));
     expect(ids.size).toBe(24);
-    const langs: UiLang[] = ['en', 'zh-CN', 'de', 'th', 'vi'];
+    const langs: UiLang[] = UI_LANG_OPTIONS.map((o) => o.code);
     for (const def of ACHIEVEMENT_DEFS) {
       expect(def.target).toBeGreaterThan(0);
       for (const lang of langs) {

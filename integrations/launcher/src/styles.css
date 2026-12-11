@@ -360,11 +360,13 @@ html.atmo-violet-active .brand-logo-aurora {
   max-width: 100%;
 }
 
-html[lang="th"] .vera-online-cover-legal {
+html[lang="th"] .vera-online-cover-legal,
+html[lang="ar"] .vera-online-cover-legal {
   line-height: 1.42;
 }
 
-html[lang="th"] .vera-online-cover-caption {
+html[lang="th"] .vera-online-cover-caption,
+html[lang="ar"] .vera-online-cover-caption {
   line-height: 1.4;
 }
 
@@ -1630,81 +1632,109 @@ html[lang="zh-CN"] body {
   font-size: 0.96875rem;
 }
 
-html[lang="zh-CN"] .text-\[9px\] {
+html[lang="zh-TW"] body {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Hiragino Sans CNS", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", "Inter", sans-serif;
+  font-size: 0.96875rem;
+}
+
+html[lang="zh-CN"] .text-\[9px\],
+html[lang="zh-TW"] .text-\[9px\] {
   font-size: 0.6875rem;
 }
 
 html[lang="zh-CN"] .text-\[10px\],
 html[lang="zh-CN"] .text-\[10\.5px\],
-html[lang="zh-CN"] .vera-select-group {
+html[lang="zh-CN"] .vera-select-group,
+html[lang="zh-TW"] .text-\[10px\],
+html[lang="zh-TW"] .text-\[10\.5px\],
+html[lang="zh-TW"] .vera-select-group {
   font-size: 0.75rem;
 }
 
-html[lang="zh-CN"] .text-\[11px\] {
+html[lang="zh-CN"] .text-\[11px\],
+html[lang="zh-TW"] .text-\[11px\] {
   font-size: 0.8125rem;
 }
 
 html[lang="zh-CN"] .text-xs,
 html[lang="zh-CN"] .text-\[12px\],
 html[lang="zh-CN"] .text-\[12\.5px\],
-html[lang="zh-CN"] .vera-select-item {
+html[lang="zh-CN"] .vera-select-item,
+html[lang="zh-TW"] .text-xs,
+html[lang="zh-TW"] .text-\[12px\],
+html[lang="zh-TW"] .text-\[12\.5px\],
+html[lang="zh-TW"] .vera-select-item {
   font-size: 0.875rem;
 }
 
 html[lang="zh-CN"] .text-\[0\.8125rem\],
 html[lang="zh-CN"] .text-\[13px\],
-html[lang="zh-CN"] .text-\[13\.5px\] {
+html[lang="zh-CN"] .text-\[13\.5px\],
+html[lang="zh-TW"] .text-\[0\.8125rem\],
+html[lang="zh-TW"] .text-\[13px\],
+html[lang="zh-TW"] .text-\[13\.5px\] {
   font-size: 0.9375rem;
 }
 
-html[lang="zh-CN"] .text-sm {
+html[lang="zh-CN"] .text-sm,
+html[lang="zh-TW"] .text-sm {
   font-size: 0.96875rem;
 }
 
-html[lang="zh-CN"] .text-base {
+html[lang="zh-CN"] .text-base,
+html[lang="zh-TW"] .text-base {
   font-size: 1.0625rem;
 }
 
-html[lang="zh-CN"] .text-lg {
+html[lang="zh-CN"] .text-lg,
+html[lang="zh-TW"] .text-lg {
   font-size: 1.1875rem;
 }
 
-html[lang="zh-CN"] .text-xl {
+html[lang="zh-CN"] .text-xl,
+html[lang="zh-TW"] .text-xl {
   font-size: 1.3125rem;
 }
 
 @media (min-width: 640px) {
-  html[lang="zh-CN"] .sm\:text-lg {
+  html[lang="zh-CN"] .sm\:text-lg,
+  html[lang="zh-TW"] .sm\:text-lg {
     font-size: 1.1875rem;
   }
-  html[lang="zh-CN"] .sm\:text-xl {
+  html[lang="zh-CN"] .sm\:text-xl,
+  html[lang="zh-TW"] .sm\:text-xl {
     font-size: 1.3125rem;
   }
-  html[lang="zh-CN"] .sm\:text-2xl {
+  html[lang="zh-CN"] .sm\:text-2xl,
+  html[lang="zh-TW"] .sm\:text-2xl {
     font-size: 1.5625rem;
   }
 }
 
 @media (min-width: 1280px) {
-  html[lang="zh-CN"] .xl\:text-sm {
+  html[lang="zh-CN"] .xl\:text-sm,
+  html[lang="zh-TW"] .xl\:text-sm {
     font-size: 0.96875rem;
   }
 }
 
-html[lang="zh-CN"] .top-nav-tab.top-nav-tab {
+html[lang="zh-CN"] .top-nav-tab.top-nav-tab,
+html[lang="zh-TW"] .top-nav-tab.top-nav-tab {
   font-size: 0.96875rem;
   letter-spacing: 0.1em;
   min-width: 5.5rem;
 }
 
 @media (min-width: 1280px) {
-  html[lang="zh-CN"] .top-nav-tab.top-nav-tab {
+  html[lang="zh-CN"] .top-nav-tab.top-nav-tab,
+  html[lang="zh-TW"] .top-nav-tab.top-nav-tab {
     font-size: 1.03125rem;
     min-width: 6rem;
   }
 }
 
-html[lang="zh-CN"] .sub-nav-tab.sub-nav-tab {
+html[lang="zh-CN"] .sub-nav-tab.sub-nav-tab,
+html[lang="zh-TW"] .sub-nav-tab.sub-nav-tab {
   font-size: 0.90625rem;
   letter-spacing: 0.06em;
 }
@@ -1712,8 +1742,74 @@ html[lang="zh-CN"] .sub-nav-tab.sub-nav-tab {
 html[lang="zh-CN"] .btn-amber,
 html[lang="zh-CN"] .btn-cobalt,
 html[lang="zh-CN"] .btn-steel,
-html[lang="zh-CN"] .inspector-tab {
+html[lang="zh-CN"] .inspector-tab,
+html[lang="zh-TW"] .btn-amber,
+html[lang="zh-TW"] .btn-cobalt,
+html[lang="zh-TW"] .btn-steel,
+html[lang="zh-TW"] .inspector-tab {
   letter-spacing: 0.05em;
+}
+
+/* Korean Hangul: crisp native UI font stack with balanced tracking */
+html[lang="ko"] body {
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Segoe UI", "Inter", sans-serif;
+}
+
+html[lang="ko"] .top-nav-tab.top-nav-tab {
+  letter-spacing: 0.04em;
+}
+
+/* Arabic script: native Arabic UI font priority, zero letter-spacing so cursive
+   glyphs stay joined, and plaintext bidi on text-bearing elements (since
+   unicode-bidi is not inherited) while preserving unmirrored layout geometry
+   (matching the VERA20k engine and map spawn-pin coordinates). */
+html[lang="ar"] body {
+  font-family: -apple-system, BlinkMacSystemFont, "Geeza Pro", "Segoe UI", "Tahoma", "Noto Sans Arabic", "Inter", sans-serif;
+}
+
+html[lang="ar"] :is(
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  p,
+  span,
+  a,
+  button,
+  label,
+  li,
+  td,
+  th,
+  option,
+  input,
+  textarea,
+  .vera-select-item,
+  .vera-select-group
+) {
+  unicode-bidi: plaintext;
+}
+
+html[lang="ar"] .top-nav-tab,
+html[lang="ar"] .sub-nav-tab,
+html[lang="ar"] .inspector-tab,
+html[lang="ar"] .btn-amber,
+html[lang="ar"] .btn-cobalt,
+html[lang="ar"] .btn-steel,
+html[lang="ar"] .title-glow,
+html[lang="ar"] .vera-select-group,
+html[lang="ar"] [class*="tracking-"] {
+  letter-spacing: 0;
+}
+
+html[lang="ar"] .title-glow {
+  line-height: 1.4;
+}
+
+html[lang="ar"] .top-nav-tab.top-nav-tab,
+html[lang="ar"] .sub-nav-tab.sub-nav-tab {
+  line-height: 1.38;
 }
 
 /* Thai script: native Thai UI font priority, zero letter-spacing so vowel/tone
@@ -2181,7 +2277,10 @@ body.credits-roll-active #orbital-scrim {
 
 html[lang="th"] .credits-kicker,
 html[lang="th"] .credits-section-title,
-html[lang="th"] .credits-active-pill {
+html[lang="th"] .credits-active-pill,
+html[lang="ar"] .credits-kicker,
+html[lang="ar"] .credits-section-title,
+html[lang="ar"] .credits-active-pill {
   letter-spacing: 0;
 }
 

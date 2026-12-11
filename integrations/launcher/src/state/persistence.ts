@@ -99,7 +99,7 @@ export function persistConfig(): Promise<void> {
     ra2Dir: state.engine.ra2Dir,
     playerName: state.user.name,
     avatarId: state.user.avatarId,
-    uiLang: state.lang,
+    uiLang: state.savedUiLang,
     translateLang: state.translateLang,
     activeMod: state.user.activeMod,
     customMapsDir: state.engine.customMapsDir,
