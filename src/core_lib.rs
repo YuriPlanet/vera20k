@@ -40,8 +40,6 @@ pub use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 pub use vera20k_util::util;
 
 /// The drivers of VERA AI's commanders, the simulation modules and the team
-/// scripts, for every match the client starts or loads (`SimHost::install`,
+/// scripts, for every match the client starts or loads (`SimHost::new`,
 /// `StagedPlayerSave::load`).
-pub use vera20k_headless::headless_scenario::{
-    attach_sim_drivers, attach_snapshot_drivers, sim_drivers,
-};
+pub use vera20k_headless::headless_scenario::{attach_snapshot_drivers, sim_drivers};

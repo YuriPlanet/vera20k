@@ -1726,7 +1726,7 @@ mod tests {
     /// rather than `cfg(test)`).
     #[test]
     fn root_tests_keep_sim_host_inline_tick_policy() {
-        let host = super::super::sim_host::SimHost::new();
+        let host = super::super::sim_host::SimHost::new(vera20k_core::sim_drivers());
         assert!(!host.thread_enabled());
         assert!(!super::super::sim_host::sim_thread_always());
     }

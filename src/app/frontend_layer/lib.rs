@@ -34,14 +34,17 @@ compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths frontend-layer modules expect.
 use vera20k_audio::audio;
-use vera20k_core::{
-    assets, map, net, rng_continuation, rules, sim, skirmish_launch, skirmish_modes, util,
-};
-#[cfg(any(test, feature = "test-support"))]
-use vera20k_core::test_fixture;
 use vera20k_i18n::i18n;
+use vera20k_map::{map, rng_continuation, rules, skirmish_modes};
+use vera20k_net::net;
 use vera20k_render::render;
+use vera20k_rules::assets;
+#[cfg(any(test, feature = "test-support"))]
+use vera20k_rules::test_fixture;
+use vera20k_sim::sim;
+use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_ui::ui;
+use vera20k_util::util;
 
 #[path = ".."]
 pub mod app {

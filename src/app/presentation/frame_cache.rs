@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn removing_world_retires_cached_presentation_frame() {
-        let mut host = SimHost::new();
+        let mut host = SimHost::new(vera20k_core::sim_drivers());
         let mut cache = PresentationFrameCache::default();
         host.install(Some(SimRuntime::from_simulation(Simulation::with_seed(1))));
         let first = cache.frame(&host).expect("frame captured for home world");
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn prepare_lend_measures_cost_and_counts_capture_for_lend_prepared() {
-        let mut host = SimHost::new();
+        let mut host = SimHost::new(vera20k_core::sim_drivers());
         let mut cache = PresentationFrameCache::default();
         host.install(Some(SimRuntime::from_simulation(Simulation::with_seed(2))));
 
