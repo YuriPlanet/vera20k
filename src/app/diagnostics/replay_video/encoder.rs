@@ -235,7 +235,7 @@ fn encode_args(
     Ok(args)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod tests {
     use super::*;
 

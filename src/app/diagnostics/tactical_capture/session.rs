@@ -112,7 +112,7 @@ impl MatchSeedClock for ControlledSeedClock {
 }
 
 /// Hidden tactical capture state retained across winit pumps.
-pub(crate) struct TacticalCaptureSession {
+pub struct TacticalCaptureSession {
     request: TacticalCaptureRequest,
     started_at: Instant,
     post_l0_started_at: Option<Instant>,
@@ -135,7 +135,7 @@ pub(crate) struct TacticalCaptureSession {
 }
 
 impl TacticalCaptureSession {
-    pub(crate) fn new(request: TacticalCaptureRequest) -> Self {
+    pub fn new(request: TacticalCaptureRequest) -> Self {
         let controller = if request.map_profile().is_some() {
             CaptureController::Map(Box::default())
         } else {
@@ -164,13 +164,13 @@ impl TacticalCaptureSession {
         }
     }
 
-    pub(crate) fn request(&self) -> &TacticalCaptureRequest {
+    pub fn request(&self) -> &TacticalCaptureRequest {
         &self.request
     }
 
     /// Seal process inputs, verify hidden/no-input launch facts, and enter the
     /// ordinary accepted fixed-Battle loading path with a controlled seed.
-    pub(crate) fn prepare_state(&mut self, host: &mut impl TacticalCaptureHost) -> Result<()> {
+    pub fn prepare_state(&mut self, host: &mut impl TacticalCaptureHost) -> Result<()> {
         self.failure_stage = "preflight".to_owned();
         self.request.validate_runtime_environment()?;
         {
@@ -424,20 +424,20 @@ impl TacticalCaptureSession {
     }
 
     /// Record and reject any attempt by the hidden capture window to gain focus.
-    pub(crate) fn record_focus_violation(&mut self) {
+    pub fn record_focus_violation(&mut self) {
         self.focus_violations = self.focus_violations.saturating_add(1);
         self.fail("hidden tactical capture window gained focus");
     }
 
     /// Record and reject all keyboard, pointer, gesture, IME, and touch input.
-    pub(crate) fn record_input_violation(&mut self, kind: &str) {
+    pub fn record_input_violation(&mut self, kind: &str) {
         self.input_violations = self.input_violations.saturating_add(1);
         self.fail(format!("hidden tactical capture received {kind} input"));
     }
 
     /// Drive one condition-led script observation and, unless the script has
     /// frozen on capture, exactly one production simulation step.
-    pub(crate) fn drive_before_render(&mut self, host: &mut impl TacticalCaptureHost) -> Result<()> {
+    pub fn drive_before_render(&mut self, host: &mut impl TacticalCaptureHost) -> Result<()> {
         ensure!(
             self.outcome.is_none(),
             "tactical session drove after terminal outcome"
@@ -1107,7 +1107,7 @@ impl TacticalCaptureSession {
 
     /// Observe the completed production game render and arm one readback
     /// only when the full player-visible tuple is true.
-    pub(crate) fn observe_after_render(
+    pub fn observe_after_render(
         &mut self,
         platform: &PlatformState,
         config: &crate::app::config::Config,
@@ -1570,7 +1570,7 @@ impl TacticalCaptureSession {
         }))
     }
 
-    pub(crate) fn readback_timeout(&self) -> Result<Duration> {
+    pub fn readback_timeout(&self) -> Result<Duration> {
         ensure!(
             self.readback_started,
             "tactical readback timeout requested before arming"
@@ -1588,7 +1588,7 @@ impl TacticalCaptureSession {
 
     /// Revalidate the exact pre-encode fingerprint after present/readback, mark
     /// the script complete at the frozen capture tick, and publish atomically.
-    pub(crate) fn complete_after_readback(
+    pub fn complete_after_readback(
         &mut self,
         platform: &PlatformState,
         config: &crate::app::config::Config,
@@ -1798,15 +1798,15 @@ impl TacticalCaptureSession {
         Ok(())
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
+    pub fn is_finished(&self) -> bool {
         self.outcome.is_some()
     }
 
-    pub(crate) fn next_wake_deadline(&self) -> Instant {
+    pub fn next_wake_deadline(&self) -> Instant {
         Instant::now() + CAPTURE_PUMP_INTERVAL
     }
 
-    pub(crate) fn fail(&mut self, error: impl std::fmt::Display) {
+    pub fn fail(&mut self, error: impl std::fmt::Display) {
         if self.outcome.is_none() {
             self.outcome = Some(Err(error.to_string()));
         }
@@ -1814,7 +1814,7 @@ impl TacticalCaptureSession {
 
     /// Return the terminal child outcome. A failed run still publishes a typed
     /// immutable FAILED manifest when no prior complete directory exists.
-    pub(crate) fn take_outcome(&mut self) -> Result<()> {
+    pub fn take_outcome(&mut self) -> Result<()> {
         match self.outcome.take() {
             Some(Ok(())) => Ok(()),
             Some(Err(error)) => {
@@ -2015,7 +2015,7 @@ fn validate_houses_and_slots(
     Ok(())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod tests {
     use super::derive_rate;
 

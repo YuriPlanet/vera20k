@@ -3896,6 +3896,7 @@ dependencies = [
  "vera20k-app-online",
  "vera20k-app-presentation",
  "vera20k-app-services",
+ "vera20k-app-tactical-capture",
  "vera20k-asset-tools",
  "vera20k-audio",
  "vera20k-core",
@@ -4188,6 +4189,31 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "webpki-roots",
+]
+
+[[package]]
+name = "vera20k-app-tactical-capture"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "vera20k-app-frontend",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-app-menus",
+ "vera20k-app-presentation",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

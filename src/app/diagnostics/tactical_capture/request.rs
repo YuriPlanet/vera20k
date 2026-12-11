@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
+pub use crate::app::diagnostics::tactical_capture::profile::CHECKPOINT_RADAR_ONLINE_V2;
 use crate::app::diagnostics::tactical_capture::profile::{
-    CHECKPOINT_RADAR_ONLINE_V2, SealedJsonFile, TacticalCaptureContract, TacticalCaptureProfile,
-    validate_new_output_directory,
+    SealedJsonFile, TacticalCaptureContract, TacticalCaptureProfile, validate_new_output_directory,
 };
 use crate::app::diagnostics::tactical_capture::session::MapCaptureProfile;
 use crate::skirmish_launch::SkirmishLaunchSession;
@@ -154,18 +154,26 @@ impl TacticalCaptureRequest {
         self.ares
     }
 
-    pub fn profile(&self) -> Result<&TacticalCaptureProfile> {
+    pub fn is_radar_profile(&self) -> bool {
+        matches!(self.profile, CaptureProfile::Radar(_))
+    }
+
+    pub fn map_ticks(&self) -> Option<u32> {
+        self.map_profile().map(|profile| profile.value.ticks)
+    }
+
+    pub(crate) fn profile(&self) -> Result<&TacticalCaptureProfile> {
         Ok(&self.sealed_profile()?.value)
     }
 
-    pub fn sealed_profile(&self) -> Result<&SealedJsonFile<TacticalCaptureProfile>> {
+    pub(crate) fn sealed_profile(&self) -> Result<&SealedJsonFile<TacticalCaptureProfile>> {
         match &self.profile {
             CaptureProfile::Radar(profile) => Ok(profile),
             CaptureProfile::Map(_) => bail!("radar profile requested for map observation"),
         }
     }
 
-    pub fn map_profile(&self) -> Option<&SealedJsonFile<MapCaptureProfile>> {
+    pub(crate) fn map_profile(&self) -> Option<&SealedJsonFile<MapCaptureProfile>> {
         match &self.profile {
             CaptureProfile::Map(profile) => Some(profile),
             CaptureProfile::Radar(_) => None,
@@ -193,7 +201,7 @@ impl TacticalCaptureRequest {
         }
     }
 
-    pub fn sealed_contract(&self) -> &SealedJsonFile<TacticalCaptureContract> {
+    pub(crate) fn sealed_contract(&self) -> &SealedJsonFile<TacticalCaptureContract> {
         &self.contract
     }
 

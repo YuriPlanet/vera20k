@@ -26,8 +26,9 @@ use crate::sim::replay::ReplayStartup;
 use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
 
-/// Startup data returned by [`ReplayVideoSession::prepare_state`] so the Entry
-/// shell can begin replay loading without coupling this session to `AppState`.
+/// Startup data returned by [`ReplayVideoSession::validate_and_startup`] so
+/// the Entry shell can begin replay loading without coupling this session to
+/// `AppState`.
 pub struct ReplayVideoStartup {
     pub startup: ReplayStartup,
     pub map_beside: Option<String>,

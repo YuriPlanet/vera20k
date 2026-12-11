@@ -565,7 +565,7 @@ fn sync_directory(path: &Path) -> Result<()> {
         .with_context(|| format!("cannot sync staging directory {}", path.display()))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod tests {
     use super::*;
 
@@ -573,7 +573,10 @@ mod tests {
         SealedJsonFile<TacticalCaptureProfile>,
         SealedJsonFile<TacticalCaptureContract>,
     ) {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("workspace root");
         let profile = TacticalCaptureProfile::load_strict(
             &root.join("tools/tactical_certification/profiles/soviet-radar-online-v3.json"),
         )

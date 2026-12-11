@@ -6,11 +6,11 @@
 //! never grants gameplay state or certifies native pixel parity.
 
 pub(crate) mod evidence;
-pub(crate) mod host;
+pub mod host;
 pub(crate) mod integrity;
 pub(crate) mod manifest;
 pub(crate) mod placement;
 pub(crate) mod profile;
-pub(crate) mod request;
+pub mod request;
 pub(crate) mod script;
-pub(crate) mod session;
+pub mod session;

@@ -4,9 +4,9 @@
 
 use std::path::PathBuf;
 
-pub mod encoder;
+pub(crate) mod encoder;
 pub mod session;
-pub mod watermark;
+pub(crate) mod watermark;
 
 /// Sealed options of `--replay-video`. The replay bytes and the map are the
 /// same ones the visible replay launch resolves; only the output differs.

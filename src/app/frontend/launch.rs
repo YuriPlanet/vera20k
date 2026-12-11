@@ -756,22 +756,6 @@ fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
     TacticalCaptureRequest::parse_args(args).map(AppLaunchMode::TacticalCapture)
 }
 
-fn next_utf8<I>(args: &mut I, what: &str) -> Result<String>
-where
-    I: Iterator<Item = OsString>,
-{
-    args.next()
-        .ok_or_else(|| anyhow::anyhow!("missing {what}"))?
-        .into_string()
-        .map_err(|_| anyhow::anyhow!("{what} is not valid UTF-8"))
-}
-
-fn set_once<T>(slot: &mut Option<T>, value: T, flag: &str) -> Result<()> {
-    ensure!(slot.is_none(), "duplicate tactical-capture option {flag}");
-    *slot = Some(value);
-    Ok(())
-}
-
 #[cfg(all(test, tests_app_frontend))]
 mod tests {
     use super::*;
@@ -1043,7 +1027,7 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         vec![
             TACTICAL_CAPTURE_FLAG.into(),
-            CHECKPOINT_RADAR_ONLINE_V2.into(),
+            crate::app::diagnostics::tactical_capture::request::CHECKPOINT_RADAR_ONLINE_V2.into(),
             "--profile".into(),
             root.join("tools/tactical_certification/profiles/soviet-radar-online-v3.json")
                 .into_os_string(),
@@ -1073,8 +1057,8 @@ mod tests {
             request.checkpoint(),
             TacticalCaptureCheckpoint::MapObserveV1
         );
-        assert_eq!(request.map_profile().unwrap().value.ticks, 30);
-        assert!(request.profile().is_err());
+        assert_eq!(request.map_ticks(), Some(30));
+        assert!(!request.is_radar_profile());
         assert_eq!(request.ares_setting(), None);
         let mut off = args.clone();
         off.extend(["--ares".into(), "off".into()]);

@@ -113,7 +113,7 @@ fn filter(font: &Path, text: &Path, height: u32) -> String {
     )
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod tests {
     use super::*;
 
