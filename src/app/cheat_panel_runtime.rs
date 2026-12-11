@@ -1491,7 +1491,7 @@ mod tests {
         sim.register_house(HouseState::new(owner, 0, None, true, 5_000, 10));
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(owner));
-        let mut host = SimHost::default();
+        let mut host = SimHost::new(vera20k_core::sim_drivers());
         host.install(Some(SimRuntime::from_simulation(sim)));
         (host, owner)
     }
@@ -1833,7 +1833,7 @@ RechargeTime=1
                 ..crate::sim::runtime::SimResources::empty()
             }),
         };
-        let mut host = SimHost::default();
+        let mut host = SimHost::new(vera20k_core::sim_drivers());
         host.install(Some(runtime));
 
         let mut diag = MatchDiagnosticsState::default();
@@ -2136,7 +2136,7 @@ SuperWeapon=ChronoSphereSpecial
                 ..crate::sim::runtime::SimResources::empty()
             }),
         };
-        let mut host = SimHost::default();
+        let mut host = SimHost::new(vera20k_core::sim_drivers());
         host.install(Some(runtime));
 
         let mut diag = MatchDiagnosticsState::default();

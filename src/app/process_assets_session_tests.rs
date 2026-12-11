@@ -637,7 +637,7 @@ fn active_rules_answers_shell_rules_on_network_pages_with_installed_sim_host() {
     let answer = |route: ShellRoute, screen: GameScreen, host: &SimHost| -> *const RuleSet {
         active_rules(RulesSource::of(route, &screen), &shell, host.rules()).expect("rules answer")
     };
-    let mut host = SimHost::default();
+    let mut host = SimHost::new(vera20k_core::sim_drivers());
     host.install(Some(SimRuntime::from_simulation(Simulation::new())));
     let world_rules = host.rules().expect("installed world rules");
     assert!(!ptr::eq(world_rules, shell_rules));
@@ -650,7 +650,7 @@ fn active_rules_answers_shell_rules_on_network_pages_with_installed_sim_host() {
     let empty = answer(
         ShellRoute::Skirmish,
         GameScreen::MainMenu,
-        &SimHost::default(),
+        &SimHost::new(vera20k_core::sim_drivers()),
     );
     assert!(ptr::eq(empty, shell_rules));
 }

@@ -2267,12 +2267,13 @@ impl Simulation {
 
     /// A house plays a VERA AI commander but no `vera20k-sim-commander`
     /// driver is attached, so the commander never thinks. Every path that
-    /// starts or loads a match attaches the drivers in one place
-    /// (`vera20k_core::attach_sim_drivers`, the headless scenario loader),
-    /// so this is a bug: a debug build stops, a release build logs it once
-    /// per world. Only this crate's own tests, which cannot link the
-    /// commander crate above it, and a test above it that says so
-    /// ([`Self::run_commanders_idle_for_test`]) run commanders idle.
+    /// starts or loads a match attaches the same drivers
+    /// (`vera20k_core::sim_drivers()`, which the client's `SimHost::new` and
+    /// the headless scenario loader take), so this is a bug: a debug build
+    /// stops, a release build logs it once per world. Only this crate's own
+    /// tests, which cannot link the commander crate above it, and a test
+    /// above it that says so ([`Self::run_commanders_idle_for_test`]) run
+    /// commanders idle.
     #[cold]
     fn commanders_without_driver(&mut self) {
         let commanded = self.houses.order().iter().any(|owner| {
@@ -2284,7 +2285,7 @@ impl Simulation {
             return;
         }
         const MISSING: &str = "a house plays a VERA AI commander, but no vera20k-sim-commander \
-                               driver is attached (vera20k_core::attach_sim_drivers): it never \
+                               driver is attached (vera20k_core::sim_drivers): it never \
                                thinks";
         #[cfg(any(test, feature = "test-support"))]
         let stop = !self.commander_driver.idle_on_purpose();

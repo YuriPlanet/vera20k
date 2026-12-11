@@ -4635,7 +4635,7 @@ mod tests {
                     false,
                 ));
         }
-        let mut host = SimHost::default();
+        let mut host = SimHost::new(vera20k_core::sim_drivers());
         let mut frame_cache =
             crate::app::presentation::frame_cache::PresentationFrameCache::default();
         host.install(Some(SimRuntime::from_simulation(sim)));

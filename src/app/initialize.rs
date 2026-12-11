@@ -1237,7 +1237,9 @@ impl App {
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
-                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(),
+                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(
+                            vera20k_core::sim_drivers(),
+                        ),
                         input: crate::app::input::state::MatchInputState::new(hotkey_bindings),
                         messages: Default::default(),
                         match_presentation:
