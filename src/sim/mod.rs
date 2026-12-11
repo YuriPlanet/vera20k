@@ -237,12 +237,26 @@ pub mod runtime;
 pub use vera20k_sim_world::sim::selection;
 pub mod skirmish_cheats;
 
+// These unit tests build their own Simulation with private state. Use the same
+// player as sim-snapshot without introducing a dependency back to that crate.
+#[cfg(all(
+    test,
+    any(
+        tests_sim_p_s,
+        tests_sim_production,
+        tests_sim_trigger,
+        tests_sim_world_p_s
+    )
+))]
+pub mod replay {
+    mod player;
+    pub use player::*;
+}
+
 // --- Snapshot restoration seams (outer GameSnapshot envelope lives in vera20k-sim-snapshot) ---
 pub mod snapshot_restore;
 #[cfg(test)] // shared by test groups
 mod snapshot_test_shim;
-#[cfg(test)]
-pub(crate) use snapshot_test_shim::replay_shim as replay;
 #[cfg(test)]
 pub(crate) use snapshot_test_shim::snapshot_shim as snapshot;
 
