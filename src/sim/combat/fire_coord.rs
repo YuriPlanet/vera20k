@@ -477,7 +477,7 @@ pub fn fire_coordinate(
         // `OnTurret` allows it. False keeps the alternate FLH hull-relative.
         let on_turret = alternate_flh_on_turret(rules, obj);
         (
-            obj.alternate_fire_flh((-i64::from(weapon_index) - 1) as usize),
+            obj.alternate_fire_flh((-i64::from(weapon_index) - 1) as usize, rules.phobos()),
             flh_turret_space(rules, obj, snap.category, on_turret),
         )
     } else {
@@ -1184,7 +1184,7 @@ fn open_topped_port_coordinate(
         &source,
         transport_obj,
     );
-    let flh = transport_obj.alternate_fire_flh(port);
+    let flh = transport_obj.alternate_fire_flh(port, rules.phobos());
     let burst_index = transport.seldom.weapon_burst.index();
     // Phobos's consolidated hook takes `AlternateFLHs[index]` and skips the
     // burst parity entirely (`Ext/Techno/Hooks.Firing.cpp:1062-1071`), so a
@@ -1457,7 +1457,8 @@ mod tests {
              [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
         ));
         let art = IniFile::from_str(
-            "[SHIP_SIX]\nAlternateFLH5=100,20,0\nAlternateFLH.OnTurret=no\n\
+            "[SHIP_SIX]\nAlternateFLH5=100,20,0\nAlternateFLH6=110,0,0\nAlternateFLH8=130,0,0\n\
+             AlternateFLH.OnTurret=no\n\
              [SHIP_MULTI]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
              AlternateFLH.OnTurret=yes\nExtraTurretCount=1\n\
              ExtraTurretOffset0=0,50,0\nBurstPerTurret=1\n\
@@ -1674,10 +1675,12 @@ mod tests {
         );
     }
 
-    /// Phobos reads `AlternateFLH5` as the optional sixth port; the stock five
-    /// remain zero beyond index 4, and the sixth only shifts a negative port.
+    /// Phobos reads `AlternateFLH5` and up as optional ports after the stock
+    /// five, until the first key that sets nothing. Past the last one, and
+    /// past the stock five with Phobos off, a negative port is the zero
+    /// coordinate.
     #[test]
-    fn alternate_flh5_is_an_optional_sixth_port() {
+    fn alternate_flh5_and_up_are_optional_ports() {
         let rules = extended_flh_rules("[General]\n");
         assert!(
             rules.phobos(),
@@ -1690,14 +1693,34 @@ mod tests {
         );
         assert_eq!(
             alternate_shot(&rules, "SHIP_SIX", -7, 0),
+            ProjectileCoord::new(X + 110, Y, 0),
+            "port seven reads AlternateFLH6"
+        );
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_SIX", -8, 0),
             ProjectileCoord::new(X, Y, 0),
-            "a port past the sixth stays the stock zero coordinate"
+            "the missing AlternateFLH7 ends the ports at the zero coordinate"
+        );
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_SIX", -9, 0),
+            ProjectileCoord::new(X, Y, 0),
+            "AlternateFLH8 after the gap is never read"
         );
         assert_eq!(
             alternate_shot(&rules, "SHIP_MULTI", -6, 0),
             ProjectileCoord::new(X + 50, Y, 0),
             "a type without AlternateFLH5 has no sixth port; its turret pivot still applies"
         );
+
+        let phobos_off = extended_flh_rules("[General]\nPhobos=no\n");
+        assert!(!phobos_off.phobos());
+        for weapon_index in [-6, -7] {
+            assert_eq!(
+                alternate_shot(&phobos_off, "SHIP_SIX", weapon_index, 0),
+                ProjectileCoord::new(X, Y, 0),
+                "Phobos off keeps the stock five ports: {weapon_index}"
+            );
+        }
     }
 
     /// Phobos `ExtraTurretCount`/`BurstPerTurret`: burst 0 keeps the first
@@ -1836,12 +1859,21 @@ mod tests {
         );
     }
 
-    /// Rules and ART for the open-topped carrier gate. The carrier types
-    /// differ only in `AlternateFLH.ApplyVehicle` / `OnTurret`; the rider's
-    /// own `AlternateFLH.ApplyVehicle=yes` must never be consulted.
     fn carried_alternate_flh_rules_with_switch(
         global_apply_vehicle: Option<bool>,
         phobos: Option<bool>,
+    ) -> RuleSet {
+        carried_alternate_flh_rules_with_mode(global_apply_vehicle, phobos, None)
+    }
+
+    /// Rules and ART for the open-topped carrier gate. The carrier types
+    /// differ only in `AlternateFLH.ApplyVehicle` / `OnTurret`; the rider's
+    /// own `AlternateFLH.ApplyVehicle=yes` must never be consulted. `mode`
+    /// is a game mode's rules, read after them.
+    fn carried_alternate_flh_rules_with_mode(
+        global_apply_vehicle: Option<bool>,
+        phobos: Option<bool>,
+        mode: Option<&str>,
     ) -> RuleSet {
         let mut general = String::from("[General]\n");
         match phobos {
@@ -1865,7 +1897,7 @@ mod tests {
              [CARRY_DEF]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=1\n\
              [CARRY_HULL]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=1\n\
              [CARRY_BURST]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=1\n\
-             [CARRY_SIX]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=6\n\
+             [CARRY_SIX]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=8\n\
              [RIDE]\nStrength=100\nArmor=none\nPrimary=CANNON\n\
              [AIR]\nStrength=100\nArmor=none\nPrimary=CANNON\n\
              [CANNON]\nDamage=10\nROF=20\nRange=5\nWarhead=SA\n\
@@ -1879,12 +1911,21 @@ mod tests {
              AlternateFLH.ApplyVehicle=yes\nAlternateFLH.OnTurret=no\n\
              [CARRY_BURST]\nAlternateFLH0=100,20,0\nTurretOffset=50\n\
              AlternateFLH.ApplyVehicle=yes\n\
-             [CARRY_SIX]\nAlternateFLH5=200,0,0\nTurretOffset=50\n\
+             [CARRY_SIX]\nAlternateFLH0=150,0,0\nAlternateFLH5=200,0,0\nAlternateFLH6=300,0,0\n\
+             TurretOffset=50\n\
              AlternateFLH.ApplyVehicle=yes\nAlternateFLH.OnTurret=no\n\
              [RIDE]\nPrimaryFireFLH=0,0,7\nAlternateFLH.ApplyVehicle=yes\n\
              [AIR]\nPrimaryFireFLH=0,0,9\n",
         );
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        let mut layers = crate::rules::native_processing::RulesLayerStack::new(ini);
+        if let Some(mode) = mode {
+            layers.push(
+                crate::rules::native_processing::RulesLayerKind::GameMode,
+                IniFile::from_str(mode),
+            );
+        }
+        let processed = layers.process_with_fixed_art(&art).unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
         rules.replace_art_registry_for_test(ArtRegistry::from_ini(&art));
         rules
     }
@@ -2097,9 +2138,22 @@ mod tests {
         carried_shot_with_burst(rules, carrier_type, rider_type, 0)
     }
 
-    fn carried_sixth_shot(rules: &RuleSet) -> ProjectileCoord {
-        let (world, rider_id) =
-            carried_world_with_slot("CARRY_SIX", "RIDE", EntityCategory::Unit, 6, 5);
+    /// The shot of the rider in `rider_slot` of `rider_count` riders aboard
+    /// `CARRY_SIX`.
+    fn carried_slot_shot(
+        rules: &RuleSet,
+        rider_type: &str,
+        rider_category: EntityCategory,
+        rider_count: usize,
+        rider_slot: usize,
+    ) -> ProjectileCoord {
+        let (world, rider_id) = carried_world_with_slot(
+            "CARRY_SIX",
+            rider_type,
+            rider_category,
+            rider_count,
+            rider_slot,
+        );
         let rider = world.substrate.entities.get(rider_id).unwrap();
         let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
         let snap = FireSource::of_entity(rider);
@@ -2238,15 +2292,64 @@ mod tests {
         );
     }
 
-    /// The sixth cargo slot maps to Phobos `AlternateFLH5`; the stock five
-    /// ports cannot cover it.
+    /// The sixth cargo slot maps to Phobos `AlternateFLH5` and the seventh to
+    /// `AlternateFLH6`, for an Infantry rider as for a Unit one. With Phobos
+    /// off the stock five ports are all there is: a sixth rider fires from
+    /// the zero port at the turret pivot.
     #[test]
-    fn alternate_flh5_is_the_sixth_open_topped_port() {
+    fn alternate_flh5_and_up_are_open_topped_ports_after_the_fifth() {
         let rules = carried_alternate_flh_rules(None);
         assert_eq!(
-            carried_sixth_shot(&rules),
+            carried_slot_shot(&rules, "RIDE", EntityCategory::Unit, 6, 5),
             ProjectileCoord::new(X + 200, 10 * 256 + 128, 0),
             "the sixth rider uses the carrier's AlternateFLH5 in hull space"
+        );
+        assert_eq!(
+            carried_slot_shot(&rules, "RIDE", EntityCategory::Unit, 7, 6),
+            ProjectileCoord::new(X + 300, 10 * 256 + 128, 0),
+            "the seventh rider uses the carrier's AlternateFLH6"
+        );
+        assert_eq!(
+            carried_slot_shot(&rules, "GI", EntityCategory::Infantry, 7, 6),
+            ProjectileCoord::new(X + 300, 10 * 256 + 128, 0),
+            "an Infantry rider takes the same port"
+        );
+
+        let phobos_off = carried_alternate_flh_rules_with_switch(None, Some(false));
+        for (riders, slot) in [(6, 5), (7, 6)] {
+            assert_eq!(
+                carried_slot_shot(&phobos_off, "GI", EntityCategory::Infantry, riders, slot),
+                ProjectileCoord::new(X + 50, 10 * 256 + 128, 0),
+                "Phobos off gives rider {slot} the stock zero port"
+            );
+        }
+    }
+
+    /// Phobos appends each read's ports to the earlier reads' ones: a game
+    /// mode that reads the carrier again gives its eighth rider the second
+    /// read's `AlternateFLH0`, where one read has no eighth port.
+    #[test]
+    fn a_carrier_read_again_gives_later_riders_its_ports_again() {
+        let once = carried_alternate_flh_rules(None);
+        let again = carried_alternate_flh_rules_with_mode(
+            None,
+            Some(true),
+            Some("[CARRY_SIX]\nStrength=500\n"),
+        );
+        assert_eq!(
+            carried_slot_shot(&once, "RIDE", EntityCategory::Unit, 8, 7),
+            ProjectileCoord::new(X, 10 * 256 + 128, 0),
+            "one read gives seven ports: the eighth rider fires from the zero port"
+        );
+        assert_eq!(
+            carried_slot_shot(&again, "RIDE", EntityCategory::Unit, 8, 7),
+            ProjectileCoord::new(X + 150, 10 * 256 + 128, 0),
+            "the second read's AlternateFLH0 is the eighth port"
+        );
+        assert_eq!(
+            carried_slot_shot(&again, "RIDE", EntityCategory::Unit, 8, 5),
+            ProjectileCoord::new(X + 200, 10 * 256 + 128, 0),
+            "the first read's ports keep their slots"
         );
     }
 
