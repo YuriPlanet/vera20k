@@ -53,7 +53,8 @@ pub type TeamReinforcementFn = fn(
 /// `SimHost::install`, and [`StagedPlayerSave::load`], which takes them so
 /// the restore can re-create the save's modules. Only tests that do not step
 /// commanders, modules or team scripts use `SimDrivers::NONE` (debug/test
-/// builds stop loudly if any commander or team work runs without drivers).
+/// builds above `vera20k-sim` stop loudly if any commander or team work runs
+/// without drivers).
 ///
 /// [`StagedPlayerSave::load`]: crate::sim::snapshot::player_restore::StagedPlayerSave::load
 #[derive(Clone, Copy)]
