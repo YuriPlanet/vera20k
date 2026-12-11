@@ -77,13 +77,15 @@ runs. With this key on, Phobos sends `-1` instead, so a full or overhealed
 receiver commits as hit and keeps its position. The default is yes; `no`
 restores the stock zero-damage packet. The scatter itself is stock: a Unit at
 zero damage runs `TechnoClass::ReceiveDamage`'s SCATTER tail
-(`0x00702B47..0x00702D0B`) and moves to a nearby passable cell. Buildings have
-no locomotor, so they never scatter either way.
+(`0x00702B47..0x00702D0B`); when the tail's gates admit it (a computer
+owner, `[CombatDamage] PlayerScatter=yes`, or the rank's Scatter ability),
+it moves to a nearby passable cell. Buildings have no locomotor, so they never
+scatter either way.
 
 VERA's stock packet returned `Unaffected` for zero damage and never reached the
-scatter tail. The HealBase pickup now runs that tail explicitly when the key is
-off; with the key on (or Phobos off) the negative-or-zero packet goes through
-the ordinary damage path.
+scatter tail. The HealBase pickup now runs that tail explicitly when the packet
+is zero (the key off, or Phobos off); with the key on the negative packet goes
+through the ordinary damage path.
 
 ## `CrateGoodie.RerollChance`
 

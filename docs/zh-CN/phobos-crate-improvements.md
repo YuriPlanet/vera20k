@@ -42,9 +42,9 @@ CrateGoodie.RerollChance=0.0     ; 浮点数，默认 0.0
 
 ## `HealBaseNoScatter`
 
-HealBase 分支对同房屋的每个接收者发送 `Health - Type.Strength`，走 `ReceiveDamage(.., C4Warhead=, ..)`（`0x00482C61`）。原版对满血接收者发送 0，随后伤害尾部的散射检查会执行。该键开启时，Phobos 改发 `-1`，因此满血或超血的接收者会记为受击并留在原地。默认是 yes；`no` 恢复原版的 0 伤害包。散射本身是原版行为：0 伤害的 Unit 会走 `TechnoClass::ReceiveDamage` 的 SCATTER 尾部（`0x00702B47..0x00702D0B`），移动到附近的可通行格。建筑没有 locomotor，两种设置下都不会散射。
+HealBase 分支对同房屋的每个接收者发送 `Health - Type.Strength`，走 `ReceiveDamage(.., C4Warhead=, ..)`（`0x00482C61`）。原版对满血接收者发送 0，随后伤害尾部的散射检查会执行。该键开启时，Phobos 改发 `-1`，因此满血或超血的接收者会记为受击并留在原地。默认是 yes；`no` 恢复原版的 0 伤害包。散射本身是原版行为：0 伤害的 Unit 会走 `TechnoClass::ReceiveDamage` 的 SCATTER 尾部（`0x00702B47..0x00702D0B`）；当该尾部的门槛放行时（电脑所属、`[CombatDamage] PlayerScatter=yes` 或军衔的 Scatter 能力），它会移动到附近的可通行格。建筑没有 locomotor，两种设置下都不会散射。
 
-VERA 的原版伤害包在 0 伤害时返回 `Unaffected`，从未到达散射尾部。现在 HealBase 拾取在该键关闭时会显式执行该尾部；键开启（或 Phobos 关闭）时，负数或零伤害包走普通伤害路径。
+VERA 的原版伤害包在 0 伤害时返回 `Unaffected`，从未到达散射尾部。现在 HealBase 拾取在伤害包为 0 时会显式执行该尾部（该键关闭或 Phobos 关闭）；键开启时负数伤害包走普通伤害路径。
 
 ## `CrateGoodie.RerollChance`
 
