@@ -147,17 +147,18 @@ pub(crate) fn show(
                 ),
                 color,
             );
-            crate::app::input::messages::post_chat_line(
+            let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                sounds,
                 settings,
+            );
+            crate::app::input::messages::post_chat_line(
+                &mut ctx,
+                sounds,
                 &name,
                 &format!("{MARKER}{translated}"),
                 rgb,

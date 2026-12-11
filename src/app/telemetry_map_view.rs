@@ -59,10 +59,10 @@ pub(crate) fn wants_frames_while_hidden(
 fn start(diag: &mut DiagnosticsState, renderer: &mut RendererState, match_state: &mut MatchState) {
     let input = &match_state.input;
     let saved = SavedView {
-        camera_x: input.camera_x,
-        camera_y: input.camera_y,
-        zoom_level: input.zoom_level,
-        zoom_target: input.zoom_target,
+        camera_x: input.camera_x(),
+        camera_y: input.camera_y(),
+        zoom_level: input.zoom_level(),
+        zoom_target: input.zoom_target(),
         full_visibility: match_state.sandbox_full_visibility,
     };
     match_state.sandbox_full_visibility = true;
@@ -93,10 +93,9 @@ fn start(diag: &mut DiagnosticsState, renderer: &mut RendererState, match_state:
 fn stop(diag: &mut DiagnosticsState, renderer: &mut RendererState, match_state: &mut MatchState) {
     if let Some(saved) = diag.map_view.stop() {
         let input = &mut match_state.input;
-        input.camera_x = saved.camera_x;
-        input.camera_y = saved.camera_y;
-        input.zoom_level = saved.zoom_level;
-        input.zoom_target = saved.zoom_target;
+        input.set_camera_position(saved.camera_x, saved.camera_y);
+        input.set_zoom_level(saved.zoom_level);
+        input.set_zoom_target(saved.zoom_target);
         match_state.sandbox_full_visibility = saved.full_visibility;
     }
     renderer.set_spectator_view_size(None);
@@ -136,8 +135,7 @@ fn arm_view(diag: &DiagnosticsState, renderer: &RendererState, match_state: &mut
     }
     crate::app::input::camera::set_camera_position(&mut match_state.input, camera);
     let input = &mut match_state.input;
-    input.zoom_level = zoom;
-    input.zoom_target = zoom;
+    input.set_zoom_immediate(zoom);
     match_state.sandbox_full_visibility = true;
 }
 

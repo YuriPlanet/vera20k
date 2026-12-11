@@ -748,10 +748,10 @@ pub(crate) fn unit_visitor<'a>(
     // Where the frame placed its buildings on high terrain: every sort row
     // and arm point below places them the same way.
     let high_terrain = frame.high_terrain_lift();
-    let z = match_state.input.zoom_level;
+    let z = match_state.input.zoom_level();
     let (cam_x, cam_y, sw, sh) = (
-        match_state.input.camera_x,
-        match_state.input.camera_y,
+        match_state.input.camera_x(),
+        match_state.input.camera_y(),
         renderer.render_width(&frontend.screen) as f32 / z,
         renderer.render_height(&frontend.screen) as f32 / z,
     );
@@ -762,7 +762,7 @@ pub(crate) fn unit_visitor<'a>(
         match_state,
         settings,
     );
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility;
     let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
@@ -972,7 +972,7 @@ pub(crate) fn unit_visitor<'a>(
                         entity,
                         local_owner_id,
                         sim.fog(),
-                        ignore_visibility,
+                        ignore_visibility || sim.viewer_is_defeated(local_owner_id),
                         sim.session().binary_frame(),
                         house_color_to_remap_row(hc),
                         observer,
@@ -3377,7 +3377,8 @@ fn composite_draw_state(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     draw_state

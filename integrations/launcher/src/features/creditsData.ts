@@ -386,16 +386,16 @@ export const UPSTREAM_EXTENSIONS: readonly UpstreamGroup[] = [
 
 export const LAUNCHER_MEDIA_CREDITS: readonly MediaCredit[] = [
   {
-    title: 'Target Position',
-    author: 'Alexandr Zhelanov',
-    detail: 'Main menu orbital soundtrack (OpenGameArt)',
-    license: 'CC BY 3.0',
-  },
-  {
     title: 'Claimed by the Void',
     author: 'vitalezzz',
     detail: 'Main menu orbital soundtrack (OpenGameArt)',
     license: 'CC0 1.0',
+  },
+  {
+    title: 'Target Position',
+    author: 'Alexandr Zhelanov',
+    detail: 'Main menu orbital soundtrack (OpenGameArt)',
+    license: 'CC BY 3.0',
   },
   {
     title: 'Circuits & Anemo',

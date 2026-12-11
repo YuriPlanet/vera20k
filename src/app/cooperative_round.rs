@@ -93,8 +93,8 @@ pub(crate) fn mission_ended(
         .cooperative_score_rows()
         .into_iter()
         .map(|row| CooperativeMissionRow {
-            name: crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            name: crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
@@ -129,17 +129,19 @@ pub(crate) fn mission_ended(
                 .multiplayer_shell_runtime
                 .record_cooperative_win(rows, elapsed_ticks, house)
         {
-            crate::app::input::messages::post_cooperative_save_result(
+            let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_cooperative_save_result(
+                &mut ctx,
                 strings,
                 sounds,
-                settings,
                 saved,
             );
         }
@@ -349,8 +351,8 @@ fn build_model(
 ) -> Option<CoopScoreModel> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        &match_state.match_presentation.house_color_map,
         rules,
         strings.table(),
         &computer,
@@ -359,8 +361,8 @@ fn build_model(
         .cooperative_score_rows()
         .into_iter()
         .map(|row| crate::ui::score_shell::ScoreRow {
-            name: crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            name: crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 rules,
                 strings,
                 row.owner,
@@ -381,7 +383,7 @@ fn build_model(
     };
     let time =
         crate::ui::score_shell::format_elapsed(&time_model, &strings.text("TXT_TIME_FORMAT_HOURS"));
-    let side = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let side = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner))
         .and_then(|owner| sim.houses().get(&owner))
@@ -447,8 +449,8 @@ fn build_campaign_end(
     use crate::assets::csf_file::{CsfArg, format_csf};
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        &match_state.match_presentation.house_color_map,
         rules,
         strings.table(),
         &computer,
@@ -459,8 +461,8 @@ fn build_campaign_end(
         .take(2)
         .map(|row| {
             (
-                crate::app::presentation::house_ui::house_ui_name(
-                    match_state,
+                crate::app::match_protocol::house_ui::house_ui_name(
+                    &match_state.sim_runtime,
                     rules,
                     strings,
                     row.owner,

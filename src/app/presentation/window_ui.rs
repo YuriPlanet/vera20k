@@ -46,14 +46,14 @@ pub(crate) fn sidebar_column_text(
 ) -> ColumnText {
     let input = &match_state.input;
     place_column_text(
-        crate::app::state::sidebar_frame(
+        crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
             screen,
             &match_state.match_presentation.sidebar_layout_spec,
         ),
-        [input.camera_x, input.camera_y],
+        [input.camera_x(), input.camera_y()],
         battlefield_raster(renderer, screen, match_state),
     )
 }
@@ -70,7 +70,7 @@ pub(crate) fn zoom_raster(
     Some(TextRaster {
         scale: zoom.scale(),
         origin: [zoom.origin.0 as f32, zoom.origin.1 as f32],
-        camera: [input.camera_x, input.camera_y],
+        camera: [input.camera_x(), input.camera_y()],
     })
 }
 
@@ -118,7 +118,7 @@ pub(crate) fn shell_raster(
         return None;
     }
     let ((left, top), scale) = if sidebar {
-        let frame = crate::app::state::sidebar_frame(
+        let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
@@ -191,7 +191,7 @@ pub(crate) fn draw_battlefield(
         {
             let column = window_rect(
                 zoom,
-                crate::app::state::sidebar_frame(
+                crate::app::presentation::sidebar_surface::sidebar_frame(
                     platform,
                     settings,
                     renderer,
@@ -211,7 +211,7 @@ pub(crate) fn draw_battlefield(
                 platform,
                 renderer,
                 screen,
-                &match_state.match_presentation,
+                &match_state.match_presentation.sidebar_layout_spec,
                 settings,
             ),
         );

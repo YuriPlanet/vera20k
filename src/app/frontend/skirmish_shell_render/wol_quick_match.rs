@@ -7,7 +7,7 @@
 use super::gui_paint::{GuiStyle, paint_gui_ids};
 use super::wol_lobby::WolLobbyPaint;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::ui::shell::controller::DialogController;

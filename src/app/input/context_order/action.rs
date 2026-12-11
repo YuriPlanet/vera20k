@@ -33,7 +33,7 @@ use crate::sim::world::ControlProjection;
 ///   ordinary immediate move that every Foot's Cell resolver receives. Retail
 ///   Planning Mode uses its existing shared path owner and separate event opcodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OrderModifier {
+pub enum OrderModifier {
     /// No modifier held — the object/cell context action stands.
     Normal,
     /// Ctrl — force fire.
@@ -56,7 +56,7 @@ pub(crate) enum OrderModifier {
 /// single-modifier branches. Shift outranks Alt because the cell path returns on
 /// Shift before it ever reaches the Alt test, and the object path returns the
 /// add-to-selection action before the Alt branch.
-pub(crate) fn resolve_order_modifiers(ctrl: bool, shift: bool, alt: bool) -> OrderModifier {
+pub fn resolve_order_modifiers(ctrl: bool, shift: bool, alt: bool) -> OrderModifier {
     if ctrl && shift {
         OrderModifier::AttackMove
     } else if ctrl && alt {
@@ -78,7 +78,7 @@ pub(crate) fn resolve_order_modifiers(ctrl: bool, shift: bool, alt: bool) -> Ord
 /// player may select and has not, select that object instead
 /// (`DisplayClass::BandBox_LeftUp` `0x004ABDD3..0x004ABE11`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AttackAction {
+pub enum AttackAction {
     None,
     Select,
     Attack,
@@ -273,7 +273,7 @@ fn object_target_is_legal(
 /// [`object_attack_is_admitted`]. Both cursor and click use that answer.
 ///
 /// [`Simulation::cell_attack_rung_admits`]: crate::sim::world::Simulation::cell_attack_rung_admits
-pub(crate) fn attack_action(
+pub fn attack_action(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     actor_id: u64,
@@ -902,7 +902,7 @@ pub(super) fn target_is_immune(
 /// ordinary action paths. Cell7008BD reads GetCurrentWeapon, which also
 /// resolves an occupied building's firing occupant; Object700468 asks
 /// virtual IsArmed.
-pub(crate) fn armed_action(
+pub fn armed_action(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     actor_id: u64,
@@ -966,7 +966,7 @@ pub(super) fn armed_action_with(
 /// either slot's longest range. The query domain is private to input, across
 /// target flight, fire source and InRange, so nested misses never stamp the
 /// simulation's canonical Dummy.
-pub(crate) fn resolved_unit_in_range(
+pub fn resolved_unit_in_range(
     sim: &crate::sim::world::Simulation,
     actor_id: u64,
     target: &TargetKind,

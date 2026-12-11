@@ -623,8 +623,10 @@ pub(crate) fn build_display_effect_instances_with_stats(
             continue;
         }
         // AnimDrawIt423014..423026 applies the fog byte after its detail
-        // queries, and only when AnimType.ShouldFogRemove is set.
+        // queries, and only when AnimType.ShouldFogRemove is set. Defeated
+        // viewers and seated observers drop FogOfWar and draw live building anims.
         if config.is_none_or(|config| config.should_fog_remove)
+            && !sim.viewer_is_defeated(local_owner)
             && local_owner.is_some_and(|viewer| sim.fog().is_object_fogged(viewer, stable_id))
         {
             continue;
@@ -1365,7 +1367,7 @@ pub(crate) fn build_overlay_instances(
         Some(a) => a,
         None => return,
     };
-    let (cam_x, cam_y) = (match_state.input.camera_x, match_state.input.camera_y);
+    let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
     let (origin_y, world_height) = match_state
         .match_presentation
         .terrain_grid
@@ -1379,7 +1381,7 @@ pub(crate) fn build_overlay_instances(
             .presentation()
             .map_or((None, None, false), |runtime| {
                 let sim = &runtime.simulation;
-                let viewer = crate::app::input::commands::preferred_local_owner_name(match_state)
+                let viewer = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
                     .as_deref()
                     .and_then(|name| sim.interner().get(name));
                 (
@@ -1387,7 +1389,7 @@ pub(crate) fn build_overlay_instances(
                         config.translucent_fog_enabled() && !match_state.sandbox_full_visibility
                     }),
                     Some(sim.fog()),
-                    sim.session().game_options().fog_of_war,
+                    super::helpers::effective_fog_of_war(sim, viewer),
                 )
             });
     let terrain = match_state
@@ -1658,11 +1660,11 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = crate::app::input::commands::preferred_local_owner(match_state)
+    let observer = crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner));
     let camera =
-        [match_state.input.camera_x, match_state.input.camera_y].map(|value| value.floor() as i32);
+        [match_state.input.camera_x(), match_state.input.camera_y()].map(|value| value.floor() as i32);
     let rules = &match_state
         .sim_runtime
         .presentation()

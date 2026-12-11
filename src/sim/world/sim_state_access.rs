@@ -990,6 +990,43 @@ pub fn make_house_multiplay_passive(
 }
 
 impl Simulation {
+    /// Whether `viewer` is a defeated house (including seated lobby observers
+    /// after frame 1), whose entire map is revealed without FogOfWar hiding
+    /// live objects or buildings.
+    pub fn viewer_is_defeated(&self, viewer: Option<InternedId>) -> bool {
+        viewer_is_defeated(&self.houses, viewer)
+    }
+
+    /// Whether `FogOfWar` concealment applies to `viewer`
+    /// (`gamemd 0x00480249..0x00480290`): defeated houses and seated observers
+    /// drop FogOfWar and keep only ground shroud.
+    pub fn effective_fog_of_war(&self, viewer: Option<InternedId>) -> bool {
+        effective_fog_of_war(&self.session, &self.houses, viewer)
+    }
+}
+
+/// Whether `viewer` is a defeated house (including seated lobby observers
+/// after frame 1).
+pub fn viewer_is_defeated(
+    houses: &crate::sim::houses::Houses,
+    viewer: Option<InternedId>,
+) -> bool {
+    viewer
+        .and_then(|owner| houses.get(&owner))
+        .is_some_and(|house| house.is_defeated())
+}
+
+/// Whether `FogOfWar` concealment applies to `viewer`: false once `viewer`
+/// is defeated (or a seated lobby observer after frame 1).
+pub fn effective_fog_of_war(
+    session: &crate::sim::scenario_session::ScenarioSession,
+    houses: &crate::sim::houses::Houses,
+    viewer: Option<InternedId>,
+) -> bool {
+    session.game_options().fog_of_war && !viewer_is_defeated(houses, viewer)
+}
+
+impl Simulation {
     /// The authored loader runs the final InitCellAttributes sweep on the live
     /// map grid outside the simulation, then installs it again through
     /// [`Self::install_resolved_terrain_for_new_map`].

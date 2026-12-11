@@ -40,7 +40,7 @@ use super::{
     SHELL_SWATCH_DEPTH,
 };
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::{BitFont, TextWeight};
@@ -418,7 +418,7 @@ pub(crate) struct GuiStyle<'a> {
     pub(crate) focus_of: Option<&'a dyn Fn(NodeId) -> bool>,
     /// The edits show this input-method target's composition, focused or
     /// not, in place of the open one in the focused edit.
-    pub(crate) ime_target: Option<crate::app::input::ime::ImeTarget>,
+    pub(crate) ime_target: Option<crate::app::types::ImeTarget>,
     /// Combo faces show their caption whole in the arrow-reserved text
     /// rect, clipped there, rather than squeezed and cut (BC6's).
     pub(crate) clipped_faces: bool,

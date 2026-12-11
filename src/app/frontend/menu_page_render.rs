@@ -32,7 +32,7 @@ use crate::app::frontend::shell_pass::{
 use crate::app::frontend::shell_transition::{ColumnDraw, ShellSlideKind};
 use crate::app::frontend::skirmish_shell_render::gui_paint::{ButtonArt, GuiStyle, paint_gui_ids};
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::saved_games_page::SavedGamesPage;

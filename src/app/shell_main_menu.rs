@@ -798,8 +798,7 @@ impl App {
         );
         state.match_state.startup.clear();
         state.match_state.scenario_elapsed_clock.reset();
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         // VERA: the match's menus' picture (`prepare_in_game_pictures`).
         state.shell_art.release_in_game_pictures();
     }
@@ -1555,8 +1554,8 @@ impl App {
             return;
         };
         let (x, y) = (
-            state.match_state.input.cursor_x as i32,
-            state.match_state.input.cursor_y as i32,
+            state.match_state.input.cursor_x() as i32,
+            state.match_state.input.cursor_y() as i32,
         );
         let layout = shell_layout::launcher_options_layout(
             &state.platform,

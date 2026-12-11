@@ -43,15 +43,19 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::AppState;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::movies_page::MoviesPage;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::shell_art::ShellArt;
+#[cfg(not(target_os = "android"))]
 use crate::app::maps::Maps;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::Ime;
 
-pub(crate) use crate::app::state::platform::ime::{COMPOSITION_RGB, ImeState, ImeTarget};
+use crate::app::types::ImeTarget;
 
 /// The edit that takes keys now, with its rectangle in window pixels.
 /// The dialogs the key dispatch serves first leave none.
@@ -195,7 +199,7 @@ fn edit_target<R>(
                 match_state.cheat_panel(),
                 match_state.match_presentation.in_game_menu.is_open(),
                 match_state.paused(),
-                crate::app::input::campaign_input::is_locked(match_state),
+                match_state.is_input_locked(),
             ),
         ),
         (
@@ -203,7 +207,7 @@ fn edit_target<R>(
             crate::app::input::messages::ime_edit_rect(
                 renderer,
                 &frontend.screen,
-                &match_state.match_presentation,
+                &match_state.messages,
             ),
         ),
         (
@@ -273,14 +277,14 @@ fn edit_target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
         state.match_state.cheat_panel(),
         state.match_state.match_presentation.in_game_menu.is_open(),
         state.match_state.paused(),
-        crate::app::input::campaign_input::is_locked(&state.match_state),
+        state.match_state.is_input_locked(),
     ) {
         return Some((ImeTarget::CheatPanel, rect));
     }
     if let Some(rect) = crate::app::input::messages::ime_edit_rect(
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.messages,
     ) {
         return Some((ImeTarget::InGameChat, rect));
     }
@@ -725,8 +729,10 @@ mod android {
                 .cheat_panel()
                 .focused_field_ime_state()
                 .map(|(text, caret, byte_only)| (text.to_owned(), caret, false, byte_only)),
-            ImeTarget::InGameChat => crate::app::input::messages::ime_edit_state(state)
-                .map(|(text, caret)| (text, caret, false, false)),
+            ImeTarget::InGameChat => {
+                crate::app::input::messages::ime_edit_state(&state.match_state.messages)
+                    .map(|(text, caret)| (text, caret, false, false))
+            }
             ImeTarget::Gui => {
                 let (_, edit) = gui_edit(state)?;
                 Some((edit.text, edit.caret, edit.secret, edit.byte_only))
@@ -845,7 +851,7 @@ mod android {
     fn backspace(state: &mut AppState, focused: ImeTarget) {
         match focused {
             ImeTarget::CheatPanel => state.match_state.cheat_panel_mut().backspace_focused(),
-            ImeTarget::InGameChat => crate::app::input::chat::backspace(state),
+            ImeTarget::InGameChat => crate::app::input_driver::chat_backspace(state),
             ImeTarget::Gui => gui_key(state, Some(winit::keyboard::KeyCode::Backspace), None),
         }
     }
@@ -862,7 +868,7 @@ pub(crate) fn event(state: &mut AppState, event: Ime) {
                 .map_or(composition.len(), |prefix| prefix.encode_utf16().count());
             state.platform.ime.set_preedit(composition, cursor);
             if target(state).is_some_and(|(target, _)| target == ImeTarget::InGameChat) {
-                crate::app::input::chat::composition_changed(
+                crate::app::input_driver::chat_composition_changed(
                     &state.platform.ime,
                     &mut state.match_state,
                 );
@@ -884,7 +890,7 @@ fn commit(state: &mut AppState, text: &str) {
         Some(ImeTarget::CheatPanel) => {
             state.match_state.cheat_panel_mut().insert_text(text);
         }
-        Some(ImeTarget::InGameChat) => crate::app::input::chat::commit_text(state, text),
+        Some(ImeTarget::InGameChat) => crate::app::input_driver::chat_commit_text(state, text),
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::LanLobbyChat) => crate::app::shell_lan::key_press(state, None, Some(text)),
         #[cfg(not(target_os = "android"))]

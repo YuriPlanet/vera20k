@@ -120,7 +120,7 @@ impl MapBuildingPlacementObservation {
         Self {
             current: view.current.map(target),
             saved_retry: view.saved_retry.map(target),
-            current_preview: input.building_placement_preview.as_ref().map(|preview| {
+            current_preview: input.building_placement_preview().map(|preview| {
                 MapPlacementPreviewObservation {
                     origin: [preview.rx, preview.ry],
                     foundation: [preview.width, preview.height],
@@ -221,12 +221,12 @@ impl MapLocalInputObservation {
         let gadgets = &match_state.match_presentation.sidebar_gadget_state;
         let main_rng = sim.rng_views().main;
         Self {
-            camera_top_left: [input.camera_x, input.camera_y],
-            camera_zoom: input.zoom_level,
-            follow_target: input.follow_target,
+            camera_top_left: [input.camera_x(), input.camera_y()],
+            camera_zoom: input.zoom_level(),
+            follow_target: input.follow_target(),
             repair_mode: gadgets.repair_mode_on,
             sell_mode: gadgets.sell_mode_on,
-            targeting: input.targeting_mode.as_ref().map(|mode| {
+            targeting: input.targeting_mode().map(|mode| {
                 let (kind, type_id) = match mode {
                     TargetingMode::BuildingPlacement(target) => {
                         ("building_placement", target.type_id())
@@ -243,7 +243,7 @@ impl MapLocalInputObservation {
                 sim.interner(),
             )),
             main_rng_cursor: [main_rng.index_a, main_rng.index_b],
-            selection_voice_enabled: input.selection_voice_enabled,
+            selection_voice_enabled: input.selection_voice_enabled(),
             selection_voice_requests: match_state
                 .match_audio
                 .sound_events
@@ -265,8 +265,8 @@ impl MapLocalInputObservation {
                 &input.category_navigation,
             ),
             hud_messages: match_state
-                .match_presentation
-                .message_list
+                .messages
+                .list()
                 .messages()
                 .iter()
                 .map(|message| message.text.clone())
@@ -291,10 +291,10 @@ impl MapInputObservation {
             selected_ids: crate::app::input::dispatch::selected_stable_ids_in_order(
                 Some(sim),
                 rules,
-                &match_state.input.selection_order,
-                match_state.input.selection_order_pending,
+                match_state.input.selection_order(),
+                match_state.input.selection_order_pending(),
             ),
-            selection_pending: match_state.input.selection_order_pending,
+            selection_pending: match_state.input.selection_order_pending(),
             target_line_remaining: lines.remaining_frames(sim.session().binary_frame()),
             target_line_active: lines.is_selected_action_active(sim.session().binary_frame()),
             planning_active: match_state.input.planning.active(),
@@ -854,7 +854,8 @@ impl MapKeyboardGestureReceipt {
         key_edge: Option<MapKeyEdge>,
     ) -> Result<Self> {
         use crate::app::input::hotkeys::{self, HotkeyResolution};
-        use crate::app::input::keyboard::{InGameKeyEdge, in_game_key_edge};
+        use crate::app::input_driver::in_game_key_edge;
+        use crate::app::types::InGameKeyEdge;
         use winit::event::ElementState;
         use winit::keyboard::KeyLocation;
         ensure!(
@@ -878,7 +879,7 @@ impl MapKeyboardGestureReceipt {
         let resolution = state.match_state.input.hotkey_bindings.resolve_event(
             &logical,
             location,
-            state.match_state.input.hotkey_modifiers,
+            state.match_state.input.hotkey_modifiers(),
         );
         if key_edge.is_some() {
             ensure!(
@@ -916,11 +917,11 @@ impl MapKeyboardGestureReceipt {
                 key_edge == Some(MapKeyEdge::Repeat),
             );
         }
-        let press_held = state.match_state.input.keys_held.contains(&physical);
+        let press_held = state.match_state.input.is_key_held(physical);
         if key_edge.is_none() || key_edge == Some(MapKeyEdge::Released) {
             edge(state, ElementState::Released, false);
         }
-        let release_cleared = !state.match_state.input.keys_held.contains(&physical);
+        let release_cleared = !state.match_state.input.is_key_held(physical);
         literal_modifier_edges(
             &mut state.platform,
             &mut state.match_state.input,
@@ -931,7 +932,7 @@ impl MapKeyboardGestureReceipt {
             (key_edge == Some(MapKeyEdge::Released) || press_held)
                 && (matches!(key_edge, Some(MapKeyEdge::Pressed | MapKeyEdge::Repeat))
                     || release_cleared)
-                && state.match_state.input.hotkey_modifiers.is_empty(),
+                && state.match_state.input.hotkey_modifiers().is_empty(),
             "key gesture did not traverse ordinary held-key edges"
         );
         ensure!(

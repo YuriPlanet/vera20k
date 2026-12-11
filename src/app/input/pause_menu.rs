@@ -700,7 +700,7 @@ pub(crate) fn chat_command(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     want: bool,
@@ -710,17 +710,18 @@ pub(crate) fn chat_command(
     if let Some(label) = answer
         && (!ask || request_multiplayer_pause(&platform.window, match_state, want))
     {
-        crate::app::input::messages::post_chat_command_answer(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
+        );
+        crate::app::input::messages::post_chat_command_answer(
+            &mut ctx,
+            sounds,
             &crate::i18n::tr(label),
         );
     }
@@ -1502,7 +1503,7 @@ fn resume_internet_events(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
@@ -1532,21 +1533,19 @@ fn resume_internet_events(
         now_bucket,
         relay_paced,
     );
-    let Some(owner) = crate::app::input::commands::preferred_local_owner(match_state) else {
+    let Some(owner) = crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime) else {
         return;
     };
     // Resume4F1595..4F167A emits latency first, then speed. The limiters above
     // have already advanced even when OutList refuses either event.
     if let Some(value) = resume.latency_fudge {
-        crate::app::input::commands::schedule_command(
+        match_state.schedule_command(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
             sounds,
             settings,
             &owner,
@@ -1554,15 +1553,13 @@ fn resume_internet_events(
         );
     }
     if let Some(speed) = resume.game_speed {
-        crate::app::input::commands::schedule_command(
+        match_state.schedule_command(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
             sounds,
             settings,
             &owner,

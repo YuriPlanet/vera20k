@@ -1473,7 +1473,7 @@ impl Listed {
             listed.ids.push(object.id);
             listed
                 .spans
-                .push(crate::app::presentation::display_members::ScreenSpan::of(
+                .push(crate::app::presentation::display_members::screen_span_of(
                     object,
                 ));
             if object.category() == EntityCategory::Structure {

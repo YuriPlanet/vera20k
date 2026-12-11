@@ -26,7 +26,6 @@ use std::path::{Path, PathBuf};
 use crate::sim::replay::ReplayLog;
 
 /// App-owned diagnostic recording state for the running match.
-#[derive(Default)]
 pub struct MatchDiagnosticsState {
     /// The active diagnostic segment; `None` between segments. Opened lazily
     /// by the frame loop, closed by the lifecycle flush points above.
@@ -39,9 +38,46 @@ pub struct MatchDiagnosticsState {
     replay_artifact_sha256: Option<String>,
     /// The startup refusal the active segment already logged.
     replay_startup_refusal: Option<String>,
+    /// Epoch for the tooltip/message/beacon/timer wall-clock (`presentation_now_ms`
+    /// = elapsed since match-diagnostics construction).
+    wall_clock_epoch: crate::util::time::Instant,
     /// Deferred F10/V fog-toggle request when a threaded tick was in flight.
     #[cfg(feature = "debug-tools")]
     pending_toggle_reveal: bool,
+}
+
+impl Default for MatchDiagnosticsState {
+    fn default() -> Self {
+        Self {
+            replay_log: None,
+            command_executions: None,
+            actor_presentation: Default::default(),
+            replay_playback: None,
+            replay_capture_output: None,
+            replay_artifact_sha256: None,
+            replay_startup_refusal: None,
+            wall_clock_epoch: crate::util::time::Instant::now(),
+            #[cfg(feature = "debug-tools")]
+            pending_toggle_reveal: false,
+        }
+    }
+}
+
+impl MatchDiagnosticsState {
+    /// Monotonic presentation wall-clock milliseconds for tooltips, messages,
+    /// beacon labels, and superweapon timers. Deterministic captures override
+    /// it from the committed simulation tick.
+    pub fn presentation_now_ms(
+        &self,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    ) -> u64 {
+        crate::app::diagnostics::state::diagnostic_presentation_ms(
+            diag,
+            sim_runtime.committed_tick(),
+        )
+        .unwrap_or_else(|| self.wall_clock_epoch.elapsed().as_millis() as u64)
+    }
 }
 
 enum ReplayPlaybackState {

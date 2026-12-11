@@ -461,8 +461,7 @@ impl App {
         state.frontend.shell_first_paint_slide = None;
         state.shell_art.clear_map_preview();
         crate::app::loading::pump::begin_loading(state, request);
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         Ok(())
     }
 

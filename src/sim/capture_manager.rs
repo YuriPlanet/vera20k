@@ -2106,9 +2106,9 @@ impl Simulation {
             return;
         };
         let (rx, ry, sub_x, sub_y, _) = location.to_cell_sub_z();
-        self.sound_events.emit(SimSoundEvent::VocAt {
+        self.sound_events.emit(SimSoundEvent::TacticalVocAt {
             sound_id: rules.sound_name(sound),
-            audible_to: Some([firer_owner, target_owner.unwrap_or(firer_owner)]),
+            audible_to: [firer_owner, target_owner.unwrap_or(firer_owner)],
             rx,
             ry,
             sub_x,
@@ -2540,11 +2540,18 @@ impl Simulation {
                     let audience = controller_owner
                         .filter(|_| rules.npatch_fixes())
                         .map(|controller| [controller, original_owner]);
-                    let event = SimSoundEvent::voc_at_for(
-                        rules.sound_name(sound),
-                        audience,
-                        &victim.position,
-                    );
+                    let event = match audience {
+                        Some(houses) => SimSoundEvent::tactical_voc_at(
+                            rules.sound_name(sound),
+                            houses,
+                            &victim.position,
+                        ),
+                        None => SimSoundEvent::voc_at_for(
+                            rules.sound_name(sound),
+                            None,
+                            &victim.position,
+                        ),
+                    };
                     self.sound_events.emit(event);
                 }
             }

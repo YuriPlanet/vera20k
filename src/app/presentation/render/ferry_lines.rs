@@ -22,7 +22,20 @@ const REFUSED_RGB: [u8; 3] = [255, 64, 51];
 /// finished ground and before the buildings and objects, which cover them.
 pub(super) fn build_rings(match_state: &MatchState, view: TacticalViewport) -> Vec<SurfaceStroke> {
     let mut out = Vec::new();
-    for ring in crate::app::input::ferry::marks(match_state) {
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
+    let is_selected = |id| {
+        frame
+            .as_deref()
+            .and_then(|frame| frame.object(id))
+            .is_some_and(|entity| entity.selection.is_selected())
+    };
+    for ring in crate::app::input::ferry::marks(
+        &match_state.input,
+        &match_state.sim_runtime,
+        is_selected,
+    ) {
         let rgb = if ring.refused {
             REFUSED_RGB
         } else if ring.drop {
@@ -90,7 +103,25 @@ pub(super) fn build_paths(
     wall_ms: u32,
 ) -> Vec<SurfaceStroke> {
     let mut out = Vec::new();
-    let paths = crate::app::input::ferry::waypoint_paths(match_state);
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
+    let paths = crate::app::input::ferry::waypoint_paths(
+        &match_state.input,
+        &match_state.sim_runtime,
+        |id| {
+            frame
+                .as_deref()
+                .and_then(|frame| frame.object(id))
+                .is_some_and(|entity| entity.selection.is_selected())
+        },
+        |id| {
+            frame
+                .as_deref()
+                .and_then(|frame| frame.object(id))
+                .map(|entity| (entity.position.rx(), entity.position.ry()))
+        },
+    );
     if paths.is_empty() {
         return out;
     }

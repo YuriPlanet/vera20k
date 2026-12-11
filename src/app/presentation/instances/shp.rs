@@ -126,7 +126,7 @@ pub(crate) fn shp_inputs<'a>(
 ) -> Option<ShpInputs<'a>> {
     let runtime = match_state.sim_runtime.presentation()?;
     let presentation = &match_state.match_presentation;
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let building_viewport = crate::app::presentation::render::tactical_world_view(
         platform,
         renderer,
@@ -160,7 +160,7 @@ pub(crate) fn shp_inputs<'a>(
             renderer.render_width(&frontend.screen),
             renderer.render_height(&frontend.screen),
         ],
-        zoom: match_state.input.zoom_level,
+        zoom: match_state.input.zoom_level(),
         building_viewport,
         axis: depth_axis(&match_state.match_presentation),
         local_owner,
@@ -608,7 +608,7 @@ pub(crate) fn shp_visitor<'a>(
                 entity,
                 local_owner_id,
                 sim.fog(),
-                ignore_visibility,
+                ignore_visibility || sim.viewer_is_defeated(local_owner_id),
                 sim.session().binary_frame(),
                 remap_row,
                 observer,
@@ -2470,7 +2470,7 @@ pub(crate) fn build_building_anim_instances(
         return;
     };
     let grid = match_state.match_presentation.lighting.grid();
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner
         .as_deref()
         .and_then(|name| sim.interner().get(name));
@@ -2486,10 +2486,10 @@ pub(crate) fn build_building_anim_instances(
                 })
     };
     let axis = depth_axis(&match_state.match_presentation);
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     let viewport = [
-        match_state.input.camera_x,
-        match_state.input.camera_y,
+        match_state.input.camera_x(),
+        match_state.input.camera_y(),
         renderer.render_width(&frontend.screen) as f32 / zoom,
         renderer.render_height(&frontend.screen) as f32 / zoom,
     ];

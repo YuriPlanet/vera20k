@@ -189,7 +189,7 @@ pub(super) fn scout(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     land: &[&Own],
     buildings: &[(u64, (u16, u16), InternedId)],
     unexplored: &[(u16, u16)],

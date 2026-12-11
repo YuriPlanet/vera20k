@@ -1076,6 +1076,15 @@ impl RuleSet {
         self.general.enter_grinder_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "EnterGrinderSound", None));
+        self.general.psychic_dominator_activate_sound = ini.section("AudioVisual").and_then(
+            |section| sounds.read_rules_reference(section, "PsychicDominatorActivateSound", None),
+        );
+        self.general.genetic_mutator_activate_sound = ini.section("AudioVisual").and_then(
+            |section| sounds.read_rules_reference(section, "GeneticMutatorActivateSound", None),
+        );
+        self.general.slaves_free_sound = ini
+            .section("AudioVisual")
+            .and_then(|section| sounds.read_rules_reference(section, "SlavesFreeSound", None));
         self.general.sinking_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "SinkingSound", None));

@@ -271,8 +271,8 @@ pub(super) fn build_world_instances(
         crate::render::terrain_instances::build_visible_instances(
             grid,
             Some(match_state.match_presentation.lighting.grid()),
-            match_state.input.camera_x,
-            match_state.input.camera_y,
+            match_state.input.camera_x(),
+            match_state.input.camera_y(),
             sw,
             sh,
             uv_fn,
@@ -383,7 +383,7 @@ pub(super) fn build_world_instances(
         match_state.sim_runtime.presentation(),
         cached_frame.as_deref(),
     ) {
-        let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+        let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
         let shp_inputs = instances::shp_inputs(
             platform,
             renderer,
@@ -520,23 +520,23 @@ pub(super) fn build_world_instances(
                 platform,
                 renderer,
                 &frontend.screen,
-                &match_state.match_presentation,
+                &match_state.match_presentation.sidebar_layout_spec,
                 settings,
             );
-            let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state)
+            let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
                 .and_then(|name| runtime.simulation.interner().get(&name));
             instances::DisplayEffectInputs {
                 unit_motion: Some(&presentation.unit_motion),
                 sim: &runtime.simulation,
                 frame,
                 rules: &runtime.resources.rules,
-                camera: [match_state.input.camera_x, match_state.input.camera_y],
+                camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                 render_size: [
                     renderer.render_width(&frontend.screen),
                     renderer.render_height(&frontend.screen),
                 ],
                 tactical: [x, y, width, height],
-                zoom: match_state.input.zoom_level,
+                zoom: match_state.input.zoom_level(),
                 axis: instances::depth_axis(&match_state.match_presentation),
                 z_seed: renderer.native_z_seed.seed(),
                 atlas: presentation.sprite_atlas.as_ref(),
@@ -630,7 +630,7 @@ pub(super) fn build_world_instances(
     // storage order and atlas identity never determine their submission order.
     // The frame's cursor pick serves the group labels and every health bar:
     // both read the hover flag the cursor's action target sets.
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let hovered = crate::app::presentation::ui_overlays::health_hover_target(hover);
     let mut group_labels = build_control_group_status_instances(
         platform,
@@ -681,9 +681,9 @@ pub(super) fn build_world_instances(
                     hovered,
                     local_owner.as_deref(),
                     crate::app::presentation::ui_overlays::StatusViewport {
-                        camera: [match_state.input.camera_x, match_state.input.camera_y],
+                        camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                         size: [sw, sh],
-                        zoom: match_state.input.zoom_level,
+                        zoom: match_state.input.zoom_level(),
                         ignore_visibility: match_state.sandbox_full_visibility,
                     },
                     settings.health_bars(),
@@ -716,7 +716,7 @@ pub(super) fn build_world_instances(
                     )
                 {
                     let font = &renderer.bit_font;
-                    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+                    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
                     let coord = entity.hud.get_coords;
                     let (base_x, base_y) =
                         crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
@@ -765,9 +765,9 @@ pub(super) fn build_world_instances(
                             hovered,
                             local_owner.as_deref(),
                             crate::app::presentation::ui_overlays::StatusViewport {
-                                camera: [match_state.input.camera_x, match_state.input.camera_y],
+                                camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                                 size: [sw, sh],
-                                zoom: match_state.input.zoom_level,
+                                zoom: match_state.input.zoom_level(),
                                 ignore_visibility: match_state.sandbox_full_visibility,
                             },
                             true,
@@ -836,11 +836,7 @@ pub(super) fn build_world_instances(
         let sim = &rt.simulation;
         if let Some(viewer) = instances::translucent_fog_viewer(config, match_state, sim) {
             let rules = &rt.resources.rules;
-            let fog_of_war = sim.session().game_options().fog_of_war
-                && !sim
-                    .houses()
-                    .get(&viewer)
-                    .is_some_and(|house| house.is_defeated());
+            let fog_of_war = sim.effective_fog_of_war(Some(viewer));
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
                 instances::translucent_fog_conceals(
                     sim,
@@ -952,7 +948,8 @@ pub(super) fn build_world_instances(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     for instance in object_layers
@@ -1005,7 +1002,7 @@ pub(super) fn build_world_instances(
     ) {
         (Some(ui), Some(runtime), Some(frame)) => {
             let sim = &runtime.simulation;
-            let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+            let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
             let view = crate::app::ui_modules::field::FieldView {
                 unit_motion: &match_state.match_presentation.unit_motion,
                 sim,
@@ -1020,9 +1017,9 @@ pub(super) fn build_world_instances(
                     .and_then(|name| sim.interner().get(name)),
                 hovered: crate::app::presentation::ui_overlays::health_hover_target(hover),
                 viewport: crate::app::presentation::ui_overlays::StatusViewport {
-                    camera: [match_state.input.camera_x, match_state.input.camera_y],
+                    camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                     size: [sw, sh],
-                    zoom: match_state.input.zoom_level,
+                    zoom: match_state.input.zoom_level(),
                     ignore_visibility: match_state.sandbox_full_visibility,
                 },
             };
@@ -1111,7 +1108,7 @@ fn build_pixel_fx_sparkle_instances(
             match_state.match_presentation.in_game_options.detail_level,
         );
 
-    let local_owner_name = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner_name = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = match (match_state.sandbox_full_visibility, &local_owner_name) {
         (false, Some(owner)) => sim.interner().get(owner),
         _ => None,
@@ -1127,8 +1124,8 @@ fn build_pixel_fx_sparkle_instances(
         overlay_registry,
         occupancy: sim.occupancy(),
         fog: sim.fog(),
-        camera_x: match_state.input.camera_x,
-        camera_y: match_state.input.camera_y,
+        camera_x: match_state.input.camera_x(),
+        camera_y: match_state.input.camera_y(),
         viewport_w: sw,
         viewport_h: sh,
         map_size,
@@ -1206,8 +1203,8 @@ fn build_smudge_instances(
         match_state.match_presentation.lighting.grid(),
         &lookup,
         atlas.art_extent(),
-        match_state.input.camera_x,
-        match_state.input.camera_y,
+        match_state.input.camera_x(),
+        match_state.input.camera_y(),
         sw,
         sh,
     )
@@ -1320,7 +1317,7 @@ pub(super) fn prepare_minimap(
     let hd_scale = settings
         .draws_hd_radar(platform.capture.choices())
         .then(|| {
-            crate::app::state::sidebar_frame(
+            crate::app::presentation::sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
@@ -1369,10 +1366,8 @@ pub(super) fn update_minimap(
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
             let viewer = local_owner.and_then(|owner| view.interner().get(owner));
-            let viewer_defeated = viewer
-                .or_else(|| view.session().current_house())
-                .and_then(|house| view.houses().get(&house))
-                .is_some_and(|house| house.is_defeated());
+            let effective_fog_of_war =
+                view.effective_fog_of_war(viewer.or_else(|| view.session().current_house()));
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
                     renderer.gpu.device(),
@@ -1401,7 +1396,7 @@ pub(super) fn update_minimap(
                         .as_ref()
                         .map(|art| (art, beacon_draws.as_slice())),
                     presentation.relation_color_generation,
-                    translucent_fog && view.session().game_options().fog_of_war && !viewer_defeated,
+                    translucent_fog && effective_fog_of_war,
                 ),
             )
         });
@@ -1444,10 +1439,10 @@ pub(super) fn build_ui_instances(
         cursor,
     );
     let drag = match &match_state.match_presentation.selection_overlay {
-        Some(o) => o.build_drag_rect(
-            &match_state.input.selection_state,
-            match_state.input.camera_x,
-            match_state.input.camera_y,
+        Some(o) => o.build_drag_rect_from(
+            match_state.input.selection_state.drag_rect(),
+            match_state.input.camera_x(),
+            match_state.input.camera_y(),
         ),
         None => Vec::new(),
     };
@@ -1484,7 +1479,7 @@ pub(super) fn build_ui_instances(
     // The drained action stores go onto the whole logical surface, whose
     // pixels start at the frame's corner: the view's camera less the
     // battlefield's corner, which is the stored camera rounded as the view's.
-    let camera = [input.camera_x, input.camera_y].map(|v| v.round() as i32);
+    let camera = [input.camera_x(), input.camera_y()].map(|v| v.round() as i32);
     // All path, planning and rally pixels go onto the world surface in world
     // pixels. Its camera owns the scale (each world pixel a block of the
     // camera's zoom, `docs/en/zoom-one-pass.md`). Pre-scaling individual spans
@@ -1518,8 +1513,8 @@ pub(super) fn build_ui_instances(
     // DSurface4C0750's dashed stores read the A plane on the GPU, whose
     // pixels (like the surface lines') start at the floored camera.
     let a_offset = [
-        camera[0] - input.camera_x.floor() as i32,
-        camera[1] - input.camera_y.floor() as i32,
+        camera[0] - input.camera_x().floor() as i32,
+        camera[1] - input.camera_y().floor() as i32,
     ];
     let mut tactical_line_calls = Vec::new();
     let mut after_entity = |id, strokes: &mut Vec<SurfaceStroke>| {
@@ -1580,7 +1575,7 @@ pub(super) fn build_ui_instances(
             ),
             &cursor.selected,
             &match_state.match_presentation.house_color_map,
-            preferred_local_owner(match_state).as_deref(),
+            preferred_local_owner(&match_state.sim_runtime).as_deref(),
             view,
         );
 
@@ -1614,15 +1609,15 @@ pub(crate) fn tactical_world_view(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     // The world camera carries the wheel zoom (`docs/en/zoom-one-pass.md`), so
     // the view is in world pixels: the frame's battlefield divided by the
     // zoom. At zoom 1 it is the frame's.
     tactical_world_viewport(
-        [input.camera_x, input.camera_y],
-        world_pixels([x, y, width, height], input.zoom_level),
+        [input.camera_x(), input.camera_y()],
+        world_pixels([x, y, width, height], input.zoom_level()),
     )
 }
 
@@ -1706,12 +1701,13 @@ fn build_placement_preview(
         cells: Vec::new(),
         ghost: Vec::new(),
     };
-    let current = match_state.input.building_placement_preview.as_ref();
+    let current = match_state.input.building_placement_preview();
     let cursor_in = crate::app::input::camera::cursor_over_battlefield(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let draws = crate::render::selection_overlay::placement_cell_draws(
@@ -1801,7 +1797,7 @@ fn build_placement_ghost(
     let Some(assets) = process_assets.manager() else {
         return Vec::new();
     };
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     // The placement ghost is a building of the local player's, so it follows
     // the relation colours like the finished building will.
     let remap_house = local_owner
@@ -1872,7 +1868,7 @@ pub(super) fn build_sidebar_instances(
                     > 2
             })
             .and_then(|chrome| chrome.accent());
-        let frame = crate::app::state::sidebar_frame(
+        let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
@@ -1925,14 +1921,15 @@ pub(super) fn build_sidebar_instances(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let tactical_center_cell = crate::app::input::camera::tactical_centre_cell(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &match_state.input,
+        match_state.camera_world(),
         settings,
     );
     // The side text colour the layout gives (`[Money] Color=`).
@@ -1966,7 +1963,7 @@ pub(super) fn build_sidebar_instances(
                 .match_presentation
                 .frame(&match_state.sim_runtime);
             let frame = cached_frame.as_deref();
-            let player = crate::app::input::commands::preferred_local_owner_name(match_state);
+            let player = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
             let player =
                 sim.and_then(|sim| player.as_deref().and_then(|name| sim.interner().get(name)));
             let rules = crate::app::shell_rules::active_rules(
@@ -1989,8 +1986,8 @@ pub(super) fn build_sidebar_instances(
         match &mut match_state.match_presentation.minimap {
             Some(mm) => {
                 let quad = mm.build_minimap_instance_in_rect(
-                    match_state.input.camera_x,
-                    match_state.input.camera_y,
+                    match_state.input.camera_x(),
+                    match_state.input.camera_y(),
                     minimap_rect.x,
                     minimap_rect.y,
                     minimap_rect.w,
@@ -2011,12 +2008,12 @@ pub(super) fn build_sidebar_instances(
                     .to_vec();
                 let mut viewport_rect = sidebar_surface.map_or_else(Vec::new, |sidebar_surface| {
                     mm.build_viewport_rect_in_rect(
-                        match_state.input.camera_x,
-                        match_state.input.camera_y,
+                        match_state.input.camera_x(),
+                        match_state.input.camera_y(),
                         tactical_center_cell,
                         tactical_w as i32,
                         tactical_h as i32,
-                        match_state.input.zoom_level,
+                        match_state.input.zoom_level(),
                         minimap_rect.x,
                         minimap_rect.y,
                         minimap_rect.w,
@@ -2027,8 +2024,8 @@ pub(super) fn build_sidebar_instances(
                 });
                 let content_boundary = sidebar_surface.map_or_else(Vec::new, |sidebar_surface| {
                     mm.build_content_boundary_in_rect(
-                        match_state.input.camera_x,
-                        match_state.input.camera_y,
+                        match_state.input.camera_x(),
+                        match_state.input.camera_y(),
                         minimap_rect.x,
                         minimap_rect.y,
                         minimap_rect.w,
@@ -2040,8 +2037,8 @@ pub(super) fn build_sidebar_instances(
                 // VERA: the client modules' map markers on the radar.
                 if let Some(markers) = markers {
                     viewport_rect.extend(mm.build_marker_dots_in_rect(
-                        match_state.input.camera_x,
-                        match_state.input.camera_y,
+                        match_state.input.camera_x(),
+                        match_state.input.camera_y(),
                         minimap_rect.x,
                         minimap_rect.y,
                         minimap_rect.w,
@@ -2174,7 +2171,7 @@ pub(super) fn build_sidebar_instances(
                 &mut huds.status,
                 &renderer.bit_font,
                 houses,
-                [match_state.input.camera_x, match_state.input.camera_y],
+                [match_state.input.camera_x(), match_state.input.camera_y()],
             );
         }
     }
@@ -2213,7 +2210,7 @@ pub(super) fn build_sidebar_instances(
             money.align,
             // The layout's `[Money] Color=`.
             crate::render::sidebar_text::native_outline_from(layout_spec.side_text),
-            [match_state.input.camera_x, match_state.input.camera_y],
+            [match_state.input.camera_x(), match_state.input.camera_y()],
         );
     }
     for hud in [&mut huds.status, &mut huds.queue, &mut huds.label] {
@@ -2238,7 +2235,7 @@ pub(super) fn build_sidebar_instances(
     layout_parts.draw(
         &placed,
         ready_tint,
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         &renderer.bit_font,
     );
     status_text.extend_from_slice(layout_parts.texts());
@@ -2265,10 +2262,10 @@ pub(super) fn build_sidebar_instances(
             && !platform.capture.running()
             && settings.effective_left_sw_bar();
         let theme = match_state.match_presentation.sidebar_layout_spec.theme;
-        let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
+        let cursor = (match_state.input.cursor_x(), match_state.input.cursor_y());
         let camera = [
-            match_state.input.camera_x.round(),
-            match_state.input.camera_y.round(),
+            match_state.input.camera_x().round(),
+            match_state.input.camera_y().round(),
         ];
         let rules = crate::app::shell_rules::active_rules(
             rules_source,
@@ -2334,8 +2331,8 @@ pub(super) fn build_sidebar_instances(
         crate::ui::sidebar::SidebarPart::Radar,
     );
     let origin = [
-        match_state.input.camera_x + radar_x,
-        match_state.input.camera_y + radar_y,
+        match_state.input.camera_x() + radar_x,
+        match_state.input.camera_y() + radar_y,
     ];
     let presentation = &mut match_state.match_presentation;
     if let (Some(radar), Some(mm)) = (
@@ -2550,8 +2547,8 @@ fn build_radar_anim_instance(
 
     vec![SpriteInstance {
         position: [
-            match_state.input.camera_x + position[0],
-            match_state.input.camera_y + position[1],
+            match_state.input.camera_x() + position[0],
+            match_state.input.camera_y() + position[1],
         ],
         size,
         uv_origin,

@@ -41,6 +41,12 @@ pub struct CrateRules {
     /// the Unit arm's tracked-vehicle ceiling (`0x00481C27`); negative means
     /// no ceiling.
     pub unit_crate_vehicle_cap: i32,
+    /// Phobos `[CrateRules] HealBaseNoScatter=` (`RulesExt`, default true):
+    /// a full-health HealBase receiver takes −1 instead of 0, so
+    /// `ReceiveDamage`'s SCATTER tail does not run. `Some(false)` restores
+    /// the stock 0-damage hit and its scatter. `None` means the key was not
+    /// read, which plays as true under Phobos and as the stock path otherwise.
+    pub heal_base_no_scatter: Option<bool>,
     /// Phobos `[CrateRules] FreeMCV.CreditsThreshold=` (`RulesExt`, default
     /// 1500): the `Available_Money()` floor in the MCV pre-empt.
     pub free_mcv_credits_threshold: i32,
@@ -100,6 +106,7 @@ impl Default for CrateRules {
             free_mcv_present: false,
             crate_only_on_land: false,
             unit_crate_vehicle_cap: 50,
+            heal_base_no_scatter: None,
             free_mcv_credits_threshold: 1500,
             wood_crate_img: None,
             crate_img: None,
@@ -209,6 +216,11 @@ impl CrateRules {
         self.unit_crate_vehicle_cap = crate::rules::phobos_switch::phobos_read(|| {
             section.read_phobos_int("UnitCrateVehicleCap", unit_crate_vehicle_cap)
         });
+        if let Some(no_scatter) = crate::rules::phobos_switch::phobos_read(|| {
+            section.read_bool_value("HealBaseNoScatter")
+        }) {
+            self.heal_base_no_scatter = Some(no_scatter);
+        }
         let free_mcv_credits_threshold = self.free_mcv_credits_threshold;
         self.free_mcv_credits_threshold = crate::rules::phobos_switch::phobos_read(|| {
             section.read_phobos_int("FreeMCV.CreditsThreshold", free_mcv_credits_threshold)
@@ -217,7 +229,7 @@ impl CrateRules {
 
     /// Hash only the 14 stock `[CrateRules]` fields in their original
     /// declaration order so stock `simulation_config_hash` stays identical.
-    /// Phobos's four crate fields enter the digest behind `rules.phobos()`.
+    /// Phobos's five crate fields enter the digest behind `rules.phobos()`.
     pub fn hash_stock<H: std::hash::Hasher>(&self, state: &mut H) {
         use std::hash::Hash;
         let Self {
@@ -225,6 +237,7 @@ impl CrateRules {
             free_mcv_present: _,
             crate_only_on_land: _,
             unit_crate_vehicle_cap: _,
+            heal_base_no_scatter: _,
             free_mcv_credits_threshold: _,
             wood_crate_img,
             crate_img,
@@ -356,20 +369,23 @@ mod tests {
     }
 
     /// `RulesExt::LoadFromINIFile` reads `CrateOnlyOnLand`,
-    /// `UnitCrateVehicleCap` and `FreeMCV.CreditsThreshold` after the stock
-    /// section; `FreeMCV` itself is the stock byte the Phobos hook reads.
+    /// `UnitCrateVehicleCap`, `HealBaseNoScatter` and
+    /// `FreeMCV.CreditsThreshold` after the stock section; `FreeMCV` itself is
+    /// the stock byte the Phobos hook reads.
     #[test]
     fn phobos_crate_globals_parse_the_written_keys() {
         let rules = parse(
             "[CrateRules]\n\
              CrateOnlyOnLand=yes\n\
              UnitCrateVehicleCap=-1\n\
+             HealBaseNoScatter=no\n\
              FreeMCV=no\n\
              FreeMCV.CreditsThreshold=2500\n",
         );
 
         assert!(rules.crate_only_on_land);
         assert_eq!(rules.unit_crate_vehicle_cap, -1);
+        assert_eq!(rules.heal_base_no_scatter, Some(false));
         assert!(rules.free_mcv_present);
         assert!(!rules.free_mcv);
         assert_eq!(rules.free_mcv_credits_threshold, 2500);
