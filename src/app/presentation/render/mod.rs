@@ -1781,14 +1781,19 @@ fn upload_to_gpu(
         &sidebar.left_sw_bar.badge_text,
         ui_camera,
     );
-    {
-        pool.upload("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome);
-        pool.upload("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo);
-        pool.upload("sw_sidebar_darken", &sidebar.sw_sidebar_darken);
-        pool.upload("sw_sidebar_gclock", &sidebar.sw_sidebar_gclock);
-        pool.upload("sw_sidebar_hover", &sidebar.sw_sidebar_hover);
-        pool.upload("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay);
-        pool.upload("sw_sidebar_text", &sidebar.sw_sidebar_text);
+    // Phobos SuperWeaponSidebar: screen-fixed, its positions carry the camera.
+    // A whole-map picture carries no screen-anchored UI (`map_picture`).
+    for (key, lane) in [
+        ("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome),
+        ("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo),
+        ("sw_sidebar_darken", &sidebar.sw_sidebar_darken),
+        ("sw_sidebar_gclock", &sidebar.sw_sidebar_gclock),
+        ("sw_sidebar_hover", &sidebar.sw_sidebar_hover),
+        ("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay),
+        ("sw_sidebar_text", &sidebar.sw_sidebar_text),
+    ] {
+        let lane: &[crate::render::batch::SpriteInstance] = if map_picture { &[] } else { lane };
+        pool.upload_following(key, lane, ui_camera);
     }
     // VERA `PerFactoryQueues=yes`: the bottom production bar, screen-fixed.
     let bar = &sidebar.per_factory;
