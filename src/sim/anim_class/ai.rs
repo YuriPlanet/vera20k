@@ -474,6 +474,58 @@ impl Simulation {
         if self.substrate.pending_delete.contains_object(&id) {
             return Ok(false);
         }
+        // Phobos `AnimExt::VeinAttackAI` (hook 0x4243BC): an `IsVeins=`
+        // animation owns its cell's veinhole attack, not CellAnim identity.
+        if config.is_veins {
+            let Some(location) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            ) else {
+                return Ok(false);
+            };
+            let plan = crate::sim::veinhole::plan_anim_attack(
+                &self.map,
+                &self.substrate,
+                &mut self.interner,
+                &self.session,
+                rules,
+                location,
+            );
+            if let Some(warhead) = plan.warhead {
+                let registry = rules.overlay_registry();
+                for target_id in plan.targets {
+                    let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                        target_id,
+                        plan.damage,
+                        0,
+                        crate::sim::combat::RAD_NO_ATTACKER,
+                        None,
+                        warhead,
+                        crate::sim::combat::ReceiverCallFlags {
+                            ignore_defenses: false,
+                            arg6: false,
+                        },
+                    );
+                    self.commit_direct_damage_receiver(
+                        rules,
+                        Some(registry),
+                        event,
+                        frame_effects,
+                    );
+                }
+            }
+            if !plan.keep_alive {
+                // `AnimClass::Limbo` clears the cell flag when the vein attack
+                // stops being valid, after this frame's damage loop.
+                self.terrain_objects.detach_vein_anim(plan.cell);
+                if let Some(anim) = self.substrate.anims.get_mut(id) {
+                    anim.runtime.inactive = true;
+                }
+                return Ok(false);
+            }
+        }
         // AnimAI4243BC..424427: compare the exact CellAnim type at virtual
         // GetCoords minus384 in XY. A mismatch writes inactive but falls
         // through this visit's frame/damage work; retirement is next visit.

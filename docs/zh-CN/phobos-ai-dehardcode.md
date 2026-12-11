@@ -2,6 +2,10 @@
 layout: default
 title: "可选的 Phobos 遭遇战 AI 去硬编码"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 遭遇战 AI 去硬编码

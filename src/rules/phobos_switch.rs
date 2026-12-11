@@ -20,7 +20,9 @@
 //! with the native TechnoType `Power` values), the AI's spare power (`[AI]
 //! EnablePowerSurplus`, `PowerSurplus.ScaleToDrainAmount`), the target zone
 //! scan (a TechnoType's `TargetZoneScanType`), the target scan/guard range (a
-//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the fly wobble switch
+//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the team-member
+//! considered-as list (a TechnoType's `TeamMember.ConsideredAs`), the fly
+//! wobble switch
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
 //! image swap (`[General] ArtImageSwap`), the airstrike flare colours
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
@@ -49,10 +51,10 @@
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
 //! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
-//! switch (`[General] DisableOveroptimizationInTargeting`), and the optional
-//! superweapon sidebar
-//! (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
-//! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
+//! switch (`[General] DisableOveroptimizationInTargeting`), the optional
+//! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
+//! a SuperWeaponType's sidebar keys), the timer blink colour (`[AudioVisual]
+//! TimerBlinkColorScheme`), and custom insignia (`[InsigniaTypes]`,
 //! the `[AudioVisual] DrawInsignia.*` and `[General]
 //! DisguiseBlinkingVisibility` globals, a country/house type's
 //! `DisguiseBlinkingVisibility`, and a TechnoType's `InsigniaFrames`,
@@ -63,14 +65,25 @@
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
 //! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
-//! and `OreGathering.FramesPerDir`), and the power plant enhancers (a
+//! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
+//! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
+//! overrides), the per-projectile gravity (a
+//! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
+//! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
+//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), and
+//! the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
 //! `ShowSpawnsPips`), crate improvements (`[CrateRules]` `CrateOnlyOnLand`,
 //! `UnitCrateVehicleCap`, `HealBaseNoScatter`, `FreeMCV.CreditsThreshold`, and
-//! a VehicleType's `CrateGoodie.RerollChance`), and the warhead animation enhancements (a
+//! a VehicleType's `CrateGoodie.RerollChance`), custom water wakes
+//! (`[General] Wake.Grapple`/`Wake.Sinking`, the four `[AudioVisual]`
+//! `*LocomotorMakesWake` switches and a TechnoType's
+//! `MakesWake`/`Wake`/`Wake.Grapple`/`Wake.Sinking`), the infantry auto-deploy
+//! key (`[General] InfantryAutoDeploy` and an InfantryType's
+//! `InfantryAutoDeploy`), and the warhead animation enhancements (a
 //! WarheadType's `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
 //! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
 //! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,

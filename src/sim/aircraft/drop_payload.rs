@@ -38,6 +38,11 @@
 //! coordinate, one lepton below it: no side step, Can_Enter_Cell or
 //! PlaceInfantryInCell. The success tail and the refusal are the same.
 //!
+//! Phobos replaces `FootClass`'s `SpawnParachuted` slot for Infantry and Unit.
+//! Its custom mission reads `[General] ParadropMission=`/`AIParadropMission=`
+//! and a TechnoType's nullable overrides; [`spawn_parachuted`] applies that
+//! only while [`RuleSet::phobos`] is on.
+//!
 //! Evidence: `tools/superweapon_oracle.py` sections `drop_payload` and
 //! `spawn_parachuted` run Drop_Payload and SpawnParachuted;
 //! `superweapon/paradrop_tests.rs` replays them. The landing coordinates
@@ -340,7 +345,8 @@ fn drop_passenger(
             object_placement_scope.depth(),
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities, &substrate.slave_managers,
+            &substrate.entities,
+            &substrate.slave_managers,
             interner,
             terrain_objects,
             session,
@@ -394,7 +400,14 @@ fn drop_passenger(
 /// @ 0x0050B730`, Queue_Mission at `0x00521788`/`0x00521798`), and a forced
 /// Paradrop action (Do_Action `0x21`, `0x005217A8`). UnitClass keeps the
 /// base slot (its vtable `0x007F5C70` +0xE8 is ObjectClass::Paradrop), so a
-/// Unit is only placed.
+/// Unit is only placed and keeps its current mission.
+///
+/// Phobos' `FootClass_Paradrop` replaces both the Infantry and Unit slots:
+/// after a successful SpawnParachuted it queues the house's human/AI mission,
+/// read from the TechnoType's `ParadropMission`/`AIParadropMission` or the
+/// `[General]` fallback, for an Infantry or Unit; only Infantry then plays its
+/// Paradrop sequence. That extension path runs only when [`RuleSet::phobos`]
+/// answers yes, leaving the stock branches above unchanged.
 pub(crate) fn spawn_parachuted(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -459,19 +472,44 @@ pub(crate) fn spawn_parachuted(
     let Some(rider) = sim.substrate.entities.get(passenger) else {
         return Ok(());
     };
-    if rider.category() != EntityCategory::Infantry {
+    let category = rider.category();
+    let rider_type = rider.type_ref();
+    let owner = rider.owner();
+    // Stock InfantryClass::SpawnParachuted queues Guard/Hunt itself; the
+    // UnitClass vtable's +0xE8 slot is ObjectClass::Paradrop, which only
+    // places the unit and leaves its current mission alone. Phobos replaces
+    // those two slots with FootClass_Paradrop, so with Phobos playing an
+    // Infantry or Unit takes its configured mission after the placement.
+    let phobos_foot =
+        rules.phobos() && matches!(category, EntityCategory::Infantry | EntityCategory::Unit);
+    if !phobos_foot && category != EntityCategory::Infantry {
         return Ok(());
     }
-    let human = owner_is_human(&sim.session, &sim.houses, rider.owner());
-    let mission = MissionId::from_known(if human {
-        MissionType::Guard
+    let human = owner_is_human(&sim.session, &sim.houses, owner);
+    let mission = if phobos_foot {
+        let type_missions = sim.interner.object_type(rider_type, rules);
+        let configured = if human {
+            type_missions
+                .and_then(|object| object.paradrop_mission())
+                .unwrap_or(rules.general.paradrop_mission)
+        } else {
+            type_missions
+                .and_then(|object| object.ai_paradrop_mission())
+                .unwrap_or(rules.general.ai_paradrop_mission)
+        };
+        MissionId::from_known(configured)
+    } else if human {
+        MissionId::from_known(MissionType::Guard)
     } else {
-        MissionType::Hunt
-    });
+        MissionId::from_known(MissionType::Hunt)
+    };
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::Queue(passenger, mission));
     if let Some(rider) = sim.substrate.entities.get_mut(passenger) {
         crate::sim::mission::authority::queue_entity_mission_deferred(rider, mission);
+    }
+    if category != EntityCategory::Infantry {
+        return Ok(());
     }
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::DoAction(passenger, DO_PARADROP, true));
@@ -1282,5 +1320,217 @@ mod tests {
             }
         );
         assert_eq!(chute_sounds(&sim.sound_events), vec![(50, 20)]);
+    }
+
+    /// Phobos' `FootClass_Paradrop` queues the configured mission after a
+    /// successful SpawnParachuted for a Unit too. `[General] Phobos=yes` uses
+    /// the global Guard/Hunt defaults; a TechnoType's nullable keys replace
+    /// them, and a type without a key inherits the global value.
+    #[test]
+    fn phobos_unit_paradrop_queues_configured_mission() {
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[General]\nPhobos=yes\n\
+                 [InfantryTypes]\n0=E1\n[VehicleTypes]\n0=MTNK\n1=MTNK2\n\
+                 [AircraftTypes]\n0=PDPLANE\n[BuildingTypes]\n\
+                 [E1]\nStrength=100\n\
+                 [MTNK]\nStrength=300\n\
+                 ParadropMission=Sleep\nAIParadropMission=Move\n\
+                 [MTNK2]\nStrength=300\n\
+                 [PDPLANE]\nStrength=400\nAmmo=100\n",
+            ),
+            &IniFile::empty(),
+        )
+        .expect("Phobos unit drop rules should parse");
+        assert!(rules.phobos());
+
+        for (kind, human, expected) in [
+            ("MTNK", true, MissionType::Sleep),
+            ("MTNK", false, MissionType::Move),
+            ("MTNK2", true, MissionType::Guard),
+            ("MTNK2", false, MissionType::Hunt),
+        ] {
+            let (rules, mut sim, owner) =
+                crate::sim::superweapon::chronosphere_tests::world_with(rules.clone(), 32, &[]);
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .set_is_human_for_test(human);
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .set_player_control_for_test(human);
+            let id = sim
+                .construct_object_limbo_at_height(
+                    kind,
+                    "Americans",
+                    16,
+                    16,
+                    0,
+                    0,
+                    &rules,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .unwrap_or_else(|| panic!("{kind} enters limbo"));
+
+            OBSERVED.with(|log| *log.borrow_mut() = Some(Vec::new()));
+            spawn_parachuted(
+                &mut sim,
+                &rules,
+                id,
+                DriveCoord {
+                    x: 16 * 256 + 128,
+                    y: 16 * 256 + 128,
+                    z: 0,
+                },
+                0,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap_or_else(|error| panic!("{kind} paradrops: {error:?}"));
+            let observed = OBSERVED.with(|log| log.borrow_mut().take()).unwrap();
+            let expected = MissionId::from_known(expected);
+            assert!(
+                observed.contains(&Observed::Queue(id, expected)),
+                "{kind} human={human}: {observed:?}"
+            );
+            assert!(
+                !observed
+                    .iter()
+                    .any(|call| matches!(call, Observed::DoAction(..))),
+                "a Unit plays no Paradrop action: {observed:?}"
+            );
+            let entity = sim.substrate.entities.get(id).unwrap();
+            assert!(
+                entity.mission.queued() == expected || entity.mission.current() == expected,
+                "{kind} human={human}: requested {expected:?}, current {:?}, queued {:?}",
+                entity.mission.current(),
+                entity.mission.queued()
+            );
+        }
+    }
+
+    /// Phobos' Infantry path keeps its `DO_PARADROP` action and uses the
+    /// TechnoType overrides just like the Unit path.
+    #[test]
+    fn phobos_infantry_paradrop_uses_configured_mission_and_action() {
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[General]\nPhobos=yes\nAIParadropMission=Hunt\n\
+                 [InfantryTypes]\n0=E1\n[VehicleTypes]\n\
+                 [AircraftTypes]\n0=PDPLANE\n[BuildingTypes]\n\
+                 [E1]\nStrength=100\nParadropMission=Area Guard\n\
+                 [PDPLANE]\nStrength=400\nAmmo=100\n",
+            ),
+            &IniFile::empty(),
+        )
+        .expect("Phobos infantry drop rules should parse");
+        assert!(rules.phobos());
+        for (human, expected) in [(true, MissionType::AreaGuard), (false, MissionType::Hunt)] {
+            let (rules, mut sim, owner) =
+                crate::sim::superweapon::chronosphere_tests::world_with(rules.clone(), 32, &[]);
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .set_is_human_for_test(human);
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .set_player_control_for_test(human);
+            let id = sim
+                .construct_object_limbo_at_height(
+                    "E1",
+                    "Americans",
+                    16,
+                    16,
+                    0,
+                    0,
+                    &rules,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .expect("E1 enters limbo");
+
+            OBSERVED.with(|log| *log.borrow_mut() = Some(Vec::new()));
+            spawn_parachuted(
+                &mut sim,
+                &rules,
+                id,
+                DriveCoord {
+                    x: 16 * 256 + 128,
+                    y: 16 * 256 + 128,
+                    z: 0,
+                },
+                0,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("E1 paradrops");
+            let observed = OBSERVED.with(|log| log.borrow_mut().take()).unwrap();
+            let expected = MissionId::from_known(expected);
+            assert!(
+                observed.contains(&Observed::Queue(id, expected)),
+                "human={human}: {observed:?}"
+            );
+            assert!(
+                observed.contains(&Observed::DoAction(id, DO_PARADROP, true)),
+                "Infantry still plays Paradrop: {observed:?}"
+            );
+        }
+    }
+
+    /// With Phobos off the Unit slot remains ObjectClass::Paradrop: it is
+    /// placed but receives no mission of its own, as the stock Ares/engine
+    /// path does.
+    #[test]
+    fn stock_unit_paradrop_leaves_its_mission_alone() {
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[InfantryTypes]\n0=E1\n[VehicleTypes]\n0=MTNK\n\
+                 [AircraftTypes]\n0=PDPLANE\n[BuildingTypes]\n\
+                 [E1]\nStrength=100\n[MTNK]\nStrength=300\n\
+                 [PDPLANE]\nStrength=400\nAmmo=100\n",
+            ),
+            &IniFile::empty(),
+        )
+        .expect("stock unit drop rules should parse");
+        assert!(!rules.phobos());
+        let (rules, mut sim, _owner) =
+            crate::sim::superweapon::chronosphere_tests::world_with(rules, 32, &[]);
+        let id = sim
+            .construct_object_limbo_at_height(
+                "MTNK",
+                "Americans",
+                16,
+                16,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("MTNK enters limbo");
+
+        OBSERVED.with(|log| *log.borrow_mut() = Some(Vec::new()));
+        spawn_parachuted(
+            &mut sim,
+            &rules,
+            id,
+            DriveCoord {
+                x: 16 * 256 + 128,
+                y: 16 * 256 + 128,
+                z: 0,
+            },
+            0,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("MTNK paradrops");
+        let observed = OBSERVED.with(|log| log.borrow_mut().take()).unwrap();
+        assert!(
+            !observed
+                .iter()
+                .any(|call| matches!(call, Observed::Queue(..) | Observed::DoAction(..))),
+            "{observed:?}"
+        );
+        assert_eq!(
+            sim.substrate.entities.get(id).unwrap().mission.queued(),
+            MissionId::NONE
+        );
     }
 }

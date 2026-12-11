@@ -107,6 +107,11 @@ impl RuleSet {
                 // Area Guard override and the native 0x1000 lepton cap.
                 object.area_guard_range = None;
                 object.max_guard_range = crate::rules::object_type::DEFAULT_MAX_GUARD_RANGE_LEPTONS;
+                // `SubterraneanHeight=` and `SubterraneanSpeed=` are Phobos
+                // keys too; the Tunnel locomotor keeps its -256 / 19 lepton
+                // shape unless the switch plays.
+                object.subterranean_height = None;
+                object.subterranean_speed = None;
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
@@ -300,10 +305,7 @@ impl RuleSet {
         (rules.general.shroud_grow, rules.general.shroud_rate) = processed.shroud_growth_inputs();
         rules.general.fog_rate = processed.fog_rate();
         rules.general.prism_type = processed.prism_type().map(str::to_owned);
-        #[cfg(feature = "phobos")]
-        {
-            rules.general.timer_blink_color_scheme = processed.timer_blink_color_scheme();
-        }
+        rules.general.timer_blink_color_scheme = processed.timer_blink_color_scheme();
         rules.general.missing_cameo = processed.missing_cameo().to_owned();
         let (drop_zone_anim, drop_zone_radius) = processed.drop_zone_controls();
         rules.general.drop_zone_anim = drop_zone_anim.map(str::to_owned);
@@ -1687,6 +1689,18 @@ impl RuleSet {
                 })
             })
             .collect();
+        let side_weeds_counter: Vec<crate::rules::phobos_weeds_counter::WeedsCounterSideSettings> =
+            country_side_registry
+                .side_ids
+                .iter()
+                .map(|name| {
+                    ini.section(name)
+                    .map(
+                        crate::rules::phobos_weeds_counter::WeedsCounterSideSettings::from_section,
+                    )
+                    .unwrap_or_default()
+                })
+                .collect();
         let sw_sidebar = crate::rules::phobos_sw_sidebar::SuperWeaponSidebarGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
         let selection_flash =
@@ -2102,6 +2116,7 @@ impl RuleSet {
             ),
             #[cfg(feature = "phobos")]
             side_gdi_positions,
+            side_weeds_counter,
             sw_sidebar,
             #[cfg(feature = "phobos")]
             selection_flash,

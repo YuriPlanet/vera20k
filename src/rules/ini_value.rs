@@ -68,6 +68,7 @@
 
 use super::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::SpeedType;
+use crate::rules::mission_data::MissionType;
 use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits, NativeF64Bits};
 
 /// 0x20 = ASCII space; gamemd `strtrim` strips bytes <= 0x20 (space + all ASCII
@@ -907,6 +908,28 @@ impl IniSection {
         self.read_phobos_nullable_with(key, current, parse_ares_int)
     }
 
+    /// Phobos `Valueable<Mission>` (`Utilities/TemplateDef.h`, `read<Mission>`):
+    /// `MissionControlClass::FindIndex` accepts the 32 case-insensitive mission
+    /// names and rejects `Mission::None`; absent, empty and rejected text keep
+    /// the current value. [`MissionType::from_map_name`] is that same name
+    /// table and returns `None` for an unknown or `none` token.
+    pub(crate) fn read_phobos_mission(&self, key: &str, current: MissionType) -> MissionType {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            MissionType::from_map_name(raw).unwrap_or(current)
+        })
+    }
+
+    /// Phobos `Nullable<Mission>`: the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`] (`<default>`, `none`, `<none>`), then
+    /// the same mission-name parse. A rejected name keeps the existing value.
+    pub(crate) fn read_phobos_nullable_mission(
+        &self,
+        key: &str,
+        current: Option<MissionType>,
+    ) -> Option<MissionType> {
+        self.read_phobos_nullable_with(key, current, MissionType::from_map_name)
+    }
+
     /// Phobos `Valueable<int>`: `INI_EX::ReadInteger` is ReadString(2048),
     /// then `Read<int, 1>`, whose `Parser<int, 1>::Parse`
     /// (`src/Utilities/Parser.h` at c783774a) converts only the text before
@@ -1523,6 +1546,34 @@ impl IniSection {
         })
     }
 
+    /// Phobos `INIParser::ReadSpeed`: `ReadDouble` rather than `ReadInt`, so a
+    /// fractional `SubterraneanSpeed=7.5` becomes the native 19 whole
+    /// leptons/frame. A negative/absent read keeps `current`; otherwise the
+    /// value is clamped to 100, converted by `(v * 256) / 100`, truncated and
+    /// capped at 255 (`src/Utilities/INIParser.h`).
+    pub fn read_speed_double(&self, key: &str, current: i32) -> i32 {
+        self.read_double_with(key, current, |current, parsed| {
+            if parsed >= 0.0 {
+                phobos_speed_from_double(parsed)
+            } else {
+                current
+            }
+        })
+    }
+
+    /// [`Self::read_speed_double`] for a `Nullable<int>` per-type speed: an
+    /// absent key and a negative read both keep `current`; a present zero is
+    /// `Some(0)`.
+    pub fn read_nullable_speed_double(&self, key: &str, current: Option<i32>) -> Option<i32> {
+        self.read_double_with(key, current, |current, parsed| {
+            if parsed >= 0.0 {
+                Some(phobos_speed_from_double(parsed))
+            } else {
+                current
+            }
+        })
+    }
+
     /// TechnoType ReadINI71464A..71469F reads Speed through ReadInt(-1).
     /// Each -1 keeps the prior rules-pass value; other values are signed
     /// clamped to0..100. Retain that canonical percent representation here;
@@ -1798,6 +1849,13 @@ pub(crate) fn parse_read_double(raw: &str) -> f64 {
     }
     // `fld qword; fmul qword [0x007E3808]; fstp qword` (`0x0052857A..0x00528584`).
     scale_percent(widened)
+}
+
+/// Phobos `ReadSpeed`'s conversion after its `ReadDouble`: clamp to 100,
+/// `(v * 256) / 100`, C++ `F2I` truncation and the 255 lepton/frame cap.
+fn phobos_speed_from_double(parsed: f64) -> i32 {
+    let scaled = (parsed.min(100.0) * 256.0) / 100.0;
+    (scaled as i32).min(255)
 }
 
 /// A double times [`PERCENT_SCALE`] under the game's control word 0x0E7F,
@@ -2524,6 +2582,42 @@ mod tests {
                 section.read_techno_speed("Speed", 7),
             ),
             row["output"]["types"]["MTNK"]["speed"].as_i64().unwrap() as i32,
+        );
+    }
+    /// Phobos `INIParser::ReadSpeed` (`ReadDouble`, then `min(v,100)*256/100`
+    /// truncated and capped at 255). `SubterraneanSpeed=7.5` is the native
+    /// 19 whole leptons/frame; negative and absent keep the current value.
+    #[test]
+    fn read_speed_double_quantizes_like_phobos_read_speed() {
+        let rows = [
+            ("7.5", 19, Some(19)),
+            ("5", 12, Some(12)),
+            ("10", 25, Some(25)),
+            ("100", 255, Some(255)),
+            ("101", 255, Some(255)),
+            ("0", 0, Some(0)),
+            ("-1", 19, None),
+        ];
+        for (raw, expected, nullable) in rows {
+            let ini = sec(&format!("[S]\nSubterraneanSpeed={raw}\n"));
+            let section = ini.section("S").unwrap();
+            assert_eq!(
+                section.read_speed_double("SubterraneanSpeed", 19),
+                expected,
+                "raw {raw:?}"
+            );
+            assert_eq!(
+                section.read_nullable_speed_double("SubterraneanSpeed", None),
+                nullable,
+                "nullable raw {raw:?}"
+            );
+        }
+        let ini = sec("[S]\nOther=1\n");
+        let section = ini.section("S").unwrap();
+        assert_eq!(section.read_speed_double("SubterraneanSpeed", 19), 19);
+        assert_eq!(
+            section.read_nullable_speed_double("SubterraneanSpeed", Some(7)),
+            Some(7)
         );
     }
 }

@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-11",
+  "generated": "2026-12-12",
   "files": {
     "en/npatch.md": {
       "status": "ok",
@@ -197,9 +197,9 @@
     },
     "en/phobos-ai-dehardcode.md": {
       "status": "ok",
-      "note": "AI review after Phobos AI dehardcoding implementation",
-      "hash": "f9f9b2dfe40ed26f384ae9fe62fbf7ab925cb6a1076760ab6230ab0153952d92",
-      "updated": "2026-12-06T16:01:13Z",
+      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
+      "hash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
+      "updated": "2026-12-11T16:04:22Z",
       "ai": true,
       "human": false
     },
@@ -493,25 +493,25 @@
     },
     "en/phobos-decloak-damaged-targets.md": {
       "status": "ok",
-      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
-      "hash": "1706f658732aad2a26521ca7dadd6ac1224a94ad99e8e08a9a42a35707e75b31",
-      "updated": "2026-12-10T01:56:06Z",
+      "note": "AI review: verified the key falls back from a warhead type to [General], the shield path, and the switch-off native uncloak; corrected the switch wording to a warhead listed in [Warheads]",
+      "hash": "90816de255c64e5194065533a1baafeb03881be0797a8c9361173ca35dc36f06",
+      "updated": "2026-12-11T15:45:20Z",
       "ai": true,
       "human": false
     },
     "de/phobos-decloak-damaged-targets.md": {
       "status": "ok",
-      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
-      "hash": "3df29f3cdf64ad125a7c3b66728f1b407146813e8b2237c40c33501dd290d07b",
-      "updated": "2026-12-10T01:56:06Z",
+      "note": "AI review: verified the key falls back from a warhead type to [General], the shield path, and the switch-off native uncloak; corrected the switch wording to a warhead listed in [Warheads]",
+      "hash": "2a568ab5a79024d007f843b8568a45cb568cf7ee10e34b596918796fd7def2fc",
+      "updated": "2026-12-11T15:45:20Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-decloak-damaged-targets.md": {
       "status": "ok",
-      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
-      "hash": "af8ca6279bc6ac95689b753521c28d0e5179aee1094b288293f15530e8856e1e",
-      "updated": "2026-12-10T01:56:06Z",
+      "note": "AI review: verified the key falls back from a warhead type to [General], the shield path, and the switch-off native uncloak; corrected the switch wording to a warhead listed in [Warheads]",
+      "hash": "44b88cfd0098d4982ef68ef969c3b35a4267e296392b26dd43b89c1b2af66d50",
+      "updated": "2026-12-11T15:45:20Z",
       "ai": true,
       "human": false
     },
@@ -541,25 +541,49 @@
     },
     "en/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "d03d4fe4c9d8cb0a6e3adf72a402fcfda9abd80d9ae88b8be04993e067c664e8",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "038092eab8891a1d41e4c925085fa5bd045b5580273a9e44d543a60d7234b2b7",
+      "updated": "2026-12-11T16:16:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "e297beb655b727d7704614c6eca23772fa325834a92ac6142dfe8704c596574e",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "b961ba604bb83e4b2ee06e7cfe02deb394882e5bcfdc35a6f9bdb6471abd3313",
+      "updated": "2026-12-11T16:16:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "5c611ac4f50e551a19839631fe06d3e9d37a2edb780b947efc70d2da103ad381",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "47d33910e6ef5d3920c6d1d043c6c609971fbfd296e88051de4d7f5adab044ce",
+      "updated": "2026-12-11T16:16:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
+      "updated": "2026-12-11T10:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "5ff528ca3b2b20578fad9a53e1998becef5b9b34ccd91cf119fd78acb2569a76",
+      "updated": "2026-12-11T10:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "9fa1347ad3cdbb6a6e63c09d97f0b0d6c8348ca65dd11fb454397e2dc7d3498a",
+      "updated": "2026-12-11T10:10:00Z",
       "ai": true,
       "human": false
     },
@@ -608,6 +632,166 @@
       "note": "AI review: Phobos hooks, native sites and start-facing tests checked",
       "hash": "073ff36235f05d7f1561b0bbb12b3979d8a403030b8489b8c1767cbe52c31d44",
       "updated": "2026-12-10T16:44:10Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-infantry-auto-deploy.md": {
+      "status": "ok",
+      "note": "AI review: Phobos switch, original hook and still/moving auto-deploy tests checked",
+      "hash": "1578a80935413761c7c0de3ad4127893f51365f2ed80f0f6f7661498d9fa3a1d",
+      "updated": "2026-12-11T06:20:15Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-infantry-auto-deploy.md": {
+      "status": "ok",
+      "note": "AI review: Phobos switch, original hook and still/moving auto-deploy tests checked",
+      "hash": "cfe0ef20724d0ff22afcb5892dc273213050c491625fbc17319f48aefd3f5f3d",
+      "updated": "2026-12-11T06:20:15Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-infantry-auto-deploy.md": {
+      "status": "ok",
+      "note": "AI review: Phobos switch, original hook and still/moving auto-deploy tests checked",
+      "hash": "0832ee57c2d373b5ea717979e98bbd45741344009893c5f526d97ff765285442",
+      "updated": "2026-12-11T06:20:15Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-paradrop-missions.md": {
+      "status": "ok",
+      "note": "AI review after Phobos custom paradrop mission implementation and tests",
+      "hash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
+      "updated": "2026-12-11T12:40:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-paradrop-missions.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos custom paradrop mission implementation",
+      "hash": "df4291d0bba04d438f7cff312ccca956d3ae8fee78f02267a91d1186baad8838",
+      "updated": "2026-12-11T12:40:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-paradrop-missions.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos custom paradrop mission implementation",
+      "hash": "470c7fa948f01352bc3c1cedffb0116a45f464d7f2c77f0314945ceafada5359",
+      "updated": "2026-12-11T12:40:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-timer-blink-color.md": {
+      "status": "ok",
+      "note": "AI review: runtime Phobos switch and timer colour test checked",
+      "hash": "da7bce331c635ed6ee4a5e102b6168eba3214fdaf8a4211adb2e6171147bbe16",
+      "updated": "2026-12-11T08:46:15Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-timer-blink-color.md": {
+      "status": "ok",
+      "note": "AI review: runtime Phobos switch and timer colour test checked",
+      "hash": "8f0a6492d65bf2d9d23535257f254427cb310b0b0a8cbc38b1980c40266ddd0c",
+      "updated": "2026-12-11T08:46:15Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-timer-blink-color.md": {
+      "status": "ok",
+      "note": "AI review: runtime Phobos switch and timer colour test checked",
+      "hash": "190b72cd7ee73eaa352fb35b8c158b45b782c4f4c3f28352d05470ed79e2c60c",
+      "updated": "2026-12-11T08:46:15Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-ai-base-building.md": {
+      "status": "ok",
+      "note": "AI review: six [AI] keys matched to Phobos defaults, native gates and VERA tests; corrected AIAutoDeployMCV trigger in all three languages",
+      "hash": "132b51560183fc58afe31758608d25061cfcb52673ce114491a75e94cf2f5b47",
+      "updated": "2026-12-11T15:40:08Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ai-base-building.md": {
+      "status": "ok",
+      "note": "AI review: six [AI] keys matched to Phobos defaults, native gates and VERA tests; corrected AIAutoDeployMCV trigger in all three languages",
+      "hash": "6d9f48fe9a6b60f377f66bdeefaf6a43a83537ad062d2f95f97952cda092eba0",
+      "updated": "2026-12-11T15:40:08Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-ai-base-building.md": {
+      "status": "ok",
+      "note": "AI review: six [AI] keys matched to Phobos defaults, native gates and VERA tests; corrected AIAutoDeployMCV trigger in all three languages",
+      "hash": "f924f58d5fda20db8c3e43642b19bc4d23a5d5c4ec96b8c61710a558fbc7355e",
+      "updated": "2026-12-11T15:40:08Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-disable-targeting-overoptimization.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos switch/key distinction, the radius/4 and radius/2 early returns, hook 0x006F9AF4 -> 0x006F9B1B, config hash gating, and the ring-walk tests",
+      "hash": "15685e418b163d0fdeeedbdd16cb43b7ae94fa4bf0b90ae668b25c1fece4f66b",
+      "updated": "2026-12-11T15:49:49Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-disable-targeting-overoptimization.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos switch/key distinction, the radius/4 and radius/2 early returns, hook 0x006F9AF4 -> 0x006F9B1B, config hash gating, and the ring-walk tests",
+      "hash": "4b9cfe1d68602cd36483c7af7648b0dd7e7af4bd538c7b21e46beaabad86623c",
+      "updated": "2026-12-11T15:49:49Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-disable-targeting-overoptimization.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos switch/key distinction, the radius/4 and radius/2 early returns, hook 0x006F9AF4 -> 0x006F9B1B, config hash gating, and the ring-walk tests",
+      "hash": "ea8fd22f69e9dd04eddccd32d9b43e525ffb61c4a78974fca27212c252b43092",
+      "updated": "2026-12-11T15:49:49Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-superweapon-technos.md": {
+      "status": "ok",
+      "note": "AI review: the chain matches Phobos and the stored implementation, but that code is still behind cfg(feature = phobos), which is not a Cargo feature; marked the page not-ported and corrected the Ares patch target to SWTypeExt::IsAvailable",
+      "hash": "c1a3117766aab3a989eeb1590c77a2259b71f39d7c851d5477f3a4b957951622",
+      "updated": "2026-12-11T15:57:44Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-superweapon-technos.md": {
+      "status": "ok",
+      "note": "AI review: the chain matches Phobos and the stored implementation, but that code is still behind cfg(feature = phobos), which is not a Cargo feature; marked the page not-ported and corrected the Ares patch target to SWTypeExt::IsAvailable",
+      "hash": "92087554910d365afa30bee06e5123995bf97455bbc3e0be276b48db36df58f6",
+      "updated": "2026-12-11T15:57:44Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-superweapon-technos.md": {
+      "status": "ok",
+      "note": "AI review: the chain matches Phobos and the stored implementation, but that code is still behind cfg(feature = phobos), which is not a Cargo feature; marked the page not-ported and corrected the Ares patch target to SWTypeExt::IsAvailable",
+      "hash": "4aa15e698837a366638b0f3425aa5141bd224510d1d63ad71ece839199e8db4f",
+      "updated": "2026-12-11T15:57:44Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-ai-dehardcode.md": {
+      "status": "ok",
+      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
+      "hash": "9bbfee276a3d8dce3b0aaf42d93caccf6a8816fbf3bf6ff287a678d4a79d0e7b",
+      "updated": "2026-12-11T16:04:22Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ai-dehardcode.md": {
+      "status": "ok",
+      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
+      "hash": "1185ab27095cf96913ada06846839f80487170e9e88bcf4e59a3fc85f861c5be",
+      "updated": "2026-12-11T16:04:22Z",
       "ai": true,
       "human": false
     }

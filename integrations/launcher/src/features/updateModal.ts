@@ -106,7 +106,7 @@ export function openUpdateModal(ctx: UpdateModalContext): void {
 
     const checkedStr = res?.checkedEpochMs
       ? new Date(res.checkedEpochMs).toLocaleTimeString(
-          pickLang(ctx.lang, undefined, 'zh-CN', 'de-DE', 'th-TH', 'vi-VN'),
+          ctx.lang === 'en' ? undefined : ctx.lang,
           { hour: '2-digit', minute: '2-digit' }
         )
       : null;

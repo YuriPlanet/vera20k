@@ -625,6 +625,13 @@ fn grapple_wakes(
     origin: AnimWorldCoord,
     rules: &RuleSet,
 ) {
+    // Phobos 0x629FA3 keeps the victim (`pThis` saved at 0x629E9B) and reads
+    // `Wake_Grapple`, else `[General] Wake.Grapple`, else its `Wake`, else
+    // `[General] Wake`.
+    let wake_name = interner
+        .object_type(substrate.entities.get(victim).unwrap().type_ref(), rules)
+        .map(|object| object.grapple_wake_name(rules).to_owned())
+        .unwrap_or_else(|| rules.general.wake.name.clone());
     let facing = substrate
         .entities
         .get(victim)
@@ -661,7 +668,7 @@ fn grapple_wakes(
             smudge_grid_slot,
             dirty_cells,
             alpha_shapes,
-            &rules.general.wake.name,
+            &wake_name,
             position,
             0,
             0,

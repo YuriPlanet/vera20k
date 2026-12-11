@@ -3,6 +3,7 @@
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::sound_ini::SoundRegistry;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -36,6 +37,83 @@ impl ObjectType {
     #[inline]
     pub fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.threat_coefficients
+    }
+
+    /// Phobos `TechnoTypeExt::MakesWake`: whether the active locomotor leaves a
+    /// wake on water. The type key overrides the `[AudioVisual]` switch for its
+    /// current locomotor; with Phobos off the stock three locomotors answer
+    /// true and Walk remains silent.
+    pub fn makes_wake(
+        &self,
+        locomotor: LocomotorKind,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        if !rules.phobos() {
+            return matches!(
+                locomotor,
+                LocomotorKind::Drive | LocomotorKind::Hover | LocomotorKind::Ship
+            );
+        }
+        if !matches!(
+            locomotor,
+            LocomotorKind::Walk | LocomotorKind::Hover | LocomotorKind::Drive | LocomotorKind::Ship
+        ) {
+            return false;
+        }
+        self.makes_wake.unwrap_or(match locomotor {
+            LocomotorKind::Walk => rules.general.walk_locomotor_makes_wake,
+            LocomotorKind::Hover => rules.general.hover_locomotor_makes_wake,
+            LocomotorKind::Drive => rules.general.drive_locomotor_makes_wake,
+            LocomotorKind::Ship => rules.general.ship_locomotor_makes_wake,
+            _ => false,
+        })
+    }
+
+    /// Phobos `TechnoTypeExt::Wake`: the movement wake, else `[General] Wake`.
+    pub fn wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
+        if rules.phobos() {
+            self.wake.as_deref().unwrap_or(&rules.general.wake.name)
+        } else {
+            &rules.general.wake.name
+        }
+    }
+
+    /// Phobos `TechnoTypeExt::Wake_Grapple`: the parasite wake chain.
+    pub fn grapple_wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
+        if rules.phobos() {
+            self.wake_grapple
+                .as_deref()
+                .or(rules.general.wake_grapple.as_deref())
+                .or(self.wake.as_deref())
+                .unwrap_or(&rules.general.wake.name)
+        } else {
+            &rules.general.wake.name
+        }
+    }
+
+    /// Phobos `TechnoTypeExt::Wake_Sinking`: the sinking wake chain.
+    pub fn sinking_wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
+        if rules.phobos() {
+            self.wake_sinking
+                .as_deref()
+                .or(rules.general.wake_sinking.as_deref())
+                .or(self.wake.as_deref())
+                .unwrap_or(&rules.general.wake.name)
+        } else {
+            &rules.general.wake.name
+        }
+    }
+
+    /// The authored Phobos wake inputs, for the multiplayer rules digest.
+    pub(crate) fn phobos_wake_config(
+        &self,
+    ) -> (Option<bool>, Option<&str>, Option<&str>, Option<&str>) {
+        (
+            self.makes_wake,
+            self.wake.as_deref(),
+            self.wake_grapple.as_deref(),
+            self.wake_sinking.as_deref(),
+        )
     }
 
     pub(crate) fn project_threat_coefficients(
@@ -208,6 +286,19 @@ impl ObjectType {
     pub(crate) fn project_ore_gathering(&mut self, gathering: &PhobosOreGathering) {
         self.ore_gathering = gathering.clone();
     }
+
+    /// Phobos `TechnoTypeExt::ParadropMission`: `None` inherits
+    /// `[General] ParadropMission=`.
+    pub fn paradrop_mission(&self) -> Option<crate::rules::mission_data::MissionType> {
+        self.paradrop_mission
+    }
+
+    /// Phobos `TechnoTypeExt::AIParadropMission`: `None` inherits
+    /// `[General] AIParadropMission=`.
+    pub fn ai_paradrop_mission(&self) -> Option<crate::rules::mission_data::MissionType> {
+        self.ai_paradrop_mission
+    }
+
     #[inline]
     pub fn emp_rules(&self) -> Option<&crate::rules::ares_emp::EmpTypeRules> {
         self.emp.as_ref()
@@ -747,6 +838,25 @@ impl ObjectType {
         self.immune_to_crit
     }
 
+    /// Phobos `Explodes.KillPassengers`: the type's value, else `[General]`,
+    /// default true. Only a game with Phobos switched on reads it; stock rules
+    /// and a game with Phobos off always kill the passengers.
+    pub fn explodes_kill_passengers(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        !rules.phobos()
+            || self
+                .phobos_explodes_kill_passengers
+                .unwrap_or(rules.general.explodes_kill_passengers)
+    }
+
+    /// Phobos `Explodes.DuringBuildup`: the building's value, else `[General]`,
+    /// default true. Only a game with Phobos switched on reads it.
+    pub fn explodes_during_buildup(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        !rules.phobos()
+            || self
+                .phobos_explodes_during_buildup
+                .unwrap_or(rules.general.explodes_during_buildup)
+    }
+
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
     pub fn veteran_crit_chance(&self) -> Option<f64> {
@@ -935,7 +1045,6 @@ impl ObjectType {
 
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`, unset when the key is
     /// absent.
-    #[cfg(feature = "phobos")]
     pub const fn infantry_auto_deploy(&self) -> Option<bool> {
         self.infantry_auto_deploy
     }
@@ -944,6 +1053,12 @@ impl ObjectType {
     #[cfg(feature = "phobos")]
     pub(crate) const fn prone_speed(&self) -> Option<f64> {
         self.prone_speed
+    }
+
+    /// Phobos `UnitTypeExt::DamagedSpeed`, unset when the key is absent.
+    #[inline]
+    pub(crate) const fn damaged_speed(&self) -> Option<NativeF64Bits> {
+        self.damaged_speed
     }
 
     /// Phobos `AircraftTypeExt::FlyNoWobbles`, unset when the key is absent.

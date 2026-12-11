@@ -104,6 +104,9 @@ released_saves! {
     phobos_alternate_flh_and_heal_base: "phobos-alternate-flh-and-heal-base", 0x84E5_8A65, Skirmish;
     phobos_airburst_splits: "phobos-airburst-splits", 0xFD8B_B179, Skirmish;
     phobos_missing_cameo: "phobos-missing-cameo", 0xF238_D1CA, Skirmish;
+    phobos_veinhole_weeds: "phobos-veinhole-weeds", 0xEF6A_D7E4, Skirmish;
+    phobos_team_considered_as: "phobos-team-considered-as", 0xE803_4946, Skirmish;
+    phobos_timer_blink_color: "phobos-timer-blink-color", 0xC63F_75CC, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -662,17 +665,20 @@ fn resume_player_file(
             let unstarted: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
             let vehicle_cap_fifty: &[u8] = &[50, 0, 0, 0];
             let credits_threshold_1500: &[u8] = &[0xDC, 0x05, 0, 0];
+            let timer_blink_color_five: &[u8] = &[5, 0, 0, 0];
             let missing_cameo_stock: &[u8] = b"\x0a\x00\x00\x00\x00\x00\x00\x00XXICON.SHP";
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
-            // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`)
-            // or the stock `MissingCameo=XXICON.SHP` name.
+            // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
+            // the stock `MissingCameo=XXICON.SHP` name or the third `[Colors]`
+            // entry `TimerBlinkColorScheme=5`.
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
                 assert!(
                     fill == unstarted
                         || fill == vehicle_cap_fifty
                         || fill == credits_threshold_1500
+                        || fill == timer_blink_color_five
                         || fill == missing_cameo_stock
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"

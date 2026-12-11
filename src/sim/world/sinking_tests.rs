@@ -15,17 +15,29 @@ use crate::sim::world::sim_state_access::rng_state;
 use crate::util::fixed_math::SimFixed;
 
 fn fixture(relative_z: i32) -> (Simulation, RuleSet, u64) {
-    let mut rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nWake=WAKE1\n[VehicleTypes]\n0=TEST\n\
+    fixture_with(relative_z, "", "")
+}
+
+fn fixture_with(
+    relative_z: i32,
+    general_extra: &str,
+    type_extra: &str,
+) -> (Simulation, RuleSet, u64) {
+    let text = format!(
+        "[General]\nWake=WAKE1\n{general_extra}\n[VehicleTypes]\n0=TEST\n\
          [TEST]\nStrength=800\nNaval=yes\nWeight=4\nCrewed=no\n\
          Speed=4\nSpeedType=Float\nMovementZone=Water\n\
-         Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n",
-    ))
-    .unwrap();
+         Locomotor={{2BEA74E1-7CCA-11d3-BE14-00104B62A16C}}\n{type_extra}\n"
+    );
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(&text)).unwrap();
     rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(
-        &IniFile::from_str("[WAKE1]\nEnd=10\nRate=100\n"),
+        &IniFile::from_str(
+            "[WAKE1]\nEnd=10\nRate=100\n\
+             [SINKWAKE]\nEnd=10\nRate=100\n",
+        ),
     ));
     rules.bind_anim_frame_count_for_test("WAKE1", 10);
+    rules.bind_anim_frame_count_for_test("SINKWAKE", 10);
     let mut sim = Simulation::new();
     super::super::lifecycle_tests::install_common_raw_terrain(&mut sim, 128, 82, 2, None);
     let owner = sim.interner.intern("Americans");
@@ -63,6 +75,25 @@ fn fixture(relative_z: i32) -> (Simulation, RuleSet, u64) {
     );
     sim.apply_call_follow_ups_for_test(&rules);
     (sim, rules, id)
+}
+
+#[test]
+fn sinking_wake_uses_the_type_wake_sinking_animation() {
+    let (mut sim, rules, id) = fixture_with(0, "", "Wake.Sinking=SINKWAKE");
+    sim.session.set_binary_frame_for_test(4);
+    assert!(!sim.tick_ship_sinking(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(
+        sim.substrate
+            .anims
+            .iter()
+            .any(|(_, anim)| sim.interner.resolve(anim.type_id()) == "SINKWAKE"),
+        "Wake.Sinking= must replace the general sinking wake"
+    );
 }
 
 #[test]

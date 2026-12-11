@@ -17,8 +17,10 @@
 //!    floor: it is the reason a 0%-land-row mover moves at half speed instead of
 //!    freezing, and it must run after the slope multiply, or a 0% row going
 //!    downhill would yield 0.6 instead of 0.5.
-//! 4. **Damaged mover** — ×0.75 when the owner's health ratio is at or below
-//!    `[AudioVisual] ConditionYellow` (vanilla 50%). The test is `<=`.
+//! 4. **Damaged mover** — ×`DamagedSpeed` when the owner's health ratio is at
+//!    or below `[AudioVisual] ConditionYellow` (vanilla 50%). The test is
+//!    `<=`. The multiplier is the type's `[General]`/`[TechnoType]` Phobos
+//!    value, stock `0.75`; the upper bound is 1.0.
 //!
 //! The original engine applies **no clamp to the combined value** at any point
 //! in this chain.
@@ -68,12 +70,8 @@ const TERRAIN_SPEED_MAX: NativeF64Bits = NativeF64Bits::ONE;
 const ZERO_COMBINED_SUBSTITUTE: NativeF64Bits = NativeF64Bits::HALF;
 
 /// Speed penalty applied to a mover whose health ratio is at or below
-/// `[AudioVisual] ConditionYellow` (vanilla `50%`).
-///
-/// The original engine multiplies the already-computed per-cell speed fraction
-/// by this constant, after the terrain × slope product, in Drive and Ship
-/// `Process_Movement` and nowhere else.
-const DAMAGED_MOVER_SPEED_FACTOR: NativeF64Bits = NativeF64Bits::from_bits(0x3fe8_0000_0000_0000);
+/// `[AudioVisual] ConditionYellow` (vanilla `50%`). The value comes from
+/// `Rules::damaged_speed_for`; this owner only applies it.
 
 /// Drive4B3DD4..3DEE / Ship6A3423..343D test AH,0x41: Less, Equal or
 /// Unordered all apply the penalty. The shared x87 owner preserves signed
@@ -153,6 +151,7 @@ pub fn fresh_track_speed_fraction(
     terrain: &ResolvedTerrainGrid,
     config: &TerrainSpeedConfig,
     below_condition_yellow: bool,
+    damaged_speed: NativeF64Bits,
 ) -> NativeF64Bits {
     let terrain_factor = road_row.map_or_else(
         || terrain_speed_factor(speed_type, next_cell, terrain),
@@ -173,7 +172,12 @@ pub fn fresh_track_speed_fraction(
     let current_height = track_grade_height(&cells, mover_world, mover_on_bridge);
     let next_height = track_grade_height(&cells, (centre.x, centre.y), next_on_bridge);
     let slope_factor = slope_factor_for(speed_type, current_height, next_height, config);
-    combine_speed_stages(terrain_factor, slope_factor, below_condition_yellow)
+    combine_speed_stages(
+        terrain_factor,
+        slope_factor,
+        below_condition_yellow,
+        damaged_speed,
+    )
 }
 
 /// Stages 2–4 of the per-cell multiplier chain, isolated so the ordering can be
@@ -185,6 +189,7 @@ fn combine_speed_stages(
     terrain_factor: NativeF64Bits,
     slope_factor: NativeF64Bits,
     below_condition_yellow: bool,
+    damaged_speed: NativeF64Bits,
 ) -> NativeF64Bits {
     // Stage 3: exact-zero substitution on the *combined* value. Ordering
     // matters — a 0% land row multiplied by the 1.2 downhill coefficient is
@@ -204,10 +209,7 @@ fn combine_speed_stages(
     }
     // Stage 4: damaged mover. No clamp follows it in the original engine.
     if below_condition_yellow {
-        X::store_f64_masked_chop(X::mul(
-            X::load_f64(combined),
-            X::load_f64(DAMAGED_MOVER_SPEED_FACTOR),
-        ))
+        X::store_f64_masked_chop(X::mul(X::load_f64(combined), X::load_f64(damaged_speed)))
     } else {
         combined
     }
@@ -318,6 +320,7 @@ fn cap_terrain_speed(value: NativeF64Bits) -> NativeF64Bits {
 #[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
     use super::*;
+    use crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED;
     use crate::rules::terrain_rules::SpeedCostProfile;
     use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
@@ -395,6 +398,7 @@ mod tests {
             &terrain,
             &config,
             false,
+            DEFAULT_DAMAGED_SPEED,
         );
 
         // Standing on the flat cell already, heading further along it.
@@ -408,6 +412,7 @@ mod tests {
             &terrain,
             &config,
             false,
+            DEFAULT_DAMAGED_SPEED,
         );
 
         assert!(
@@ -489,11 +494,11 @@ mod tests {
         let zero = NativeF64Bits::POSITIVE_ZERO;
         let downhill = native(1.2);
         assert_eq!(
-            combine_speed_stages(zero, downhill, false),
+            combine_speed_stages(zero, downhill, false, DEFAULT_DAMAGED_SPEED),
             NativeF64Bits::HALF,
         );
         assert_eq!(
-            combine_speed_stages(zero, NativeF64Bits::ONE, false),
+            combine_speed_stages(zero, NativeF64Bits::ONE, false, DEFAULT_DAMAGED_SPEED),
             NativeF64Bits::HALF
         );
         assert_eq!(
@@ -501,12 +506,18 @@ mod tests {
                 NativeF64Bits::ONE,
                 NativeF64Bits::from_bits(0x7ff8_0000_0000_0001),
                 false,
+                DEFAULT_DAMAGED_SPEED,
             ),
             NativeF64Bits::HALF,
         );
         let half = NativeF64Bits::HALF;
-        assert_eq!(combine_speed_stages(half, downhill, false), native(0.6));
-        assert!(combine_speed_stages(half, downhill, false).bits() > half.bits());
+        assert_eq!(
+            combine_speed_stages(half, downhill, false, DEFAULT_DAMAGED_SPEED),
+            native(0.6)
+        );
+        assert!(
+            combine_speed_stages(half, downhill, false, DEFAULT_DAMAGED_SPEED).bits() > half.bits()
+        );
     }
 
     /// GSI-06.13 gap 8 — the damaged-mover factor is the *last* operation and
@@ -517,17 +528,28 @@ mod tests {
     #[test]
     fn gsi_06_13_damaged_factor_is_last_and_uncapped() {
         assert_eq!(
-            combine_speed_stages(NativeF64Bits::ONE, native(1.2), true).bits(),
+            combine_speed_stages(NativeF64Bits::ONE, native(1.2), true, DEFAULT_DAMAGED_SPEED)
+                .bits(),
             0x3fec_cccc_cccc_cccc,
         );
         // The zero substitution feeds the damaged multiply: 0.5 * 0.75.
         assert_eq!(
-            combine_speed_stages(NativeF64Bits::POSITIVE_ZERO, native(1.2), true),
+            combine_speed_stages(
+                NativeF64Bits::POSITIVE_ZERO,
+                native(1.2),
+                true,
+                DEFAULT_DAMAGED_SPEED,
+            ),
             native(0.375),
+        );
+        // A type's DamagedSpeed replaces the stock constant, still last.
+        assert_eq!(
+            combine_speed_stages(NativeF64Bits::ONE, native(1.2), true, native(0.5)),
+            native(0.6),
         );
         // Undamaged downhill on a full-speed row exceeds 1.0 — no upper clamp.
         assert!(
-            combine_speed_stages(NativeF64Bits::ONE, native(1.2), false).bits()
+            combine_speed_stages(NativeF64Bits::ONE, native(1.2), false, native(0.5)).bits()
                 > NativeF64Bits::ONE.bits()
         );
     }

@@ -1,0 +1,2039 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HdMapPreview, LocalMapEntry, ProbeResult } from '../backend/tauriBridge';
+import { installCustomSelects } from '../features/customSelect';
+import { detectRoomEdition, getAvailableOnlineModesForEdition, isSafeBareLogicalMapName, normalizeUpgradeCrateLimit, resolveOnlineGameModeForEdition } from '../features/onlineCompat';
+import {
+  assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
+  type LauncherTestApp,
+} from './helpers/launcherHarness';
+
+vi.mock('../backend/tauriBridge', async () => (await import('./helpers/launcherHarness')).mocks);
+vi.mock('../earth/spinningEarth', async () => {
+  const { mockEarthCtrl } = await import('./helpers/launcherHarness');
+  return { initSpinningEarth: vi.fn(() => mockEarthCtrl) };
+});
+
+let app: LauncherTestApp;
+
+beforeAll(async () => {
+  (window as unknown as { __VERA_DISABLE_AUTOBOOT__?: boolean }).__VERA_DISABLE_AUTOBOOT__ = true;
+  mountFreshDom();
+  const mod = await import('../main');
+  app = mod.__test;
+});
+
+beforeEach(() => {
+  resetLauncherState(app);
+});
+
+afterEach(() => {
+  app.stopTelemetryPoll();
+});
+
+describe('Online Room Studio & protocol parity', () => {
+  it('supports Online Room Bulk Seat Actions (Fill AI, Close/Open seats, Remove AI) and Quick Team Presets', () => {
+    app.openActiveRoom();
+    assertNoDuplicateIds('room-studio-team-tools');
+
+    const initialHumans = app.state.activeRoom.seats.filter((s) => !s.isAi).length;
+    expect(app.state.activeRoom.maxUsers).toBeGreaterThan(initialHumans);
+
+    // Close All Open Seats
+    const roomSeatMenu = document.querySelector<HTMLSelectElement>('#room-seat-menu')!;
+    // Both lists show their full names, as VERA's own rooms do
+    expect(roomSeatMenu.options[0].textContent).toBe('Bulk Seat Actions');
+    expect(document.querySelector<HTMLSelectElement>('#room-team-menu')!.options[0].textContent).toBe('Quick Team Setup');
+    // and the bar wraps onto a second row rather than hide them past its right edge
+    const roomBar = document.getElementById('room-team-bar')!;
+    expect(roomBar.contains(roomSeatMenu)).toBe(true);
+    expect(roomBar.classList.contains('flex-wrap')).toBe(true);
+    expect(roomBar.classList.contains('overflow-x-auto')).toBe(false);
+    // Each list is as wide as its name, not its longest action, so the bar keeps its size as seats change
+    for (const [id, name] of [['room-team-menu', 'Quick Team Setup'], ['room-seat-menu', 'Bulk Seat Actions']]) {
+      const sizer = document.getElementById(id)!.parentElement!;
+      expect(sizer.classList.contains('name-sized-select')).toBe(true);
+      expect(sizer.querySelector('.name-sized-select-name')!.textContent).toBe(name);
+    }
+    roomSeatMenu.value = 'close-all';
+    roomSeatMenu.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.closedSeats).toBe(app.state.activeRoom.maxUsers - initialHumans);
+
+    // Open Closed Seats
+    const roomSeatMenu2 = document.querySelector<HTMLSelectElement>('#room-seat-menu')!;
+    roomSeatMenu2.value = 'open-closed';
+    roomSeatMenu2.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.closedSeats).toBe(0);
+
+    // Fill open seats with Brutal AI
+    const roomSeatMenu3 = document.querySelector<HTMLSelectElement>('#room-seat-menu')!;
+    roomSeatMenu3.value = 'fill-hard';
+    roomSeatMenu3.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.seats.length).toBe(app.state.activeRoom.maxUsers);
+    expect(app.state.activeRoom.seats.filter((s) => s.isAi).every((s) => s.aiDifficulty === 0)).toBe(true);
+
+    // Quick Team Preset: Players vs AI
+    const roomTeamMenu = document.querySelector<HTMLSelectElement>('#room-team-menu')!;
+    roomTeamMenu.value = 'players-vs-ai';
+    roomTeamMenu.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.seats.filter((s) => !s.isAi).every((s) => s.team === 0)).toBe(true);
+    expect(app.state.activeRoom.seats.filter((s) => s.isAi).every((s) => s.team === 1)).toBe(true);
+
+    // Remove All AI
+    const roomSeatMenu4 = document.querySelector<HTMLSelectElement>('#room-seat-menu')!;
+    roomSeatMenu4.value = 'remove-ai';
+    roomSeatMenu4.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.seats.filter((s) => s.isAi).length).toBe(0);
+    expect(app.state.activeRoom.seats.length).toBe(initialHumans);
+  });
+
+  it('guards critic edge cases: lightbox extra colors, live options round-trip, FFA->teams sync, KEPT_SEATS=2, guest perms, and unteamed color dedup', () => {
+    // 1. openMapLightbox must not crash when a seat uses an extra VERA color (colorIdx >= 8)
+    app.state.engine.liveProbeJson = {
+      ...sampleProbe(),
+      colors: [
+        { index: 0, name: 'Gold' },
+        { index: 1, name: 'DarkRed' },
+        { index: 2, name: 'DarkBlue' },
+        { index: 3, name: 'DarkGreen' },
+        { index: 4, name: 'Orange' },
+        { index: 5, name: 'DarkSky' },
+        { index: 6, name: 'Purple' },
+        { index: 7, name: 'Magenta' },
+        { index: 9, name: 'VeraBurgundy' },
+        { index: 15, name: 'VeraAzure' },
+      ],
+    };
+    app.state.activeRoom.seats[0].colorIdx = 15;
+    app.state.activeRoom.seats[0].start = 1;
+    expect(() => app.openMapLightbox('heck', true)).not.toThrow();
+    expect(document.querySelector('#modal-root [data-lb-spawn="1"]')).not.toBeNull();
+    app.closeModal();
+
+    // 2. Live HostOptions round-trip preserves extra colors (>= 8), AI difficulties, and closedSeats
+    app.state.activeRoom.seats.push({
+      id: 'ai-test',
+      name: 'VERA AI (#1)',
+      isHost: false,
+      isMe: false,
+      isAi: true,
+      os: 26,
+      badge: 'AI',
+      team: 1,
+      country: 'Random',
+      colorIdx: 9,
+      start: 4,
+      ready: true,
+      aiDifficulty: 0,
+    });
+    app.state.activeRoom.maxUsers = 10;
+    app.state.activeRoom.closedSeats = 2; // 7 seated + 2 closed -> 1 open
+    const payload = app.buildHostOptionsPayload();
+    // Hydrate into a fresh room state
+    app.state.activeRoom.closedSeats = 0;
+    app.hydrateActiveRoomFromHostOptions(2, payload);
+    expect(app.state.activeRoom.seats.find((s) => s.name === 'Halvor')?.colorIdx).toBe(15);
+    const hydratedAi = app.state.activeRoom.seats.find((s) => s.isAi);
+    expect(hydratedAi?.colorIdx).toBe(9);
+    expect(hydratedAi?.aiDifficulty).toBe(0);
+    expect(app.state.activeRoom.closedSeats).toBe(2);
+
+    // 3. Switching Free-for-All -> Teams via #room-teams-sel resets r.mode from FFA back to Battle
+    app.openActiveRoom();
+    const teamMenu = document.querySelector<HTMLSelectElement>('#room-team-menu')!;
+    teamMenu.value = 'free-for-all';
+    teamMenu.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.mode).toBe('FFA');
+    expect(app.state.activeRoom.teamsCount).toBe(0);
+    const teamsSel = document.querySelector<HTMLSelectElement>('#room-teams-sel')!;
+    teamsSel.value = '2';
+    teamsSel.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.mode).toBe('Battle');
+    expect(app.state.activeRoom.teamsCount).toBe(2);
+    const afterTeamsPayload = app.buildHostOptionsPayload() as {
+      launch: { mode: { class: string; id: number } };
+    };
+    expect(afterTeamsPayload.launch.mode.class).toBe('Battle');
+    expect(afterTeamsPayload.launch.mode.id).toBe(1);
+
+    // 4. Close All Open Seats keeps KEPT_SEATS = 2 unclosed even with only 1 seated player
+    app.state.activeRoom.seats = [app.state.activeRoom.seats[0]];
+    app.state.activeRoom.maxUsers = 4;
+    app.state.activeRoom.closedSeats = 0;
+    app.openActiveRoom();
+    const closeMenu = document.querySelector<HTMLSelectElement>('#room-seat-menu')!;
+    closeMenu.value = 'close-all';
+    closeMenu.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.closedSeats).toBe(2); // 1 seated + 1 open = 2 unclosed kept
+
+    // 5. Live non-host guest has balance/starts/colors disabled and guarded
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isHost = false;
+    app.openActiveRoom();
+    expect(document.querySelector<HTMLButtonElement>('#room-balance-btn')!.disabled).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('#room-starts-btn')!.disabled).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('#room-colors-btn')!.disabled).toBe(true);
+    expect(document.querySelector('#room-team-menu')).toBeNull();
+    expect(document.querySelector('#room-seat-menu')).toBeNull();
+    mocks.isTauriRuntime.mockReturnValue(false);
+    app.state.online.connected = false;
+    app.state.online.room.inRoom = false;
+
+    // 6. Skirmish Team Colors with multiple unteamed seats produces zero duplicate colors
+    app.state.skirmish.seats = [
+      { id: 'h', name: 'Halvor', isAi: false, sideIndex: 0, colorIndex: 0, team: 0, start: 0, aiDifficulty: 1 },
+      { id: 'a1', name: 'VERA AI #1', isAi: true, sideIndex: -1, colorIndex: 1, team: 1, start: 0, aiDifficulty: 1 },
+      { id: 'a2', name: 'VERA AI #2', isAi: true, sideIndex: -1, colorIndex: 3, team: -1, start: 0, aiDifficulty: 1 },
+      { id: 'a3', name: 'VERA AI #3', isAi: true, sideIndex: -1, colorIndex: 1, team: -1, start: 0, aiDifficulty: 1 },
+    ];
+    app.setTopSection('skirmish', 'skirmish');
+    const skTeamSel = document.querySelector<HTMLSelectElement>('#sk-team-menu')!;
+    skTeamSel.value = 'colors';
+    skTeamSel.dispatchEvent(new Event('change'));
+    expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(4);
+
+    // 7. Skirmish switching to FFA mode (GameMode=2) clears seat teams to -1
+    const modeSel = document.querySelector<HTMLSelectElement>('#sk-mode-sel')!;
+    modeSel.value = '2';
+    modeSel.dispatchEvent(new Event('change'));
+    expect(app.state.skirmish.seats.every((s) => s.team === -1)).toBe(true);
+  });
+
+  it('omits Open Slot placeholder rows and supports whole-row pointer drag-and-drop team moves in Online Room and Skirmish', () => {
+    const pointerDrag = (row: HTMLElement, targetZone: HTMLElement) => {
+      targetZone.getBoundingClientRect = () =>
+        ({ left: 100, top: 300, right: 600, bottom: 420, width: 500, height: 120, x: 100, y: 300, toJSON: () => ({}) }) as DOMRect;
+      row.getBoundingClientRect = () =>
+        ({ left: 100, top: 100, right: 600, bottom: 132, width: 500, height: 32, x: 100, y: 100, toJSON: () => ({}) }) as DOMRect;
+      row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 220, clientY: 116 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 240, clientY: 340 }));
+      expect(document.querySelector('.roster-drag-ghost')).not.toBeNull();
+      expect(targetZone.classList.contains('drag-over')).toBe(true);
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: 240, clientY: 340 }));
+      expect(document.querySelector('.roster-drag-ghost')).toBeNull();
+    };
+
+    // 1. Online Room: no "Open Slot" text, host can drag another player row to Team 2
+    app.openActiveRoom();
+    expect(document.getElementById('main-stage')!.textContent).not.toContain('Open Slot');
+
+    const kironix = app.state.activeRoom.seats.find((s) => s.name === 'Kironix')!;
+    expect(kironix.team).toBe(0);
+    const dragRow = document.querySelector<HTMLElement>(`[data-room-drag-seat="${kironix.id}"]`)!;
+    const team2Drop = document.querySelector<HTMLElement>('[data-room-team-drop="1"]')!;
+    expect(dragRow).not.toBeNull();
+    expect(team2Drop).not.toBeNull();
+
+    pointerDrag(dragRow, team2Drop);
+    expect(kironix.team).toBe(1);
+
+    // Non-host live guest: can drag own seat, cannot drag other seats
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isHost = false;
+    app.openActiveRoom();
+    expect(document.querySelector(`[data-room-drag-seat="${kironix.id}"]`)).toBeNull();
+    const me = app.state.activeRoom.seats.find((s) => s.isMe)!;
+    const myRow = document.querySelector<HTMLElement>(`[data-room-drag-seat="${me.id}"]`)!;
+    expect(myRow).not.toBeNull();
+    pointerDrag(myRow, document.querySelector<HTMLElement>('[data-room-team-drop="1"]')!);
+    expect(me.team).toBe(1);
+    mocks.isTauriRuntime.mockReturnValue(false);
+    app.state.online.connected = false;
+    app.state.online.room.inRoom = false;
+
+    // 2. Skirmish: no "Open Slot" text, can drag AI row onto empty Team C
+    app.state.skirmish.gameMode = 1;
+    app.state.skirmish.teamsCount = 4;
+    app.setTopSection('skirmish', 'skirmish');
+    expect(document.getElementById('main-stage')!.textContent).not.toContain('Open Slot');
+
+    const aiSeat = app.state.skirmish.seats.find((s) => s.isAi)!;
+    const aiRow = document.querySelector<HTMLElement>(`[data-sk-drag-seat="${aiSeat.id}"]`)!;
+    const teamCDrop = document.querySelector<HTMLElement>('[data-sk-team-drop="2"]')!;
+    expect(aiRow).not.toBeNull();
+    expect(teamCDrop).not.toBeNull();
+    pointerDrag(aiRow, teamCDrop);
+    expect(aiSeat.team).toBe(2);
+  });
+
+  it('renders real local HD map previews in Active Room, Lightbox, and Change Map pickers with a priority serial queue', async () => {
+    const customMapA: LocalMapEntry = {
+      name: 'Heck Freezes Over HD',
+      filename: '4_Heck_Freezes_Over.map',
+      path: '/maps/4_Heck_Freezes_Over.map',
+      theater: 'Snow',
+      maxPlayers: 4,
+      sizeBytes: 180000,
+      modifiedEpochMs: 1700000000000,
+      source: 'vera-maps',
+    };
+    const customMapB: LocalMapEntry = {
+      name: 'Arctic Circle 16',
+      filename: 'Arctic_Circle_16.yrm',
+      path: '/maps/Arctic_Circle_16.yrm',
+      theater: 'Snow',
+      maxPlayers: 16,
+      sizeBytes: 240000,
+      modifiedEpochMs: 1700000000000,
+      source: 'vera-maps',
+    };
+    const hdA: HdMapPreview = {
+      sha256: 'a'.repeat(64),
+      dataUrl: 'data:image/png;base64,AAA=',
+      markers: [
+        { n: 1, x: 18, y: 24 },
+        { n: 2, x: 82, y: 76 },
+      ],
+      cached: true,
+    };
+    const hdB: HdMapPreview = {
+      sha256: 'b'.repeat(64),
+      dataUrl: 'data:image/png;base64,BBB=',
+      markers: [
+        { n: 1, x: 25, y: 25 },
+        { n: 2, x: 75, y: 75 },
+      ],
+      cached: false,
+    };
+
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.isSimulatedLobby.mockReturnValue(true);
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.localMaps = [customMapA, customMapB];
+    app.state.hdPreviews = {};
+    app.state.hdPreviewFailed.clear();
+    app.state.hdPreviewLoading.clear();
+
+    // Controlled deferred renders to test serial priority queue
+    const resolvers: Record<string, (val: HdMapPreview) => void> = {};
+    mocks.renderMapPreview.mockImplementation(
+      (_bin?: string, _ra2?: string, mapPath?: string) =>
+        new Promise<HdMapPreview>((resolve) => {
+          if (mapPath) resolvers[mapPath] = resolve;
+        })
+    );
+
+    // 1. Active Room with localMapPath renders loading state then upgrades live to real HD preview & markers
+    app.state.online.room.localMapPath = customMapB.path;
+    app.openActiveRoom();
+    expect(mocks.renderMapPreview).toHaveBeenCalledTimes(1);
+    expect(mocks.renderMapPreview).toHaveBeenCalledWith('/bin/vera20k', '/ra2', customMapB.path, 1600, 1200);
+    expect(document.getElementById('main-stage')!.textContent).toContain('Arctic Circle 16');
+
+    // Queue another map while B is in flight -> must NOT fire concurrently (serial queue)
+    app.ensureHdPreview(customMapA.path, true);
+    expect(mocks.renderMapPreview).toHaveBeenCalledTimes(1);
+
+    // Resolve B -> Active Room upgrades to hdB, and A starts next
+    resolvers[customMapB.path](hdB);
+    await flushAsync();
+    await flushAsync();
+    expect(document.querySelector<HTMLImageElement>('#main-stage .map-art-frame img')!.src).toBe(hdB.dataUrl);
+    expect(document.querySelectorAll('#main-stage [data-pick-start]').length).toBe(2);
+    expect(mocks.renderMapPreview).toHaveBeenCalledTimes(2);
+    expect(mocks.renderMapPreview).toHaveBeenLastCalledWith('/bin/vera20k', '/ra2', customMapA.path, 1600, 1200);
+
+    // Lightbox for Active Room uses localMapPath's HD preview too
+    app.openMapLightbox('heck', true);
+    expect(document.querySelector<HTMLImageElement>('#modal-root img')!.src).toBe(hdB.dataUrl);
+    app.closeModal();
+
+    // 2. Room Change Map picker opens 2-pane modal with live HD preview side pane
+    app.openMapPickerModal();
+    expect(document.querySelector('#modal-root #mp-preview-pane')).not.toBeNull();
+    expect(document.querySelector<HTMLImageElement>('#modal-root #mp-preview-pane img')!.src).toBe(hdB.dataUrl);
+    app.closeModal();
+
+    // Finish A cleanly so queue drains before test exits
+    resolvers[customMapA.path](hdA);
+    await flushAsync();
+    mocks.isSimulatedLobby.mockReturnValue(false);
+    mocks.isTauriRuntime.mockReturnValue(false);
+    app.state.online.room.localMapPath = null;
+  });
+
+  it('provides full VERA Online room parity: Create Room defaults, 15 teams, shared #1+ starts, Bans/HostRules wire round-trip, Host actions, Queue, and Skirmish persistence', async () => {
+    // 1. Create Room modal defaults match VERA Online (Max 30, Live 0s, Allow Spectators, 8 hostable modes excl. Cooperative)
+    app.openCreateRoomModal();
+    assertNoDuplicateIds('create-room-modal-parity');
+    expect((document.getElementById('cr-max') as HTMLSelectElement).value).toBe('30');
+    expect((document.getElementById('cr-max') as HTMLSelectElement).options.length).toBe(29); // 2..30
+    expect((document.getElementById('cr-watch') as HTMLSelectElement).value).toBe('live');
+    expect((document.getElementById('cr-allow-spec') as HTMLInputElement).checked).toBe(true);
+    expect((document.getElementById('cr-mode') as HTMLSelectElement).options.length).toBe(8);
+    expect(Array.from((document.getElementById('cr-mode') as HTMLSelectElement).options).some((o) => o.value === '3')).toBe(false);
+    app.closeModal();
+
+    // 2. Active Room: over-capacity team seating on 4P map + shared #1+ human starts + 15 teams
+    app.openActiveRoom();
+    app.state.activeRoom.mapId = 'countryswing'; // 4P map
+    app.state.activeRoom.maxUsers = 10;
+    app.state.activeRoom.teamsCount = 2;
+    app.renderAll();
+    const roomSeatMenu = document.querySelector<HTMLSelectElement>('#room-seat-menu')!;
+    roomSeatMenu.value = 'fill-normal';
+    roomSeatMenu.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.seats.length).toBe(10);
+    expect(document.getElementById('main-stage')!.textContent).toContain('Shared bases');
+
+    // Team Starts uses computeSharedTeamStarts on 10 seats / 4 waypoints
+    document.getElementById('room-starts-btn')!.click();
+    expect(app.state.activeRoom.seats.every((s) => s.start >= 1 && s.start <= 4)).toBe(true);
+
+    // Manual #1+ shared human co-control
+    const human0 = app.state.activeRoom.seats[0];
+    const human1 = app.state.activeRoom.seats[1];
+    human0.start = 1;
+    human1.start = 2;
+    app.renderAll();
+    document.querySelector<HTMLButtonElement>('[data-pick-start="2"]')!.click();
+    expect(human0.start).toBe(2);
+    expect(human1.start).toBe(2);
+    expect(document.querySelector<HTMLButtonElement>('[data-pick-start="2"]')!.textContent?.trim()).toBe('2+');
+
+    // 15 teams selectable
+    const teamsSel = document.getElementById('room-teams-sel') as HTMLSelectElement;
+    expect(Array.from(teamsSel.options).some((o) => o.value === '15')).toBe(true);
+
+    // 3. Bans & Host Rules tab: toggle No France -> resets NordicTank (France) to Random and disables France option
+    document.getElementById('room-tab-rules')!.click();
+    assertNoDuplicateIds('room-rules-tab');
+    expect(app.state.activeRoom.seats.some((s) => s.country === 'France')).toBe(true);
+    document.querySelector<HTMLElement>('[data-ban-toggle="france"]')!.click();
+    expect(app.state.activeRoom.options.bans.france).toBe(true);
+    expect(app.state.activeRoom.seats.some((s) => s.country === 'France')).toBe(false);
+    const franceOpt = document.querySelector<HTMLOptionElement>('[data-seat-country] option[value="France"]')!;
+    expect(franceOpt.disabled).toBe(true);
+
+    // Set Superweapon Limit = 4, No Spy, Watching = off, and round-trip HostOptions payload
+    document.querySelector<HTMLElement>('[data-ban-toggle="spy"]')!.click();
+    const swSel = document.getElementById('room-sw-limit-sel') as HTMLSelectElement;
+    swSel.value = '4';
+    swSel.dispatchEvent(new Event('change'));
+    const watchSel = document.getElementById('room-watching-sel') as HTMLSelectElement;
+    watchSel.value = 'off';
+    watchSel.dispatchEvent(new Event('change'));
+
+    // Switch back to Options tab and set Units = 5, Tech = 7, Fog of War = true
+    document.getElementById('room-tab-options')!.click();
+    const unitsSel = document.getElementById('room-units-sel') as HTMLSelectElement;
+    unitsSel.value = '5';
+    unitsSel.dispatchEvent(new Event('change'));
+    const techSel = document.getElementById('room-tech-sel') as HTMLSelectElement;
+    techSel.value = '7';
+    techSel.dispatchEvent(new Event('change'));
+    document.querySelector<HTMLElement>('[data-opt-toggle="fogOfWar"]')!.click();
+
+    const payload = app.buildHostOptionsPayload();
+    const launchOpts = (payload.launch as Record<string, unknown>).options as Record<string, unknown>;
+    expect(launchOpts.unit_count).toBe(5);
+    expect(launchOpts.tech_level).toBe(7);
+    expect(launchOpts.fog_of_war).toBe(true);
+    expect(launchOpts.bans).toEqual({ yuri: false, france: true, spy: true, stolen_tech: false });
+    expect((launchOpts.host_rules as Record<string, unknown>).superweapon_limit).toBe(4);
+    expect(payload.watching).toBeUndefined(); // omitted when 'off' per VERA wire spec
+
+    // Reset and hydrate back
+    app.state.activeRoom.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
+    app.state.activeRoom.options.superweaponLimit = 0;
+    app.state.activeRoom.options.fogOfWar = false;
+    app.hydrateActiveRoomFromHostOptions(99, payload);
+    expect(app.state.activeRoom.options.bans.france).toBe(true);
+    expect(app.state.activeRoom.options.bans.spy).toBe(true);
+    expect(app.state.activeRoom.options.superweaponLimit).toBe(4);
+    expect(app.state.activeRoom.options.fogOfWar).toBe(true);
+    expect(app.state.activeRoom.options.unitCount).toBe(5);
+    expect(app.state.activeRoom.options.techLevel).toBe(7);
+    expect(app.state.activeRoom.watching).toBe('off');
+
+    // 4. Host seat actions (Move to Spectators, Kick & Ban 5m keep_out: true) & FIFO Join Queue auto-promotion
+    app.state.activeRoom.maxUsers = app.state.activeRoom.seats.length;
+    app.state.activeRoom.queue = [{ id: 'q-QueuedAce', name: 'QueuedAce', os: 25, isMe: false }];
+    app.renderAll();
+    const guestSeat = app.state.activeRoom.seats.find((s) => !s.isMe && !s.isAi)!;
+    const hostActSel = document.querySelector<HTMLSelectElement>(`[data-room-host-action="${guestSeat.id}"]`)!;
+    expect(hostActSel).not.toBeNull();
+    hostActSel.value = 'spec';
+    hostActSel.dispatchEvent(new Event('change'));
+    // Guest moved to spectators, and QueuedAce auto-promoted from FIFO queue into the freed seat!
+    expect(app.state.activeRoom.spectators.some((sp) => sp.name === guestSeat.name)).toBe(true);
+    expect(app.state.activeRoom.seats.some((s) => s.name === 'QueuedAce')).toBe(true);
+    expect(app.state.activeRoom.queue.length).toBe(0);
+
+    // Live Kick & Ban 5m sends keep_out: true
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isHost = true;
+    app.renderAll();
+    const kickTarget = app.state.activeRoom.seats.find((s) => !s.isMe && !s.isAi)!;
+    const kickSel = document.querySelector<HTMLSelectElement>(`[data-room-host-action="${kickTarget.id}"]`)!;
+    kickSel.value = 'ban';
+    kickSel.dispatchEvent(new Event('change'));
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('kick', {
+      name: kickTarget.name,
+      keep_out: true,
+    });
+    app.state.online.room.inRoom = false;
+    app.state.online.connected = false;
+
+    // 5. Skirmish Setup persistence: 90 FPS (8), $100,000 credits, and seats round-trip through saveConfig / boot
+    app.state.skirmish.gameSpeed = 8;
+    app.state.skirmish.credits = 100000;
+    app.state.skirmish.mapPath = '/maps/saved_arena.map';
+    await app.persistConfig();
+    expect(mocks.saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skirmishSetup: expect.objectContaining({
+          mapPath: '/maps/saved_arena.map',
+          gameSpeed: 8,
+          credits: 100000,
+        }),
+      })
+    );
+  });
+
+  it('wires Room Studio mode/SW-limit/AI-diff/keep_out/30-colors, Account rename/delete, Locate, and Match Resume', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Halvor';
+    app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
+    app.state.engine.ra2Dir = '/Games/RA2YR';
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isHost = true;
+    app.state.online.room.channelName = 'Pro Room';
+    app.state.online.room.hostName = 'Halvor';
+    app.state.activeRoom.joined = true;
+    app.openActiveRoom();
+    assertNoDuplicateIds('room studio protocol v4');
+
+    // AI opponent emits Protocol v4 `Normal` (never `Medium`) & extended color 15 doesn't crash openMapLightbox
+    app.state.activeRoom.seats.push({
+      id: 'ai-test-1',
+      name: 'VERA AI (#1)',
+      isHost: false,
+      isMe: false,
+      isAi: true,
+      os: 20,
+      badge: 'AI',
+      team: 1,
+      country: 'Random',
+      colorIdx: 15,
+      start: 2,
+      ready: true,
+    });
+    app.openActiveRoom();
+    const aiPayload = app.buildHostOptionsPayload() as {
+      launch: { opponents: Array<{ difficulty: string }> };
+    };
+    expect(aiPayload.launch.opponents[0]?.difficulty).toBe('Normal');
+    expect(() => app.openMapLightbox('heck', true)).not.toThrow();
+    app.closeModal();
+
+    // Change mode to Megawealth (5) and SW limit to 4
+    const modeSel = document.getElementById('room-mode-sel') as HTMLSelectElement;
+    modeSel.value = '5';
+    modeSel.dispatchEvent(new Event('change'));
+    document.getElementById('room-tab-rules')!.click();
+    const swSel = document.getElementById('room-sw-limit-sel') as HTMLSelectElement;
+    swSel.value = '4';
+    swSel.dispatchEvent(new Event('change'));
+    await flushAsync();
+
+    const payload = app.buildHostOptionsPayload() as {
+      launch: { mode: { id: number; override_file: string }; options: { host_rules?: { superweapon_limit?: number } } };
+    };
+    expect(payload.launch.mode.id).toBe(5);
+    expect(payload.launch.mode.override_file).toBe('MPMWMD.ini');
+    expect(payload.launch.options.host_rules?.superweapon_limit).toBe(4);
+    // The room announces the map's `[Digest]` entry, which an in-game guest compares with its copy
+    const probeBefore = app.state.online.room.localMapProbe;
+    const hostProbe = {
+      version: '0.4.7:abc',
+      rulesDigest: 'a'.repeat(64),
+      sourceSha256: 'b'.repeat(64),
+      effectiveDigest: 'e'.repeat(64),
+      mapDigest: 'yDjtobloP1upAYgA7EqWXX1yiVE=',
+      byteLength: 10,
+      maxStartWaypoints: 2,
+      displayName: 'Dustbowl',
+      mapFileName: 'dustbowl.map',
+      officialRulesVersion: '',
+      officialRulesDigest: '',
+    };
+    app.state.online.room.localMapProbe = hostProbe;
+    const builtMetadata = () =>
+      (
+        app.buildHostOptionsPayload() as {
+          map_metadata: { digest: string; source_sha256: string; player_capacity: number };
+        }
+      ).map_metadata;
+    const metadata = builtMetadata();
+    expect(metadata.digest).toBe('yDjtobloP1upAYgA7EqWXX1yiVE=');
+    expect(metadata.source_sha256).toBe('b'.repeat(64));
+    // ...and its start count, which the guest also compares, capped at a room's 30 players
+    expect(metadata.player_capacity).toBe(2);
+    hostProbe.maxStartWaypoints = 1;
+    expect(builtMetadata().player_capacity).toBe(1);
+    hostProbe.maxStartWaypoints = 40;
+    expect(builtMetadata().player_capacity).toBe(30);
+    app.state.online.room.localMapProbe = probeBefore;
+
+    // Create Room modal FFA sets modeId = 2 so HostOptions publishes FreeForAll (not Battle)
+    app.openCreateRoomModal();
+    (document.getElementById('cr-mode') as HTMLSelectElement).value = '2';
+    document.getElementById('cr-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushAsync();
+    expect(app.state.activeRoom.modeId).toBe(2);
+    expect(
+      (app.buildHostOptionsPayload() as { launch: { mode: { id: number } } }).launch.mode.id
+    ).toBe(2);
+
+    // Spectator queue on full room: guest `choices { observer: false }` queues without overflowing maxUsers,
+    // and seated player moving to spectator promotes queued spectator
+    app.state.activeRoom.modeId = 1;
+    app.state.activeRoom.maxUsers = 2;
+    app.state.activeRoom.seats = [
+      { id: 'human-Halvor', name: 'Halvor', isHost: true, isMe: true, isAi: false, os: 24, badge: 'Colonel', team: 0, country: 'America', colorIdx: 0, start: 0, ready: true },
+      { id: 'human-P2', name: 'P2', isHost: false, isMe: false, isAi: false, os: 22, badge: 'Major', team: 1, country: 'Korea', colorIdx: 1, start: 0, ready: true },
+    ];
+    app.state.activeRoom.spectators = [{ id: 'spec-Waiter', name: 'Waiter', os: 20, isMe: false }];
+    app.state.activeRoom.spectatorQueue = [];
+    app.applyLobbyEvents({
+      events: [{ sequence: 850, kind: 'choices', payload: { from: 'Waiter', observer: false, slot: {} } }],
+      cursor: 850,
+    });
+    expect(app.state.activeRoom.seats.length).toBe(2);
+    expect(app.state.activeRoom.spectatorQueue).toEqual(['Waiter']);
+    app.applyLobbyEvents({
+      events: [{ sequence: 851, kind: 'choices', payload: { from: 'P2', observer: true, slot: {} } }],
+      cursor: 851,
+    });
+    expect(app.state.activeRoom.seats.some((s) => s.name === 'Waiter')).toBe(true);
+    expect(app.state.activeRoom.spectatorQueue).toEqual([]);
+    app.openActiveRoom();
+
+    // Kick + 5m keep_out action via host seat menu on another human seat
+    const hostActSel = document.querySelector<HTMLSelectElement>('[data-room-host-action]')!;
+    expect(hostActSel).not.toBeNull();
+    hostActSel.value = 'ban';
+    hostActSel.dispatchEvent(new Event('change'));
+    await flushAsync();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('kick', expect.objectContaining({ keep_out: true }));
+
+    // Account modal: Rename + Delete forms
+    app.openOnlineAuthModal('manage', 'Halvor');
+    assertNoDuplicateIds('auth manage tab');
+    (document.querySelector('#modal-root #rn-user') as HTMLInputElement).value = 'Halvor';
+    (document.querySelector('#modal-root #rn-new-user') as HTMLInputElement).value = 'NewCommander';
+    (document.querySelector('#modal-root #rn-pass') as HTMLInputElement).value = 'secret123';
+    document.querySelector<HTMLFormElement>('#modal-root #auth-rename-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushAsync();
+    expect(mocks.renameLobbyAccount).toHaveBeenCalledWith(
+      app.state.online.lobbyUrl,
+      'Halvor',
+      'secret123',
+      'NewCommander'
+    );
+
+    app.openOnlineAuthModal('manage', 'NewCommander');
+    (document.querySelector('#modal-root #del-id') as HTMLInputElement).value = 'cmd@example.com';
+    (document.querySelector('#modal-root #del-pass') as HTMLInputElement).value = 'secret123';
+    document.querySelector<HTMLFormElement>('#modal-root #auth-delete-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    // Irreversible deletion requires explicit confirmation modal before calling deleteLobbyAccount
+    expect(mocks.deleteLobbyAccount).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>('#modal-root #cm-confirm')!.click();
+    await flushAsync();
+    expect(mocks.deleteLobbyAccount).toHaveBeenCalledWith(
+      app.state.online.lobbyUrl,
+      'cmd@example.com',
+      'secret123'
+    );
+    app.closeModal();
+
+    // Player Card Locate button (re-establish signed-in session after account rename/delete checks)
+    app.state.online.connected = true;
+    app.openPlayerCard('Kironix');
+    const locBtn = document.querySelector<HTMLButtonElement>('#modal-root #pc-locate')!;
+    expect(locBtn).not.toBeNull();
+    locBtn.click();
+    await flushAsync();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('locate', { name: 'Kironix' });
+
+    // Resumable match preserved after abnormal exit + Reconnect button invokes resumeOnlineMatch with timing_confirmed pings
+    app.state.online.room.activeMatchId = '11111111-2222-3333-4444-555555555555';
+    app.state.online.resumableMatch = {
+      matchId: '11111111-2222-3333-4444-555555555555',
+      gameStarted: { match_id: '11111111-2222-3333-4444-555555555555', users: [{ name: 'Halvor' }, { name: 'Kironix' }] },
+      hostOptions: { map_metadata: { display_name: 'Heck Freezes Over' } },
+      pings: [0, 0],
+      pingsConfirmed: false,
+      mapPath: '/maps/heck.map',
+      mapName: 'Heck Freezes Over',
+    };
+    app.applyLobbyEvents({
+      events: [
+        {
+          sequence: 901,
+          kind: 'timing_confirmed',
+          payload: { match_id: '11111111-2222-3333-4444-555555555555', pings: [24, 38] },
+        },
+      ],
+      cursor: 901,
+    });
+    expect(app.state.online.resumableMatch.pings).toEqual([24, 38]);
+    expect(app.state.online.resumableMatch.pingsConfirmed).toBe(true);
+
+    app.handleEngineExit({
+      pid: 7777,
+      mode: 'online',
+      label: 'Online: Heck Freezes Over',
+      exitCode: 13,
+      result: 'disconnected',
+      reason: 'network timeout',
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 45,
+      frames: 1000,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    app.closeModal();
+    expect(app.state.online.resumableMatch).not.toBeNull();
+
+    // Open Lobbies shows Reconnect banner + maintenance/upgrade alerts cleanly
+    app.state.online.maintenanceMessage = 'Planned 5m restart';
+    app.setTopSection('multiplayer', 'lobbies');
+    const resumeBtn = document.getElementById('lobby-resume-match-btn') as HTMLButtonElement;
+    expect(resumeBtn).not.toBeNull();
+    resumeBtn.click();
+    await flushAsync();
+    expect(mocks.resumeOnlineMatch).toHaveBeenCalledWith(
+      '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      '/Games/RA2YR',
+      null,
+      '11111111-2222-3333-4444-555555555555',
+      expect.any(Object),
+      expect.any(Object),
+      [24, 38],
+      '/maps/heck.map',
+      true,
+      0
+    );
+
+    // Custom room game_started passes backToRoom=true and stays in room after clean finish (for room_reopened);
+    // Quick Match game_started passes backToRoom=false and returns to Lob_41_2 after clean finish.
+    mocks.launchOnlineMatch.mockClear();
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.inRoom = true;
+    app.state.online.room.channelName = 'Custom Rematch Room';
+    app.state.online.room.isQuickMatch = false;
+    app.state.online.room.localMapPath = '/maps/heck.map';
+    app.state.online.room.hostOptions = { map_metadata: { display_name: 'Heck Freezes Over' } };
+    app.applyLobbyEvents({
+      cursor: 910,
+      events: [
+        {
+          sequence: 910,
+          kind: 'game_started',
+          payload: {
+            match_id: '22222222-2222-3333-4444-555555555555',
+            users: [{ name: 'Halvor' }, { name: 'Kironix' }],
+          },
+        },
+      ],
+    });
+    await flushAsync();
+    expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+      '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      '/Games/RA2YR',
+      null,
+      expect.objectContaining({ match_id: '22222222-2222-3333-4444-555555555555' }),
+      expect.any(Object),
+      '/maps/heck.map',
+      true,
+      undefined
+    );
+    expect(app.state.online.resumableMatch?.backToRoom).toBe(true);
+    expect(app.state.online.resumableMatch?.tournament).toBe(0);
+    app.handleEngineExit({
+      pid: 7778,
+      mode: 'online',
+      label: 'Online: Heck Freezes Over',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 120,
+      frames: 3600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    expect(app.state.online.room.inRoom).toBe(true);
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    app.state.online.room.isQuickMatch = true;
+    app.state.online.room.tournament = 1;
+    app.applyLobbyEvents({
+      cursor: 911,
+      events: [
+        {
+          sequence: 911,
+          kind: 'game_started',
+          payload: {
+            match_id: '33333333-2222-3333-4444-555555555555',
+            users: [{ name: 'Halvor' }, { name: 'Kironix' }],
+          },
+        },
+      ],
+    });
+    await flushAsync();
+    expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+      '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      '/Games/RA2YR',
+      null,
+      expect.objectContaining({ match_id: '33333333-2222-3333-4444-555555555555' }),
+      expect.any(Object),
+      '/maps/heck.map',
+      false,
+      1
+    );
+    expect(app.state.online.resumableMatch?.backToRoom).toBe(false);
+    expect(app.state.online.resumableMatch?.tournament).toBe(1);
+    app.handleEngineExit({
+      pid: 7779,
+      mode: 'online',
+      label: 'Online: Heck Freezes Over',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 120,
+      frames: 3600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.room.inRoom).toBe(false);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    // Quick Match `disconnected` (exit 13) exits the dead QM room back to Lob_41_2;
+    // when `join Lob_41_2` succeeds (proving `session.match_id` is cleared), stale resumableMatch is cleared.
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isQuickMatch = true;
+    app.state.online.room.activeMatchId = '44444444-2222-3333-4444-555555555555';
+    app.state.online.resumableMatch = {
+      matchId: '44444444-2222-3333-4444-555555555555',
+      gameStarted: { match_id: '44444444-2222-3333-4444-555555555555', users: [] },
+      hostOptions: { map_metadata: { display_name: 'Heck' } },
+      pings: [20, 20],
+      pingsConfirmed: true,
+      mapPath: '/maps/heck.map',
+      mapName: 'Heck',
+      backToRoom: false,
+    };
+    app.handleEngineExit({
+      pid: 7780,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 13,
+      result: 'disconnected',
+      reason: 'peer timeout',
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 30,
+      frames: 600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    app.closeModal();
+    await flushAsync();
+    expect(app.state.online.room.inRoom).toBe(false);
+    expect(app.state.online.resumableMatch).toBeNull();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    // Conversely, if `join Lob_41_2` fails with `409 match_active` after QM quit,
+    // resumableMatch is restored so the Reconnect banner stays actionable.
+    mocks.sendLobbyCommand.mockRejectedValueOnce(new Error('HTTP 409 match_active'));
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isQuickMatch = true;
+    app.state.online.room.activeMatchId = '44444444-2222-3333-4444-555555555556';
+    app.state.online.resumableMatch = {
+      matchId: '44444444-2222-3333-4444-555555555556',
+      gameStarted: { match_id: '44444444-2222-3333-4444-555555555556', users: [] },
+      hostOptions: { map_metadata: { display_name: 'Heck' } },
+      pings: [20, 20],
+      pingsConfirmed: true,
+      mapPath: '/maps/heck.map',
+      mapName: 'Heck',
+      backToRoom: false,
+    };
+    app.handleEngineExit({
+      pid: 7783,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 0,
+      result: 'quit',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 10,
+      frames: 150,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.resumableMatch?.matchId).toBe('44444444-2222-3333-4444-555555555556');
+
+    // Crashed/stopped watch exit (`mode: 'watch', watch: false`) must NOT clear activeMatchId or resumableMatch.
+    app.state.online.room.activeMatchId = '55555555-2222-3333-4444-555555555555';
+    app.handleEngineExit({
+      pid: 7781,
+      mode: 'watch',
+      label: 'Watch: Live',
+      exitCode: 1,
+      result: 'failed',
+      reason: 'stopped',
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 5,
+      frames: 0,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    app.closeModal();
+    expect(app.state.online.room.activeMatchId).toBe('55555555-2222-3333-4444-555555555555');
+    expect(app.state.online.resumableMatch).not.toBeNull();
+
+    // Even when room_reopened arrives BEFORE engine-exited (clearing activeMatchId),
+    // online player exit still invalidates cached profile and refreshes lobby snapshot.
+    app.state.user.isGuest = false;
+    app.state.online.myProfileLoadedFor = 'Halvor';
+    app.state.online.room.visitingLobby = true;
+    app.applyLobbyEvents({
+      cursor: 912,
+      events: [
+        {
+          sequence: 912,
+          kind: 'room_reopened',
+          payload: {
+            channel: { id: 'room-r', name: 'Custom Rematch Room', kind: 41, max_users: 4 },
+            members: [{ player_id: 'p1', name: 'Halvor', flags: 1 }],
+          },
+        },
+      ],
+    });
+    expect(app.state.online.room.activeMatchId).toBeNull();
+    expect(app.state.online.room.visitingLobby).toBe(false);
+    mocks.refreshLobbySnapshot.mockClear();
+    app.handleEngineExit({
+      pid: 7782,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 90,
+      frames: 2700,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.myProfileLoadedFor).toBeNull();
+    expect(mocks.refreshLobbySnapshot).toHaveBeenCalled();
+
+    // Sign-out clears stale resumableMatch cleanly
+    await app.performSignOut();
+    expect(app.state.online.resumableMatch).toBeNull();
+  });
+
+  it('enforces critic review invariants: queue/mode sync, 30-color fallback, AI mode gating, resume guard, customSelect no-op, XSS escaping, and native team hydration', async () => {
+    installCustomSelects();
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.engine.liveProbeJson = null; // Verify unprobed 30-color fallback & mode guards
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Halvor';
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isHost = true;
+    app.state.online.room.channelName = 'CriticRoom';
+    app.state.online.room.hostName = 'Halvor';
+    app.state.online.room.localMapPath = '/maps/heck.map';
+    app.state.online.room.localMapProbe = null;
+    app.state.online.room.localMapProbeModeId = null;
+    app.state.activeRoom.joined = true;
+    app.state.activeRoom.optionsTab = 'options';
+    app.state.activeRoom.gameModeId = 1;
+    app.state.activeRoom.modeId = 1;
+    app.state.activeRoom.mode = 'Battle';
+    app.state.activeRoom.teamsCount = 2;
+    app.state.activeRoom.maxUsers = 4;
+
+    // 1. Extended 30-color swatch without liveProbeJson (colorIdx 15 = Bronze #BEB60B, never wraps to mod 8) + colorRandom `?` badge
+    app.state.activeRoom.seats = [
+      {
+        id: 'human-Halvor',
+        name: 'Halvor',
+        isHost: true,
+        isMe: true,
+        isAi: false,
+        os: 24.8,
+        badge: 'Colonel',
+        team: 0,
+        country: 'America',
+        colorIdx: 15,
+        colorRandom: false,
+        start: 0,
+        ready: true,
+      },
+      {
+        id: 'bad" onclick="alert(1)',
+        name: 'Kironix',
+        isHost: false,
+        isMe: false,
+        isAi: false,
+        os: 38.2,
+        badge: 'General',
+        team: 1,
+        country: 'Korea',
+        colorIdx: 22,
+        colorRandom: true,
+        start: 0,
+        ready: true,
+      },
+    ];
+    app.openActiveRoom();
+    const halvorDot = document.querySelector<HTMLButtonElement>('[data-seat-color="human-Halvor"]')!;
+    expect(halvorDot.style.background.toLowerCase()).toMatch(/rgb\(190,\s*182,\s*11\)|#beb60b/);
+    // Escaped seat.id attribute does NOT inject an onclick handler
+    const injectedBtn = document.querySelector<HTMLButtonElement>('[onclick*="alert"]');
+    expect(injectedBtn).toBeNull();
+    const randomDot = document.querySelector<HTMLButtonElement>('.color-dot.is-random')!;
+    expect(randomDot).not.toBeNull();
+    expect(randomDot.textContent?.trim()).toBe('?');
+
+    // Skirmish preview also escapes crafted seat.id
+    app.state.skirmish.seats.push({
+      id: 'sk" onmouseover="bad()',
+      name: 'VERA AI #99',
+      isAi: true,
+      sideIndex: -1,
+      colorIndex: 15,
+      team: 1,
+      start: 0,
+      aiDifficulty: 1,
+    });
+    app.setTopSection('skirmish', 'skirmish');
+    expect(document.querySelector('[onmouseover*="bad"]')).toBeNull();
+    app.state.skirmish.seats = app.state.skirmish.seats.filter((s) => !s.id.includes('onmouseover'));
+
+    // 2. Non-AI mode (Megawealth id 5) strips AI seats on switch and hides + AI buttons; Cooperative excluded from #room-mode-sel
+    app.openActiveRoom();
+    const modeSel = document.getElementById('room-mode-sel') as HTMLSelectElement;
+    expect(Array.from(modeSel.options).some((o) => o.value === '3')).toBe(false);
+    document.querySelector<HTMLButtonElement>('[data-add-ai="0"]')!.click();
+    expect(app.state.activeRoom.seats.some((s) => s.isAi)).toBe(true);
+    modeSel.value = '5';
+    modeSel.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.seats.some((s) => s.isAi)).toBe(false);
+    expect(document.querySelector('[data-add-ai]')).toBeNull();
+
+    // 3. Mode switch via #room-teams-sel syncs BOTH modeId & gameModeId and re-probes on same map path
+    mocks.probeRoomMap.mockClear();
+    mocks.probeRoomMap.mockResolvedValue({
+      mapFileName: 'heck.map',
+      displayName: 'Heck',
+      sourceSha256: 'a'.repeat(64),
+      effectiveDigest: 'b'.repeat(64),
+      byteLength: 1024,
+      maxStartWaypoints: 8,
+      version: '0.1.0',
+      rulesDigest: 'c'.repeat(64),
+    });
+    await app.ensureHostMapProbed();
+    expect(mocks.probeRoomMap).toHaveBeenCalledTimes(1);
+    expect(mocks.probeRoomMap).toHaveBeenLastCalledWith('/bin/vera20k', '/ra2', null, '/maps/heck.map', 5);
+    const teamsSel = document.getElementById('room-teams-sel') as HTMLSelectElement;
+    teamsSel.value = '0'; // FFA -> invalidates cached mode-5 probe and auto-re-probes with mode 2
+    teamsSel.dispatchEvent(new Event('change'));
+    await flushAsync();
+    expect(app.state.activeRoom.gameModeId).toBe(2);
+    expect(app.state.activeRoom.modeId).toBe(2);
+    expect(mocks.probeRoomMap).toHaveBeenCalledTimes(2);
+    expect(mocks.probeRoomMap).toHaveBeenLastCalledWith('/bin/vera20k', '/ra2', null, '/maps/heck.map', 2);
+    // Subsequent probe with same map + same mode hits cache
+    await app.ensureHostMapProbed();
+    expect(mocks.probeRoomMap).toHaveBeenCalledTimes(2);
+
+    // Quick Match setup resets BOTH modeId and gameModeId to Battle (1) and clears stale queue
+    app.state.online.room.isQuickMatch = true;
+    app.state.online.qm.paired = {
+      seed: 99,
+      host: { name: 'Halvor', country: 0, color: 2 },
+      guest: { name: 'Kironix', country: 1, color: 3 },
+    };
+    app.state.activeRoom.queue = [{ id: 'q-Old', name: 'Old', os: 20, isMe: false }];
+    app.applyResolvedQuickMatchSetup();
+    expect(app.state.activeRoom.gameModeId).toBe(1);
+    expect(app.state.activeRoom.modeId).toBe(1);
+    expect(app.state.activeRoom.queue).toEqual([]);
+    expect(app.state.activeRoom.spectatorQueue).toEqual([]);
+    app.state.online.room.isQuickMatch = false;
+
+    // 4. Queue invariants: live guest join/leave queue sends observer: false then observer: true with empty slot on join;
+    //    host filters opts.queue strictly to current spectators
+    app.state.activeRoom.maxUsers = 2;
+    app.state.activeRoom.seats = [
+      { id: 'human-Host', name: 'Host', isHost: true, isMe: false, isAi: false, os: 25, badge: 'Major', team: 0, country: 'America', colorIdx: 2, start: 0, ready: true },
+      { id: 'human-P2', name: 'P2', isHost: false, isMe: false, isAi: false, os: 22, badge: 'Major', team: 1, country: 'Korea', colorIdx: 1, start: 0, ready: true },
+    ];
+    app.state.activeRoom.spectators = [{ id: 'me-s', name: 'Halvor', os: 24.8, isMe: true }];
+    app.state.activeRoom.queue = [];
+    app.state.activeRoom.spectatorQueue = [];
+    app.state.online.room.isHost = false;
+    mocks.sendLobbyCommand.mockClear();
+    app.toggleRoomJoinQueue(); // Join queue -> observer: false with full validSlot
+    expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', {
+      row: 0,
+      slot: {
+        color_index: 0,
+        color_random: true,
+        country: 0,
+        country_random: true,
+        start_position: 'Auto',
+        team: 'None',
+      },
+      observer: false,
+    });
+    expect(app.state.activeRoom.spectatorQueue).toEqual(['Halvor']);
+    app.toggleRoomJoinQueue(); // Leave queue -> observer: true
+    expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', expect.objectContaining({ observer: true }));
+    expect(app.state.activeRoom.spectatorQueue).toEqual([]);
+
+    // Host receiving spectator seat claim with valid random slot keeps a free non-colliding color
+    // even when Host already holds color_index 0.
+    app.state.online.room.isHost = true;
+    app.state.activeRoom.maxUsers = 4;
+    app.state.activeRoom.seats[0].colorIdx = 0;
+    app.applyLobbyEvents({
+      cursor: 9200,
+      events: [
+        {
+          sequence: 9200,
+          kind: 'choices',
+          payload: {
+            from: 'Halvor',
+            observer: false,
+            slot: {
+              color_index: 0,
+              color_random: true,
+              country: 0,
+              country_random: true,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+      ],
+    });
+    const seatedHalvor = app.state.activeRoom.seats.find((s) => s.name === 'Halvor')!;
+    expect(seatedHalvor).toBeDefined();
+    expect(seatedHalvor.colorIdx).not.toBe(0);
+    expect(seatedHalvor.colorIdx).not.toBe(1);
+    expect(seatedHalvor.colorRandom).toBe(false);
+    expect(seatedHalvor.country).toBe('Random');
+
+    // Already-seated guest explicitly toggling color_random=true preserves colorRandom=true;
+    // native engine spectator (color_index=8, color_random=false) claiming a seat keeps a free color.
+    app.applyLobbyEvents({
+      cursor: 92001,
+      events: [
+        {
+          sequence: 92001,
+          kind: 'choices',
+          payload: {
+            from: 'Halvor',
+            observer: false,
+            slot: {
+              color_index: seatedHalvor.colorIdx,
+              color_random: true,
+              country: 0,
+              country_random: false,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+        {
+          sequence: 92002,
+          kind: 'choices',
+          payload: {
+            from: 'NativeSpec',
+            observer: false,
+            slot: {
+              color_index: 8,
+              color_random: false,
+              country: 2,
+              country_random: false,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+      ],
+    });
+    expect(app.state.activeRoom.seats.find((s) => s.name === 'Halvor')!.colorRandom).toBe(true);
+    const nativeSeated = app.state.activeRoom.seats.find((s) => s.name === 'NativeSpec')!;
+    expect(nativeSeated).toBeDefined();
+    expect(nativeSeated.colorIdx).not.toBe(0);
+    expect(nativeSeated.colorIdx).not.toBe(1);
+    expect(nativeSeated.colorIdx).not.toBe(seatedHalvor.colorIdx);
+    expect(nativeSeated.colorRandom).toBe(false);
+
+    // buildHostOptionsPayload omits any stale non-observer name from opts.queue
+    app.state.activeRoom.spectatorQueue = ['Halvor', 'GhostObserver'];
+    app.state.activeRoom.spectators = [{ id: 'spec-RealObs', name: 'RealObs', os: 19, isMe: false }];
+    app.state.activeRoom.queue = [{ id: 'q-RealObs', name: 'RealObs', os: 19, isMe: false }];
+    const queuePayload = app.buildHostOptionsPayload() as { launch: { options: { queue?: string[] } } };
+    expect(queuePayload.launch.options.queue).toEqual(['RealObs']);
+
+    // 5. room_reopened preserves AI seats & colorRandom, and clears stale queue
+    app.state.activeRoom.seats = [
+      { id: 'human-Halvor', name: 'Halvor', isHost: true, isMe: true, isAi: false, os: 25, badge: 'Major', team: 0, country: 'Korea', colorIdx: 5, colorRandom: true, start: 1, ready: true },
+      { id: 'ai-1', name: 'VERA AI (#1)', isHost: false, isMe: false, isAi: true, os: 20, badge: 'AI', team: 1, country: 'Iraq', colorIdx: 1, start: 2, ready: true, aiDifficulty: 0 },
+    ];
+    app.applyLobbyEvents({
+      cursor: 9201,
+      events: [
+        {
+          sequence: 9201,
+          kind: 'room_reopened',
+          payload: {
+            channel: { id: 'room-re', name: 'CriticRoom', kind: 41, max_users: 4 },
+            members: [{ player_id: 'p1', name: 'Halvor', flags: 1 }],
+          },
+        },
+      ],
+    });
+    expect(app.state.activeRoom.seats.some((s) => s.isAi && s.aiDifficulty === 0)).toBe(true);
+    expect(app.state.activeRoom.seats.find((s) => s.name === 'Halvor')?.colorRandom).toBe(true);
+    expect(app.state.activeRoom.queue).toEqual([]);
+    expect(app.state.activeRoom.spectatorQueue).toEqual([]);
+
+    // 6. #room-resume-match-btn hidden while engine is running; relay_renewed refreshes resumableMatch.gameStarted.relay
+    app.state.online.room.activeMatchId = 'match-resume-1';
+    app.state.online.resumableMatch = {
+      matchId: 'match-resume-1',
+      gameStarted: { match_id: 'match-resume-1', relay: { url: 'wss://old' } },
+      hostOptions: {},
+      pings: [20, 25],
+      pingsConfirmed: true,
+      mapPath: '/maps/heck.map',
+      mapName: 'Heck',
+    };
+    app.applyLobbyEvents({
+      cursor: 9202,
+      events: [{ sequence: 9202, kind: 'relay_renewed', payload: { match_id: 'match-resume-1', relay: { url: 'wss://new' } } }],
+    });
+    expect((app.state.online.resumableMatch.gameStarted.relay as { url: string }).url).toBe('wss://new');
+    app.state.engine.running = { pid: 123, mode: 'online', label: 'Match', runDir: '/tmp/run', startedEpochMs: Date.now() };
+    app.openActiveRoom();
+    expect(document.getElementById('room-resume-match-btn')).toBeNull();
+    app.state.engine.running = null;
+    app.renderAll();
+    expect(document.getElementById('room-resume-match-btn')).not.toBeNull();
+
+    // 7. Live /page to missing user with populated roster warns instead of sending; same-language translation skipped
+    app.state.online.room.members = [{ player_id: 'p1', name: 'Halvor', flags: 1 }];
+    app.state.online.members = [{ player_id: 'p1', name: 'Halvor', flags: 1 }];
+    mocks.sendLobbyChat.mockClear();
+    const chatInput = document.getElementById('bottom-chat-input') as HTMLInputElement;
+    const chatForm = document.getElementById('bottom-chat-form') as HTMLFormElement;
+    chatInput.value = '/page OfflineGhost hello?';
+    chatForm.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(mocks.sendLobbyChat).not.toHaveBeenCalled();
+
+    app.state.translateLang = 'en';
+    mocks.translateLobbyText.mockResolvedValueOnce({ text: 'Hello world!', source: 'en' });
+    app.applyLobbyEvents({
+      cursor: 9203,
+      events: [{ sequence: 9203, kind: 'chat', payload: { from: { name: 'Kironix' }, text: 'Hello world' } }],
+    });
+    await flushAsync();
+    const lastRoomMsg = app.state.online.room.roomChatLines[app.state.online.room.roomChatLines.length - 1];
+    expect(lastRoomMsg?.translated).toBeUndefined();
+
+    // 8. customSelect no-op click on already-selected option does NOT fire change, and disabled action placeholders are hidden
+    const teamMenu = document.getElementById('room-team-menu') as HTMLSelectElement;
+    teamMenu.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    const menuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('#vera-select-menu [data-select-opt-idx]')).map(
+      (b) => b.textContent?.trim()
+    );
+    expect(menuItems.length).toBeGreaterThan(0);
+    expect(menuItems).not.toContain('Quick Team Setup');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    const creditsSel = document.getElementById('room-credits-sel') as HTMLSelectElement;
+    let creditsChanges = 0;
+    creditsSel.addEventListener('change', () => {
+      creditsChanges += 1;
+    });
+    creditsSel.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    const selectedMenuBtn = document.querySelector<HTMLButtonElement>('#vera-select-menu .vera-select-item.is-selected')!;
+    expect(selectedMenuBtn).not.toBeNull();
+    selectedMenuBtn.click();
+    expect(creditsChanges).toBe(0);
+
+    // 9. Non-host guest in Online Map Gallery does NOT get a [data-room-local-map] Room button
+    app.state.online.room.isHost = false;
+    app.state.localMaps = [
+      { path: '/maps/duel.map', filename: 'duel.map', name: 'Red Alert Duel', maxPlayers: 2, theater: 'TEMPERATE', sizeBytes: 12000, source: 'Maps', modifiedEpochMs: 1700000000000 },
+    ];
+    app.state.online.catalog = {
+      revision: 1,
+      total: 1,
+      maps: [{ sha256: '1111222233334444', name: 'Red Alert Duel', fileName: 'duel.map', byteLength: 12000, players: 2, categories: ['duels'], installed: true }],
+    };
+    app.state.mapLibView = 'online';
+    app.setTopSection('library', 'maps');
+    expect(document.querySelector('[data-room-local-map]')).toBeNull();
+
+    // 10. Native VERA20k Battle room with omitted opts.teams preserves teams when slot.team is assigned
+    app.hydrateActiveRoomFromHostOptions(50, {
+      launch: {
+        mode: { id: 1, class: 'Battle' },
+        options: { game_speed: 0 },
+        humans: [
+          { name: 'Halvor', role: { Player: { group: 0 } }, slot: { color_index: 2, country: 0, team: { Team: 0 } } },
+          { name: 'Kironix', role: { Player: { group: 0 } }, slot: { color_index: 1, country: 1, team: { Team: 1 } } },
+        ],
+        opponents: [],
+      },
+      map_metadata: { display_name: 'Heck Freezes Over' },
+    });
+    expect(app.state.activeRoom.teamsCount).toBe(2);
+
+    // Clean up live state
+    app.state.online.connected = false;
+    app.state.online.room.inRoom = false;
+    app.state.online.room.activeMatchId = null;
+    app.state.online.resumableMatch = null;
+    app.state.online.catalog = null;
+    mocks.isTauriRuntime.mockReturnValue(false);
+  });
+
+  it('reports the official rules a pinned room plays in map_status, ready and start, and stays unready when the game cannot play the room', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const rm = app.state.online.room;
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Halvor';
+    app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
+    app.state.engine.ra2Dir = '/Games/RA2YR';
+    rm.inRoom = true;
+    rm.isHost = false;
+    const sha = 'b'.repeat(64);
+    const mapProbe = {
+      version: '0.4.7:abc',
+      rulesDigest: 'a'.repeat(64),
+      sourceSha256: sha,
+      effectiveDigest: 'e'.repeat(64),
+      mapDigest: 'heck-digest',
+      byteLength: 10,
+      maxStartWaypoints: 4,
+      displayName: 'Heck Freezes Over',
+      mapFileName: 'heck.map',
+      officialRulesVersion: '',
+      officialRulesDigest: '',
+    };
+    rm.localMapPath = '/maps/heck.map';
+    rm.localMapProbe = mapProbe;
+    rm.localMapProbeModeId = 1;
+    const ruleset = { version: '2026.12.1', source_sha256: 'd'.repeat(64), byte_length: 5, files: [] };
+    const launch = { mode: { id: 1 }, selected_map_file: 'heck.map', humans: [], opponents: [], options: {} };
+    const options = { launch, map_metadata: { display_name: 'Heck Freezes Over', source_sha256: sha } };
+    const agreed = {
+      rules_digest: 'c'.repeat(64),
+      official_rules_version: '2026.12.1',
+      official_rules_digest: 'd'.repeat(64),
+    };
+    const roomProbe = {
+      ...mapProbe,
+      rulesDigest: agreed.rules_digest,
+      officialRulesVersion: agreed.official_rules_version,
+      officialRulesDigest: agreed.official_rules_digest,
+    };
+
+    // A guest probes the room the lobby sent and reports what its game will play.
+    mocks.probeRoomMap.mockResolvedValueOnce(roomProbe);
+    mocks.sendLobbyCommand.mockClear();
+    app.applyLobbyEvents({
+      cursor: 7,
+      events: [{ sequence: 7, kind: 'options', payload: { revision: 3, options, official_ruleset: ruleset } }],
+    });
+    await vi.waitFor(() => expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('ready', expect.anything()));
+    expect(mocks.probeRoomMap).toHaveBeenLastCalledWith(
+      '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      '/Games/RA2YR',
+      null,
+      '/maps/heck.map',
+      1,
+      { official_ruleset: ruleset, options }
+    );
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+      'map_status',
+      expect.objectContaining({ status: 1, revision: 3, ...agreed })
+    );
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+      'ready',
+      expect.objectContaining({ ready: true, revision: 3, ...agreed })
+    );
+
+    // A game that cannot play the room leaves its player unready.
+    const tooOld = 'This VERA20k build cannot play VERA 20000 Online rooms: update the game.';
+    mocks.probeRoomMap.mockRejectedValueOnce(new Error(tooOld));
+    mocks.sendLobbyCommand.mockClear();
+    const richer = { ...options, launch: { ...launch, options: { starting_credits: 5000 } } };
+    app.applyLobbyEvents({
+      cursor: 8,
+      events: [{ sequence: 8, kind: 'options', payload: { revision: 4, options: richer, official_ruleset: ruleset } }],
+    });
+    await vi.waitFor(() =>
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('map_status', expect.objectContaining({ revision: 4 }))
+    );
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+      'map_status',
+      expect.not.objectContaining({ official_rules_version: expect.anything() })
+    );
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.anything());
+
+    // The failure holds for the room as it is, and the player's footer says so and offers to try
+    // again, which probes anew and readies the player once the game can play the room.
+    const probesAfterFailure = mocks.probeRoomMap.mock.calls.length;
+    app.openActiveRoom();
+    const retry = document.getElementById('room-probe-retry-btn') as HTMLButtonElement;
+    expect(retry.title).toContain(tooOld);
+    expect(mocks.probeRoomMap.mock.calls.length).toBe(probesAfterFailure);
+    mocks.probeRoomMap.mockResolvedValueOnce(roomProbe);
+    mocks.sendLobbyCommand.mockClear();
+    retry.click();
+    await vi.waitFor(() =>
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready',
+        expect.objectContaining({ ready: true, revision: 4, ...agreed })
+      )
+    );
+    expect(mocks.probeRoomMap.mock.calls.length).toBe(probesAfterFailure + 1);
+    expect(document.getElementById('room-probe-retry-btn')).toBeNull();
+
+    // The host starts with the same report, for the room as the lobby last sent it.
+    rm.isHost = true;
+    rm.isQuickMatch = false;
+    rm.revision = 5;
+    rm.hostOptions = options;
+    rm.officialRuleset = ruleset;
+    app.state.activeRoom.seats = [
+      { id: 'h', name: 'Halvor', isHost: true, isMe: true, isAi: false, os: 20, badge: '', team: -1, country: 'America', colorIdx: 0, start: 1, ready: true },
+      { id: 'g', name: 'Tanya', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: -1, country: 'Russia', colorIdx: 1, start: 2, ready: true },
+    ];
+    app.state.activeRoom.spectators = [];
+    // A failed probe stops the start, and Start tries the probe again.
+    mocks.probeRoomMap.mockRejectedValueOnce(new Error('Official ruleset download failed.'));
+    mocks.sendLobbyCommand.mockClear();
+    await app.startOnlineRoomMatch();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('start', expect.anything());
+    mocks.probeRoomMap.mockResolvedValueOnce(roomProbe);
+    await app.startOnlineRoomMatch();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+      'start',
+      expect.objectContaining({ revision: 5, version: '0.4.7:abc', ...agreed, effective_map_digest: 'e'.repeat(64) })
+    );
+    // A probe that worked holds while the room does.
+    const probes = mocks.probeRoomMap.mock.calls.length;
+    rm.startPending = false;
+    await app.startOnlineRoomMatch();
+    expect(mocks.probeRoomMap.mock.calls.length).toBe(probes);
+
+    // Options the lobby refuses leave the room's accepted ones for the host's game to play.
+    mocks.sendLobbyCommand.mockRejectedValueOnce(new Error('Invalid game settings. (invalid_options)'));
+    await app.publishHostOptions();
+    expect(rm.hostOptions).toBe(options);
+
+    rm.localMapPath = null;
+    rm.localMapProbe = null;
+    rm.localMapProbeModeId = null;
+    rm.hostOptions = null;
+    rm.officialRuleset = null;
+    rm.roomProbe = null;
+    rm.startPending = false;
+    app.state.activeRoom.seats = [];
+  });
+
+  it('resolveRoomRandomPicksBeforeStart excludes banned countries and re-rolls banned seats before start', () => {
+    const prevSeats = app.state.activeRoom.seats;
+    const prevBans = { ...app.state.activeRoom.options.bans };
+    const prevInRoom = app.state.online.room.inRoom;
+    const prevEdition = app.state.online.room.roomEdition;
+    try {
+      app.state.online.room.inRoom = true;
+      app.state.online.room.roomEdition = 'yr';
+      app.state.activeRoom.options.bans = { yuri: true, france: true, spy: false, stolenTech: false };
+
+      for (let trial = 0; trial < 30; trial++) {
+        app.state.activeRoom.seats = [
+          { id: 'h1', name: 'Host', isHost: true, isMe: true, isAi: false, os: 20, badge: '', team: 0, country: 'Random', colorIdx: 0, start: 0, ready: true },
+          { id: 'h2', name: 'Guest1', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 1, country: 'Yuri', colorIdx: 1, start: 0, ready: true },
+          { id: 'h3', name: 'Guest2', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 1, country: 'France', colorIdx: 2, start: 0, ready: true },
+          { id: 'h4', name: 'Guest3', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 0, country: 'America', colorIdx: 3, start: 0, ready: true },
+        ];
+        expect(app.resolveRoomRandomPicksBeforeStart()).toBe(true);
+        for (const s of app.state.activeRoom.seats) {
+          expect(s.country).not.toBe('Random');
+          expect(s.country).not.toBe('Yuri');
+          expect(s.country).not.toBe('France');
+        }
+        expect(app.state.activeRoom.seats[3].country).toBe('America');
+        const payload = app.buildHostOptionsPayload() as {
+          launch: { humans: { slot: { country_random: boolean } }[] };
+        };
+        expect(payload.launch.humans.every((h) => h.slot.country_random === false)).toBe(true);
+      }
+    } finally {
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.options.bans = prevBans;
+      app.state.online.room.inRoom = prevInRoom;
+      app.state.online.room.roomEdition = prevEdition;
+    }
+  });
+
+  it('syncGuestMapAndReady probes official retail MIX maps directly and preserves official flag on handover', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      mocks.downloadRoomMap.mockClear();
+      mocks.probeRoomMap.mockClear();
+      mocks.sendLobbyCommand.mockClear();
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = false;
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = null;
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.roomProbe = null;
+
+      const sha = 'a'.repeat(64);
+      const eff = 'b'.repeat(64);
+      const rulesDigest = 'c'.repeat(64);
+      const pinDigest = 'd'.repeat(64);
+      app.state.online.room.officialRuleset = {
+        version: 'yr-1.001-v1',
+        source_sha256: pinDigest,
+        byte_length: 100,
+        files: [{ name: 'rulesmd.ini', byte_length: 10, source_sha256: pinDigest }, null, null, null, null],
+      };
+      mocks.probeRoomMap.mockResolvedValueOnce({
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: '',
+        byteLength: 123456,
+        maxStartWaypoints: 8,
+        displayName: 'HECK.MAP',
+        mapFileName: 'HECK.MAP',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      });
+
+      const hostOptions = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'HECK.MAP',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: 'Heck Freezes Over',
+          player_capacity: 8,
+          official: true,
+          byte_length: 123456,
+          digest: 'orig-mix-digest-123',
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+
+      await app.syncGuestMapAndReady(7, hostOptions);
+
+      expect(mocks.downloadRoomMap).not.toHaveBeenCalled();
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/game/ra2',
+        app.state.user.activeMod,
+        'HECK.MAP',
+        1,
+        { official_ruleset: app.state.online.room.officialRuleset, options: hostOptions }
+      );
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(app.state.online.room.officialMapFileName).toBe('HECK.MAP');
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'map_status',
+        expect.objectContaining({
+          status: 1,
+          revision: 7,
+          map_digest: sha,
+          effective_map_digest: eff,
+          official_rules_version: 'yr-1.001-v1',
+          official_rules_digest: pinDigest,
+        })
+      );
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready',
+        expect.objectContaining({
+          ready: true,
+          revision: 7,
+          rules_digest: rulesDigest,
+          official_rules_version: 'yr-1.001-v1',
+          official_rules_digest: pinDigest,
+        })
+      );
+
+      // On host handover, buildHostOptionsPayload preserves official: true, digest, display_name, and HECK.MAP.
+      app.state.online.room.hostOptions = hostOptions;
+      app.state.online.room.isHost = true;
+      const republished = app.buildHostOptionsPayload() as {
+        launch: { selected_map_file: string };
+        map_metadata: { official: boolean; digest: string; display_name: string };
+      };
+      expect(republished.launch.selected_map_file).toBe('HECK.MAP');
+      expect(republished.map_metadata.official).toBe(true);
+      expect(republished.map_metadata.digest).toBe('orig-mix-digest-123');
+      expect(republished.map_metadata.display_name).toBe('Heck Freezes Over');
+    } finally {
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('preserves Classic RA2 room edition, mode override file, and Yuri exclusion across hydration and handover', () => {
+    expect(
+      detectRoomEdition({ version: 'ra2-1.006-v1', files: [{ name: 'rules.ini' }] }, null)
+    ).toBe('ra2');
+    expect(
+      detectRoomEdition({ version: 'yr-1.001-v1', files: [{ name: 'rulesmd.ini' }] }, null)
+    ).toBe('yr');
+    expect(detectRoomEdition(null, { override_file: 'MPBattle.ini' })).toBe('ra2');
+    expect(resolveOnlineGameModeForEdition(1, null, 'ra2').override_file).toBe('MPBattle.ini');
+    expect(resolveOnlineGameModeForEdition(2, null, 'ra2').allies_allowed).toBe(true);
+
+    const prevRoom = { ...app.state.online.room };
+    const prevSeats = app.state.activeRoom.seats;
+    const prevModeId = app.state.activeRoom.modeId;
+    const prevGameModeId = app.state.activeRoom.gameModeId;
+    try {
+      app.state.online.room.inRoom = true;
+      app.state.online.room.officialRuleset = {
+        version: 'ra2-1.006-v1',
+        files: [{ name: 'rules.ini' }],
+      };
+      app.hydrateActiveRoomFromHostOptions(3, {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattle.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'TN02T2.MAP',
+          humans: [
+            { name: 'Host', role: { Player: { group: 0 } }, slot: { country: 0, country_random: false, color_index: 0, color_random: false, start_position: 'Auto', team: 'None' } },
+            { name: 'Guest', role: { Player: { group: 0 } }, slot: { country: 9, country_random: false, color_index: 1, color_random: false, start_position: 'Auto', team: 'None' } },
+          ],
+          opponents: [],
+          options: { game_speed: 0, starting_credits: 10000 },
+        },
+        map_metadata: { display_name: 'Tour of Egypt', official: true },
+      });
+      expect(app.state.online.room.roomEdition).toBe('ra2');
+      // Re-rolls Yuri (index 9) out of Classic RA2 seats
+      expect(app.resolveRoomRandomPicksBeforeStart()).toBe(true);
+      expect(app.state.activeRoom.seats[1].country).not.toBe('Yuri');
+      const payload = app.buildHostOptionsPayload() as {
+        launch: { mode: { override_file: string } };
+      };
+      expect(payload.launch.mode.override_file).toBe('MPBattle.ini');
+    } finally {
+      Object.assign(app.state.online.room, prevRoom);
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.modeId = prevModeId;
+      app.state.activeRoom.gameModeId = prevGameModeId;
+    }
+  });
+
+  it('serializes, hydrates, and clears upgrade_crate_limit and extra_upgrade_crates cleanly', () => {
+    expect(normalizeUpgradeCrateLimit(0)).toBe(0);
+    expect(normalizeUpgradeCrateLimit(1)).toBe(0);
+    expect(normalizeUpgradeCrateLimit(2)).toBe(2);
+    expect(normalizeUpgradeCrateLimit(1024)).toBe(1024);
+    expect(normalizeUpgradeCrateLimit(1025)).toBe(0);
+    expect(normalizeUpgradeCrateLimit('16')).toBe(16);
+
+    const prevLimit = app.state.activeRoom.options.upgradeCrateLimit;
+    const prevExtra = app.state.activeRoom.options.extraUpgradeCrates;
+    const prevQm = app.state.online.room.isQuickMatch;
+    try {
+      app.state.online.room.isQuickMatch = false;
+      app.state.activeRoom.options.upgradeCrateLimit = 0;
+      app.state.activeRoom.options.extraUpgradeCrates = false;
+      let opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect('upgrade_crate_limit' in opts).toBe(false);
+      expect('extra_upgrade_crates' in opts).toBe(false);
+
+      app.state.activeRoom.options.upgradeCrateLimit = 16;
+      app.state.activeRoom.options.extraUpgradeCrates = true;
+      opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect(opts.upgrade_crate_limit).toBe(16);
+      expect(opts.extra_upgrade_crates).toBe(true);
+
+      // Quick Match omits both VERA crate switches
+      app.state.online.room.isQuickMatch = true;
+      opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect('upgrade_crate_limit' in opts).toBe(false);
+      expect('extra_upgrade_crates' in opts).toBe(false);
+
+      // Hydrating from incoming room options restores both values
+      app.state.online.room.isQuickMatch = false;
+      app.hydrateActiveRoomFromHostOptions(9, {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0, upgrade_crate_limit: 64, extra_upgrade_crates: true },
+        },
+        map_metadata: { display_name: 'Heck' },
+      });
+      expect(app.state.activeRoom.options.upgradeCrateLimit).toBe(64);
+      expect(app.state.activeRoom.options.extraUpgradeCrates).toBe(true);
+    } finally {
+      app.state.activeRoom.options.upgradeCrateLimit = prevLimit;
+      app.state.activeRoom.options.extraUpgradeCrates = prevExtra;
+      app.state.online.room.isQuickMatch = prevQm;
+    }
+  });
+
+  it('rejects untrusted remote official map paths, handles official->custom same-SHA switches, and syncs handover before async probe', async () => {
+    expect(isSafeBareLogicalMapName('XMP03T4.MAP')).toBe(true);
+    expect(isSafeBareLogicalMapName('BayOPigs.mmx')).toBe(true);
+    for (const bad of [
+      '',
+      ' ',
+      '../secret.map',
+      '/etc/passwd',
+      '\\\\attacker\\share\\evil.map',
+      'C:evil.map',
+      'spawnmap.ini',
+      'SPAWNMAP.INI',
+      'CON',
+      'NUL.map',
+      'COM1',
+      'LPT9.map',
+      'bad\x00.map',
+    ]) {
+      expect(isSafeBareLogicalMapName(bad)).toBe(false);
+    }
+
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = false;
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = null;
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.roomProbe = null;
+
+      const sha = 'a'.repeat(64);
+      const eff = 'b'.repeat(64);
+      const rulesDigest = 'c'.repeat(64);
+      const pinDigest = 'd'.repeat(64);
+      app.state.online.room.officialRuleset = {
+        version: 'yr-1.001-v1',
+        source_sha256: pinDigest,
+        byte_length: 100,
+        files: [{ name: 'rulesmd.ini', byte_length: 10, source_sha256: pinDigest }, null, null, null, null],
+      };
+
+      // 1. Untrusted remote UNC/path in selected_map_file or display_name must never be passed to probeRoomMap
+      mocks.probeRoomMap.mockClear();
+      mocks.downloadRoomMap.mockClear();
+      mocks.downloadRoomMap.mockRejectedValueOnce(new Error('not found'));
+      const evilOpts = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          selected_map_file: '\\\\attacker\\share\\evil.map',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: '/etc/passwd',
+          official: true,
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+      app.hydrateActiveRoomFromHostOptions(1, evilOpts);
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      await app.syncGuestMapAndReady(1, evilOpts);
+      expect(mocks.probeRoomMap).not.toHaveBeenCalled();
+      expect(mocks.downloadRoomMap).toHaveBeenCalledWith('/bin/vera20k', sha, 'custom.map');
+      mocks.downloadRoomMap.mockClear();
+
+      // 2. Synchronous hydration sets officialMapFileName before async syncGuestMapAndReady finishes (handover-safe)
+      const officialOpts = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          selected_map_file: 'XMP03T4.MAP',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: 'Official MIX',
+          official: true,
+          digest: 'mix-digest-42',
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+      app.hydrateActiveRoomFromHostOptions(2, officialOpts);
+      expect(app.state.online.room.officialMapFileName).toBe('XMP03T4.MAP');
+      expect(app.state.online.room.localMapPath).toBeNull();
+
+      // Simulate completed official probe, then switching to official: false with the SAME SHA-256
+      app.state.online.room.localMapProbe = {
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: '',
+        byteLength: 1000,
+        maxStartWaypoints: 4,
+        displayName: 'XMP03T4.MAP',
+        mapFileName: 'XMP03T4.MAP',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      };
+      app.state.online.room.localMapProbeModeId = 1;
+
+      const customSameShaOpts = {
+        ...officialOpts,
+        map_metadata: { ...officialOpts.map_metadata, official: false },
+      };
+      mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/cache/same-sha.map', sha256: sha });
+      mocks.probeRoomMap.mockResolvedValue({
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: 'custom-digest',
+        byteLength: 1000,
+        maxStartWaypoints: 4,
+        displayName: 'same-sha.map',
+        mapFileName: 'same-sha.map',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      });
+      mocks.sendLobbyCommand.mockClear();
+
+      app.hydrateActiveRoomFromHostOptions(3, customSameShaOpts);
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      await app.syncGuestMapAndReady(3, customSameShaOpts);
+      expect(mocks.downloadRoomMap).toHaveBeenCalledTimes(1);
+      expect(app.state.online.room.localMapPath).toBe('/cache/same-sha.map');
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready',
+        expect.objectContaining({ ready: true, revision: 3, official_rules_version: 'yr-1.001-v1' })
+      );
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      mocks.downloadRoomMap.mockReset();
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('ensureHostMapProbed passes room pin for RA2 edition and publishHostOptions aborts on probe failure', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.roomEdition = 'ra2';
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = 'BayOPigs.mmx';
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.localMapProbeModeId = null;
+      const pin = {
+        version: 'ra2-1.006-v1',
+        source_sha256: 'd'.repeat(64),
+        byte_length: 100,
+        files: [{ name: 'rules.ini', byte_length: 10, source_sha256: 'd'.repeat(64) }, null, null, null, null],
+      };
+      const prevOpts = {
+        launch: { mode: { id: 1, class: 'Battle', override_file: 'MPBattle.ini' }, selected_map_file: 'BayOPigs.mmx' },
+        map_metadata: { official: true, display_name: 'Bay of Pigs', digest: 'orig-dig' },
+      };
+      app.state.online.room.officialRuleset = pin;
+      app.state.online.room.hostOptions = prevOpts;
+
+      // Probe failure must stop publishHostOptions instead of sending source_sha256: 0000...
+      mocks.probeRoomMap.mockRejectedValueOnce(new Error('probe failed'));
+      mocks.sendLobbyCommand.mockClear();
+      await app.publishHostOptions(false);
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/game/ra2',
+        app.state.user.activeMod,
+        'BayOPigs.mmx',
+        expect.any(Number),
+        { official_ruleset: pin, options: prevOpts }
+      );
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('options', expect.anything());
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('filters Classic RA2 modes (no Team Game id 9), honors RA2 FFA allies_allowed, and clears residual bans in Quick Match', () => {
+    const ra2Modes = getAvailableOnlineModesForEdition(null, 'ra2');
+    expect(ra2Modes.some((m) => m.id === 9)).toBe(false);
+    expect(ra2Modes.some((m) => m.id === 3)).toBe(false);
+    expect(ra2Modes.find((m) => m.id === 2)?.allies_allowed).toBe(true);
+
+    const prevRoom = { ...app.state.online.room };
+    const prevOptions = structuredClone(app.state.activeRoom.options);
+    const prevSeats = app.state.activeRoom.seats;
+    const prevModeId = app.state.activeRoom.modeId;
+    const prevGameModeId = app.state.activeRoom.gameModeId;
+    const prevTeamsCount = app.state.activeRoom.teamsCount;
+    const prevPaired = app.state.online.qm.paired;
+    try {
+      // Classic RA2 Free For All preserves allies_allowed switches and explicit teams
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isQuickMatch = false;
+      app.state.online.room.officialRuleset = { version: 'ra2-1.006-v1', files: [{ name: 'rules.ini' }] };
+      app.hydrateActiveRoomFromHostOptions(4, {
+        launch: {
+          mode: { id: 2, class: 'FreeForAll', override_file: 'MPFreeForAll.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'BayOPigs.mmx',
+          humans: [
+            { name: 'Host', role: { Player: { group: 0 } }, slot: { country: 0, country_random: false, color_index: 0, color_random: false, start_position: 'Auto', team: { Team: 0 } } },
+            { name: 'Guest', role: { Player: { group: 0 } }, slot: { country: 1, country_random: false, color_index: 1, color_random: false, start_position: 'Auto', team: { Team: 1 } } },
+          ],
+          opponents: [],
+          options: { game_speed: 0, ally_change_allowed: true, build_off_ally: true },
+        },
+        map_metadata: { display_name: 'Bay of Pigs', official: true },
+      });
+      expect(app.state.activeRoom.teamsCount).toBe(2);
+      const ra2FfaPayload = app.buildHostOptionsPayload() as {
+        launch: {
+          mode: { override_file: string; allies_allowed: boolean };
+          options: { ally_change_allowed: boolean; build_off_ally: boolean };
+        };
+      };
+      expect(ra2FfaPayload.launch.mode.override_file).toBe('MPFreeForAll.ini');
+      expect(ra2FfaPayload.launch.mode.allies_allowed).toBe(true);
+      expect(ra2FfaPayload.launch.options.ally_change_allowed).toBe(true);
+      expect(ra2FfaPayload.launch.options.build_off_ally).toBe(true);
+
+      // Quick Match clears residual custom-room bans/crates/edition and never sets country_random: true on Yuri/France
+      app.state.activeRoom.options.bans = { yuri: true, france: true, spy: true, stolenTech: true };
+      app.state.activeRoom.options.upgradeCrateLimit = 16;
+      app.state.activeRoom.options.extraUpgradeCrates = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.isQuickMatch = true;
+      app.state.online.qm.paired = {
+        seed: 99,
+        host: { name: 'Host', country: 9, color: 0 },
+        guest: { name: 'Guest', country: 2, color: 1 },
+      };
+      app.applyResolvedQuickMatchSetup();
+      expect(app.state.activeRoom.options.bans).toEqual({
+        yuri: false,
+        france: false,
+        spy: false,
+        stolenTech: false,
+      });
+      expect(app.state.activeRoom.options.upgradeCrateLimit).toBe(0);
+      expect(app.state.activeRoom.options.extraUpgradeCrates).toBe(false);
+      expect(app.state.online.room.roomEdition).toBe('yr');
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      const qmPayload = app.buildHostOptionsPayload() as {
+        launch: { humans: { slot: { country: number; country_random: boolean } }[] };
+      };
+      expect(qmPayload.launch.humans[0].slot.country).toBe(9);
+      expect(qmPayload.launch.humans[0].slot.country_random).toBe(false);
+      expect(qmPayload.launch.humans[1].slot.country).toBe(2);
+      expect(qmPayload.launch.humans[1].slot.country_random).toBe(false);
+    } finally {
+      Object.assign(app.state.online.room, prevRoom);
+      app.state.activeRoom.options = prevOptions;
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.modeId = prevModeId;
+      app.state.activeRoom.gameModeId = prevGameModeId;
+      app.state.activeRoom.teamsCount = prevTeamsCount;
+      app.state.online.qm.paired = prevPaired;
+    }
+  });
+});

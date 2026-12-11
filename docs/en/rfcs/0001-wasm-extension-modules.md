@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.5.0 |
+| RFC version | 0.5.1 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -38,7 +38,7 @@ Mods and maps can ship a simulation module, `rules.wasm`, and a UI module, `ui.w
 
 | Term | Meaning |
 | --- | --- |
-| Reference / handle | A reference identifies an object, type, cell, waypoint or global state. A simulation object handle is a creation serial that is never reused. Client nodes use local serials. Zero is null. |
+| Reference / handle | A reference identifies an object, type, cell, waypoint or global state. A simulation object handle is a creation serial that is never reused; trigger and modifier handles come from a band of their own (appendix, References). Client nodes use local serials. Zero is null. |
 | Trigger / tag | A trigger contains events, filters and actions. Stock maps attach triggers to objects or cells through tags. Modules can also bind them directly. |
 | Module trigger | A trigger created by a module, bound through `Wasm.Tags` or `trigger_bind`, or carrying a module action or decision handler. |
 | Safe point | A point before a calculation, after its completion or after a batch commits, at which a trigger's immediate actions may run (section 5). |
@@ -353,7 +353,7 @@ Delivery events report what has already happened. A module action cannot cancel 
 
 **Chains.** Immediate actions can chain within one frame. Damage raises `TakeDamage`, whose trigger can deal damage through an atomic action and raise `TakeDamage` again.
 
-- If a chain involves a module trigger, a new VERA event or an atomic action, cap its depth, counted over the whole call stack across modules, and the number of such firings per frame, counted separately per source (mod, map). A trigger firing two more could otherwise produce 2^depth firings. The first firing from an engine event or from an action module code runs directly, and a firing deferred from the previous frame, start chains and do not count. Section 15.4 gives the preview limits. One source exhausting its count does not affect the other. Not implemented in 0.1.0: one per-frame count covers both sources (the cap on pending deferred firings is per source).
+- If a chain involves a module trigger, a new VERA event or an atomic action, cap its depth, counted over the whole call stack across modules, and the number of such firings per frame, counted separately per source (mod, map). A trigger firing two more could otherwise produce 2^depth firings. The first firing from an engine event or from an action module code runs directly, and a firing deferred from the previous frame, start chains and do not count. A firing of a trigger whose actions are all `Module` deliveries never counts or waits: it runs nothing at once, so it cannot extend a chain, and a module that only watches leaves the other modules' chains as they are. Section 15.4 gives the preview limits. One source exhausting its count does not affect the other. Not implemented in 0.1.0: one per-frame count covers both sources (the cap on pending deferred firings is per source).
 - Defer a trigger that would exceed either limit. Each source has a cap on pending deferred firings: past it, disable and report that module, or, if the source has no running module, drop the excess and report once. Fire a deferred trigger with its complete original payload, including the event's own house, at the start of the next frame's module phase, before queued actions. Run stock and atomic actions then and include module actions in that frame's batch. Drop it if disabled or deleted in the meantime. Recheck filters and take the subject's current house. Actions on a vanished subject return `Gone`. Save and hash pending deferred triggers.
 - Chains made entirely of stock events and stock actions run as in the original game, without deferral (goal 5).
 
@@ -1193,6 +1193,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.5.1** (2026-12-11): Trigger and modifier handles leave the objects' creation counter: each is bit 45 over (frame << 16) \| n ([appendix, References](0001-wasm-extension-modules-api.md#references)). A handle drawn from the counter renumbered every object made after it, and serials steer play (an object's random draws in its turn come from a stream its serial keys), so a module that only watched played a different match: a bot whose `Killed` trigger did nothing on its records ended its matches otherwise than without the trigger. Making a trigger or modifier no longer renumbers later objects, and a trigger whose actions are all `Module` deliveries no longer counts toward, or waits at, the chain caps (section 5, "Chains"), so a trigger that only delivers records leaves the match as it plays without it. Saves keep the handles they hold. The count of a frame's handles is not saved: after a load, a handle drawn in the save's frame and already gone can be drawn again.
 - **0.5.0** (2026-12-09): Bot seats (section 6j). Players can seat a bot module on any computer seat. It is a simulation module of its own, with its own slot, random stream, 500,000-operation budget and 32 MiB of memory. It holds all four `ControlDomains` bits of its seat and may only read, order its own house and claim its own house's domains. A bot that stops keeps its claims, so its house stands idle. New global property `SeatHouse` (240). Launches, saves and replays carry each bot seat's file name and SHA-256, and a missing or different file refuses the match. Skirmish offers bots in the `Bots` folder, and `spawn.ini` seats them with `[HouseBots]`.
 - **0.4.3** (2026-12-06): New object property `OnMap` (239): the object stands on the map, alive and not in limbo. `find` over objects also lists objects in their factory, in a transport or in a garrison; an `OnMap=1` clause leaves them out.
 - **0.4.2** (2026-12-06): Waypoints as places. A `find` area may centre on a waypoint reference, as functions taking cells already did (a waypoint the map does not set answers `NotFound`). New cell property `Cell` (the shared ID of the object property): a cell's own reference, so reading it on a waypoint reference gives the waypoint's cell, such as a multiplayer start. The cell property `Waypoint` reads an index of the waypoint table instead of trying every waypoint slot, so a search over the map with a `Waypoint` clause costs what its candidates are charged.

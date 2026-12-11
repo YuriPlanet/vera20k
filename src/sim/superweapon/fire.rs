@@ -63,12 +63,15 @@ impl Simulation {
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if let Some(bid) = preferred_building
-            && !super_instance(&mut self.super_weapons, owner, sw_type_id)
+        // The building chosen on the left support powers bar may be lost or
+        // have fired by the time its launch runs (another launch inside the
+        // command delay): the order runs as a stock SPECIAL_PLACE, which
+        // launches the next charged shot. With none charged that is the stock
+        // click on an uncharged Super, refusal and defense alerts included.
+        let preferred_building = preferred_building.filter(|&bid| {
+            super_instance(&mut self.super_weapons, owner, sw_type_id)
                 .is_some_and(|instance| instance.is_building_ready(bid))
-        {
-            return false;
-        }
+        });
         if rules.ares_form()
             && rules.super_weapon_uses_ai_targeting(self.interner.resolve(sw_type_id))
         {
@@ -201,7 +204,32 @@ impl Simulation {
         // Optional extension preflight precedes paired-Super writes, effects,
         // defense alerts and charge consumption. Stock-only commands retain
         // their native behavior, including native refused-click side effects.
+        let trainer_allowed = crate::sim::cheats::trainer_allows_superweapon(
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            owner,
+            sw_type_id,
+        ) || (sw.post_click
+            && super::paired_pre_click_source(
+                &self.interner,
+                &self.houses,
+                &self.super_weapons,
+                rules,
+                owner,
+                sw,
+            )
+            .is_some_and(|pre_id| {
+                crate::sim::cheats::trainer_allows_superweapon(
+                    &self.session,
+                    &self.debug_tools,
+                    &self.houses,
+                    owner,
+                    pre_id,
+                )
+            }));
         if (ares || cfg!(feature = "phobos"))
+            && !trainer_allowed
             && !super::super_weapon_available(
                 &self.substrate.entities,
                 &self.interner,
@@ -1228,6 +1256,13 @@ fn launch(
         }
         SuperWeaponKind::MultiMissile => {
             // 6CDD44 reaches local cleanup without launching a missile.
+            let trainer_bypass_silo = crate::sim::cheats::trainer_allows_superweapon(
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                owner,
+                sw_type_id,
+            );
             let launched = super::nuke::launch(
                 &mut sim.substrate,
                 &mut sim.interner,
@@ -1252,6 +1287,7 @@ fn launch(
                 sw_type_id,
                 sw,
                 (rx, ry),
+                trainer_bypass_silo,
             );
             // The one-time payload's Fire (`0x006CDA72..0x006CDC85`).
             sim.apply_call_follow_ups(rules, &mut FrameEffects::empty());

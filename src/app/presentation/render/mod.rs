@@ -1541,6 +1541,17 @@ fn upload_to_gpu(
         build_text_fill.clear();
         build_text_text.clear();
     }
+    // The experimental bars over the battlefield are screen-anchored too:
+    // the left support powers bar (`left_sw_*`) and the per-factory bar
+    // (`per_factory_*`) upload nothing for a whole-map picture.
+    let no_left_sw_bar = crate::app::presentation::left_sw_bar::LeftSwBarInstances::default();
+    let no_per_factory_bar =
+        crate::app::presentation::per_factory_bar::PerFactoryBarInstances::default();
+    let (left_sw_bar, per_factory_bar) = if map_picture {
+        (&no_left_sw_bar, &no_per_factory_bar)
+    } else {
+        (&sidebar.left_sw_bar, &sidebar.per_factory)
+    };
     // The client modules' panels and the map's overlay (`ui.wasm`, map
     // `[VeraUI]`): laid out and painted at the frame's pixels, as the
     // sidebar's text is.
@@ -1757,41 +1768,30 @@ fn upload_to_gpu(
     pool.upload_following("sidebar_label_text", &sidebar.label_text, text_camera);
     pool.upload_following("sidebar_cameo_overlay", &sidebar.cameo_overlay, ui_camera);
     pool.upload_following("sidebar_text", &sidebar.text, text_camera);
-    pool.upload_following(
-        "left_sw_chrome_fill",
-        &sidebar.left_sw_bar.chrome_fill,
-        ui_camera,
-    );
-    pool.upload_following(
-        "left_sw_chrome_text",
-        &sidebar.left_sw_bar.chrome_text,
-        ui_camera,
-    );
-    pool.upload_following("left_sw_cameo", &sidebar.left_sw_bar.cameo, ui_camera);
-    pool.upload_following("left_sw_gclock", &sidebar.left_sw_bar.gclock, ui_camera);
-    pool.upload_following("left_sw_overlay", &sidebar.left_sw_bar.overlay, ui_camera);
-    pool.upload_following("left_sw_text", &sidebar.left_sw_bar.text, ui_camera);
-    pool.upload_following(
-        "left_sw_badge_fill",
-        &sidebar.left_sw_bar.badge_fill,
-        ui_camera,
-    );
-    pool.upload_following(
-        "left_sw_badge_text",
-        &sidebar.left_sw_bar.badge_text,
-        ui_camera,
-    );
-    {
-        pool.upload("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome);
-        pool.upload("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo);
-        pool.upload("sw_sidebar_darken", &sidebar.sw_sidebar_darken);
-        pool.upload("sw_sidebar_gclock", &sidebar.sw_sidebar_gclock);
-        pool.upload("sw_sidebar_hover", &sidebar.sw_sidebar_hover);
-        pool.upload("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay);
-        pool.upload("sw_sidebar_text", &sidebar.sw_sidebar_text);
+    pool.upload_following("left_sw_chrome_fill", &left_sw_bar.chrome_fill, ui_camera);
+    pool.upload_following("left_sw_chrome_text", &left_sw_bar.chrome_text, ui_camera);
+    pool.upload_following("left_sw_cameo", &left_sw_bar.cameo, ui_camera);
+    pool.upload_following("left_sw_gclock", &left_sw_bar.gclock, ui_camera);
+    pool.upload_following("left_sw_overlay", &left_sw_bar.overlay, ui_camera);
+    pool.upload_following("left_sw_text", &left_sw_bar.text, ui_camera);
+    pool.upload_following("left_sw_badge_fill", &left_sw_bar.badge_fill, ui_camera);
+    pool.upload_following("left_sw_badge_text", &left_sw_bar.badge_text, ui_camera);
+    // Phobos SuperWeaponSidebar: screen-fixed, its positions carry the camera.
+    // A whole-map picture carries no screen-anchored UI (`map_picture`).
+    for (key, lane) in [
+        ("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome),
+        ("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo),
+        ("sw_sidebar_darken", &sidebar.sw_sidebar_darken),
+        ("sw_sidebar_gclock", &sidebar.sw_sidebar_gclock),
+        ("sw_sidebar_hover", &sidebar.sw_sidebar_hover),
+        ("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay),
+        ("sw_sidebar_text", &sidebar.sw_sidebar_text),
+    ] {
+        let lane: &[crate::render::batch::SpriteInstance] = if map_picture { &[] } else { lane };
+        pool.upload_following(key, lane, ui_camera);
     }
     // VERA `PerFactoryQueues=yes`: the bottom production bar, screen-fixed.
-    let bar = &sidebar.per_factory;
+    let bar = per_factory_bar;
     pool.upload_following("per_factory_fill", &bar.fill, ui_camera);
     pool.upload_following("per_factory_art", &bar.art, ui_camera);
     pool.upload_following("per_factory_cameo", &bar.cameo, ui_camera);

@@ -1433,6 +1433,30 @@ fn push_terrain_aoe_damage(
             near_center_ic_isolation_eligible: false,
         });
     }
+    // Phobos `Hooks.VeinholeMonster.cpp` at `0x00489671`: the hit cell's
+    // overlay type must have `IsVeinholeMonster=yes`, so only the hole cell
+    // forwards to the monster Terrain instance. The monster is not a Cell
+    // occupant, so this lookup is separate from `members_at`.
+    if let Some(stable_id) = view.store.veinhole_monster_at((scan_rx, scan_ry))
+        && view
+            .store
+            .get(stable_id)
+            .is_some_and(|object| object.is_live())
+    {
+        // `VeinholeMonsterClass::ReceiveDamage(&damage, 0, ...)`: the hook
+        // passes distance 0, so the monster takes the cell packet without
+        // warhead distance falloff.
+        result.push_terrain(TerrainDamageEvent {
+            damage_writeback: None,
+            stable_id,
+            rx: scan_rx,
+            ry: scan_ry,
+            damage: base_damage,
+            distance_leptons: 0,
+            warhead_ref,
+            near_center_ic_isolation_eligible: false,
+        });
+    }
 }
 
 #[cfg(all(test, tests_sim_combat_a_c))]

@@ -1478,6 +1478,11 @@ pub(crate) fn build_overlay_instances(
         if !obj.is_live() {
             continue;
         }
+        if obj.veinhole().is_some_and(|runtime| runtime.dead) {
+            // `Draw_It` returns while IsDead, even though the shrinking body
+            // still owns vein cells.
+            continue;
+        }
         let (rx, ry) = obj.cell();
         if !tree_window.contains(rx, ry) {
             debug_assert!(
@@ -1495,6 +1500,17 @@ pub(crate) fn build_overlay_instances(
         // Original call-chain outputs: tools/spatial_oracle/terrain_render.json.
         // a later map/deck change must not move a stationary tree's artwork.
         let (screen_x, screen_y, lift_px) = terrain_object_draw_point(obj);
+        let (screen_x, screen_y) = if obj.veinhole().is_some() {
+            // `VeinholeMonsterClass::Draw_It`: the cell centre lifted 49 px,
+            // with `SHAPE_CENTER`; an ordinary Terrain uses its retained
+            // Ground6D97D0 anchor instead.
+            (
+                screen_x,
+                screen_y - crate::sim::veinhole::VEINHOLE_DRAW_LIFT_PX,
+            )
+        } else {
+            (screen_x, screen_y)
+        };
         // `TerrainClass::Get_Render_Rect @ 0x0071D160` unions frame0 and the
         // shadow frame for Render71CC50's cull and Take_Damage's dirty rect.
         // VERA redraws every frame; this box spans -150..+210 px across and
@@ -1524,10 +1540,35 @@ pub(crate) fn build_overlay_instances(
                 .get(&obj.stable_id())
                 .map_or(0, |animation| animation.current_frame())
         });
-        let frame = terrain_draw_frame(stage, obj.health());
-        let (body, shadow) = *type_pieces
-            .entry((type_ref, frame))
-            .or_insert_with(|| atlas.terrain_pieces(name, frame));
+        let frame = if let Some(runtime) = obj.veinhole() {
+            // `VeinholeMonsterClass::Draw_It`: the AI-selected ShapeFrame.
+            // Native forces frame 0 while its cell is fogged.
+            let mut frame = runtime.shape_frame().max(0);
+            if let (Some(viewer), Some(fog)) = (viewer, fog)
+                && fog.is_object_fogged(viewer, obj.stable_id())
+            {
+                frame = 0;
+            }
+            frame
+        } else {
+            terrain_draw_frame(stage, obj.health())
+        };
+        let (body, shadow) = if obj.veinhole().is_some() {
+            // `VeinholeMonsterClass` loads `VEINHOLE.<theater>` at 0x4AD097 and
+            // draws it with its own shape frame; it never uses the TerrainType
+            // image.
+            (
+                atlas
+                    .terrain_pieces("VEINHOLE", frame)
+                    .0
+                    .or_else(|| atlas.terrain_pieces("VEINHOLE", 0).0),
+                None,
+            )
+        } else {
+            *type_pieces
+                .entry((type_ref, frame))
+                .or_insert_with(|| atlas.terrain_pieces(name, frame))
+        };
         if body.is_none() && shadow.is_none() {
             continue;
         }

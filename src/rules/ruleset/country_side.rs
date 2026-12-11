@@ -538,11 +538,14 @@ impl RuleSet {
     /// Phobos `InfantryAutoDeploy`, resolved the way `InfantryClass::
     /// Approach_Target`'s hook resolves it: the TechnoType's own value, then
     /// `[General]`, defaulting to `false` (the retail YR behaviour). `true`
-    /// re-enables the deploy arm at original `0x00522434`.
-    #[cfg(feature = "phobos")]
+    /// re-enables the deploy arm at original `0x00522434`. The whole feature
+    /// stays off while the Phobos switch is off.
     pub fn infantry_auto_deploy_for(&self, ty: &ObjectType) -> bool {
-        ty.infantry_auto_deploy()
-            .unwrap_or(self.general.infantry_auto_deploy)
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Infantry
+            && ty
+                .infantry_auto_deploy()
+                .unwrap_or(self.general.infantry_auto_deploy)
     }
 
     /// Phobos `ProneSpeed`, resolved the way the hook at original `0x00521D94`
@@ -630,6 +633,18 @@ impl RuleSet {
             .unwrap_or(index == 0)
     }
 
+    /// Phobos `Sidebar.WeedsCounter.*` for a native side index. A side outside
+    /// `[Sides]` keeps the constructor defaults.
+    pub fn side_weeds_counter(
+        &self,
+        index: i32,
+    ) -> crate::rules::phobos_weeds_counter::WeedsCounterSideSettings {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.side_weeds_counter.get(index).copied())
+            .unwrap_or_default()
+    }
+
     /// Phobos `FlyNoWobbles`, resolved the way the hook at original `0x4CF8B1`
     /// resolves it: the TechnoType's own value, then `[AudioVisual]`, then the
     /// retail rule that branch reads in an unmodified game (`IsDropship`).
@@ -642,6 +657,17 @@ impl RuleSet {
             self.fly_no_wobbles,
             ty.is_dropship(),
         )
+    }
+
+    /// Phobos `DamagedSpeed`, resolved the way the Drive `0x004B3DF0` / Ship
+    /// `0x006A343F` hook resolves it: the type's own value, then
+    /// `[General] DamagedSpeed`, then the stock `0.75`. Phobos off keeps the
+    /// stock multiplier even when a layer carries the keys.
+    pub fn damaged_speed_for(&self, ty: &ObjectType) -> NativeF64Bits {
+        if !self.phobos() {
+            return crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED;
+        }
+        ty.damaged_speed().unwrap_or(self.general.damaged_speed)
     }
 
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` for a native side index.

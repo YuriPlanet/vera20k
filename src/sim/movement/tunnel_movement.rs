@@ -57,9 +57,6 @@ pub const TUNNEL_DEPTH_Z: i32 = -0x100;
 /// `Z_Adjust`'s dig depth, in native Z-buffer rows: the globals
 /// `[0x00844A98]` and `[0x00844A9C]` it reads are both 45.
 pub const TUNNEL_DIG_Z_ADJUST_ROWS: i32 = 45;
-/// ProcessDigging arrives within this many leptons of Destination
-/// (`Point2D::Length @ 0x004C1B50` at `0x007295C0..0x007295CA`).
-pub(crate) const TUNNEL_ARRIVAL_RADIUS: i32 = 0x14;
 /// Height above which ProcessDigging plays the dig-out sound and
 /// ProcessPreDigOut its dig effects (`0x007297BC`, `0x00729A0C`).
 pub(crate) const TUNNEL_SURFACE_EFFECT_HEIGHT: i32 = -0x32;
@@ -370,24 +367,28 @@ pub(crate) fn facing_toward(from: DriveCoord, to: DriveCoord) -> u16 {
     )
 }
 
-/// ProcessDigging's travel (`0x0072980F..0x007298CF`): 19 leptons along
-/// [`facing_toward`] through the sine and cosine tables, Z unchanged.
-pub(crate) fn underground_step(from: DriveCoord, to: DriveCoord) -> DriveCoord {
+/// ProcessDigging's travel (`0x0072980F..0x007298CF`): the owner's current
+/// speed along [`facing_toward`] through the sine and cosine tables, Z
+/// unchanged. `speed` is whole leptons/frame: stock 19, or Phobos'
+/// `SubterraneanSpeed` after the getter's modifiers.
+pub(crate) fn underground_step(from: DriveCoord, to: DriveCoord, speed: i32) -> DriveCoord {
     let [x, y] = crate::util::native_trig::facing_step_world_xy(
         [from.x, from.y],
         facing_toward(from, to),
-        TUNNEL_MOVEMENT_SPEED,
+        speed,
     );
     DriveCoord { x, y, z: from.z }
 }
 
-/// ProcessDigging's arrival test: `Point2D::Length` of `to - from` below
-/// [`TUNNEL_ARRIVAL_RADIUS`].
-pub(crate) fn within_arrival_radius(from: DriveCoord, to: DriveCoord) -> bool {
+/// ProcessDigging's arrival test: `Point2D::Length` of `to - from` more than
+/// the owner's current speed. Phobos' `0x72958E` hook replaces the original
+/// hardcoded 0x14-lepton test with the live `GetCurrentSpeed`, so a faster
+/// Tunnel type travels its whole step instead of overshooting and oscillating.
+pub(crate) fn beyond_travel_step(from: DriveCoord, to: DriveCoord, speed: i32) -> bool {
     crate::util::native_x87::sqrt_approx_length([
         to.x.wrapping_sub(from.x),
         to.y.wrapping_sub(from.y),
-    ]) < TUNNEL_ARRIVAL_RADIUS
+    ]) > speed
 }
 
 /// Stop_Moving's State 4 test (`0x00728C2D..0x00728C7E`): the owner is
@@ -440,14 +441,26 @@ mod tests {
         assert_eq!(dig_out_frames(7), 9);
     }
 
-    /// Underground travel moves 19 leptons along the bearing, and arrival
-    /// is the first point within 0x14 leptons.
+    /// Underground travel moves the current speed along the bearing, and the
+    /// arrival test compares the remaining distance with that speed.
     #[test]
     fn underground_step_heads_for_the_destination() {
         let from = coord(0x1000, 0x1000, TUNNEL_DEPTH_Z);
-        let east = underground_step(from, coord(0x1800, 0x1000, 0));
+        let east = underground_step(from, coord(0x1800, 0x1000, 0), TUNNEL_MOVEMENT_SPEED);
         assert_eq!((east.x - from.x, east.y - from.y, east.z), (19, 0, -0x100));
-        assert!(within_arrival_radius(from, coord(0x1010, 0x1000, 0)));
-        assert!(!within_arrival_radius(from, coord(0x1020, 0x1000, 0)));
+        assert!(!beyond_travel_step(
+            from,
+            coord(0x1010, 0x1000, 0),
+            TUNNEL_MOVEMENT_SPEED
+        ));
+        assert!(beyond_travel_step(
+            from,
+            coord(0x1020, 0x1000, 0),
+            TUNNEL_MOVEMENT_SPEED
+        ));
+        assert_eq!(
+            underground_step(from, coord(0x1800, 0x1000, 0), 25).x - from.x,
+            25
+        );
     }
 }

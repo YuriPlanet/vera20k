@@ -1,0 +1,1063 @@
+use crate::config::{app_data_dir, is_macos_app_bundle_exe, vera_data_dir};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+
+use super::config_toml::{
+    build_config_toml, build_config_toml_with_settings, patch_config_toml_with_settings,
+    BUNDLE_CONFIG_BAK,
+};
+use super::ipc_types::{GeneratedMapResult, ProbeReport, VeraVersionReport};
+use super::spawn_ini::{build_random_map_sed, GenerateMapRequest};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const COMPLETED_EXITS: [i32; 5] = [0, 10, 11, 12, 13];
+const KEPT_RUNS: usize = 5;
+/// The online room file a relay launch stages beside `spawn.ini` and names in `[Relay] Room`
+/// (VERA20k `docs/en/spawn.md`, "Online rooms").
+pub const ROOM_FILE: &str = "room.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineRunningState {
+    pub pid: u32,
+    pub mode: String,
+    pub label: String,
+    pub run_dir: String,
+    pub started_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineHandoffEvent {
+    pub pid: u32,
+    pub phase: String,
+}
+
+/// Returns true when VERA20k's `ra2.log` reports that initialization finished and its window is up.
+pub fn log_indicates_window_ready(content: &str) -> bool {
+    content.contains("Initialization complete")
+        || content.contains("External launch: match on screen")
+}
+
+pub fn hide_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+}
+
+pub fn restore_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+/// Returns true only when `ra2.log` has been modified since `prev_sig` and is newer than `fresh_threshold`.
+pub fn is_fresh_log_update(
+    prev_sig: Option<(SystemTime, u64)>,
+    cur_sig: Option<(SystemTime, u64)>,
+    fresh_threshold: SystemTime,
+) -> bool {
+    match (prev_sig, cur_sig) {
+        (Some(prev), Some(cur)) => cur != prev && cur.0 >= fresh_threshold,
+        (None, Some(cur)) => cur.0 >= fresh_threshold,
+        (_, None) => false,
+    }
+}
+
+/// Snapshots `logs/ra2.log`'s `(mtime, byte_len)` before launching so the handoff watcher
+/// only triggers on a fresh write from the newly spawned process.
+pub fn snapshot_engine_log(work_dir: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(work_dir.join("logs").join("ra2.log")).ok()?;
+    let mtime = meta.modified().ok()?;
+    Some((mtime, meta.len()))
+}
+
+/// Watches VERA20k's startup log and hides the launcher window on the exact moment
+/// VERA20k finishes initializing (or after a short fallback while still running).
+/// Uses `exited_gate` so a hide can never race past an early exit/restore.
+#[allow(clippy::too_many_arguments)]
+pub fn start_handoff_watcher(
+    app: AppHandle,
+    running: RunningEngine,
+    exited_gate: Arc<Mutex<bool>>,
+    pid: u32,
+    log_work_dir: PathBuf,
+    launch_time: SystemTime,
+    prev_log_sig: Option<(SystemTime, u64)>,
+    hide_on_launch: bool,
+) {
+    let _ = app.emit(
+        "engine-handoff",
+        &EngineHandoffEvent {
+            pid,
+            phase: "starting".to_string(),
+        },
+    );
+
+    if !hide_on_launch {
+        let _ = app.emit(
+            "engine-handoff",
+            &EngineHandoffEvent {
+                pid,
+                phase: "visible".to_string(),
+            },
+        );
+        return;
+    }
+
+    std::thread::spawn(move || {
+        let log_path = log_work_dir.join("logs").join("ra2.log");
+        let fresh_threshold = launch_time
+            .checked_sub(Duration::from_millis(200))
+            .unwrap_or(UNIX_EPOCH);
+
+        for tick in 0..45 {
+            std::thread::sleep(Duration::from_millis(100));
+
+            if exited_gate.lock().map(|g| *g).unwrap_or(true) {
+                return;
+            }
+            if running.current().map(|s| s.pid) != Some(pid) {
+                return;
+            }
+
+            let cur_sig = fs::metadata(&log_path)
+                .ok()
+                .and_then(|m| Some((m.modified().ok()?, m.len())));
+            let log_updated = is_fresh_log_update(prev_log_sig, cur_sig, fresh_threshold);
+
+            let ready = log_updated
+                && fs::read_to_string(&log_path)
+                    .map(|txt| log_indicates_window_ready(&txt))
+                    .unwrap_or(false);
+
+            // Hide immediately when ready, or after ~4.0s fallback if process is still alive
+            if ready || tick >= 40 {
+                if let Ok(exited) = exited_gate.lock() {
+                    if *exited {
+                        return;
+                    }
+                    hide_main_window(&app);
+                    let _ = app.emit(
+                        "engine-handoff",
+                        &EngineHandoffEvent {
+                            pid,
+                            phase: "hidden".to_string(),
+                        },
+                    );
+                }
+                return;
+            }
+        }
+    });
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineExitEvent {
+    pub pid: u32,
+    pub mode: String,
+    pub label: String,
+    pub exit_code: i32,
+    pub result: String,
+    pub reason: Option<String>,
+    pub failure: Option<String>,
+    pub rules_parts: Option<Value>,
+    pub duration_seconds: f64,
+    pub frames: u32,
+    pub watch: bool,
+    pub log_tail: Option<String>,
+    pub run_dir: String,
+}
+
+#[derive(Debug, Clone, Default)]
+enum RunningSlot {
+    #[default]
+    Idle,
+    Starting(String),
+    Running {
+        state: EngineRunningState,
+        stop_requested: bool,
+    },
+}
+
+#[derive(Clone, Default)]
+pub struct RunningEngine {
+    inner: Arc<Mutex<RunningSlot>>,
+}
+
+impl RunningEngine {
+    pub fn current(&self) -> Option<EngineRunningState> {
+        self.inner.lock().ok().and_then(|g| match &*g {
+            RunningSlot::Running { state, .. } => Some(state.clone()),
+            _ => None,
+        })
+    }
+
+    /// Whether a game is starting or running.
+    pub fn busy(&self) -> bool {
+        self.inner
+            .lock()
+            .is_ok_and(|g| !matches!(*g, RunningSlot::Idle))
+    }
+
+    /// Atomically reserves the engine slot before any files are mutated or spawned.
+    pub fn try_reserve(&self, label: &str) -> Result<(), String> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "Engine state lock poisoned".to_string())?;
+        match &*guard {
+            RunningSlot::Idle => {
+                *guard = RunningSlot::Starting(label.to_string());
+                Ok(())
+            }
+            RunningSlot::Starting(lbl) => Err(format!("VERA20k is already starting ({lbl})")),
+            RunningSlot::Running { state, .. } => Err(format!(
+                "VERA20k is already running (PID {}, {})",
+                state.pid, state.label
+            )),
+        }
+    }
+
+    /// Promotes a reserved `Starting` slot into `Running` once spawned.
+    pub fn activate(&self, state: EngineRunningState) {
+        if let Ok(mut guard) = self.inner.lock() {
+            *guard = RunningSlot::Running {
+                state,
+                stop_requested: false,
+            };
+        }
+    }
+
+    /// Releases a `Starting` reservation on staging or spawn error.
+    pub fn cancel_reservation(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if matches!(*guard, RunningSlot::Starting(_)) {
+                *guard = RunningSlot::Idle;
+            }
+        }
+    }
+
+    /// Marks the active run as intentionally stopped by the user and returns its PID.
+    pub fn mark_stop_requested(&self) -> Option<u32> {
+        let mut guard = self.inner.lock().ok()?;
+        match &mut *guard {
+            RunningSlot::Running {
+                state,
+                stop_requested,
+            } => {
+                *stop_requested = true;
+                Some(state.pid)
+            }
+            _ => None,
+        }
+    }
+
+    /// Releases the matching running PID and returns whether the user requested a stop.
+    pub fn release_and_take_stopped(&self, pid: u32) -> bool {
+        if let Ok(mut guard) = self.inner.lock() {
+            if let RunningSlot::Running {
+                state,
+                stop_requested,
+            } = &*guard
+            {
+                if state.pid == pid {
+                    let stopped = *stop_requested;
+                    *guard = RunningSlot::Idle;
+                    return stopped;
+                }
+            }
+        }
+        false
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchResponse {
+    pub pid: u32,
+    pub run_dir: String,
+    pub spawn_ini_path: String,
+    pub command_preview: String,
+    pub used_bundle_dir: bool,
+}
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn new_headless_command(exe: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(exe);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Runs `vera20k --probe --version` and parses the single JSON line on stdout.
+/// Never falls back to bare `--version`, which starts the GUI game on older builds.
+pub fn query_version(vera_bin: &str) -> Result<VeraVersionReport, String> {
+    if !Path::new(vera_bin).is_file() {
+        return Err(format!("VERA20k binary not found: {vera_bin}"));
+    }
+
+    let out = new_headless_command(vera_bin)
+        .args(["--probe", "--version"])
+        .output()
+        .map_err(|e| format!("Failed to run vera20k --probe --version: {e}"))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "vera20k --probe --version failed: {}",
+            stderr.trim()
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    parse_json_line_as(&stdout)
+}
+
+/// Runs `vera20k --probe` against the configured game folder, mod, and optional map.
+pub fn run_probe(
+    vera_bin: &str,
+    ra2_dir: Option<&str>,
+    mod_folder: Option<&str>,
+    map_file: Option<&str>,
+) -> Result<ProbeReport, String> {
+    run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, None, None)
+}
+
+/// Runs `vera20k --probe` with an optional interface language tag (`--lang <tag>`).
+/// Older `vera20k` binaries that do not understand `--lang` are retried once without it.
+pub fn run_probe_with_lang(
+    vera_bin: &str,
+    ra2_dir: Option<&str>,
+    mod_folder: Option<&str>,
+    map_file: Option<&str>,
+    lang: Option<&str>,
+) -> Result<ProbeReport, String> {
+    run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, None, lang)
+}
+
+/// An online room for the probe to report on (VERA20k `docs/en/spawn.md`, "Online rooms"): its
+/// room file, and the lobby that serves the room's official rules when neither the game folder
+/// nor the game's `OfficialRules/` cache holds them.
+pub struct ProbeRoom<'a> {
+    pub file: &'a Path,
+    pub service_url: &'a str,
+}
+
+/// `vera20k --probe`, with `--room` and `--service-url` for a room: the report then adds
+/// `room`, the rules digest and official ruleset the game will tell that room.
+pub fn run_probe_with_room(
+    vera_bin: &str,
+    ra2_dir: Option<&str>,
+    mod_folder: Option<&str>,
+    map_file: Option<&str>,
+    room: Option<&ProbeRoom<'_>>,
+) -> Result<ProbeReport, String> {
+    run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, room, None)
+}
+
+pub(super) fn is_unsupported_probe_lang_error(stderr: &str) -> bool {
+    let low = stderr.to_ascii_lowercase();
+    low.contains("unexpected probe argument") && low.contains("--lang")
+}
+
+pub(super) fn validate_probe_lang(lang: Option<&str>) -> Result<Option<&str>, String> {
+    let Some(tag) = lang.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let bytes = tag.as_bytes();
+    let valid = bytes.len() <= 32
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1..]
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !valid {
+        return Err(format!("Invalid language tag for vera20k --probe: {tag:?}"));
+    }
+    Ok(Some(tag))
+}
+
+fn run_probe_with_options(
+    vera_bin: &str,
+    ra2_dir: Option<&str>,
+    mod_folder: Option<&str>,
+    map_file: Option<&str>,
+    room: Option<&ProbeRoom<'_>>,
+    lang: Option<&str>,
+) -> Result<ProbeReport, String> {
+    if !Path::new(vera_bin).is_file() {
+        return Err(format!("VERA20k binary not found: {vera_bin}"));
+    }
+
+    let clean_lang = validate_probe_lang(lang)?;
+    let run_once = |with_lang: Option<&str>| -> Result<(bool, String, String), String> {
+        let mut cmd = new_headless_command(vera_bin);
+        cmd.arg("--probe");
+        if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
+            cmd.args(["--ra2-dir", dir]);
+        }
+        match mod_folder.filter(|s| !s.trim().is_empty()) {
+            Some(m) => {
+                cmd.args(["--mod", m]);
+            }
+            None => {
+                cmd.arg("--no-mod");
+            }
+        }
+        if let Some(map) = map_file.filter(|s| !s.trim().is_empty()) {
+            cmd.args(["--map", map]);
+        }
+        if let Some(tag) = with_lang {
+            cmd.args(["--lang", tag]);
+        }
+        if let Some(room) = room {
+            cmd.arg("--room").arg(room.file);
+            cmd.args(["--service-url", room.service_url]);
+        }
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Failed to run vera20k --probe: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        Ok((out.status.success(), stdout, stderr))
+    };
+
+    let (ok, stdout, stderr) = run_once(clean_lang)?;
+    if !ok {
+        if clean_lang.is_some() && is_unsupported_probe_lang_error(&stderr) {
+            let (retry_ok, retry_stdout, retry_stderr) = run_once(None)?;
+            if !retry_ok {
+                return Err(format!("vera20k --probe failed: {}", retry_stderr.trim()));
+            }
+            return parse_json_line_as(&retry_stdout);
+        }
+        return Err(format!("vera20k --probe failed: {}", stderr.trim()));
+    }
+
+    parse_json_line_as(&stdout)
+}
+
+/// Runs `vera20k --generate-map` using either a `VR1-…` share code or structured options.
+pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, String> {
+    if !Path::new(&req.vera_bin).is_file() {
+        return Err(format!("VERA20k binary not found: {}", req.vera_bin));
+    }
+    if !Path::new(&req.ra2_dir).is_dir() {
+        return Err(format!("RA2/YR game folder not found: {}", req.ra2_dir));
+    }
+
+    let work_dir = app_data_dir().join("runs").join("gen-map");
+    fs::create_dir_all(&work_dir).map_err(|e| format!("Failed to create gen-map dir: {e}"))?;
+    fs::write(
+        work_dir.join("config.toml"),
+        build_config_toml(&req.ra2_dir, None),
+    )
+    .map_err(|e| format!("Failed to write gen-map config.toml: {e}"))?;
+
+    let out_dir = app_data_dir().join("generated-maps");
+    fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("Failed to create generated-maps dir: {e}"))?;
+
+    let ts = now_unix_ms();
+    let mut cmd = new_headless_command(&req.vera_bin);
+    cmd.current_dir(&work_dir);
+
+    let out_filename: String;
+    let out_map: PathBuf;
+
+    if let Some(code) = req
+        .share_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let safe: String = code
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .take(36)
+            .collect();
+        out_filename = format!("random_{safe}_{ts}.map");
+        out_map = out_dir.join(&out_filename);
+        cmd.args([
+            "--generate-map",
+            "--code",
+            code,
+            "--output",
+            &out_map.to_string_lossy(),
+        ]);
+        match req.mod_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(m) => {
+                cmd.args(["--mod", m]);
+            }
+            None => {
+                cmd.arg("--no-mod");
+            }
+        }
+    } else if let Some(opts) = &req.options {
+        let sed_path = work_dir.join(format!("req_{ts}.sed"));
+        fs::write(&sed_path, build_random_map_sed(opts))
+            .map_err(|e| format!("Failed to write .sed file: {e}"))?;
+        out_filename = format!("random_s{}_{}p_{ts}.map", opts.seed.min(65535), opts.players.clamp(2, 120));
+        out_map = out_dir.join(&out_filename);
+        cmd.args([
+            "--generate-map",
+            "--sed",
+            &sed_path.to_string_lossy(),
+            "--output",
+            &out_map.to_string_lossy(),
+        ]);
+        match req.mod_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(m) => {
+                cmd.args(["--mod", m]);
+            }
+            None => {
+                cmd.arg("--no-mod");
+            }
+        }
+    } else {
+        return Err("Provide either a VR1 share code or random map options.".to_string());
+    }
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to run vera20k --generate-map: {e}"))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("vera20k --generate-map failed: {}", stderr.trim()));
+    }
+
+    let mut report: GeneratedMapResult =
+        parse_json_line_as(&String::from_utf8_lossy(&out.stdout))?;
+    report.output_path = out_map.to_string_lossy().to_string();
+    report.filename = out_filename;
+    Ok(report)
+}
+
+fn write_private_file(path: &Path, body: &[u8]) -> Result<(), String> {
+    fs::write(path, body).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+pub fn prune_old_runs(runs_root: &Path, prefix: &str, keep: usize) {
+    let Ok(entries) = fs::read_dir(runs_root) else {
+        return;
+    };
+    let mut dirs: Vec<(PathBuf, SystemTime)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let name = e.file_name();
+            if p.is_dir() && name.to_string_lossy().starts_with(prefix) {
+                let mtime = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(UNIX_EPOCH);
+                Some((p, mtime))
+            } else {
+                None
+            }
+        })
+        .collect();
+    dirs.sort_by_key(|a| std::cmp::Reverse(a.1));
+    for (old, _) in dirs.into_iter().skip(keep) {
+        let _ = fs::remove_dir_all(old);
+    }
+}
+
+fn read_latest_log_tail(work_dir: &Path, max_lines: usize) -> Option<String> {
+    let logs_dir = work_dir.join("logs");
+    let entries = fs::read_dir(&logs_dir).ok()?;
+    let mut candidates: Vec<(PathBuf, SystemTime)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("log") || ext.eq_ignore_ascii_case("txt"))
+            {
+                let mtime = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(UNIX_EPOCH);
+                Some((p, mtime))
+            } else {
+                None
+            }
+        })
+        .collect();
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let (latest, _) = candidates.first()?;
+    let content = fs::read_to_string(latest).ok()?;
+    let lines: Vec<&str> = content.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    Some(lines[start..].join("\n"))
+}
+
+struct BundleConfigBackup {
+    config_path: PathBuf,
+    backup_path: PathBuf,
+}
+
+/// Manages staging, spawning, waiting, cleanup, and `engine-started` / `engine-exited` events
+/// for `-SPAWN` and direct launches.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_engine_managed(
+    app: &AppHandle,
+    running: &RunningEngine,
+    vera_bin: &str,
+    ra2_dir: &str,
+    mod_folder: Option<&str>,
+    spawn_ini_text: Option<&str>,
+    map_path: Option<&str>,
+    mode: &str,
+    label: &str,
+) -> Result<LaunchResponse, String> {
+    spawn_engine_managed_with_room(
+        app,
+        running,
+        vera_bin,
+        ra2_dir,
+        mod_folder,
+        spawn_ini_text,
+        map_path,
+        None,
+        mode,
+        label,
+    )
+}
+
+/// [`spawn_engine_managed`] for a relay launch in an online room: `room_json` is staged as
+/// [`ROOM_FILE`] beside `spawn.ini`, whose `[Relay] Room` names it.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_engine_managed_with_room(
+    app: &AppHandle,
+    running: &RunningEngine,
+    vera_bin: &str,
+    ra2_dir: &str,
+    mod_folder: Option<&str>,
+    spawn_ini_text: Option<&str>,
+    map_path: Option<&str>,
+    room_json: Option<&str>,
+    mode: &str,
+    label: &str,
+) -> Result<LaunchResponse, String> {
+    let exe_path = Path::new(vera_bin);
+    if !exe_path.is_file() {
+        return Err(format!("VERA20k binary not found: {vera_bin}"));
+    }
+    if !Path::new(ra2_dir).is_dir() {
+        return Err(format!("RA2/YR game folder not found: {ra2_dir}"));
+    }
+    if let Some(mp) = map_path {
+        if !Path::new(mp).is_file() {
+            return Err(format!("Selected map file not found: {mp}"));
+        }
+    }
+
+    // Reserve RunningEngine ATOMICALLY before touching any shared directory or config file.
+    running.try_reserve(label)?;
+
+    let launcher_cfg = crate::config::load_config();
+    let use_bundle_dir = is_macos_app_bundle_exe(exe_path);
+    let mut config_backup: Option<BundleConfigBackup> = None;
+
+    let work_dir_res: Result<PathBuf, String> = if use_bundle_dir {
+        (|| {
+            let dir = vera_data_dir(Some(vera_bin));
+            fs::create_dir_all(&dir)
+                .map_err(|e| format!("Failed to create VERA20k data dir: {e}"))?;
+
+            let cfg_path = dir.join("config.toml");
+            let bak_path = dir.join(BUNDLE_CONFIG_BAK);
+            if !cfg_path.is_file() {
+                fs::write(
+                    &cfg_path,
+                    build_config_toml_with_settings(
+                        ra2_dir,
+                        None,
+                        Some(&launcher_cfg.player_name),
+                        &launcher_cfg.engine_settings,
+                    ),
+                )
+                .map_err(|e| format!("Failed to write initial config.toml: {e}"))?;
+            } else {
+                let orig_bytes = fs::read(&cfg_path)
+                    .map_err(|e| format!("Failed to read config.toml for backup: {e}"))?;
+                let orig_text = String::from_utf8_lossy(&orig_bytes);
+                let patched = patch_config_toml_with_settings(
+                    &orig_text,
+                    ra2_dir,
+                    Some(&launcher_cfg.player_name),
+                    &launcher_cfg.engine_settings,
+                );
+                if patched != orig_text.as_ref() {
+                    // Persist backup to disk first so a launcher crash can never lose config.toml.
+                    if !bak_path.is_file() {
+                        fs::write(&bak_path, &orig_bytes)
+                            .map_err(|e| format!("Failed to write config.toml backup: {e}"))?;
+                    }
+                    let backup = BundleConfigBackup {
+                        config_path: cfg_path.clone(),
+                        backup_path: bak_path.clone(),
+                    };
+                    if let Err(e) = fs::write(&cfg_path, patched) {
+                        if let Ok(bytes) = fs::read(&bak_path) {
+                            let _ = fs::write(&cfg_path, bytes);
+                        }
+                        let _ = fs::remove_file(&bak_path);
+                        return Err(format!("Failed to write temporary config.toml: {e}"));
+                    }
+                    config_backup = Some(backup);
+                }
+            }
+
+            let _ = fs::remove_file(dir.join("spawn_result.json"));
+            Ok(dir)
+        })()
+    } else {
+        (|| {
+            let runs_root = app_data_dir().join("runs");
+            let dir = runs_root.join(format!("spawn-{}", now_unix_ms()));
+            fs::create_dir_all(&dir).map_err(|e| format!("Failed to create run dir: {e}"))?;
+            prune_old_runs(&runs_root, "spawn-", KEPT_RUNS);
+            fs::write(
+                dir.join("config.toml"),
+                build_config_toml_with_settings(
+                    ra2_dir,
+                    mod_folder,
+                    Some(&launcher_cfg.player_name),
+                    &launcher_cfg.engine_settings,
+                ),
+            )
+            .map_err(|e| format!("Failed to write run config.toml: {e}"))?;
+            Ok(dir)
+        })()
+    };
+
+    let work_dir = match work_dir_res {
+        Ok(d) => d,
+        Err(e) => {
+            cleanup_staged_files(&vera_data_dir(Some(vera_bin)), false, false, use_bundle_dir, config_backup);
+            running.cancel_reservation();
+            return Err(e);
+        }
+    };
+
+    let spawn_ini_path = work_dir.join("spawn.ini");
+    let staged_map_path = work_dir.join("spawnmap.ini");
+
+    let mut staged_spawn = false;
+    let mut staged_map = false;
+
+    let stage_result: Result<(), String> = (|| {
+        if let Some(ini) = spawn_ini_text {
+            write_private_file(&spawn_ini_path, ini.as_bytes())?;
+            staged_spawn = true;
+            if let Some(room) = room_json {
+                write_private_file(&work_dir.join(ROOM_FILE), room.as_bytes())?;
+            }
+        }
+        if let Some(mp) = map_path {
+            let bytes =
+                fs::read(mp).map_err(|e| format!("Failed to read map file {mp}: {e}"))?;
+            write_private_file(&staged_map_path, &bytes)?;
+            staged_map = true;
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = stage_result {
+        cleanup_staged_files(&work_dir, staged_spawn, staged_map, use_bundle_dir, config_backup);
+        running.cancel_reservation();
+        return Err(err);
+    }
+
+    let mut cmd = Command::new(vera_bin);
+    cmd.current_dir(&work_dir);
+    let mut preview_parts = vec![format!("\"{vera_bin}\"")];
+    if let Some(m) = mod_folder.filter(|s| !s.trim().is_empty()) {
+        cmd.args(["--mod", m.trim()]);
+        preview_parts.push(format!("--mod \"{}\"", m.trim()));
+    } else {
+        cmd.arg("--no-mod");
+        preview_parts.push("--no-mod".to_string());
+    }
+    if spawn_ini_text.is_some() {
+        cmd.arg("-SPAWN");
+        preview_parts.push("-SPAWN".to_string());
+    }
+    let command_preview = preview_parts.join(" ");
+
+    let prev_log_sig = snapshot_engine_log(&work_dir);
+    let launch_time = SystemTime::now();
+    let hide_on_launch = launcher_cfg.hide_on_launch;
+    let exited_gate = Arc::new(Mutex::new(false));
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            cleanup_staged_files(&work_dir, staged_spawn, staged_map, use_bundle_dir, config_backup);
+            running.cancel_reservation();
+            return Err(format!("Failed to launch VERA20k: {e}"));
+        }
+    };
+
+    let pid = child.id();
+    let run_dir_str = work_dir.to_string_lossy().to_string();
+    let started_state = EngineRunningState {
+        pid,
+        mode: mode.to_string(),
+        label: label.to_string(),
+        run_dir: run_dir_str.clone(),
+        started_epoch_ms: now_unix_ms(),
+    };
+
+    running.activate(started_state.clone());
+
+    let _ = app.emit("engine-started", &started_state);
+    start_handoff_watcher(
+        app.clone(),
+        running.clone(),
+        exited_gate.clone(),
+        pid,
+        work_dir.clone(),
+        launch_time,
+        prev_log_sig,
+        hide_on_launch,
+    );
+
+    let app_clone = app.clone();
+    let running_clone = running.clone();
+    let mode_owned = mode.to_string();
+    let label_owned = label.to_string();
+    let work_dir_clone = work_dir.clone();
+    let spawn_ini_owned = spawn_ini_text.map(String::from);
+
+    std::thread::spawn(move || {
+        let exit_code = match child.wait() {
+            Ok(status) => status.code().unwrap_or(1),
+            Err(_) => 1,
+        };
+
+        let was_stopped = running_clone.release_and_take_stopped(pid);
+        let report_bytes = fs::read(work_dir_clone.join("spawn_result.json")).ok();
+        let report: Option<Value> = report_bytes
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok());
+
+        let result_str = if was_stopped {
+            "cancelled".to_string()
+        } else {
+            report
+                .as_ref()
+                .and_then(|r| r.get("result"))
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .unwrap_or_else(|| match exit_code {
+                    0 => "quit".to_string(),
+                    10 => "won".to_string(),
+                    11 => "lost".to_string(),
+                    12 => "draw".to_string(),
+                    13 => "disconnected".to_string(),
+                    _ => "failed".to_string(),
+                })
+        };
+
+        let reason = if was_stopped {
+            None
+        } else {
+            report
+                .as_ref()
+                .and_then(|r| r.get("reason"))
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        };
+        let failure = if was_stopped {
+            None
+        } else {
+            report
+                .as_ref()
+                .and_then(|r| r.get("failure"))
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        };
+        let rules_parts = if was_stopped {
+            None
+        } else {
+            report
+                .as_ref()
+                .and_then(|r| r.get("rules_parts"))
+                .cloned()
+                .filter(|v| v.is_object())
+        };
+        let duration_seconds = report
+            .as_ref()
+            .and_then(|r| r.get("duration_seconds"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let frames = report
+            .as_ref()
+            .and_then(|r| r.get("frames"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        let watch = report
+            .as_ref()
+            .and_then(|r| r.get("watch"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let is_failure =
+            !was_stopped && (result_str == "failed" || !COMPLETED_EXITS.contains(&exit_code));
+        let log_tail = if is_failure {
+            crate::diagnostics::save_failure_snapshot(
+                pid,
+                spawn_ini_owned.as_deref(),
+                report_bytes.as_deref(),
+            );
+            read_latest_log_tail(&work_dir_clone, 40)
+        } else {
+            None
+        };
+
+        cleanup_staged_files(
+            &work_dir_clone,
+            staged_spawn,
+            staged_map,
+            use_bundle_dir,
+            config_backup,
+        );
+        if let Ok(mut exited) = exited_gate.lock() {
+            *exited = true;
+            restore_main_window(&app_clone);
+        }
+
+        let event = EngineExitEvent {
+            pid,
+            mode: mode_owned,
+            label: label_owned,
+            exit_code,
+            result: result_str,
+            reason,
+            failure,
+            rules_parts,
+            duration_seconds,
+            frames,
+            watch,
+            log_tail,
+            run_dir: work_dir_clone.to_string_lossy().to_string(),
+        };
+        let _ = app_clone.emit("engine-exited", &event);
+    });
+
+    Ok(LaunchResponse {
+        pid,
+        run_dir: run_dir_str,
+        spawn_ini_path: if staged_spawn {
+            spawn_ini_path.to_string_lossy().to_string()
+        } else {
+            String::new()
+        },
+        command_preview,
+        used_bundle_dir: use_bundle_dir,
+    })
+}
+
+fn cleanup_staged_files(
+    work_dir: &Path,
+    staged_spawn: bool,
+    staged_map: bool,
+    use_bundle_dir: bool,
+    config_backup: Option<BundleConfigBackup>,
+) {
+    if staged_spawn {
+        let _ = fs::remove_file(work_dir.join("spawn.ini"));
+        let _ = fs::remove_file(work_dir.join(ROOM_FILE));
+    }
+    if staged_map && use_bundle_dir {
+        let _ = fs::remove_file(work_dir.join("spawnmap.ini"));
+    }
+    if let Some(backup) = config_backup {
+        if let Ok(bytes) = fs::read(&backup.backup_path) {
+            if fs::write(&backup.config_path, bytes).is_ok() {
+                let _ = fs::remove_file(&backup.backup_path);
+            }
+        }
+    }
+}
+
+/// Terminates the currently running VERA20k child process, if any.
+pub fn stop_running_process(running: &RunningEngine) -> Result<bool, String> {
+    let Some(pid) = running.mark_stop_requested() else {
+        return Ok(false);
+    };
+    #[cfg(unix)]
+    {
+        let status = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .map_err(|e| format!("Failed to signal process {pid}: {e}"))?;
+        Ok(status.success())
+    }
+    #[cfg(windows)]
+    {
+        let status = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("Failed to terminate process {pid}: {e}"))?;
+        Ok(status.success())
+    }
+}
+
+pub fn parse_json_line_as<T: DeserializeOwned>(stdout: &str) -> Result<T, String> {
+    let val = parse_json_line(stdout)?;
+    serde_json::from_value(val)
+        .map_err(|e| format!("Unexpected JSON schema in vera20k output: {e}"))
+}
+
+pub fn parse_json_line(stdout: &str) -> Result<Value, String> {
+    for line in stdout.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('{') && trimmed.ends_with('}') {
+            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                return Ok(val);
+            }
+        }
+    }
+    Err(format!(
+        "No valid JSON payload found in vera20k output: {}",
+        stdout.trim()
+    ))
+}

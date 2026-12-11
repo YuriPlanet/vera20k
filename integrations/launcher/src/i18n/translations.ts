@@ -1,454 +1,233 @@
-export type UiLang = 'zh-CN' | 'en' | 'de' | 'th' | 'vi';
+import {
+  DEFAULT_UI_LANG,
+  UI_LANG_OPTIONS,
+  detectSystemUiLang,
+  normalizeUiLang,
+  type ExtraLocaleBundle,
+  type Translations,
+  type UiLang,
+} from './types';
+import { AR_LOCALE } from './locales/ar';
+import { ES_LOCALE } from './locales/es';
+import { KO_LOCALE } from './locales/ko';
+import { PT_BR_LOCALE } from './locales/pt-BR';
+import { RU_LOCALE } from './locales/ru';
+import { SV_LOCALE } from './locales/sv';
+import { TR_LOCALE } from './locales/tr';
+import { ZH_TW_LOCALE } from './locales/zh-TW';
 
-export const DEFAULT_UI_LANG: UiLang = 'zh-CN';
+export {
+  DEFAULT_UI_LANG,
+  UI_LANG_OPTIONS,
+  detectSystemUiLang,
+  normalizeUiLang,
+  type ExtraLocaleBundle,
+  type Translations,
+  type UiLang,
+};
 
-export const UI_LANG_OPTIONS: ReadonlyArray<{
-  code: UiLang;
-  shortLabel: string;
-  nativeLabel: string;
-}> = [
-  { code: 'zh-CN', shortLabel: '中文', nativeLabel: '简体中文' },
-  { code: 'en', shortLabel: 'EN', nativeLabel: 'English' },
-  { code: 'de', shortLabel: 'DE', nativeLabel: 'Deutsch' },
-  { code: 'th', shortLabel: 'ไทย', nativeLabel: 'ไทย' },
-  { code: 'vi', shortLabel: 'VI', nativeLabel: 'Tiếng Việt' },
-];
+type ExtraUiLang = 'zh-TW' | 'es' | 'pt-BR' | 'ru' | 'ko' | 'ar' | 'tr' | 'sv';
 
-export function normalizeUiLang(raw: string | null | undefined): UiLang | null {
-  const s = (raw || '').trim().toLowerCase().replace(/_/g, '-');
-  if (s === 'en' || s.startsWith('en-')) return 'en';
-  if (s === 'de' || s.startsWith('de-')) return 'de';
-  if (s === 'zh' || s === 'zh-cn' || s.startsWith('zh-')) return 'zh-CN';
-  if (s === 'th' || s.startsWith('th-')) return 'th';
-  if (s === 'vi' || s.startsWith('vi-')) return 'vi';
+const EXTRA_LOCALES: Record<ExtraUiLang, ExtraLocaleBundle> = {
+  'zh-TW': ZH_TW_LOCALE,
+  es: ES_LOCALE,
+  'pt-BR': PT_BR_LOCALE,
+  ru: RU_LOCALE,
+  ko: KO_LOCALE,
+  ar: AR_LOCALE,
+  tr: TR_LOCALE,
+  sv: SV_LOCALE,
+};
+
+const CURRENT_PREFIX: Record<ExtraUiLang, string> = {
+  'zh-TW': '目前：',
+  es: 'Actual: ',
+  'pt-BR': 'Atual: ',
+  ru: 'Текущий: ',
+  ko: '현재: ',
+  ar: 'الحالي: ',
+  tr: 'Geçerli: ',
+  sv: 'Aktuellt: ',
+};
+
+const MENU_MUSIC_LABEL: Record<ExtraUiLang, string> = {
+  'zh-TW': '主選單音樂',
+  es: 'Música del menú',
+  'pt-BR': 'Música do menu',
+  ru: 'Музыка меню',
+  ko: '메뉴 음악',
+  ar: 'موسيقى القائمة',
+  tr: 'Menü Müziği',
+  sv: 'Menymusik',
+};
+
+const MENU_MUSIC_PAUSED: Record<ExtraUiLang, string> = {
+  'zh-TW': '遊戲中已暫停',
+  es: 'En pausa durante la partida',
+  'pt-BR': 'Pausada durante o jogo',
+  ru: 'Пауза во время игры',
+  ko: '게임 중 일시정지됨',
+  ar: 'متوقفة مؤقتًا أثناء اللعب',
+  tr: 'Oyun sırasında duraklatıldı',
+  sv: 'Pausad under spel',
+};
+
+const MENU_MUSIC_CLICK_MUTE: Record<ExtraUiLang, string> = {
+  'zh-TW': '點擊靜音',
+  es: 'Haz clic para silenciar',
+  'pt-BR': 'Clique para silenciar',
+  ru: 'Нажмите, чтобы выключить',
+  ko: '클릭하여 음소거',
+  ar: 'انقر لكتم الصوت',
+  tr: 'Sessize almak için tıklayın',
+  sv: 'Klicka för att tysta',
+};
+
+const MENU_MUSIC_CLICK_START: Record<ExtraUiLang, string> = {
+  'zh-TW': '點擊任意位置開始播放',
+  es: 'Haz clic en cualquier lugar para reproducir',
+  'pt-BR': 'Clique em qualquer lugar para iniciar',
+  ru: 'Нажмите в любом месте для воспроизведения',
+  ko: '재생하려면 아무 곳이나 클릭',
+  ar: 'انقر في أي مكان لبدء التشغيل',
+  tr: 'Çalmak için herhangi bir yere tıklayın',
+  sv: 'Klicka var som helst för att starta uppspelning',
+};
+
+const MENU_MUSIC_OFF_PLAY: Record<ExtraUiLang, string> = {
+  'zh-TW': '已關閉 — 點擊播放 ',
+  es: 'Desactivada — Haz clic para reproducir ',
+  'pt-BR': 'Desativada — Clique para tocar ',
+  ru: 'Выкл. — Нажмите, чтобы включить ',
+  ko: '꺼짐 — 클릭하여 재생: ',
+  ar: 'متوقفة — انقر لتشغيل ',
+  tr: 'Kapalı — Oynatmak için tıklayın: ',
+  sv: 'Av — Klicka för att spela ',
+};
+
+const ONLINE_SUFFIX: Record<ExtraUiLang, (n: string) => string> = {
+  'zh-TW': (n) => `${n} 人在線`,
+  es: (n) => `${n} en línea`,
+  'pt-BR': (n) => `${n} online`,
+  ru: (n) => `${n} в сети`,
+  ko: (n) => `${n}명 온라인`,
+  ar: (n) => `${n} متصل`,
+  tr: (n) => `${n} çevrimiçi`,
+  sv: (n) => `${n} online`,
+};
+
+const OPEN_SEATS_FMT: Record<ExtraUiLang, (n: string) => string> = {
+  'zh-TW': (n) => `剩餘 ${n} 個空位`,
+  es: (n) => `${n} plazas libres`,
+  'pt-BR': (n) => `${n} vagas abertas`,
+  ru: (n) => `${n} своб. мест`,
+  ko: (n) => `빈 자리 ${n}개`,
+  ar: (n) => `${n} مقاعد شاغرة`,
+  tr: (n) => `${n} açık yer`,
+  sv: (n) => `${n} lediga platser`,
+};
+
+const TEAMS_FORMING_FMT: Record<ExtraUiLang, (n: string) => string> = {
+  'zh-TW': (n) => `${n} 支隊伍組隊中`,
+  es: (n) => `${n} equipos formándose`,
+  'pt-BR': (n) => `${n} equipes em formação`,
+  ru: (n) => `Формируется ${n} команд`,
+  ko: (n) => `${n}개 팀 구성 중`,
+  ar: (n) => `تشكيل ${n} فرق`,
+  tr: (n) => `${n} takım kuruluyor`,
+  sv: (n) => `${n} lag bildas`,
+};
+
+const SAVED_SEEDS_FMT: Record<ExtraUiLang, (n: string) => string> = {
+  'zh-TW': (n) => `已儲存的 VR1 地圖種子 (${n})`,
+  es: (n) => `Semillas VR1 guardadas (${n})`,
+  'pt-BR': (n) => `Sementes de mapa VR1 salvas (${n})`,
+  ru: (n) => `Сохранённые зерна карт VR1 (${n})`,
+  ko: (n) => `저장된 VR1 맵 시드 (${n})`,
+  ar: (n) => `بذور خرائط VR1 المحفوظة (${n})`,
+  tr: (n) => `Kayıtlı VR1 Harita Tohumları (${n})`,
+  sv: (n) => `Sparade VR1-kartfrön (${n})`,
+};
+
+const AUDIO_CUES_ON_FMT: Record<ExtraUiLang, (vol: string) => string> = {
+  'zh-TW': (v) => `大廳提示音：開啟 (${v}%) — 點擊靜音`,
+  es: (v) => `Avisos sonoros de sala: Activados (${v}%) — Haz clic para silenciar`,
+  'pt-BR': (v) => `Alertas sonoros da sala: Ligados (${v}%) — Clique para silenciar`,
+  ru: (v) => `Звуковые сигналы лобби: Вкл. (${v}%) — Нажмите, чтобы выключить`,
+  ko: (v) => `로비 알림음: 켜짐 (${v}%) — 클릭하여 음소거`,
+  ar: (v) => `تنبيهات الردهة الصوتية: مفعلة (${v}%) — انقر لكتم الصوت`,
+  tr: (v) => `Lobi Sesli Uyarıları: Açık (${v}%) — Sessize almak için tıklayın`,
+  sv: (v) => `Lobbyljudsignaler: På (${v}%) — Klicka för att tysta`,
+};
+
+const SEASON_STANDINGS_FMT: Record<ExtraUiLang, (season: string, count: string) => string> = {
+  'zh-TW': (s, c) => `第 ${s} 賽季 · ${c} 名排位指揮官`,
+  es: (s, c) => `Temporada ${s} · ${c} comandantes clasificados`,
+  'pt-BR': (s, c) => `Temporada ${s} · ${c} comandantes ranqueados`,
+  ru: (s, c) => `Сезон ${s} · ${c} рейтинговых командиров`,
+  ko: (s, c) => `시즌 ${s} · 랭크 사령관 ${c}명`,
+  ar: (s, c) => `الموسم ${s} · ${c} قائدًا مصنفًا`,
+  tr: (s, c) => `Sezon ${s} · ${c} dereceli komutan`,
+  sv: (s, c) => `Säsong ${s} · ${c} rankade befälhavare`,
+};
+
+function translateCommonDynamicPhrase(lang: ExtraUiLang, text: string): string | null {
+  if (text.startsWith('Current: ')) {
+    return `${CURRENT_PREFIX[lang]}${text.slice('Current: '.length)}`;
+  }
+  let m = /^Menu Music: (.+) \(Paused while in-game\)$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]}: ${m[1]} (${MENU_MUSIC_PAUSED[lang]})`;
+  }
+  m = /^Menu Music: (.+) \((\d+)%\) — Click to mute$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]}: ${m[1]} (${m[2]}%) — ${MENU_MUSIC_CLICK_MUTE[lang]}`;
+  }
+  m = /^Menu Music: (.+) \((\d+)%\) — Click anywhere to start playback$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]}: ${m[1]} (${m[2]}%) — ${MENU_MUSIC_CLICK_START[lang]}`;
+  }
+  m = /^Menu Music: Off — Click to play (.+)$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]}: ${MENU_MUSIC_OFF_PLAY[lang]}${m[1]}`;
+  }
+  m = /^Menu Music \[([^\]]+)\]: (.+)$/.exec(text);
+  if (m) {
+    return `${MENU_MUSIC_LABEL[lang]} [${m[1]}]: ${m[2]}`;
+  }
+  m = /^(\d+) online$/.exec(text);
+  if (m) return ONLINE_SUFFIX[lang](m[1]);
+  m = /^(\d+) open seats$/.exec(text);
+  if (m) return OPEN_SEATS_FMT[lang](m[1]);
+  m = /^(\d+) Teams forming$/.exec(text);
+  if (m) return TEAMS_FORMING_FMT[lang](m[1]);
+  m = /^Saved VR1 Map Seeds \((\d+)\)$/.exec(text);
+  if (m) return SAVED_SEEDS_FMT[lang](m[1]);
+  m = /^Lobby Audio Cues: On \((\d+)%\) — Click to mute$/.exec(text);
+  if (m) return AUDIO_CUES_ON_FMT[lang](m[1]);
+  m = /^Season (\d+) · (\d+) ranked commanders$/.exec(text);
+  if (m) return SEASON_STANDINGS_FMT[lang](m[1], m[2]);
   return null;
 }
 
 export function pickLang<T>(lang: UiLang, en: T, zh: T, de: T, th?: T, vi?: T): T {
+  if (lang === 'en') return en;
   if (lang === 'zh-CN') return zh;
   if (lang === 'de') return de;
   if (lang === 'th') return th !== undefined ? th : en;
   if (lang === 'vi') return vi !== undefined ? vi : en;
+  if (typeof en === 'string') {
+    const extraLang = lang as ExtraUiLang;
+    const bundle = EXTRA_LOCALES[extraLang];
+    if (bundle) {
+      if (Object.prototype.hasOwnProperty.call(bundle.phrases, en)) {
+        return bundle.phrases[en] as T;
+      }
+      const dynamic = translateCommonDynamicPhrase(extraLang, en);
+      if (dynamic !== null) return dynamic as T;
+    }
+  }
   return en;
-}
-
-export interface Translations {
-  langButton: string;
-  orbitHint: string;
-  orbitView: string;
-  showUi: string;
-  online: string;
-  euRelay: string;
-  officialPin: string;
-  nav: {
-    campaign: string;
-    skirmish: string;
-    multiplayer: string;
-    custom: string;
-    library: string;
-    replays: string;
-  };
-  subNav: {
-    lobbies: string;
-    quickmatch: string;
-    watch: string;
-    leaderboard: string;
-    profile: string;
-    activeRoom: string;
-    maps: string;
-    badges: string;
-    mods: string;
-    replays: string;
-    campaign: string;
-    skirmish: string;
-  };
-  openLobbies: {
-    title: string;
-    subtitle: string;
-    hideFull: string;
-    hideLocked: string;
-    filterPlaceholder: string;
-    allLobbies: string;
-    openRooms: string;
-    rankedOnly: string;
-    watchLive: string;
-    runningQueue: string;
-    colMap: string;
-    colLobby: string;
-    colHost: string;
-    colPing: string;
-    noMatch: string;
-    tabMap: string;
-    tabRules: string;
-    playersWord: string;
-    rankedS4: string;
-    officialRuleset: string;
-    protocolPin: string;
-    spawnsOn: string;
-    spawnsOff: string;
-    lobbyHeading: string;
-    openSlot: string;
-    returnToLobby: string;
-    joinLobby: string;
-    requiresMod: string;
-    watchStream: string;
-    leaveQueue: string;
-    queueForMatch: string;
-    createLobby: string;
-    spectate: string;
-    kbdHint: string;
-    badgeLive: string;
-    badgeQueued: string;
-    badgeSeated: string;
-  };
-  room: {
-    visitLobbies: string;
-    teams2: string;
-    teams3: string;
-    teams4: string;
-    ffa: string;
-    maxN: (n: number) => string;
-    balanceOs: string;
-    teamStarts: string;
-    teamColors: string;
-    avgOs: string;
-    joinTeam: (title: string) => string;
-    openSlot: string;
-    takeSeat: string;
-    hostBadge: string;
-    autoStart: string;
-    spectators: string;
-    none: string;
-    moveToSpec: string;
-    takeOpenSeat: string;
-    startsHint: string;
-    changeMap: string;
-    matchOptions: string;
-    allVerified: (n: number) => string;
-    gameSpeed: string;
-    credits: string;
-    optShortGame: string;
-    optSuperweapons: string;
-    optMcvRepacks: string;
-    optNoHarv: string;
-    optExtraUpgradeCrates: string;
-    upgradeCrateLimit: string;
-    upgradeCrateLimitOff: string;
-    optTerrainDeform: string;
-    optBuildingQueue: string;
-    startMatch: string;
-    leaveLobby: string;
-    relayReady: string;
-    teamTitle: (n: number) => string;
-    tabOptions: string;
-    tabRules: string;
-    bansHeading: string;
-    banNoYuri: string;
-    banNoFrance: string;
-    banNoSpy: string;
-    banNoStolenTech: string;
-    hostRulesHeading: string;
-    superweaponLimit: string;
-    swLimitOff: string;
-    allowSpectators: string;
-    watchingLabel: string;
-    watchLive: string;
-    watchDelayed: string;
-    watchOff: string;
-    joinQueue: string;
-    leaveQueue: string;
-    queueLabel: string;
-    kick: string;
-    kickBan5m: string;
-    sharedBases: string;
-    tooManyStarts: (needed: number, mapCap: number) => string;
-  };
-  quickMatch: {
-    title: string;
-    subtitle: string;
-    seasonBadge: string;
-    osHeading: string;
-    osDesc: string;
-    yourOs: string;
-    preferredCountry: string;
-    preferredColor: string;
-    change: string;
-    searching: (pool: number) => string;
-    cancel: string;
-    simulateFound: string;
-    findMatch: string;
-    poolTitle: string;
-    poolMaps: string;
-    installCheck: string;
-    inQueue: string;
-    searchingCount: (n: number) => string;
-    streamDelay: string;
-    delayRanked: string;
-  };
-  watch: {
-    title: string;
-    subtitle: string;
-    live0s: string;
-    delay2m: string;
-    watchersWord: string;
-    watchBtn: string;
-  };
-  leaderboard: {
-    title: string;
-    subtitle: string;
-    searchPlaceholder: string;
-    trend: string;
-    colRank: string;
-    colCommander: string;
-    colOs: string;
-    colWl: string;
-    colWinPct: string;
-  };
-  library: {
-    mapsTitle: string;
-    mapsSubtitle: string;
-    mapsSearch: string;
-    useInRoom: string;
-    download: string;
-    modsTitle: string;
-    modsSubtitle: string;
-    activeBadge: string;
-    activeBtn: string;
-    selectBtn: string;
-    probeOutputTitle: string;
-    rerunProbe: string;
-    probeLiveTag: string;
-    probeDemoTag: string;
-  };
-  replays: {
-    title: string;
-    subtitle: string;
-    watchBtn: string;
-    victory: string;
-    defeat: string;
-  };
-  campaign: {
-    title: string;
-    subtitle: string;
-    alliedTag: string;
-    alliedTitle: string;
-    alliedDesc: string;
-    alliedBtn: string;
-    sovietTag: string;
-    sovietTitle: string;
-    sovietDesc: string;
-    sovietBtn: string;
-  };
-  skirmish: {
-    title: string;
-    subtitle: string;
-    cardTitle: string;
-    cardDesc: string;
-    launchDirectBtn: string;
-    launchSkirmishBtn: string;
-    goLobbiesBtn: string;
-  };
-  chat: {
-    lobbyTab: string;
-    roomTab: string;
-    prefixLobby: string;
-    prefixRoom: string;
-    placeholder: string;
-    transLabel: (lang: string) => string;
-    onlineCommanders: string;
-    filterCommanders: string;
-    seatedPrefix: string;
-    returnLink: string;
-  };
-  settings: {
-    title: string;
-    guestSession: string;
-    signIn: string;
-    guestMode: string;
-    veraBinLabel: string;
-    ra2DirLabel: string;
-    browse: string;
-    autoDetect: string;
-    engineStatusReady: string;
-    engineStatusMissing: string;
-    launchDirect: string;
-    done: string;
-  };
-  modals: {
-    createTitle: string;
-    lobbyName: string;
-    mode: string;
-    maxPlayers: string;
-    watching: string;
-    passwordOpt: string;
-    publicPlaceholder: string;
-    rankedCheck: string;
-    cancel: string;
-    createBtn: string;
-    chooseMapTitle: string;
-    shareCode: string;
-    randomMapBtn: string;
-    close: string;
-    cmdPlaceholder: string;
-  };
-  countries: Record<string, string>;
-  colors: Record<string, string>;
-  badges: Record<string, string>;
-  theaters: Record<string, string>;
-  gameModes: Record<number, string>;
-  engineUi: {
-    runningLabel: (pid: number) => string;
-    stopBtn: string;
-    difficulty: string;
-    diffEasy: string;
-    diffNormal: string;
-    diffBrutal: string;
-    missionBriefing: string;
-    launchMissionBtn: string;
-    noProbeCampaignHint: string;
-    seatsHeading: string;
-    addAiBtn: string;
-    humanTag: string;
-    aiTag: string;
-    gameModeLabel: string;
-    unitsLabel: string;
-    techLabel: string;
-    optBases: string;
-    optCrates: string;
-    optBridgeDestroy: string;
-    optBuildOffAlly: string;
-    optFogOfWar: string;
-    optMultiEngineer: string;
-    optHarvesterTruce: string;
-    optAlliesAllowed: string;
-    favoritesOnly: string;
-    needAiToLaunch: string;
-    selectMapHeading: string;
-    filterLocalMaps: string;
-    browseMapBtn: string;
-    generateMapBtn: string;
-    noMapSelected: string;
-    noLocalMapsFound: string;
-    sourceGenerated: string;
-    sourceVeraMaps: string;
-    sourceRetail: string;
-    sourceCustom: string;
-    randomMapTitle: string;
-    tabOptions: string;
-    tabShareCode: string;
-    seedLabel: string;
-    playersLabel: string;
-    sizeLabel: string;
-    mapTypeLabel: string;
-    theaterLabel: string;
-    fairStartsLabel: string;
-    generateActionBtn: string;
-    generatingBtn: string;
-    stockYrName: string;
-    stockYrDesc: string;
-    modsUnavailable: string;
-    rulesBreakdownTitle: string;
-    retailStatus: string;
-    changedStatus: string;
-    rawProbeToggle: string;
-    localMapsTab: string;
-    featuredMapsTab: string;
-    playInSkirmish: string;
-    refreshBtn: string;
-    openReplayFileBtn: string;
-    playableBadge: string;
-    diagnosticBadge: string;
-    noReplaysFound: string;
-    customMapsDirLabel: string;
-    reprobeBtn: string;
-    ra2Verified: string;
-    ra2Missing: string;
-    appBundleTag: string;
-    exitDiagTitle: string;
-    exitReasonLabel: string;
-    exitLogTailLabel: string;
-    resultWon: string;
-    resultLost: string;
-    resultDraw: string;
-    resultQuit: string;
-    resultFailed: string;
-    teamNone: string;
-    teamLabel: (n: number) => string;
-    hideOnLaunchLabel: string;
-    launchingTitle: string;
-    launchingSub: string;
-    launchingHandoff: string;
-    cancelLaunchBtn: string;
-    renderingHdPreview: string;
-    hdPreviewTag: string;
-    expandHdBtn: string;
-  };
-  onlineUi: {
-    signInBtn: string;
-    signOutBtn: string;
-    playAsGuestBtn: string;
-    connectingLabel: string;
-    connectedWs: string;
-    connectedPoll: string;
-    offlineLabel: string;
-    serverUrlLabel: string;
-    authTitle: string;
-    tabSignIn: string;
-    tabRegister: string;
-    tabForgot: string;
-    usernameLabel: string;
-    emailLabel: string;
-    passwordLabel: string;
-    newPasswordLabel: string;
-    codeLabel: string;
-    rememberLabel: string;
-    rememberedBtn: (name: string) => string;
-    forgetBtn: string;
-    sendCodeBtn: string;
-    verifyBtn: string;
-    resetBtn: string;
-    chatSignInPrompt: string;
-    onlineLibraryTab: string;
-    loadingCatalog: string;
-    installedTag: string;
-    downloadingTag: string;
-    noLiveRooms: string;
-    noWatchMatches: string;
-    noActiveSeason: string;
-    addBuddy: string;
-    removeBuddy: string;
-    games24h: (n: number) => string;
-  };
-  teamTools: {
-    quickTeamSetup: string;
-    bulkSeatActions: string;
-    quickTeamsHeading: string;
-    teamStarts: string;
-    teamColors: string;
-    balanceTeams: string;
-    playersVsAi: string;
-    aiTeamsN: (n: number) => string;
-    freeForAll: string;
-    fillEasyAi: string;
-    fillNormalAi: string;
-    fillHardAi: string;
-    fillRandomAi: string;
-    add4Ai: string;
-    add8Ai: string;
-    closeAllOpen: string;
-    openClosed: string;
-    removeAllAi: string;
-    closedSeatsBadge: (n: number) => string;
-    refusals: {
-      twoTeamsNeeded: string;
-      noPlayers: string;
-      noAi: string;
-      fewAi: (n: number) => string;
-      noFreeTeam: string;
-      modeNeedsTeams: string;
-    };
-  };
-  maps: Record<string, { name: string; author: string; desc: string }>;
 }
 
 export const I18N: Record<UiLang, Translations> = {
@@ -585,15 +364,15 @@ export const I18N: Record<UiLang, Translations> = {
     },
     quickMatch: {
       title: 'RANKED QUICK MATCH',
-      subtitle: "Automated 1v1 Season 4 ladder · Official Yuri's Revenge 1.001 ruleset",
-      seasonBadge: 'SEASON 4 · 1v1 LADDER',
+      subtitle: "Automated 1v1 ranked ladder · Official Yuri's Revenge 1.001 ruleset",
+      seasonBadge: 'RANKED · 1v1 LADDER',
       osHeading: 'OpenSkill OS Matchmaking',
       osDesc: 'Pairs within a 60% win-chance window, widening smoothly after 60 seconds.',
       yourOs: 'YOUR OS',
       preferredCountry: 'Preferred Country',
       preferredColor: 'Preferred Color',
       change: 'Change',
-      searching: (p) => `Searching Season 4 Pool (${p} waiting)…`,
+      searching: (p) => (p != null ? `Searching Ranked Pool (${p} waiting)…` : 'Searching Ranked Pool…'),
       cancel: 'Cancel',
       simulateFound: 'Simulate Pairing',
       findMatch: 'FIND RANKED MATCH',
@@ -614,7 +393,7 @@ export const I18N: Record<UiLang, Translations> = {
       watchBtn: 'WATCH',
     },
     leaderboard: {
-      title: 'SEASON 4 LEADERBOARD',
+      title: 'RANKED LEADERBOARD',
       subtitle: 'Global OpenSkill (OS = μ − σ) standings across Quick Match & ranked team rooms',
       searchPlaceholder: 'Search commander…',
       trend: '13-Game Trend',
@@ -702,7 +481,7 @@ export const I18N: Record<UiLang, Translations> = {
       watching: 'Watching',
       passwordOpt: 'Password (optional)',
       publicPlaceholder: 'Public',
-      rankedCheck: 'Ranked Season 4 match when teams are balanced',
+      rankedCheck: 'Ranked match when teams are balanced',
       cancel: 'Cancel',
       createBtn: 'Create Lobby',
       chooseMapTitle: 'Choose Map',
@@ -1097,15 +876,15 @@ export const I18N: Record<UiLang, Translations> = {
     },
     quickMatch: {
       title: 'RANGLISTEN-SCHNELLSPIEL',
-      subtitle: 'Automatische 1v1-Saison-4-Rangliste · Offizielles Yuris-Rache-1.001-Regelwerk',
-      seasonBadge: 'SAISON 4 · 1v1-RANGLISTE',
+      subtitle: 'Automatische 1v1-Rangliste · Offizielles Yuris-Rache-1.001-Regelwerk',
+      seasonBadge: 'RANGLISTE · 1v1',
       osHeading: 'OpenSkill-OS-Matchmaking',
       osDesc: 'Sucht Gegner im 60-%-Siegeschancen-Fenster und erweitert die Suche nach 60 Sekunden.',
       yourOs: 'DEIN OS',
       preferredCountry: 'Bevorzugte Fraktion',
       preferredColor: 'Bevorzugte Farbe',
       change: 'Ändern',
-      searching: (p) => `Suche im Saison-4-Pool (${p} wartend)…`,
+      searching: (p) => (p != null ? `Suche im Ranglisten-Pool (${p} wartend)…` : 'Suche im Ranglisten-Pool…'),
       cancel: 'Abbrechen',
       simulateFound: 'Paarung simulieren',
       findMatch: 'RANGLISTEN-MATCH SUCHEN',
@@ -1126,7 +905,7 @@ export const I18N: Record<UiLang, Translations> = {
       watchBtn: 'ZUSCHAUEN',
     },
     leaderboard: {
-      title: 'SAISON-4-RANGLISTE',
+      title: 'RANGLISTE',
       subtitle: 'Globale OpenSkill-Wertung (OS = μ − σ) für Schnelles Spiel & Ranglisten-Teamräume',
       searchPlaceholder: 'Kommandant suchen…',
       trend: '13-Spiele-Trend',
@@ -1214,7 +993,7 @@ export const I18N: Record<UiLang, Translations> = {
       watching: 'Zuschauen',
       passwordOpt: 'Passwort (optional)',
       publicPlaceholder: 'Öffentlich',
-      rankedCheck: 'Saison-4-Ranglistenspiel bei ausgeglichenen Teams',
+      rankedCheck: 'Ranglistenspiel bei ausgeglichenen Teams',
       cancel: 'Abbrechen',
       createBtn: 'Lobby erstellen',
       chooseMapTitle: 'Karte wählen',
@@ -1477,7 +1256,7 @@ export const I18N: Record<UiLang, Translations> = {
   },
 
   'zh-CN': {
-    langButton: '中文',
+    langButton: '简中',
     orbitHint: '拖动地球旋转 · 滚轮缩放 · 双击重置视角',
     orbitView: '轨道视角',
     showUi: '显示界面',
@@ -1609,15 +1388,15 @@ export const I18N: Record<UiLang, Translations> = {
     },
     quickMatch: {
       title: '排位快速匹配',
-      subtitle: '第 4 赛季 1v1 自动天梯匹配 · 官方《尤里的复仇》1.001 规则',
-      seasonBadge: '第 4 赛季 · 1v1 天梯',
+      subtitle: '1v1 自动天梯匹配 · 官方《尤里的复仇》1.001 规则',
+      seasonBadge: '天梯 · 1v1 排位',
       osHeading: 'OpenSkill (OS) 智能匹配',
       osDesc: '优先匹配 60% 胜率窗口内实力相近的对手，等待满 60 秒后逐步放宽范围。',
       yourOs: '你的 OS 评分',
       preferredCountry: '首选国家/阵营',
       preferredColor: '首选颜色',
       change: '切换',
-      searching: (p) => `正在第 4 赛季匹配池中搜索对手（当前 ${p} 人排队）…`,
+      searching: (p) => (p != null ? `正在天梯匹配池中搜索对手（当前 ${p} 人排队）…` : '正在天梯匹配池中搜索对手…'),
       cancel: '取消匹配',
       simulateFound: '模拟匹配成功',
       findMatch: '开始排位匹配',
@@ -1638,7 +1417,7 @@ export const I18N: Record<UiLang, Translations> = {
       watchBtn: '进入观战',
     },
     leaderboard: {
-      title: '第 4 赛季天梯排行榜',
+      title: '天梯排行榜',
       subtitle: '快速匹配与排位团队房的全球 OpenSkill（OS = μ − σ）积分排名',
       searchPlaceholder: '搜索指挥官…',
       trend: '近 13 场走势',
@@ -1726,7 +1505,7 @@ export const I18N: Record<UiLang, Translations> = {
       watching: '观战设置',
       passwordOpt: '房间密码（可选）',
       publicPlaceholder: '公开房间',
-      rankedCheck: '队伍人数平衡时计入第 4 赛季排位',
+      rankedCheck: '队伍人数平衡时计入天梯排位',
       cancel: '取消',
       createBtn: '创建房间',
       chooseMapTitle: '选择地图',
@@ -2121,15 +1900,15 @@ export const I18N: Record<UiLang, Translations> = {
     },
     quickMatch: {
       title: 'จับคู่ด่วนจัดอันดับ',
-      subtitle: "ระบบจัดอันดับ 1v1 ซีซัน 4 อัตโนมัติ · กฎทางการ Yuri's Revenge 1.001",
-      seasonBadge: 'ซีซัน 4 · จัดอันดับ 1v1',
+      subtitle: "ระบบจัดอันดับ 1v1 อัตโนมัติ · กฎทางการ Yuri's Revenge 1.001",
+      seasonBadge: 'จัดอันดับ · 1v1',
       osHeading: 'ระบบจับคู่ OpenSkill (OS)',
       osDesc: 'จับคู่ในช่วงโอกาสชนะ 60% และขยายช่วงค้นหาอย่างนุ่มนวลหลังผ่านไป 60 วินาที',
       yourOs: 'OS ของคุณ',
       preferredCountry: 'ประเทศที่ต้องการ',
       preferredColor: 'สีที่ต้องการ',
       change: 'เปลี่ยน',
-      searching: (p) => `กำลังค้นหาในซีซัน 4 (${p} คนรอคิว)…`,
+      searching: (p) => (p != null ? `กำลังค้นหาในคิวจัดอันดับ (${p} คนรอคิว)…` : 'กำลังค้นหาในคิวจัดอันดับ…'),
       cancel: 'ยกเลิก',
       simulateFound: 'จำลองการจับคู่',
       findMatch: 'ค้นหาแมตช์จัดอันดับ',
@@ -2150,7 +1929,7 @@ export const I18N: Record<UiLang, Translations> = {
       watchBtn: 'เข้าชม',
     },
     leaderboard: {
-      title: 'ตารางอันดับซีซัน 4',
+      title: 'ตารางอันดับ',
       subtitle: 'อันดับคะแนน OpenSkill (OS = μ − σ) ทั่วโลกจากจับคู่ด่วนและห้องทีมจัดอันดับ',
       searchPlaceholder: 'ค้นหาผู้บัญชาการ…',
       trend: 'แนวโน้ม 13 เกมล่าสุด',
@@ -2238,7 +2017,7 @@ export const I18N: Record<UiLang, Translations> = {
       watching: 'การชมสด',
       passwordOpt: 'รหัสผ่าน (ไม่บังคับ)',
       publicPlaceholder: 'สาธารณะ',
-      rankedCheck: 'นับคะแนนจัดอันดับซีซัน 4 เมื่อทีมสมดุล',
+      rankedCheck: 'นับคะแนนจัดอันดับเมื่อทีมสมดุล',
       cancel: 'ยกเลิก',
       createBtn: 'สร้างห้อง',
       chooseMapTitle: 'เลือกแผนที่',
@@ -2633,15 +2412,15 @@ export const I18N: Record<UiLang, Translations> = {
     },
     quickMatch: {
       title: 'ĐẤU NHANH XẾP HẠNG',
-      subtitle: "Đấu hạng 1v1 Mùa 4 tự động · Bộ luật Yuri's Revenge 1.001 chính thức",
-      seasonBadge: 'MÙA 4 · ĐẤU HẠNG 1v1',
+      subtitle: "Đấu hạng 1v1 tự động · Bộ luật Yuri's Revenge 1.001 chính thức",
+      seasonBadge: 'ĐẤU HẠNG · 1v1',
       osHeading: 'Ghép Trận OpenSkill (OS)',
       osDesc: 'Ghép cặp trong ngưỡng 60% cơ hội thắng, mở rộng dần sau 60 giây tìm kiếm.',
       yourOs: 'OS CỦA BẠN',
       preferredCountry: 'Quốc gia ưu tiên',
       preferredColor: 'Màu sắc ưu tiên',
       change: 'Đổi',
-      searching: (p) => `Đang tìm đối thủ Mùa 4 (${p} người đang chờ)…`,
+      searching: (p) => (p != null ? `Đang tìm đối thủ xếp hạng (${p} người đang chờ)…` : 'Đang tìm đối thủ xếp hạng…'),
       cancel: 'Hủy',
       simulateFound: 'Mô phỏng ghép trận',
       findMatch: 'TÌM TRẬN XẾP HẠNG',
@@ -2662,7 +2441,7 @@ export const I18N: Record<UiLang, Translations> = {
       watchBtn: 'XEM',
     },
     leaderboard: {
-      title: 'BẢNG XẾP HẠNG MÙA 4',
+      title: 'BẢNG XẾP HẠNG',
       subtitle: 'Xếp hạng OpenSkill toàn cầu (OS = μ − σ) cho Đấu Nhanh & phòng đội xếp hạng',
       searchPlaceholder: 'Tìm chỉ huy…',
       trend: 'Xu hướng 13 trận',
@@ -2750,7 +2529,7 @@ export const I18N: Record<UiLang, Translations> = {
       watching: 'Khán giả xem',
       passwordOpt: 'Mật khẩu (tùy chọn)',
       publicPlaceholder: 'Công khai',
-      rankedCheck: 'Tính điểm xếp hạng Mùa 4 khi các đội cân bằng',
+      rankedCheck: 'Tính điểm xếp hạng khi các đội cân bằng',
       cancel: 'Hủy',
       createBtn: 'Tạo phòng',
       chooseMapTitle: 'Chọn Bản Đồ',
@@ -3011,4 +2790,12 @@ export const I18N: Record<UiLang, Translations> = {
       },
     },
   },
+  'zh-TW': ZH_TW_LOCALE.translations,
+  es: ES_LOCALE.translations,
+  'pt-BR': PT_BR_LOCALE.translations,
+  ru: RU_LOCALE.translations,
+  ko: KO_LOCALE.translations,
+  ar: AR_LOCALE.translations,
+  tr: TR_LOCALE.translations,
+  sv: SV_LOCALE.translations,
 };

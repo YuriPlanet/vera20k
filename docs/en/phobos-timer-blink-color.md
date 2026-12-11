@@ -1,7 +1,8 @@
 # Optional Phobos timer blink colour
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-choose the colour a superweapon timer blinks in once its countdown has finished.
+This Phobos feature is in every build and switches on from the game's data
+through the Phobos switch. It chooses the colour a superweapon timer blinks in
+once its countdown has finished.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini
@@ -29,11 +30,13 @@ entry keeps the earlier choice.
   `RulesClass::Process` has read that pass's `[Colors]`), through the shared
   `ValueableIdx<ColorScheme>` reader
   (`IniSection::read_ares_color_scheme_index`, 2048-byte buffer) and the
-  pass's `[Colors]` lookup.
+  pass's `[Colors]` lookup. The read is wrapped in `phobos_switch::phobos_read`,
+  so a key in a layer is itself a Phobos input.
 - `rules/ruleset.rs`: `GeneralRules::timer_blink_color_scheme`, the runtime
   scheme index those passes leave.
 - `app/presentation/super_timers.rs`: `blink_rgb` prints entry `R / 2` instead
-  of the native `BLINK_SCHEME` (`PrintTimerOnTactical_BlinkColor`, `0x6D4CD9`).
+  of the native `BLINK_SCHEME` (`PrintTimerOnTactical_BlinkColor`, `0x6D4CD9`)
+  when `RuleSet::phobos()` says Phobos plays.
 
 ## Residuals
 
@@ -44,7 +47,9 @@ entry keeps the earlier choice.
 - `none` stores scheme -1, which Phobos then reads as `ColorScheme::Array[-1]`,
   memory before the array. VERA20K prints the native third entry instead, as
   it does for an entry past the 256th.
-- A build without the capability keeps the native third entry unconditionally.
+- With the Phobos switch off, every build keeps the native third entry
+  unconditionally. Retail data carries no `TimerBlinkColorScheme=`, so a retail
+  game still prints the native entry.
 - The colour is the entry's base H,S,V through `HSV_To_RGB`, exactly as
   `Fancy_Text_Print_Wide` prints a house's text. The doubled runtime scheme
   pairs share one H,S,V, so either half of an entry prints the same colour.

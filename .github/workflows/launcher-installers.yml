@@ -114,7 +114,9 @@ jobs:
     container:
       image: ${{ matrix.container }}
       env:
-        AGENT_TOOLSDIRECTORY: /opt/hostedtoolcache
+        # Distinct from the host's /opt/hostedtoolcache (mounted at /__t and
+        # rewritten in step environment variables by actions/runner), matching release.yml.
+        AGENT_TOOLSDIRECTORY: /opt/container-toolcache
     # The Mac build compiles the launcher twice, once per architecture.
     timeout-minutes: 60
     strategy:
@@ -266,9 +268,12 @@ jobs:
             exit 1
           fi
           mkdir -p ../../dist
-          image="$(cd ../../dist && pwd)/vera20k-launcher-$VERSION-$TARGET-$STAMP-$SHA7$ext"
+          filename="vera20k-launcher-$VERSION-$TARGET-$STAMP-$SHA7$ext"
+          image="$(cd ../../dist && pwd)/$filename"
           mv "${built[0]}" "$image"
-          echo "image=$image" >> "$GITHUB_OUTPUT"
+          # Repo-relative path: Git Bash's `pwd` emits `/d/a/...` on Windows,
+          # which PowerShell misreads as `D:\d\a\...`.
+          echo "image=dist/$filename" >> "$GITHUB_OUTPUT"
           notices=(LICENSE-GPL LEGAL.md THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.html)
           case "$TARGET" in
             windows-x64)
@@ -364,7 +369,7 @@ jobs:
           IMAGE: ${{ steps.check.outputs.image }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = [IO.Path]::GetFullPath($env:IMAGE)
+          $setup = (Resolve-Path $env:IMAGE).Path
           $installDir = Join-Path $env:RUNNER_TEMP 'launcher-smoke-install'
           Remove-Item -Recurse -Force $installDir -ErrorAction SilentlyContinue
           # /D= must come last and unquoted per NSIS command-line rules; pass a

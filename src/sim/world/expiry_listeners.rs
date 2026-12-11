@@ -638,6 +638,7 @@ mod tests {
                 constructor_reverse: false,
                 inactive: false,
                 paused: false,
+                is_veins: false,
                 temporal_paused: false,
             },
         )

@@ -579,7 +579,7 @@ pub(crate) fn spawn_wakes_for_frame(
     let binary_frame = session.binary_frame();
     let rules_context = crate::sim::movement::SpeedRules::new(rules, &*interner, houses);
     let water_land = crate::rules::terrain_rules::LandType::Water.as_index();
-    let wake_positions: Vec<crate::sim::anim_class::AnimWorldCoord> = substrate
+    let wake_positions: Vec<(crate::sim::anim_class::AnimWorldCoord, String)> = substrate
         .entities
         .values_filtered(|category| {
             matches!(category, EntityCategory::Unit | EntityCategory::Infantry)
@@ -600,10 +600,18 @@ pub(crate) fn spawn_wakes_for_frame(
             if tube_turns.contains(&entity.stable_id()) {
                 return None;
             }
-            let underwater = interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| object.underwater);
-            wake_anchor_for(entity, rules_context, underwater, Some(terrain), binary_frame)
+            let object = interner.object_type(entity.type_ref(), rules)?;
+            let underwater = object.underwater;
+            let (world, name) = wake_anchor_for(
+                entity,
+                object,
+                rules,
+                rules_context,
+                underwater,
+                Some(terrain),
+                binary_frame,
+            )?;
+            Some((world, name.to_owned()))
         })
         .collect();
     if wake_positions.is_empty() {
@@ -614,8 +622,8 @@ pub(crate) fn spawn_wakes_for_frame(
     // AnimClass constructor puts the wake on the sorted ground layer with
     // its art `YSortAdjust=-288`, so it sorts under the hull instead of
     // over it.
-    let wake_name = interner.intern(&rules.general.wake.name);
-    for world in wake_positions {
+    for (world, name) in wake_positions {
+        let wake_name = interner.intern(&name);
         let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
         let descriptor = AnimClassSpawnDescriptor {
             loop_count: 1,
@@ -646,10 +654,7 @@ pub(crate) fn spawn_wakes_for_frame(
             descriptor,
             world,
         ) {
-            log::debug!(
-                "wake [{}] did not construct: {error}",
-                rules.general.wake.name
-            );
+            log::debug!("wake [{name}] did not construct: {error}");
         }
     }
 }

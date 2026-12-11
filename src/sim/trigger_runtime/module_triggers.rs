@@ -9,9 +9,10 @@
 //! structures, so this registry keeps them, and [`super::TriggerRuntime`]
 //! saves, hashes and validates it with the rest of the trigger state.
 //!
-//! Handles are creation serials from the shared object counter
-//! (`ObjectSubstrate::allocate_stable_id`), disjoint from map trigger
-//! ordinals. The Simulation side that raises events and runs actions is
+//! Handles come from the module handle band
+//! (`ext_state::MODULE_HANDLE_BIT`, `Simulation::allocate_module_handle`),
+//! never from the objects' creation counter, and are disjoint from map
+//! trigger ordinals. The Simulation side that raises events and runs actions is
 //! `sim::ext_modules::triggers`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -268,7 +269,8 @@ struct Queue {
     overflowed: bool,
 }
 
-/// The registry. Every map is keyed by creation serial or type ID, so
+/// The registry. Every map is keyed by creation-ordered handle (module handle
+/// band for triggers, creation serial for bound objects) or type ID, so
 /// iteration, saves and the hash follow creation order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ModuleTriggers {
@@ -447,6 +449,14 @@ impl ModuleTriggers {
     /// Trigger `handle`.
     pub fn get(&self, handle: u64) -> Option<&ModuleTrigger> {
         self.triggers.get(&handle)
+    }
+
+    /// The highest live trigger handle in `range`.
+    pub(crate) fn last_handle_in(&self, range: std::ops::RangeInclusive<u64>) -> Option<u64> {
+        self.triggers
+            .range(range)
+            .next_back()
+            .map(|(handle, _)| *handle)
     }
 
     fn source_usage(&self, source: ModuleSource) -> (usize, usize) {

@@ -798,6 +798,10 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
                     "native slot{index}"
                 );
                 runtime.as_object_mut().unwrap().remove("temporal_paused");
+                // The capture predates the veinhole IsVeins animation flag;
+                // none of these factory animations are veins.
+                assert_eq!(runtime["is_veins"], json!(false), "native slot{index}");
+                runtime.as_object_mut().unwrap().remove("is_veins");
                 assert_eq!(runtime, native_anim["runtime"], "native slot{index} clock");
             }
         }

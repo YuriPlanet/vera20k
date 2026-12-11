@@ -2142,6 +2142,8 @@ pub(super) fn build_sidebar_instances(
             )
         })
         .unwrap_or_default();
+    // Phobos' column is screen-fixed: its pieces add back the camera the UI
+    // shader subtracts, the uniform's own value.
     let sw_sidebar = crate::app::presentation::sw_sidebar_build::build(
         renderer,
         match_state.as_view(),
@@ -2150,6 +2152,7 @@ pub(super) fn build_sidebar_instances(
         view.is_some(),
         status_labels,
         ready_tint,
+        renderer.batch_renderer.ui_camera_uniform().camera_pos,
     );
     // The column's text, at the window's pixels wherever it is drawn.
     let frame_raster = renderer.bit_font.set_raster(
@@ -2223,10 +2226,41 @@ pub(super) fn build_sidebar_instances(
             .map_or(layout_spec.sidebar_width, |plate| plate.pixel_size[0]),
             &strings.text("TXT_TIME_FORMAT_HOURS"),
             shown.as_deref(),
+            settings.group_credits_digits(),
             money.align,
             // The layout's `[Money] Color=`.
             crate::render::sidebar_text::native_outline_from(layout_spec.side_text),
             [match_state.input.camera_x(), match_state.input.camera_y()],
+        );
+    }
+    // Phobos weeds counter: the third branch of the same credits hook. It
+    // draws on the sidebar surface at midpoint+50, row 2, with no label and no
+    // building gate; the House weed store owns the number.
+    if let Some(v) = view
+        && let Some(owner) = crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime)
+        && let Some(sim) = match_state
+            .sim_runtime
+            .presentation()
+            .map(|runtime| &runtime.simulation)
+        && let Some(house) =
+            crate::sim::house_state::house_state_for_owner(sim.houses(), &owner, sim.interner())
+    {
+        let side = house.side_index();
+        let settings = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        )
+        .map_or_else(Default::default, |rules| rules.side_weeds_counter(side));
+        crate::app::presentation::sidebar_text::draw_weeds_counter(
+            &mut huds.status,
+            &renderer.bit_font,
+            v,
+            match_state.match_presentation.weeds_counter_ui().show,
+            match_state.match_presentation.show_weeds_counter(),
+            house.economy().weed_storage_total(),
+            settings,
+            crate::render::sidebar_text::native_outline_from(layout_spec.side_text),
         );
     }
     for hud in [&mut huds.status, &mut huds.queue, &mut huds.label] {

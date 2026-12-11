@@ -1446,8 +1446,10 @@ pub(super) fn dispatch_draw_passes<S>(
         }
     }
     pass.set_scissor_rect(0, 0, target_width, target_height);
-    // Phobos SuperWeaponSidebar: left-edge screen-fixed layers. Drawn after
-    // the right sidebar blit and before messages, like Phobos' own gadgets.
+    // Phobos SuperWeaponSidebar: left-edge screen-fixed layers. Drawn via
+    // `draw_pooled_ui_passthrough` (UI camera, no depth test or depth writes)
+    // in exact painter's order so translucent darken and progress-clock passes
+    // blend cleanly over cameos and labels without occluding later UI layers.
     {
         let presentation = &match_state.match_presentation;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
@@ -1458,14 +1460,14 @@ pub(super) fn dispatch_draw_passes<S>(
                 match_state.sim_runtime.rules(),
             ),
         );
-        draw_pooled_ui(
+        draw_pooled_ui_passthrough(
             &mut pass,
             &renderer.batch_renderer,
             pool,
             presentation.atlases().sw_sidebar_art().map(|art| &art.texture),
             "sw_sidebar_chrome",
         );
-        draw_pooled_ui(
+        draw_pooled_ui_passthrough(
             &mut pass,
             &renderer.batch_renderer,
             pool,
@@ -1475,7 +1477,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 .map(|atlas| &atlas.texture),
             "sw_sidebar_cameo",
         );
-        draw_pooled_ui(
+        draw_pooled_ui_passthrough(
             &mut pass,
             &renderer.batch_renderer,
             pool,
@@ -1484,7 +1486,28 @@ pub(super) fn dispatch_draw_passes<S>(
                 .map(|mask| &mask.texture),
             "sw_sidebar_darken",
         );
-        draw_pooled_ui(
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            renderer.bit_font.darken_texture(),
+            "sw_sidebar_overlay",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "sw_sidebar_text",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            chrome.and_then(|atlas| atlas.gclock_texture.as_ref()),
+            "sw_sidebar_gclock",
+        );
+        draw_pooled_ui_passthrough(
             &mut pass,
             &renderer.batch_renderer,
             pool,
@@ -1493,27 +1516,6 @@ pub(super) fn dispatch_draw_passes<S>(
                 .selection_overlay()
                 .map(|overlay| overlay.white_texture()),
             "sw_sidebar_hover",
-        );
-        draw_pooled_ui(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            chrome.and_then(|atlas| atlas.gclock_texture.as_ref()),
-            "sw_sidebar_gclock",
-        );
-        draw_pooled_ui(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            renderer.bit_font.darken_texture(),
-            "sw_sidebar_overlay",
-        );
-        draw_pooled_ui(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            Some(renderer.bit_font.atlas()),
-            "sw_sidebar_text",
         );
     }
     // Experimental C&C 3-style Left Support Powers & Superweapons Sidebar.
@@ -2424,6 +2426,36 @@ mod tests {
             "tooltip lanes must not draw with the translucent darken strip"
         );
         assert!(fill < border);
+    }
+
+    /// Phobos' superweapon sidebar must draw in passthrough painter's order so
+    /// translucent darken and gclock layers blend without writing frame depth
+    /// and never depth-reject labels, hover outlines, messages or tooltips.
+    #[test]
+    fn sw_sidebar_draws_in_passthrough_painters_order() {
+        let start = source_offset("// Phobos SuperWeaponSidebar:");
+        let end = source_offset("// Experimental C&C 3-style Left Support Powers");
+        let block = &PRODUCTION[start..end];
+        assert!(
+            !block.contains("draw_pooled_ui("),
+            "sw_sidebar_* must use draw_pooled_ui_passthrough, not depth-writing draw_pooled_ui"
+        );
+        let order = [
+            "\"sw_sidebar_chrome\"",
+            "\"sw_sidebar_cameo\"",
+            "\"sw_sidebar_darken\"",
+            "\"sw_sidebar_overlay\"",
+            "\"sw_sidebar_text\"",
+            "\"sw_sidebar_gclock\"",
+            "\"sw_sidebar_hover\"",
+        ];
+        let offsets: Vec<usize> = order
+            .iter()
+            .map(|key| block.find(key).unwrap_or_else(|| panic!("missing {key}")))
+            .collect();
+        for pair in offsets.windows(2) {
+            assert!(pair[0] < pair[1], "unexpected sw_sidebar draw order: {offsets:?}");
+        }
     }
 }
 

@@ -412,3 +412,189 @@ fn a_rust_built_trigger_module_receives_its_records() {
         "{log:?}"
     );
 }
+
+/// Trigger and modifier handles take no object serial (RFC 0001 appendix
+/// "References"): making a trigger, removing it, making another and adding
+/// a modifier leave the serial the next object gets as it was. Each handle
+/// is new, carries the module bit over its frame and names what it was
+/// made for.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn module_handles_take_no_object_serial() {
+    use vera20k_wasm_ext::{SimHost, Status, triggers::TriggerDef};
+
+    use super::tests::prop;
+
+    let Some(mut scene) = scenario() else { return };
+    let victim = sturdy_object(&scene) as i64;
+    let def = TriggerDef::parse(&trigger_def(&[])).expect("test trigger parses");
+    let runtime = &mut scene.runtime;
+    let rules = &runtime.resources.rules;
+    let sim = &mut runtime.simulation;
+    let frame = u64::from(sim.session().binary_frame());
+    let serial = sim.allocate_stable_id();
+    let handles = sim.with_module_host(rules, ModuleSource::Map, |host| {
+        let (first, status) = host.create_trigger(&def).expect("valid trigger");
+        assert_eq!(status, Status::Ok);
+        assert_eq!(host.remove_trigger(first), Ok(Status::Ok));
+        let (second, status) = host.create_trigger(&def).expect("valid trigger");
+        assert_eq!(status, Status::Ok);
+        assert_eq!(host.trigger_bind(second, victim), Ok(Status::Ok));
+        let firepower = prop("FirepowerMultiplier");
+        let (modifier, status) = host
+            .modify(victim, firepower, 1, 1 << 15, -1, 0, 0)
+            .expect("valid modifier");
+        assert_eq!(status, Status::Ok);
+        assert_eq!(
+            host.get(modifier, prop("Remaining")),
+            Ok((-1, Status::Ok)),
+            "the handle names the modifier"
+        );
+        [first, second, modifier]
+    });
+    assert_eq!(
+        sim.allocate_stable_id(),
+        serial + 1,
+        "making triggers and modifiers drew no object serial"
+    );
+    assert!(
+        handles.windows(2).all(|pair| pair[0] < pair[1]),
+        "each handle is new and later than the one before: {handles:x?}"
+    );
+    let band = (super::MODULE_HANDLE_BIT | frame << 16) >> 16;
+    for handle in handles {
+        assert_eq!(handle as u64 >> 16, band, "{handle:#x} of frame {frame}");
+    }
+}
+
+/// A module that only watches deaths plays the duel as it goes without it.
+/// Its `Killed` trigger, bound to the GIs' type and filtered on the
+/// victim's owner as a bot's autopsy is, gets the kill. Every frame, the
+/// parts of the state hash outside the modules and their triggers match the
+/// duel beside an idle module, and at the end so does the serial the next
+/// object gets. Before trigger handles left the object counter, the watch
+/// renumbered every object made after it (an object's turn draws are keyed
+/// by its serial), and a bot's whole match changed.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_killed_watch_leaves_the_duel_as_it_plays() {
+    use vera20k_wasm_ext::NAME_TECHNO_TYPE;
+    use vera20k_wasm_ext::triggers::EVENT_KILLED;
+
+    use super::event_tests::{first_record, module as event_module};
+    use super::tests::{gi_duel, prop};
+    use crate::sim::command::{Command, CommandEnvelope};
+    use crate::sim::mission::MissionType;
+
+    /// The parts of `state_hash` that hold the modules and their triggers
+    /// (and the object counter beside them, compared on its own).
+    const MODULE_PARTS: [&str; 2] = ["fold_before_fog", "trigger_live"];
+    const IDLE: &str = r#"(module
+  (memory (export "memory") 1)
+  (func (export "on_scenario_start")))"#;
+
+    let duel = |watch: bool| {
+        let (mut scene, attacker, target) = gi_duel()?;
+        let module = if watch {
+            let sim = scene.sim();
+            let rules = &scene.runtime.resources.rules;
+            let russians = sim.interner().get("Russians").expect("Russians");
+            let owner = house_ref(sim.houses().index_of(russians).expect("house index"));
+            // Owner == the victim's house, as `where_prop` writes it.
+            let mut clause = [0u8; 16];
+            clause[4..8].copy_from_slice(&prop("Owner").to_le_bytes());
+            clause[8..16].copy_from_slice(&owner.to_le_bytes());
+            let i32s = |values: &[i32]| -> Vec<u8> {
+                values.iter().flat_map(|v| v.to_le_bytes()).collect()
+            };
+            let mut def = 0i64.to_le_bytes().to_vec();
+            def.extend(i32s(&[2, 7, 0, -1, 1, 1]));
+            def.extend(i32s(&[EVENT_KILLED, 0, 0, -1]));
+            def.extend(0i64.to_le_bytes());
+            def.extend(i32s(&[1, 0]));
+            def.extend(clause);
+            def.extend(i32s(&[ACTION_MODULE, 0, KEY, 0, 0, 0]));
+            def.extend(0i64.to_le_bytes());
+            def.extend([0; 72 - 24]);
+            let gi = rules.type_handle("E1").expect("the GI's type").0;
+            event_module(&def, super::type_ref(NAME_TECHNO_TYPE, gi), "")
+        } else {
+            wat::parse_str(IDLE).expect("idle module parses")
+        };
+        super::tests::install(&mut scene, ModuleSource::Map, &module);
+        scene.tick();
+        Some((scene, attacker, target))
+    };
+    let Some((mut watched, attacker, target)) = duel(true) else {
+        return;
+    };
+    let (mut plain, ..) = duel(false).expect("the duel loads again");
+    // The Russian GI is down to 5 Strength of 125, so the American's first
+    // shot kills him whichever GI fires first.
+    for scene in [&mut watched, &mut plain] {
+        hit(scene, target, 120);
+    }
+    assert_eq!(
+        &memory(&watched)[72..80],
+        &[0; 8],
+        "create and bind answer Ok"
+    );
+
+    let order = {
+        let sim = watched.sim();
+        CommandEnvelope::new(
+            sim.interner().get("Americans").expect("Americans house"),
+            sim.session().tick() + 1,
+            Command::clicked_mission(
+                attacker,
+                MissionType::Attack,
+                crate::sim::combat::TargetKind::Entity(target),
+            ),
+        )
+    };
+    let mut orders = vec![order];
+    let mut after_death = None;
+    for frame in 0..600 {
+        let sent = std::mem::take(&mut orders);
+        for scene in [&mut watched, &mut plain] {
+            scene
+                .runtime
+                .advance_frame(
+                    &sent,
+                    crate::headless_scenario::SIM_TICK_MS,
+                    crate::sim::world::TickLane::Ordinary,
+                    &mut FrameEffects::default(),
+                )
+                .expect("frame advances");
+        }
+        let differing: Vec<&str> = watched
+            .sim()
+            .state_hash_owners()
+            .iter()
+            .zip(plain.sim().state_hash_owners().iter())
+            .filter(|((name, a), (_, b))| !MODULE_PARTS.contains(name) && a != b)
+            .map(|((name, _), _)| *name)
+            .collect();
+        assert!(differing.is_empty(), "frame {frame}: {differing:?} differ");
+        let dead = watched
+            .sim()
+            .entities()
+            .get(target)
+            .is_none_or(|victim| !victim.lifecycle.object_alive());
+        if dead && after_death.is_none() {
+            after_death = Some(frame);
+        }
+        if after_death.is_some_and(|died| frame >= died + 30) {
+            break;
+        }
+    }
+    assert!(after_death.is_some(), "the Russian GI never died");
+    assert_eq!(received(&watched), 1, "the watch got the kill");
+    let (kind, subject, ..) = first_record(&watched);
+    assert_eq!((kind, subject), (EVENT_KILLED, target as i64));
+    assert_eq!(
+        watched.runtime.simulation.allocate_stable_id(),
+        plain.runtime.simulation.allocate_stable_id(),
+        "the watch drew no object serial"
+    );
+}

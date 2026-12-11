@@ -2,6 +2,10 @@
 layout: default
 title: "Superweapon techno gates"
 lang: en
+support:
+  - extension: Phobos
+    state: not-ported
+    optional: true
 ---
 
 # Superweapon techno gates
@@ -9,6 +13,9 @@ lang: en
 Phobos adds three availability keys to every `[SuperWeaponTypes]` entry. They decide whether a house
 may have the superweapon at all — the sidebar grant, the charge, the command and the AI's own use —
 not what its effect does once fired.
+
+VERA20K does not port this chain yet: its code is still behind
+`cfg(feature = "phobos")`, which is not a Cargo feature, so no build compiles it.
 
 ```ini
 [SOMESW]                    ; SuperWeaponType
@@ -38,8 +45,9 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 → AuxBuilding → Aux/NegBuildings → Aux/NegTechnos
 ```
 
-Phobos installs it over Ares' `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`), so
-the Ares gates stay in place and the Phobos ones wrap them. The techno vectors are
+Phobos patches Ares' `SWTypeExt::IsAvailable` (`src/Misc/Hooks.Ares.cpp`, Ares base
+`+0x32BE0` and `+0x335E0`) to call its own implementation, so the Ares gates stay in place and the
+Phobos ones wrap them. The techno vectors are
 `ValueableVector<TechnoTypeClass*>`: each token is resolved across every techno family
 (`TechnoTypeClass::Find`), unknown names are skipped, a reached list replaces the retained one and an
 absent key retains it. The building gates listed above — retail `AuxBuilding=` and Ares

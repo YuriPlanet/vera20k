@@ -331,6 +331,27 @@ impl RuleSet {
             .hash(&mut hasher);
         }
         if self.phobos {
+            // `InfantryAutoDeploy` changes whether a computer infantryman
+            // leaves the Foot body for the deploy arm. Keep stock data out of
+            // the digest by tagging the domain only when a key resolves it.
+            if self.general.infantry_auto_deploy
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.infantry_auto_deploy.is_some())
+            {
+                b"phobos-infantry-auto-deploy-v1".hash(&mut hasher);
+                self.general.infantry_auto_deploy.hash(&mut hasher);
+                Self::by_upper_id(
+                    self.object_list
+                        .iter()
+                        .filter(|object| object.category == ObjectCategory::Infantry)
+                        .map(|object| (&object.id, object.infantry_auto_deploy)),
+                )
+                .hash(&mut hasher);
+            }
+        }
+        if self.phobos {
             // Custom falling damage changes what a bridge or paradrop landing
             // does to a surviving/damaged unit. The ratios are binary64, so
             // hash their bits rather than the platform-formatted float.
@@ -361,6 +382,40 @@ impl RuleSet {
                 .collect::<BTreeMap<_, _>>()
                 .hash(&mut hasher);
         }
+        if self.phobos {
+            // Phobos custom explosion behaviour changes whether a death kills a
+            // transport's passengers or fires a building's death weapon while
+            // it is being built or sold. Fold it only when a game sets one of
+            // the defaults to false, so an unused game keeps its old hash.
+            let kill_passengers_changed = !self.general.explodes_kill_passengers
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.phobos_explodes_kill_passengers == Some(false));
+            let during_buildup_changed = !self.general.explodes_during_buildup
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.phobos_explodes_during_buildup == Some(false));
+            if kill_passengers_changed || during_buildup_changed {
+                b"phobos-explodes-customization-v1".hash(&mut hasher);
+                self.general.explodes_kill_passengers.hash(&mut hasher);
+                self.general.explodes_during_buildup.hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.phobos_explodes_kill_passengers,
+                                object.phobos_explodes_during_buildup,
+                            ),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
+        }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);
             b"ares-super-availability-v1".hash(&mut hasher);
@@ -386,6 +441,8 @@ impl RuleSet {
             self.side_gdi_positions.hash(&mut hasher);
         }
         if self.phobos {
+            b"phobos-sidebar-weeds-counter-v1".hash(&mut hasher);
+            self.side_weeds_counter.hash(&mut hasher);
             b"phobos-radiation-types-v1".hash(&mut hasher);
             self.radiation.radiation_types.hash(&mut hasher);
             // The remaining global radiation values have no catalog entry of
@@ -1834,6 +1891,30 @@ impl RuleSet {
             }
         }
         let general = &self.general;
+        if self.phobos {
+            let wake_globals = (
+                general.walk_locomotor_makes_wake,
+                general.hover_locomotor_makes_wake,
+                general.drive_locomotor_makes_wake,
+                general.ship_locomotor_makes_wake,
+                general.wake_grapple.as_deref(),
+                general.wake_sinking.as_deref(),
+            );
+            let type_wakes = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let config = object.phobos_wake_config();
+                    (config != (None, None, None, None))
+                        .then_some(((object.category, object.id.to_ascii_uppercase()), config))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if wake_globals != (false, true, true, true, None, None) || !type_wakes.is_empty() {
+                b"phobos-custom-wake-v1".hash(&mut hasher);
+                wake_globals.hash(&mut hasher);
+                type_wakes.hash(&mut hasher);
+            }
+        }
         if self.npatch() {
             b"npatch-features-v1".hash(&mut hasher);
         }
@@ -1987,6 +2068,25 @@ impl RuleSet {
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
             self.general.unit_power_drain.hash(&mut hasher);
+            // Paradropped Infantry and Units take a mission after landing. The
+            // globals and only the types that author an override decide it;
+            // default values add no tag, so a game with none keeps its
+            // identity. With Phobos off the feature's readers and this block
+            // are inert.
+            let paradrop_missions =
+                Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                    let value = (object.paradrop_mission(), object.ai_paradrop_mission());
+                    (value.0.is_some() || value.1.is_some()).then_some((&object.id, value))
+                }));
+            if self.general.paradrop_mission != crate::rules::mission_data::MissionType::Guard
+                || self.general.ai_paradrop_mission != crate::rules::mission_data::MissionType::Hunt
+                || !paradrop_missions.is_empty()
+            {
+                b"phobos-paradrop-mission-v1".hash(&mut hasher);
+                self.general.paradrop_mission.hash(&mut hasher);
+                self.general.ai_paradrop_mission.hash(&mut hasher);
+                paradrop_missions.hash(&mut hasher);
+            }
             let guard_ranges = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 let value = (object.area_guard_range, object.max_guard_range);
                 (value
@@ -2000,7 +2100,33 @@ impl RuleSet {
                 b"phobos-guard-range-v1".hash(&mut hasher);
                 guard_ranges.hash(&mut hasher);
             }
+            let subterranean = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let value = (object.subterranean_height, object.subterranean_speed);
+                (value != (None, None)).then_some((&object.id, value))
+            }));
+            if self.general.subterranean_height != -0x100
+                || self.general.subterranean_speed != 19
+                || !subterranean.is_empty()
+            {
+                b"phobos-subterranean-travel-v1".hash(&mut hasher);
+                self.general.subterranean_height.hash(&mut hasher);
+                self.general.subterranean_speed.hash(&mut hasher);
+                subterranean.hash(&mut hasher);
+            }
             self.general.art_image_swap.hash(&mut hasher);
+            let damaged_speeds = Self::by_upper_id(
+                self.object_list
+                    .iter()
+                    .filter_map(|object| object.damaged_speed().map(|value| (&object.id, value))),
+            );
+            if self.general.damaged_speed
+                != crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED
+                || !damaged_speeds.is_empty()
+            {
+                b"phobos-damaged-speed-v1".hash(&mut hasher);
+                self.general.damaged_speed.hash(&mut hasher);
+                damaged_speeds.hash(&mut hasher);
+            }
             b"phobos-alternate-flh-v1".hash(&mut hasher);
             self.general.alternate_flh_on_turret.hash(&mut hasher);
             self.general.alternate_flh_apply_vehicle.hash(&mut hasher);

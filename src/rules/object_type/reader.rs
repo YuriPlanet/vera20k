@@ -239,6 +239,16 @@ impl ObjectType {
                     })
                     .unwrap_or_default()
             }),
+            makes_wake: phobos_read(|| section.read_phobos_nullable_bool("MakesWake", None)),
+            wake: phobos_read(|| {
+                section.read_phobos_nullable_with("Wake", None, |raw| Some(raw.to_owned()))
+            }),
+            wake_grapple: phobos_read(|| {
+                section.read_phobos_nullable_with("Wake.Grapple", None, |raw| Some(raw.to_owned()))
+            }),
+            wake_sinking: phobos_read(|| {
+                section.read_phobos_nullable_with("Wake.Sinking", None, |raw| Some(raw.to_owned()))
+            }),
             health_bar_permanent: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.Permanent", false)
             }),
@@ -390,6 +400,25 @@ impl ObjectType {
                 None
             },
             speed: section.read_techno_speed("Speed", 0),
+            // Phobos `UnitTypeExt::DamagedSpeed` (`Nullable<double>`): the
+            // Drive/Ship damaged-mover multiplier. It lives on UnitTypeExt, so
+            // only a `[VehicleTypes]` section carries it; a key repeated on
+            // another family is not a Phobos input and cannot switch Phobos on.
+            damaged_speed: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_double("DamagedSpeed", None)
+                        .map(crate::rules::phobos_damaged_speed::clamp_damaged_speed)
+                })
+            } else {
+                None
+            },
+            subterranean_height: phobos_read(|| {
+                section.read_phobos_nullable_int("SubterraneanHeight", None)
+            }),
+            subterranean_speed: phobos_read(|| {
+                section.read_nullable_speed_double("SubterraneanSpeed", None)
+            }),
             // TechnoTypeClass ctor/read contract: raw signed ints, with no
             // clamp or conversion. A zero WalkRate is invalid content natively
             // (the live consumer executes IDIV without a zero guard).
@@ -560,6 +589,14 @@ impl ObjectType {
             phobos_falling_down_allow_emp: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("FallingDownDamage.AllowEMP", None)
             }),
+            phobos_explodes_kill_passengers: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Explodes.KillPassengers", None)
+            }),
+            phobos_explodes_during_buildup: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("Explodes.DuringBuildup", None))
+            } else {
+                None
+            },
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
@@ -775,6 +812,12 @@ impl ObjectType {
             super_weapon_per_building: section.read_bool("SuperWeaponPerBuilding", false),
             additional_super_weapons: Vec::new(),
             ore_gathering: PhobosOreGathering::default(),
+            paradrop_mission: phobos_read(|| {
+                section.read_phobos_nullable_mission("ParadropMission", None)
+            }),
+            ai_paradrop_mission: phobos_read(|| {
+                section.read_phobos_nullable_mission("AIParadropMission", None)
+            }),
             nuke_silo: section.read_bool("NukeSilo", false),
             charged_anim_time: section.read_float("ChargedAnimTime", 999.0),
             spy_sat: section.read_bool("SpySat", false),
@@ -943,6 +986,23 @@ impl ObjectType {
             // ReadINI site @ 0x00714FE9 then applies an explicit key override.
             considered_aircraft: section
                 .read_bool("ConsideredAircraft", category == ObjectCategory::Aircraft),
+            // Phobos `TechnoTypeExt::TeamMember_ConsideredAs`, read in
+            // `TechnoTypeExt::LoadFromINIFile` (`src/Ext/TechnoType/Body.cpp`).
+            // The string list is kept even while Phobos is off; the team
+            // definitions install the recruit map only when `RuleSet::phobos()`
+            // says Phobos plays.
+            team_member_considered_as: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("TeamMember.ConsideredAs", 0x800)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_owned())
+                            .filter(|token| !token.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
             zfudge_cliff: section.read_int("ZFudgeCliff", 10),
             zfudge_column: section.read_int("ZFudgeColumn", 5),
             zfudge_tunnel: section.read_int("ZFudgeTunnel", 10),
@@ -1035,6 +1095,7 @@ impl ObjectType {
             omni_crusher: section.read_bool("OmniCrusher", false),
             omni_crush_resistant: section.read_bool("OmniCrushResistant", false),
             immune_to_radiation: section.read_bool("ImmuneToRadiation", false),
+            immune_to_veins: section.read_bool("ImmuneToVeins", false),
             damage_self: section.read_bool("DamageSelf", false),
             immune: section.read_bool("Immune", false),
             type_immune: section.read_bool("TypeImmune", false),
@@ -1164,9 +1225,8 @@ impl ObjectType {
             deploy_fire_weapon: section.read_int("DeployFireWeapon", 1),
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
-            #[cfg(feature = "phobos")]
             infantry_auto_deploy: if category == ObjectCategory::Infantry {
-                section.read_phobos_nullable_bool("InfantryAutoDeploy", None)
+                phobos_read(|| section.read_phobos_nullable_bool("InfantryAutoDeploy", None))
             } else {
                 None
             },

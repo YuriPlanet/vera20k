@@ -571,6 +571,7 @@ impl App {
                 match_diagnostics,
                 input,
                 house_colors,
+                sidebar_gadgets,
                 sandbox_full_visibility,
                 panel,
             ) = state.match_state.cheat_service_parts_mut();
@@ -585,6 +586,7 @@ impl App {
                 match_diagnostics,
                 input,
                 house_colors,
+                sidebar_gadgets,
                 sandbox_full_visibility,
                 watching_whole_map,
                 panel,

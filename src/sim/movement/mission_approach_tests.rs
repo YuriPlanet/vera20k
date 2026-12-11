@@ -502,13 +502,13 @@ fn a_night_hawks_approach_picks_a_cell_in_range() {
 /// enters the deploy arm, where a computer's still GI with the tank in his
 /// deploy weapon's reach deploys (Do_Action(0x1B), `0x00522472`). Without
 /// the key he takes only the Foot body.
-#[cfg(feature = "phobos")]
 #[test]
 fn a_computers_gi_auto_deploys_with_a_target_in_reach() {
     use crate::sim::movement::infantry_action::DO_DEPLOY;
     let Some(mut rules) = retail_rules() else {
         return;
     };
+    rules.set_phobos_for_test(true);
     for auto_deploy in [false, true] {
         rules.general.infantry_auto_deploy = auto_deploy;
         let mut sim = arena(&rules);
@@ -530,6 +530,58 @@ fn a_computers_gi_auto_deploys_with_a_target_in_reach() {
             "InfantryAutoDeploy={auto_deploy}"
         );
     }
+}
+
+#[test]
+fn a_moving_computers_gi_arms_pending_deploy_after_the_stop() {
+    let Some(mut rules) = retail_rules() else {
+        return;
+    };
+    rules.set_phobos_for_test(true);
+    rules.general.infantry_auto_deploy = true;
+    let mut sim = arena(&rules);
+    let gi = spawn(&mut sim, &rules, "E1", "Russians", (10, 10));
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", (13, 10));
+    target(&mut sim, gi, tank);
+    start_mission(&mut sim, gi, MissionType::Attack);
+    {
+        let actor = sim.substrate.entities.get_mut(gi).unwrap();
+        actor
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .set_walk_destination_for_test(Some(crate::sim::components::DriveCoord::cell(
+                11, 10, 0,
+            )));
+        assert_eq!(
+            crate::sim::movement::motion_query::is_moving(actor),
+            Some(true)
+        );
+    }
+    let mut one_draw = sim.scenario_rng.clone();
+    one_draw.next_range_u32_inclusive(0, 2);
+    sim.approach_target(
+        gi,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let actor = sim.substrate.entities.get(gi).unwrap();
+    assert_eq!(
+        actor.mission_leaf.as_infantry().unwrap().pending_deploy(),
+        1,
+        "the moving arm arms the pending deploy"
+    );
+    assert_eq!(
+        crate::sim::movement::motion_query::is_moving(actor),
+        Some(false),
+        "the stop clears the Walk moving byte"
+    );
+    assert_eq!(
+        sim.scenario_rng.logical_state(),
+        one_draw.logical_state(),
+        "the arm draws exactly one Scenario RandomRanged(0, 2)"
+    );
 }
 
 /// The spot an infantryman stands on in his cell, in leptons from its origin.

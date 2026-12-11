@@ -21,7 +21,7 @@ import { formatPresencePreview, parseDeepLinkUrl } from "../../features/invites"
 import { clampMenuMusicVolume, getMenuMusicPlaylist, type MenuMusicController } from "../../features/menuMusic";
 import { openTextPromptModal } from "../../features/modals";
 import { openSettingsModal, type SettingsTab } from "../../features/settingsModal";
-import type { UiLang } from "../../i18n/translations";
+import { UI_LANG_OPTIONS, type UiLang } from "../../i18n/translations";
 import { persistConfig } from "../../state/persistence";
 import { L, esc, hasActiveRoom, isLiveOnline, state, tr } from "../../state/store";
 import { applyUiScale, joinSubdirPath, shortVersionLabel, showToast } from "../../ui/dom";
@@ -598,40 +598,23 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         : []),
       {
         label: L(
-          'Cycle Language (中文 / EN / DE / ไทย / VI)',
-          '循环切换语言 (中文 / EN / DE / ไทย / VI)',
-          'Sprache durchschalten (中文 / EN / DE / ไทย / VI)',
-          'สลับภาษา (中文 / EN / DE / ไทย / VI)',
-          'Chuyển đổi ngôn ngữ (中文 / EN / DE / ไทย / VI)'
+          'Cycle Display Language',
+          '循环切换界面语言',
+          'Anzeigesprache durchschalten',
+          'สลับภาษาที่แสดง',
+          'Chuyển đổi ngôn ngữ hiển thị'
         ),
         hint: 'i18n',
         fn: () => { closeModal(); toggleUiLang(); },
       },
-      {
-        label: '语言：简体中文 (Chinese)',
-        hint: state.lang === 'zh-CN' ? '✓ 中文' : '中文',
-        fn: () => { closeModal(); setUiLang('zh-CN'); },
-      },
-      {
-        label: 'Language: English (EN)',
-        hint: state.lang === 'en' ? '✓ EN' : 'EN',
-        fn: () => { closeModal(); setUiLang('en'); },
-      },
-      {
-        label: 'Sprache: Deutsch (DE / German)',
-        hint: state.lang === 'de' ? '✓ DE' : 'DE',
-        fn: () => { closeModal(); setUiLang('de'); },
-      },
-      {
-        label: 'ภาษา: ไทย (TH / Thai)',
-        hint: state.lang === 'th' ? '✓ ไทย' : 'ไทย',
-        fn: () => { closeModal(); setUiLang('th'); },
-      },
-      {
-        label: 'Ngôn ngữ: Tiếng Việt (VI / Vietnamese)',
-        hint: state.lang === 'vi' ? '✓ VI' : 'VI',
-        fn: () => { closeModal(); setUiLang('vi'); },
-      },
+      ...UI_LANG_OPTIONS.map((opt) => ({
+        label:
+          opt.nativeLabel === opt.englishName
+            ? `Language: ${opt.nativeLabel} (${opt.shortLabel})`
+            : `Language: ${opt.nativeLabel} (${opt.shortLabel} / ${opt.englishName})`,
+        hint: state.lang === opt.code ? `✓ ${opt.shortLabel}` : opt.shortLabel,
+        fn: () => { closeModal(); setUiLang(opt.code); },
+      })),
     ];
 
     if (isTauriRuntime() && state.engine.veraDataDir) {

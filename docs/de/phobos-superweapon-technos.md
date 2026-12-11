@@ -2,6 +2,10 @@
 layout: default
 title: "Superwaffen-Techno-Tore"
 lang: de
+support:
+  - extension: Phobos
+    state: not-ported
+    optional: true
 ---
 
 # Superwaffen-Techno-Tore
@@ -9,6 +13,8 @@ lang: de
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
 Phobos fügt jedem `[SuperWeaponTypes]`-Eintrag drei Verfügbarkeitsschlüssel hinzu. Sie entscheiden darüber, ob ein Haus überhaupt über die Superwaffe verfügen darf – die Seitenleistenbewilligung, die Ladung, das Kommando und den eigenen Einsatz der KI – und nicht darüber, welche Wirkung sie nach dem Abfeuern hat.
+
+VERA20K portiert diese Kette noch nicht: Der Code steht weiterhin hinter `cfg(feature = "phobos")`, was kein Cargo-Feature ist, sodass kein Build ihn kompiliert.
 
 ```ini
 [SOMESW]                    ; SuperWeaponType
@@ -32,7 +38,7 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 → AuxBuilding → Aux/NegBuildings → Aux/NegTechnos
 ```
 
-Phobos installiert es über Ares' `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`), sodass die Ares-Tore an Ort und Stelle bleiben und die Phobos-Tore sie umhüllen. Die Techno-Vektoren sind `ValueableVector<TechnoTypeClass*>`: Jeder Token wird über jede Techno-Familie hinweg aufgelöst (`TechnoTypeClass::Find`), unbekannte Namen werden übersprungen, eine erreichte Liste ersetzt den beibehaltenen und ein fehlender Schlüssel behält ihn. Die oben aufgeführten Gebäude-Gates – Retail `AuxBuilding=` und Ares `SW.AuxBuildings`/`SW.NegBuildings` – verbleiben bei ihren derzeitigen Eigentümern.
+Phobos patcht Ares' `SWTypeExt::IsAvailable` (`src/Misc/Hooks.Ares.cpp`, Ares-Basisadresse `+0x32BE0` und `+0x335E0`), sodass sie die eigene Implementierung aufruft; die Ares-Tore bleiben an Ort und Stelle und die Phobos-Tore umhüllen sie. Die Techno-Vektoren sind `ValueableVector<TechnoTypeClass*>`: Jeder Token wird über jede Techno-Familie hinweg aufgelöst (`TechnoTypeClass::Find`), unbekannte Namen werden übersprungen, eine erreichte Liste ersetzt den beibehaltenen und ein fehlender Schlüssel behält ihn. Die oben aufgeführten Gebäude-Gates – Retail `AuxBuilding=` und Ares `SW.AuxBuildings`/`SW.NegBuildings` – verbleiben bei ihren derzeitigen Eigentümern.
 
 ## Wo VERA20K es besitzt
 
