@@ -2188,22 +2188,63 @@ describe('Frontend regression suite', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('bundles all 14 commander avatars and updates header, leaderboard, and persisted config via the Settings portrait picker', async () => {
+  it('bundles all 21 commander avatars and updates header, leaderboard, and persisted config via the Profile portrait picker', async () => {
+    const readJpegDimensions = (filePath: string): { width: number; height: number } => {
+      const buf = fs.readFileSync(filePath);
+      expect(buf[0], `${filePath} JPEG SOI byte 0`).toBe(0xff);
+      expect(buf[1], `${filePath} JPEG SOI byte 1`).toBe(0xd8);
+      let offset = 2;
+      while (offset + 4 < buf.length) {
+        if (buf[offset] !== 0xff) break;
+        const marker = buf[offset + 1];
+        if (marker === 0xd9 || marker === 0xda) break;
+        const len = buf.readUInt16BE(offset + 2);
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+          return {
+            height: buf.readUInt16BE(offset + 5),
+            width: buf.readUInt16BE(offset + 7),
+          };
+        }
+        offset += 2 + len;
+      }
+      throw new Error(`No JPEG SOF marker found in ${filePath}`);
+    };
+
     const publicDir = path.resolve(process.cwd(), 'public');
     const seenIds = new Set<string>();
-    expect(COMMANDER_AVATARS.length).toBe(14);
+    const referencedFiles = new Set<string>();
+    expect(COMMANDER_AVATARS.length).toBe(21);
     for (const av of COMMANDER_AVATARS) {
+      expect(av.id).toMatch(/^[a-z0-9-]{1,32}$/);
       expect(seenIds.has(av.id)).toBe(false);
       seenIds.add(av.id);
       const diskPath = path.join(publicDir, av.src.replace(/^\/+/, ''));
       expect(fs.existsSync(diskPath), `Missing avatar asset ${diskPath}`).toBe(true);
+      const dims = readJpegDimensions(diskPath);
+      expect(dims.width, `${av.id} must be square`).toBe(dims.height);
+      if (av.src.startsWith('/assets/avatars/')) {
+        expect(dims.width, `${av.id} must be 256x256`).toBe(256);
+        referencedFiles.add(path.basename(diskPath));
+      } else {
+        expect(dims.width, `${av.id} default portrait size`).toBeGreaterThanOrEqual(128);
+      }
     }
+    const diskAvatarFiles = fs
+      .readdirSync(path.join(publicDir, 'assets/avatars'))
+      .filter((f) => !f.startsWith('.'))
+      .sort();
+    expect(diskAvatarFiles).toEqual([...referencedFiles].sort());
 
     expect(normalizeAvatarId('WAR-BEAR')).toBe('war-bear');
     expect(normalizeAvatarId('  sonar-dolphin  ')).toBe('sonar-dolphin');
+    expect(normalizeAvatarId('  YURI-PRIME  ')).toBe('yuri-prime');
     expect(normalizeAvatarId('unknown-id')).toBe(DEFAULT_AVATAR_ID);
     expect(normalizeAvatarId(null)).toBe(DEFAULT_AVATAR_ID);
     expect(resolveAvatarUrl('tesla-coil')).toBe('/assets/avatars/tesla-coil.jpg');
+    expect(resolveAvatarUrl('tanya')).toBe('/assets/avatars/tanya.jpg');
+    expect(resolveAvatarUrl('red-commissar')).toBe('/assets/avatars/red-commissar.jpg');
+    expect(resolveAvatarUrl('desolator')).toBe('/assets/avatars/desolator.jpg');
+    expect(resolveAvatarUrl('yuri-prime')).toBe('/assets/avatars/yuri-prime.jpg');
     expect(resolveAvatarUrl('invalid')).toBe('/assets/avatar.jpg');
 
     app.state.user.avatarId = DEFAULT_AVATAR_ID;
@@ -2220,7 +2261,7 @@ describe('Frontend regression suite', () => {
     expect(app.state.subTab).toBe('profile');
 
     const tiles = document.querySelectorAll<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar]');
-    expect(tiles.length).toBe(14);
+    expect(tiles.length).toBe(21);
     assertNoDuplicateIds('profile avatar picker');
 
     const warBearBtn = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="war-bear"]')!;
@@ -2245,6 +2286,28 @@ describe('Frontend regression suite', () => {
     );
     expect(mocks.saveConfig).toHaveBeenCalledWith(
       expect.objectContaining({ avatarId: 'war-bear' })
+    );
+
+    // Selecting one of the new RA2/YR character portraits updates UI and persists cleanly
+    document.getElementById('lb-self-avatar-btn')!.click();
+    const yuriPrimeBtn = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="yuri-prime"]')!;
+    expect(yuriPrimeBtn).not.toBeNull();
+    yuriPrimeBtn.click();
+    await flushAsync();
+    expect(app.state.user.avatarId).toBe('yuri-prime');
+    expect(document.querySelector<HTMLImageElement>('#prof-avatar-toggle img')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    expect(document.getElementById('prof-avatar-name')!.textContent).toBe('Yuri Prime');
+    expect(document.getElementById('account-top-avatar')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    app.setTopSection('multiplayer', 'leaderboard');
+    expect(document.querySelector<HTMLImageElement>('#lb-self-avatar-btn img')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    expect(mocks.saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ avatarId: 'yuri-prime' })
     );
 
     app.state.online.profileAvatarPickerOpen = false;
@@ -5218,7 +5281,9 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('prof-badge-inspector')).toBeNull();
     expect(document.querySelector('#main-stage .rank-badge-hero')).toBeNull();
     document.getElementById('prof-signin-btn')!.click();
-    expect(document.querySelector('#modal-root #auth-cover-art')).not.toBeNull();
+    expect(document.querySelector('#modal-root #auth-signin-form')).not.toBeNull();
+    expect(document.querySelector('#modal-root #auth-cover-art')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
     app.closeModal();
     app.setTopSection('multiplayer', 'quickmatch');
     expect(document.getElementById('main-stage')!.querySelector('[data-rank-badge]')).toBeNull();
@@ -6012,21 +6077,29 @@ describe('Frontend regression suite', () => {
     app.closeModal();
     app.openOnlineAuthModal('signin');
     expect(document.getElementById('modal-root')!.textContent).toContain('Protokoll v4');
-    const authCoverDe = document.getElementById('auth-cover-art') as HTMLImageElement | null;
-    expect(authCoverDe).not.toBeNull();
-    expect(authCoverDe?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
-    expect(authCoverDe?.getAttribute('draggable')).toBe('false');
-    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — Titelbild für VERA 20000 Online');
-    expect(document.getElementById('auth-cover-caption')?.textContent?.trim()).toBe(
-      'Rangliste · Globale Lobbys · Live-Relay'
-    );
-    expect(document.getElementById('auth-cover-status-dot')).toBeNull();
+    expect(document.getElementById('auth-cover-art')).toBeNull();
+    expect(document.getElementById('auth-cover-caption')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+    expect(document.getElementById('auth-pass')).not.toBeNull();
     expect(document.getElementById('modal-root')?.textContent).not.toContain('VERA ONLINE');
-    document.querySelector<HTMLButtonElement>('[data-auth-tab="manage"]')?.click();
-    expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
+    for (const [authTab, expectedFormId] of [
+      ['register', 'auth-reg-form'],
+      ['forgot', 'auth-forgot-form'],
+      ['manage', 'auth-rename-form'],
+    ] as const) {
+      const tabBtn = document.querySelector<HTMLButtonElement>(`[data-auth-tab="${authTab}"]`);
+      expect(tabBtn, `auth tab ${authTab} should exist`).not.toBeNull();
+      tabBtn!.click();
+      expect(document.getElementById(expectedFormId), `${expectedFormId} should render on ${authTab}`).not.toBeNull();
+      expect(document.getElementById('auth-cover-art')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
+    }
     app.state.online.connected = true;
     app.openOnlineAuthModal('signin');
-    expect(document.getElementById('auth-cover-status-dot')).toBeNull();
+    expect(document.getElementById('auth-cover-art')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
     app.state.online.connected = false;
     app.closeModal();
 
@@ -6370,7 +6443,7 @@ describe('Frontend regression suite', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('controls Claimed by the Void menu music via boot hydration, top bar toggle, Settings slider, German i18n, and auto-pause while VERA20k runs', async () => {
+  it('controls Target Position menu music via boot hydration, top bar toggle, Settings slider, German i18n, and auto-pause while VERA20k runs', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     mocks.loadConfig.mockResolvedValueOnce({
       veraBin: null,
@@ -6392,7 +6465,7 @@ describe('Frontend regression suite', () => {
     const musicBtn = document.getElementById('menu-music-btn') as HTMLButtonElement;
     expect(musicBtn).not.toBeNull();
     expect(musicBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(musicBtn.title).toContain('Claimed by the Void');
+    expect(musicBtn.title).toContain('Target Position');
     expect(app.menuMusicController.shouldPlay()).toBe(true);
 
     // All 5 locales localize menu music controls cleanly without stale 2-track wording
@@ -6404,10 +6477,10 @@ describe('Frontend regression suite', () => {
       const modalText = document.getElementById('modal-root')!.textContent || '';
       expect(modalText, `${loc} should not keep stale 2-track wording`).not.toMatch(staleTwoTrackPattern);
       if (loc === 'de') {
-        expect(musicBtn.title).toContain('Menümusik: Claimed by the Void');
+        expect(musicBtn.title).toContain('Menümusik: Target Position');
         expect(modalText).toContain('Hauptmenü-Musik');
       } else if (loc === 'zh-CN') {
-        expect(musicBtn.title).toContain('主菜单音乐：Claimed by the Void');
+        expect(musicBtn.title).toContain('主菜单音乐：Target Position');
       }
       app.closeModal();
     }
@@ -6439,7 +6512,7 @@ describe('Frontend regression suite', () => {
     expect(modal.textContent).toContain('Target Position');
     expect(modal.querySelector('[data-music-track-idx="2"]')).toBeNull();
     expect(modal.querySelector('[data-music-track-idx="3"]')).toBeNull();
-    expect(document.getElementById('ln-music-track-badge')!.textContent).toContain('1/2 · Claimed by the Void');
+    expect(document.getElementById('ln-music-track-badge')!.textContent).toContain('1/2 · Target Position');
 
     const extraTracksCb = document.getElementById('ln-music-extra-tracks') as HTMLInputElement;
     expect(extraTracksCb).not.toBeNull();
@@ -6461,7 +6534,7 @@ describe('Frontend regression suite', () => {
     );
 
     const trackBadge = document.getElementById('ln-music-track-badge')!;
-    expect(trackBadge.textContent).toContain('1/4 · Claimed by the Void');
+    expect(trackBadge.textContent).toContain('1/4 · Target Position');
     const track1Btn = modal.querySelector('[data-music-track-idx="0"]') as HTMLButtonElement;
     const track2Btn = modal.querySelector('[data-music-track-idx="1"]') as HTMLButtonElement;
     const track3Btn = modal.querySelector('[data-music-track-idx="2"]') as HTMLButtonElement;
@@ -6477,9 +6550,9 @@ describe('Frontend regression suite', () => {
     const trackCredit = document.getElementById('ln-music-track-credit')!;
     const trackLicenseBtn = document.getElementById('ln-music-track-license') as HTMLButtonElement;
     const trackSourceBtn = document.getElementById('ln-music-track-source') as HTMLButtonElement;
-    expect(trackCredit.textContent).toContain('vitalezzz');
-    expect(trackLicenseBtn.textContent).toBe('CC0 1.0');
-    expect(trackLicenseBtn.dataset.url).toBe('https://creativecommons.org/publicdomain/zero/1.0/');
+    expect(trackCredit.textContent).toContain('Alexandr Zhelanov');
+    expect(trackLicenseBtn.textContent).toBe('CC BY 3.0');
+    expect(trackLicenseBtn.dataset.url).toBe('https://creativecommons.org/licenses/by/3.0/');
 
     track3Btn.click();
     expect(app.menuMusicController.getTrackIndex()).toBe(2);
@@ -6520,8 +6593,8 @@ describe('Frontend regression suite', () => {
     extraTracksCb.checked = false;
     extraTracksCb.dispatchEvent(new Event('change'));
     expect(app.state.engine.menuMusicExtraTracks).toBe(false);
-    expect(app.menuMusicController.getTrack().title).toBe('Claimed by the Void');
-    expect(document.getElementById('ln-music-track-badge')!.textContent).toContain('1/2 · Claimed by the Void');
+    expect(app.menuMusicController.getTrack().title).toBe('Target Position');
+    expect(document.getElementById('ln-music-track-badge')!.textContent).toContain('1/2 · Target Position');
     expect(modal.querySelector('[data-music-track-idx="2"]')).toBeNull();
     expect(mocks.saveConfig).toHaveBeenLastCalledWith(
       expect.objectContaining({ menuMusicExtraTracks: false })
@@ -6544,8 +6617,8 @@ describe('Frontend regression suite', () => {
     expect(trackBadge4.textContent).toContain('4/4 · Anemo');
     expect(trackCredit4.textContent).toContain('Alexander Nakarada');
     app.menuMusicController.selectTrack(0, false);
-    expect(trackBadge4.textContent).toContain('1/4 · Claimed by the Void');
-    expect(trackCredit4.textContent).toContain('vitalezzz');
+    expect(trackBadge4.textContent).toContain('1/4 · Target Position');
+    expect(trackCredit4.textContent).toContain('Alexandr Zhelanov');
     expect(track1Btn4.getAttribute('aria-pressed')).toBe('true');
     expect(track4Btn4.getAttribute('aria-pressed')).toBe('false');
     expect(track1Btn4.classList.contains('hover:border-[#58adff]/60')).toBe(false);
@@ -6554,7 +6627,7 @@ describe('Frontend regression suite', () => {
     // Clicking Next advances Track #1 -> #2 -> #3 -> #4 and loops back to #1
     nextTrackBtn4.click();
     expect(app.menuMusicController.getTrackIndex()).toBe(1);
-    expect(trackBadge4.textContent).toContain('2/4 · Target Position');
+    expect(trackBadge4.textContent).toContain('2/4 · Claimed by the Void');
     nextTrackBtn4.click();
     expect(app.menuMusicController.getTrackIndex()).toBe(2);
     expect(trackBadge4.textContent).toContain('3/4 · Circuits');
@@ -6563,8 +6636,8 @@ describe('Frontend regression suite', () => {
     expect(trackBadge4.textContent).toContain('4/4 · Anemo');
     nextTrackBtn4.click();
     expect(app.menuMusicController.getTrackIndex()).toBe(0);
-    expect(trackBadge4.textContent).toContain('1/4 · Claimed by the Void');
-    expect(musicBtn.title).toContain('Claimed by the Void [1/4]');
+    expect(trackBadge4.textContent).toContain('1/4 · Target Position');
+    expect(musicBtn.title).toContain('Target Position [1/4]');
 
     const volSlider = document.getElementById('ln-music-vol') as HTMLInputElement;
     const musicCb = document.getElementById('ln-music-enabled') as HTMLInputElement;
@@ -6598,14 +6671,14 @@ describe('Frontend regression suite', () => {
     expect(app.state.engine.menuMusicVolume).toBe(35);
     expect(volSlider.value).toBe('35');
 
-    // Unchecking then selecting Track #2 re-enables music on Target Position and persists config
+    // Unchecking then selecting Track #2 re-enables music on Claimed by the Void and persists config
     musicCb.checked = false;
     musicCb.dispatchEvent(new Event('change'));
     expect(app.state.engine.menuMusicEnabled).toBe(false);
     track2Btn4.click();
     expect(app.state.engine.menuMusicEnabled).toBe(true);
     expect(musicCb.checked).toBe(true);
-    expect(app.menuMusicController.getTrack().title).toBe('Target Position');
+    expect(app.menuMusicController.getTrack().title).toBe('Claimed by the Void');
     expect(mocks.saveConfig).toHaveBeenLastCalledWith(
       expect.objectContaining({ menuMusicEnabled: true, menuMusicVolume: 35, menuMusicExtraTracks: true })
     );
@@ -6651,10 +6724,10 @@ describe('Frontend regression suite', () => {
     const nextCmdBtn3 = Array.from(document.querySelectorAll<HTMLButtonElement>('#modal-root button')).find((b) =>
       b.textContent?.includes('Next Main Menu Music Track')
     );
-    expect(nextCmdBtn3!.textContent).toContain('Claimed by the Void');
+    expect(nextCmdBtn3!.textContent).toContain('Target Position');
     nextCmdBtn3!.click();
-    expect(app.menuMusicController.getTrack().title).toBe('Claimed by the Void');
-    expect(musicBtn.title).toContain('Claimed by the Void [1/4]');
+    expect(app.menuMusicController.getTrack().title).toBe('Target Position');
+    expect(musicBtn.title).toContain('Target Position [1/4]');
 
     // Auto-pauses when VERA20k is running and resumes on exit
     app.state.engine.running = {
@@ -8195,9 +8268,22 @@ describe('Frontend regression suite', () => {
       expect(loginCoverEn?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
       expect(loginCoverEn?.getAttribute('draggable')).toBe('false');
       expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20000 Online cover art');
-      expect(document.getElementById('online-login-cover-caption')?.textContent?.trim()).toBe(
+      const loginLogoEn = document.getElementById('online-login-cover-logo') as HTMLImageElement | null;
+      expect(loginLogoEn).not.toBeNull();
+      expect(loginLogoEn?.getAttribute('src')).toBe('/assets/vera-online-logo.png');
+      expect(loginLogoEn?.getAttribute('draggable')).toBe('false');
+      const loginLegalEn = document.getElementById('online-login-cover-legal');
+      expect(loginLegalEn?.textContent).toContain('VERA20K © 2026 VERA20K contributors. All Rights Reserved.');
+      expect(loginLegalEn?.textContent).toContain('You may share it under the GNU GPL v3. It has no warranty.');
+      expect(loginLegalEn?.textContent).toContain('License and source: github.com/YuriPlanet/vera20k');
+      expect(loginLegalEn?.classList.contains('vera-online-cover-legal')).toBe(true);
+      expect(loginLegalEn?.classList.contains('text-[11px]')).toBe(false);
+      const loginCaptionEn = document.getElementById('online-login-cover-caption');
+      expect(loginCaptionEn?.textContent?.trim()).toBe(
         'Ranked Ladder · Global Lobbies · Live Relay'
       );
+      expect(loginCaptionEn?.classList.contains('vera-online-cover-caption')).toBe(true);
+      expect(loginCaptionEn?.classList.contains('text-[11px]')).toBe(false);
       expect(loginScreen?.querySelector('h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       expect(document.getElementById('online-login-cover-status-dot')).toBeNull();
       expect(loginScreen?.textContent).not.toContain('VERA ONLINE');
@@ -8207,10 +8293,13 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('empty-lobby-signin')).not.toBeNull();
       expect(document.getElementById('empty-lobby-guest')).not.toBeNull();
 
-      // Opening the Sign In modal on top keeps all cover DOM IDs unique
+      // Opening the Sign In / password modal keeps the cover art only on the signed-out login prompt (omitted from the password dialog)
       document.getElementById('empty-lobby-signin')!.click();
       expect(document.querySelectorAll('#online-login-cover-art')).toHaveLength(1);
-      expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
+      expect(document.getElementById('auth-cover-art')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
+      expect(document.getElementById('auth-pass')).not.toBeNull();
       expect(document.getElementById('modal-root')?.textContent).toContain('VERA 20000 Online');
       app.closeModal();
 
@@ -8241,20 +8330,44 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'Spezialagentin Tanya — Titelbild für VERA 20000 Online'
       );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 die Mitwirkenden an VERA20K. Alle Rechte vorbehalten.'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'Lizenz und Quellcode: github.com/YuriPlanet/vera20k'
+      );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('zh-CN');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         '谭雅特工 — VERA 20000 Online 封面插画'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 VERA20K 贡献者。保留所有权利。'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        '许可证和源代码：github.com/YuriPlanet/vera20k'
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('th');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'สายลับพิเศษทันย่า — ภาพปก VERA 20000 Online'
       );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 ผู้ร่วมพัฒนา VERA20K สงวนลิขสิทธิ์'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'สัญญาอนุญาตและซอร์สโค้ด: github.com/YuriPlanet/vera20k'
+      );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('vi');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'Đặc vụ Tanya — Ảnh bìa VERA 20000 Online'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 Các cộng tác viên VERA20K. Bảo lưu mọi quyền.'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'Giấy phép và mã nguồn: github.com/YuriPlanet/vera20k'
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('en');

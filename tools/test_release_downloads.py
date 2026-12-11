@@ -46,9 +46,11 @@ class ReleaseDownloadsTests(unittest.TestCase):
     def puts(self):
         return [args[args.index("--key") + 1] for tool, args in self.calls() if tool == "aws" and "put-object" in args]
 
-    def prior_pointer(self, version="0.2.1", platforms=("windows", "macos", "linux")):
+    def prior_pointer(self, version="0.2.1", platforms=("windows", "macos", "linux"), with_launcher=False):
         data = {"version": version, "tag": "v" + version, "commit": "c" * 40,
                 "files": {platform: {} for platform in platforms}}
+        if with_launcher:
+            data["launcher_files"] = {platform: {} for platform in ("windows", "macos", "linux")}
         (self.root / "objects/latest.json").write_text(json.dumps(data))
         return (self.root / "objects/latest.json").read_bytes()
 
@@ -125,19 +127,52 @@ class ReleaseDownloadsTests(unittest.TestCase):
         assets.append({"id": len(assets) + 1, "name": name, "size": len(data),
                        "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "state": "uploaded"})
 
-    def test_a_release_with_the_launcher_keeps_its_installers_on_github(self):
-        launcher = ["vera20k-launcher-0.2.2-windows-x64-setup.exe", "vera20k-launcher-0.2.2-macos-universal.dmg",
-                    "vera20k-launcher-0.2.2-linux-x64.deb"]
-        for name in launcher:
+    def test_a_release_with_the_launcher_mirrors_and_signs_its_installers_under_launcher_files(self):
+        launcher = {
+            "windows": ("vera20k-launcher-0.2.2-windows-x64-setup.exe", "application/vnd.microsoft.portable-executable"),
+            "macos": ("vera20k-launcher-0.2.2-macos-universal.dmg", "application/x-apple-diskimage"),
+            "linux": ("vera20k-launcher-0.2.2-linux-x64.deb", "application/vnd.debian.binary-package"),
+        }
+        for name, _ in launcher.values():
             self.add_asset(name)
+        self.prior_pointer(with_launcher=True)
         result = self.run_publisher()
         self.assertEqual(result.returncode, 0, result.stderr)
-        files = json.loads((self.root / "objects/latest.json").read_text())["files"]
-        self.assertEqual(set(files), {"windows", "macos", "linux"})
-        self.assertFalse([args for tool, args in self.calls() if any("launcher" in arg for arg in args)],
-                         "the launcher's installers are neither downloaded nor mirrored")
+        manifest_bytes = (self.root / "objects/latest.json").read_bytes()
+        self.assertEqual(manifest_bytes, (self.root / "objects/releases/v0.2.2/manifest.json").read_bytes())
+        signature = (self.root / "objects/releases/v0.2.2/manifest.json.sig").read_text()
+        self.assertTrue(verify_signature(self.public_key, manifest_bytes, signature, self.root))
+        doc = json.loads(manifest_bytes)
+        self.assertEqual(set(doc["files"]), {"windows", "macos", "linux"})
+        self.assertEqual(set(doc["launcher_files"]), {"windows", "macos", "linux"})
+        for platform, (name, mime) in launcher.items():
+            entry = doc["launcher_files"][platform]
+            self.assertEqual(entry["name"], name)
+            self.assertEqual(entry["key"], f"releases/v0.2.2/{name}")
+            stored = (self.root / "objects" / entry["key"]).read_bytes()
+            self.assertEqual(stored, (name + "\n").encode())
+            self.assertEqual(entry["size"], len(stored))
+            self.assertEqual(entry["sha256"], hashlib.sha256(stored).hexdigest())
+            put_args = next(
+                args for tool, args in self.calls()
+                if tool == "aws" and "put-object" in args and args[args.index("--key") + 1] == entry["key"]
+            )
+            self.assertEqual(put_args[put_args.index("--content-type") + 1], mime)
+            self.assertEqual(
+                put_args[put_args.index("--content-disposition") + 1],
+                f'attachment; filename="{name}"',
+            )
+        self.assertEqual(
+            sum(args[:2] == ["attestation", "verify"] for tool, args in self.calls() if tool == "gh"),
+            6,
+            "all three engine and all three launcher installers must verify build provenance",
+        )
+        puts_first = len(self.puts())
+        again = self.run_publisher()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(len(self.puts()), puts_first, "an identical retry must not overwrite any object")
         # All three or none: a release missing one stops before any write.
-        for missing in launcher:
+        for missing, _ in launcher.values():
             with self.subTest(missing=missing):
                 shutil.rmtree(self.root / "objects")
                 (self.root / "objects").mkdir()
@@ -287,8 +322,9 @@ class ReleaseDownloadsTests(unittest.TestCase):
                 self.assertNotIn("latest.json", self.puts())
 
     def test_roll_back_moves_the_pointer_back_only_to_githubs_latest_release(self):
-        # Back from a release with an Intel Mac image to one from before them.
-        newer = self.prior_pointer("0.2.3", ("windows", "macos", "macos-x64", "linux"))
+        # Back from a release with an Intel Mac image and desktop launcher
+        # installers (`launcher_files`) to one from before both.
+        newer = self.prior_pointer("0.2.3", ("windows", "macos", "macos-x64", "linux"), with_launcher=True)
         self.config["latest_tag"] = "v0.2.3"
         result = self.run_publisher(roll_back=True)
         self.assertNotEqual(result.returncode, 0)
@@ -299,6 +335,7 @@ class ReleaseDownloadsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = self.root / "objects/releases/v0.2.2/manifest.json"
         self.assertEqual((self.root / "objects/latest.json").read_bytes(), manifest.read_bytes())
+        self.assertNotIn("launcher_files", json.loads(manifest.read_bytes()))
 
     def test_failed_pointer_update_preserves_previous_pointer(self):
         old_pointer = self.prior_pointer()

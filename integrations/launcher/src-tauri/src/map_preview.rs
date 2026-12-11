@@ -137,7 +137,7 @@ fn to_rgb_buffer(
                 return Err("Truncated RGBA PNG buffer".to_string());
             }
             let mut rgb = Vec::with_capacity(pixel_count * 3);
-            for px in pixels[..pixel_count * 4].chunks_exact(4) {
+            for px in pixels[..pixel_count * 4].as_chunks::<4>().0 {
                 let a = px[3] as u32;
                 if a == 255 {
                     rgb.extend_from_slice(&[px[0], px[1], px[2]]);
@@ -166,7 +166,7 @@ fn to_rgb_buffer(
                 return Err("Truncated grayscale-alpha PNG buffer".to_string());
             }
             let mut rgb = Vec::with_capacity(pixel_count * 3);
-            for px in pixels[..pixel_count * 2].chunks_exact(2) {
+            for px in pixels[..pixel_count * 2].as_chunks::<2>().0 {
                 let g = px[0] as u32;
                 let a = px[1] as u32;
                 let inv = 255 - a;
@@ -249,17 +249,15 @@ pub fn write_file_atomic(dest: &Path, bytes: &[u8]) {
             .map(|d| d.subsec_nanos())
             .unwrap_or(0)
     ));
-    if fs::write(&tmp, bytes).is_ok() {
-        if fs::rename(&tmp, dest).is_err() {
-            #[cfg(windows)]
-            {
-                let _ = fs::remove_file(dest);
-                if fs::rename(&tmp, dest).is_ok() {
-                    return;
-                }
+    if fs::write(&tmp, bytes).is_ok() && fs::rename(&tmp, dest).is_err() {
+        #[cfg(windows)]
+        {
+            let _ = fs::remove_file(dest);
+            if fs::rename(&tmp, dest).is_ok() {
+                return;
             }
-            let _ = fs::remove_file(&tmp);
         }
+        let _ = fs::remove_file(&tmp);
     }
 }
 
