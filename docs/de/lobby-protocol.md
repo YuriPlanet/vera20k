@@ -196,8 +196,9 @@ Eine gespeicherte Anmeldung befindet sich in `Account.json` neben `VERA.INI` als
 
 Unabhängig von Saison und OS zählt für jedes Konto die Zahl der verschiedenen
 Überlebenskarten, die es geschafft hat. In öffentlichen Online-Räumen mit aktivierter
-Rangliste spielen angemeldete Verteidiger im selben Team mit getrennten Startplätzen
-gegen eine KI auf der für die Karte vorgesehenen Position. Es gelten die offiziellen
+Option **Ranked game** spielen angemeldete Verteidiger im selben Team mit getrennten Startplätzen
+gegen eine KI auf der für die Karte vorgesehenen Position. Das Feld `timing_confirmed.ranked`
+wird dabei nicht gesetzt. Es gelten die offiziellen
 Regeln für Battle oder Team Game in Yuri’s Revenge ohne persönliche Regeln. Die Lobby
 prüft die Datei anhand von `source_sha256` und erforderliche Karteneinstellungen.
 Jeder Verteidiger muss in `finish` einen Sieg melden. Eine mitgesendete Liste `winners`

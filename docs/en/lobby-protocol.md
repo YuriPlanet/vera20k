@@ -1166,7 +1166,8 @@ for the rest of the run; unticking Remember password drops it too.
 ## Survival leaderboard
 
 The survival leaderboard is separate from seasons and OS. It uses existing
-`finish` reports from public online rooms with ranking enabled. Players sign in
+`finish` reports from public online rooms where the host left **Ranked game**
+enabled. These games do not set `timing_confirmed.ranked`. Players sign in
 to accounts and play Battle or Team Game with the official Yuri's Revenge rules,
 without personal rules. The lobby matches the map's `source_sha256` to a reviewed
 library file. The defenders play on one team without shared starts, against a
@@ -1190,7 +1191,9 @@ a minute.
 Each page lists up to 50 wins, newest first. Each has the reviewed file's
 `sha256`, title `map`, `cleared_at` (Unix seconds when the last defender reported
 victory), number of human `defenders` and boolean `first_clear` for that player
-and file. Page numbers start at 1. A page beyond the last returns the first.
+and file. Page numbers are decimal integers from 1 to 999999 without leading
+zeros. An invalid number returns 400. A valid number beyond the last page
+returns the first.
 Account lookup follows the same rename holds and 404s as the player profile.
 The public record follows a rename and is removed when the account is deleted.
 
