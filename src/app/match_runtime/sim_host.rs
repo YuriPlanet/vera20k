@@ -187,6 +187,15 @@ impl SimHost {
         }
     }
 
+    /// A test-only host without VERA AI, simulation module or team script
+    /// drivers, for client-layer unit tests that never step those systems.
+    /// Debug/test builds stop loudly if any team or VERA AI commander runs
+    /// on a world installed here.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn without_drivers_for_test() -> Self {
+        Self::new(SimDrivers::NONE)
+    }
+
     /// Monotonic generation bumped on every mutation or replacement of the
     /// installed world.
     pub fn world_generation(&self) -> u64 {
@@ -948,7 +957,7 @@ mod tests {
     fn scenario_restart_keeps_dominator_ripples_through_an_empty_shell() {
         let mut outgoing = SimRuntime::from_simulation(Simulation::new());
         strike_dominator(&mut outgoing, (3, 4));
-        let mut host = SimHost::new(vera20k_core::sim_drivers());
+        let mut host = SimHost::without_drivers_for_test();
         host.install(Some(outgoing));
         drop(host.take_runtime());
         host.install(None);
@@ -997,7 +1006,7 @@ mod tests {
 
     #[test]
     fn a_pass_goes_on_only_once_the_job_ended_and_its_end_wakes_the_loop() {
-        let mut host = SimHost::new(vera20k_core::sim_drivers());
+        let mut host = SimHost::without_drivers_for_test();
         host.install(Some(SimRuntime::from_simulation(Simulation::new())));
         let woken = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let counter = Arc::clone(&woken);
@@ -1023,7 +1032,7 @@ mod tests {
 
     #[test]
     fn frame_zero_resets_the_checksum_ring_and_installs_do_not() {
-        let mut host = SimHost::new(vera20k_core::sim_drivers());
+        let mut host = SimHost::without_drivers_for_test();
         assert_eq!(host.frame_checksums.compare_gate(), None);
         host.frame_checksums
             .record_frame_checksum(0x1_05, 0xdead_beef);
@@ -1054,7 +1063,7 @@ mod tests {
 
     #[test]
     fn frame_info_comparison_starts_at_frame_256_and_reads_current_checksum() {
-        let mut host = SimHost::new(vera20k_core::sim_drivers());
+        let mut host = SimHost::without_drivers_for_test();
         host.frame_checksums.record_frame_checksum(0, 1);
         host.frame_checksums.record_frame_checksum(255, 0x1122_3344);
         let info = |frame, checksum| FrameInfo {
@@ -1091,7 +1100,7 @@ mod tests {
 
     #[test]
     fn first_nonzero_frame_opens_comparison_without_startup_grace() {
-        let mut host = SimHost::new(vera20k_core::sim_drivers());
+        let mut host = SimHost::without_drivers_for_test();
         host.frame_checksums.record_frame_checksum(73, 0x1234_5678);
         let info = FrameInfo {
             house_id: 1,
@@ -1105,7 +1114,7 @@ mod tests {
 
     #[test]
     fn nonzero_checksum_restart_uses_frame_plus_256_as_timer_period() {
-        let mut host = SimHost::new(vera20k_core::sim_drivers());
+        let mut host = SimHost::without_drivers_for_test();
         host.frame_checksums.record_frame_checksum(100, 0x1234_5678);
         host.frame_checksums.reset_frame_checksum_history(100);
         assert_eq!(host.checksum_history().get(100), 0);

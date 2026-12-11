@@ -58,3 +58,19 @@ impl TryFrom<i32> for RadarEventType {
         })
     }
 }
+
+#[cfg(all(test, tests_sim_base))]
+mod tests {
+    use super::RadarEventType;
+
+    #[test]
+    fn try_from_covers_valid_ordinals_and_rejects_out_of_range() {
+        for ordinal in 0..=16 {
+            let event = RadarEventType::try_from(ordinal).expect("valid radar event ordinal");
+            assert_eq!(event as u8 as i32, ordinal);
+        }
+        assert_eq!(RadarEventType::try_from(-1), Err(()));
+        assert_eq!(RadarEventType::try_from(17), Err(()));
+        assert_eq!(RadarEventType::try_from(i32::MAX), Err(()));
+    }
+}

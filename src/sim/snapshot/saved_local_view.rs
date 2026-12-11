@@ -299,3 +299,112 @@ impl SavedLocalView {
         )
     }
 }
+
+#[cfg(all(test, tests_sim_base))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_and_validate_structure_reject_duplicate_selection_ids() {
+        let err = SavedLocalView::new(
+            [[0, 0]; 4],
+            vec![11, 22, 11],
+            false,
+            None,
+            SavedCursorModes::default(),
+        )
+        .expect_err("duplicate selection id must be rejected");
+        assert_eq!(
+            err,
+            SavedLocalViewError::DuplicateSelectionReference { object_id: 11 }
+        );
+    }
+
+    #[test]
+    fn new_preserves_accessors_and_optional_payload_round_trips() {
+        let bookmarks = [[1, 2], [3, 4], [5, 6], [7, 8]];
+        let modes = SavedCursorModes {
+            repair: true,
+            command_bar_closed: true,
+            ..SavedCursorModes::default()
+        };
+        let mut view = SavedLocalView::new(bookmarks, vec![4, 9], true, Some(9), modes.clone())
+            .expect("unique selection ids");
+        assert_eq!(view.view_bookmarks(), bookmarks);
+        assert_eq!(view.selection_order(), &[4, 9]);
+        assert!(view.selection_order_pending());
+        assert_eq!(view.follow_target(), Some(9));
+        assert_eq!(view.modes(), &modes);
+
+        let power = SavedPowerBar {
+            counts_surplus_output_drain: [1, 2, 3],
+            cached_output: 200,
+            cached_drain: 100,
+            flashes_remaining: 0,
+            flash_timer: [0, 0],
+            animating: false,
+        };
+        view.set_power_bar(power.clone());
+        assert_eq!(view.take_power_bar(), Some(power));
+        assert_eq!(view.take_power_bar(), None);
+
+        view.set_credits_counter(Some(1250));
+        assert_eq!(view.take_credits_counter(), Some(1250));
+        assert_eq!(view.take_credits_counter(), None);
+
+        let radar_events = SavedRadarEvents {
+            events: Vec::new(),
+            last_advanced_frame: Some(42),
+        };
+        view.set_radar_events(radar_events.clone());
+        assert_eq!(view.take_radar_events(), Some(radar_events));
+        assert_eq!(view.take_radar_events(), None);
+
+        let housing = SavedRadarHousing {
+            phase: SavedRadarPhase::Online,
+            frame: 12,
+            timer: [10, 5],
+            movie: Some(SavedRadarMovie::Playback),
+            available: true,
+        };
+        view.set_radar_housing(Some(housing));
+        assert_eq!(view.take_radar_housing(), Some(housing));
+        assert_eq!(view.take_radar_housing(), None);
+
+        assert_eq!(view.into_local_input(), (vec![4, 9], true, Some(9)));
+    }
+
+    #[test]
+    fn deserialized_local_view_validates_duplicates_and_defaults_optional_cursor_fields() {
+        let mut interner = crate::sim::intern::StringInterner::new();
+        let id = interner.intern("SHARED");
+        assert_ne!(SavedCameoId::Object(id), SavedCameoId::SuperWeapon(id));
+
+        let legacy_modes: SavedCursorModes = serde_json::from_str(
+            r#"{"repair":false,"sell":true,"planning":false,"targeting":null}"#,
+        )
+        .expect("deserialize legacy cursor modes");
+        assert!(legacy_modes.sell);
+        assert!(!legacy_modes.command_bar_closed);
+        assert_eq!(legacy_modes.foundation, None);
+
+        let payload = r#"{
+            "view_bookmarks": [[0,0],[0,0],[0,0],[0,0]],
+            "selection_order": [3, 8, 3],
+            "selection_order_pending": false,
+            "follow_target": null,
+            "modes": {"repair":false,"sell":false,"planning":false,"targeting":null},
+            "power_bar": null,
+            "radar_events": null,
+            "radar_housing": null,
+            "credits_counter": null,
+            "lighting": null
+        }"#;
+        let deserialized: SavedLocalView =
+            serde_json::from_str(payload).expect("serde accepts raw fields");
+        assert_eq!(
+            deserialized.validate_structure(),
+            Err(SavedLocalViewError::DuplicateSelectionReference { object_id: 3 })
+        );
+    }
+}

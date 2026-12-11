@@ -33,7 +33,7 @@
 compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths leaf modules expect.
-#[cfg(test)]
+#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 use vera20k_asset_tools::asset_tools;
 use vera20k_audio::audio;
 use vera20k_i18n::i18n;

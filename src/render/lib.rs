@@ -47,7 +47,7 @@ use vera20k_ui::ui;
 use vera20k_util::util;
 
 // Fixture files that library tests read from the checkout.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use vera20k_headless::headless_scenario;
 #[cfg(any(test, feature = "test-support"))]
 use vera20k_rules::test_fixture;
