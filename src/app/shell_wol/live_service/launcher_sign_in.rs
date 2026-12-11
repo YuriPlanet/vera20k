@@ -45,7 +45,7 @@ enum State {
 
 /// What the launcher's sign-in offers an online visit to `lobby`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Offer {
+pub enum Offer {
     /// Sign in as this name now, without the sign-in form.
     Auto(String),
     /// The startup ticket exchange is still running; poll without blocking UI.
@@ -155,7 +155,7 @@ fn same_lobby(a: &str, b: &str) -> bool {
 
 /// Process-lifetime owner of the launcher's one-shot sign-in ticket exchange
 /// and in-memory sign-in token (`FrontendState::launcher_sign_in`).
-pub(crate) struct LauncherSignIn {
+pub struct LauncherSignIn {
     shared: Arc<Mutex<Slot>>,
 }
 
@@ -168,7 +168,7 @@ impl Default for LauncherSignIn {
 }
 
 /// How long an online visit waits (non-blockingly) for an exchange still under way.
-pub(crate) const VISIT_WAIT: Duration = Duration::from_secs(5);
+pub const VISIT_WAIT: Duration = Duration::from_secs(5);
 /// The exchange's own limit, as the lobby worker's requests.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 const EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
@@ -181,7 +181,7 @@ impl LauncherSignIn {
     /// Exchange the launcher's ticket, if the game was started with one, in the
     /// background: only with the lobby the launcher pointed the game at (the one
     /// that minted it), and for the edition this run plays.
-    pub(crate) fn start() -> Self {
+    pub fn start() -> Self {
         let owner = Self::default();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -256,31 +256,31 @@ impl LauncherSignIn {
 
     /// The launcher's token for `nickname` on `lobby`, which a sign-in with no
     /// password uses.
-    pub(super) fn credential(&self, lobby: &str, nickname: &str) -> Option<String> {
+    pub fn credential(&self, lobby: &str, nickname: &str) -> Option<String> {
         self.slot().credential(lobby, nickname)
     }
 
     /// The player left online: the next visit shows the sign-in form, which
     /// still offers the launcher's name.
-    pub(super) fn signed_out(&self) {
+    pub fn signed_out(&self) {
         self.slot().auto = false;
     }
 
     /// The lobby refused the launcher's sign-in: no launcher sign-in for the
     /// rest of this run.
-    pub(super) fn forget(&self) {
+    pub fn forget(&self) {
         self.slot().state = State::Idle;
     }
 
     /// Forget the launcher's sign-in if it belonged to `lobby`; returns true
     /// when a launcher sign-in was dropped so callers leave unrelated
     /// `Account.json` entries alone.
-    pub(super) fn forget_for(&self, lobby: &str) -> bool {
+    pub fn forget_for(&self, lobby: &str) -> bool {
         self.slot().forget_for(lobby)
     }
 
     /// Forget the launcher's sign-in when it matches `(lobby, nickname)`.
-    pub(super) fn forget_name(&self, lobby: &str, nickname: &str) {
+    pub fn forget_name(&self, lobby: &str, nickname: &str) {
         self.slot().forget_name(lobby, nickname);
     }
 }
@@ -301,7 +301,7 @@ fn exchange(lobby: &str, ticket: &str, edition: &str) -> Option<SignIn> {
     let mut response = agent
         .post(format!("{lobby}/v1/sign-in-tokens"))
         .header("User-Agent", super::http::USER_AGENT)
-        .header("Vera-Version", env!("CARGO_PKG_VERSION"))
+        .header("Vera-Version", crate::app::lobby_http::CLIENT_VERSION)
         .send_json(request_body(ticket, edition))
         .ok()?;
     if response.status().as_u16() != 200 {
@@ -348,7 +348,7 @@ fn parse(lobby: &str, body: &Value) -> Option<SignIn> {
 
 /// What a failed sign-in says: the launcher's note first when the sign-in
 /// was the launcher's, then the lobby's reason.
-pub(super) fn note(launcher: bool, message: &str) -> String {
+pub fn note(launcher: bool, message: &str) -> String {
     if !launcher {
         return message.to_owned();
     }
@@ -361,11 +361,11 @@ pub(super) fn note(launcher: bool, message: &str) -> String {
 }
 
 /// The note alone, for a ticket that could not be exchanged.
-pub(crate) fn failed_note() -> String {
+pub fn failed_note() -> String {
     note(true, "")
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
 

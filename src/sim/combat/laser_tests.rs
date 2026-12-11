@@ -52,15 +52,33 @@ fn weapon_ini(name: &str, input: &Value) -> String {
     let thickness = input["laser_thickness"]
         .as_i64()
         .map_or_else(String::new, |value| format!("LaserThickness={value}\n"));
+    let follow = input["laser_position_update"]
+        .as_str()
+        .map_or_else(String::new, |value| {
+            format!("LaserPositionUpdate={value}\n")
+        });
+    let stop = input["laser_stop_on_firer_convert"]
+        .as_bool()
+        .map_or_else(String::new, |value| {
+            format!(
+                "LaserPositionUpdate.StopOnFirerConvert={}\n",
+                if value { "yes" } else { "no" }
+            )
+        });
     format!(
         "[{name}]\nIsLaser={is_laser}\nIsHouseColor={house}\nIsSingleColor={single}\nIsBigLaser={big}\n\
          LaserDuration={duration}\nLaserInnerColor={r},{g},{b}\n\
-         LaserOuterColor={or},{og},{ob}\nLaserOuterSpread={sr},{sg},{sb}\n{thickness}"
+         LaserOuterColor={or},{og},{ob}\nLaserOuterSpread={sr},{sg},{sb}\n{thickness}{follow}{stop}"
     )
 }
 
 fn fixture_rules(input: &Value) -> RuleSet {
     let support_duration = input["rules"]["duration"].as_i64().unwrap_or(15);
+    let phobos = if input["phobos"].as_bool().unwrap_or(false) {
+        "Phobos=yes\n"
+    } else {
+        ""
+    };
     let selected = weapon_ini("LaserProbe", input);
     let (primary, current) = if input["current_weapon"].is_object() {
         (
@@ -72,6 +90,7 @@ fn fixture_rules(input: &Value) -> RuleSet {
     };
     let rules_ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
         "[General]\nPrismType=ATESLA\nPrismSupportDuration={support_duration}\nPrismSupportDelay=45\n\
+         {phobos}\
          [VehicleTypes]\n0=UNIT\n1=TARGET\n[InfantryTypes]\n0=INF\n\
          [BuildingTypes]\n0=ATESLA\n1=OTHER\n2=GAPOWR\n\
          [ATESLA]\nImage=GAPRIS\nStrength=600\nTurret=no\nPrimary={primary}\nSecondary=LaserProbe\n\
@@ -492,6 +511,162 @@ fn direct_laser_keeps_explicit_source_and_native_constructor_defaults() {
         );
         assert_eq!((birth.width, birth.supported), (1, false));
     }
+}
+
+#[test]
+fn phobos_laser_position_update_tracks_firer_and_target() {
+    let rules = fixture_rules(&json!({
+        "phobos": true,
+        "laser_position_update": "all",
+        "laser_stop_on_firer_convert": true,
+    }));
+    let mut sim = Simulation::new();
+    sim.session.set_binary_frame_for_test(200);
+    place(&mut sim, 1, "UNIT", EntityCategory::Unit, [3200, 3200, 0]);
+    place(&mut sim, 2, "TARGET", EntityCategory::Unit, [640, 640, 0]);
+    let birth = *laser::create(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        &rules,
+        1,
+        crate::sim::projectile::ProjectileTarget::Entity(2),
+        0,
+        rules.weapon("LaserProbe").unwrap(),
+        None,
+    )
+    .unwrap();
+    let follow = birth.follow.expect("LaserPositionUpdate=all tracks both");
+    assert_eq!(follow.shooter, Some(1));
+    assert_eq!(
+        follow.target,
+        Some(crate::sim::projectile::ProjectileTarget::Entity(2))
+    );
+    assert_eq!(follow.original_type, Some(sim.interner.intern("UNIT")));
+
+    let update = sim.laser_tracking_update(&rules, &follow);
+    assert_eq!(update.from, Some(birth.from));
+    assert_eq!(update.to, Some(birth.to));
+
+    // Moving the firer one cell moves the tracked muzzle by one cell; the
+    // target coordinate is re-read independently.
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .position
+        .set_rx_for_test(13);
+    let update = sim.laser_tracking_update(&rules, &follow);
+    assert_eq!(
+        update.from,
+        Some(ProjectileCoord::new(
+            birth.from.x + 256,
+            birth.from.y,
+            birth.from.z
+        ))
+    );
+    assert_eq!(update.to, Some(birth.to));
+
+    sim.substrate.entities.remove(2);
+    let update = sim.laser_tracking_update(&rules, &follow);
+    assert_eq!(
+        update.from,
+        Some(ProjectileCoord::new(
+            birth.from.x + 256,
+            birth.from.y,
+            birth.from.z
+        ))
+    );
+    assert_eq!(
+        update.to, None,
+        "a removed target keeps the last coordinate"
+    );
+
+    // `StopOnFirerConvert=yes` clears the firer endpoint when its type changes.
+    let converted = sim.intern("TARGET");
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .set_type_ref_for_test(converted);
+    let update = sim.laser_tracking_update(&rules, &follow);
+    assert_eq!(update.from, None);
+    assert!(
+        update.clear_shooter,
+        "the caller must clear the converted firer once"
+    );
+
+    // Phobos clears the pointer only while `OriginalType` is recorded; an
+    // empty original type must leave the firer tracked.
+    let mut without_original = follow;
+    without_original.original_type = None;
+    let update = sim.laser_tracking_update(&rules, &without_original);
+    assert!(
+        update.from.is_some(),
+        "an absent OriginalType does not latch a conversion"
+    );
+    assert!(!update.clear_shooter);
+}
+
+#[test]
+fn phobos_shrapnel_and_split_lasers_track_only_the_target() {
+    let rules = fixture_rules(&json!({
+        "phobos": true,
+        "laser_position_update": "all",
+    }));
+    let mut sim = Simulation::new();
+    sim.session.set_binary_frame_for_test(200);
+    place(&mut sim, 1, "UNIT", EntityCategory::Unit, [3200, 3200, 0]);
+    place(&mut sim, 2, "TARGET", EntityCategory::Unit, [640, 640, 0]);
+    let target = crate::sim::projectile::ProjectileTarget::Entity(2);
+    let birth = *laser::create_with_options(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        &rules,
+        1,
+        target,
+        0,
+        rules.weapon("LaserProbe").unwrap(),
+        None,
+        true,
+    )
+    .unwrap();
+    let follow = birth.follow.expect("shrapnel still tracks its target");
+    assert_eq!(follow.shooter, None);
+    assert_eq!(follow.target, Some(target));
+
+    // SimulatedFiringLaser treats every split child as ignoreShooter.
+    let owner = sim.intern("Americans");
+    let output_start = sim.lifecycle_outputs.len();
+    laser::create_effect(
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        Some(owner),
+        ProjectileCoord::new(1, 2, 3),
+        ProjectileCoord::new(4, 5, 6),
+        rules.weapon("LaserProbe").unwrap(),
+        target,
+        true,
+    );
+    let split = sim.lifecycle_outputs[output_start..]
+        .iter()
+        .find_map(|output| match output {
+            LifecycleOutput::LaserCreated(birth) => Some(*birth),
+            _ => None,
+        })
+        .unwrap();
+    let follow = split.follow.expect("split child tracks its target");
+    assert_eq!(follow.shooter, None);
+    assert_eq!(follow.target, Some(target));
 }
 
 #[test]

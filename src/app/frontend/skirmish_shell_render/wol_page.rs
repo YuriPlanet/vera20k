@@ -7,10 +7,11 @@ use super::gui_paint::{ButtonArt, GuiStyle, HostRows, paint_gui_styled};
 use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
+use crate::app::types::ImeState;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_paint;
@@ -27,7 +28,7 @@ const SCALE: ShellScale = crate::ui::shell::geom::RETAIL_SCALE;
 /// shell and the scenario side's in a match.
 fn side(
     frontend: &FrontendState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<crate::ui::sidebar::SidebarTheme> {
     (frontend.screen == crate::app::GameScreen::InGame).then(|| {
@@ -41,7 +42,7 @@ fn side(
 fn paint_box(
     shell_art: &ShellArt,
     frontend: &FrontendState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     dialog: RectPx,
 ) -> WolLobbyPaint {
@@ -51,7 +52,7 @@ fn paint_box(
 fn paint_box_on(
     shell_art: &ShellArt,
     frontend: &FrontendState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     dialog: RectPx,
     scale: ShellScale,
@@ -95,7 +96,13 @@ fn paint_widget_box(
     text_of: &dyn Fn(i32) -> Option<String>,
     rows_of: &dyn Fn(i32) -> Option<HostRows>,
 ) -> WolLobbyPaint {
-    let mut paint = paint_box(shell_art, frontend, match_state, rules, rect);
+    let mut paint = paint_box(
+        shell_art,
+        frontend,
+        match_state.presentation_view(),
+        rules,
+        rect,
+    );
     let c = dialogs;
     let Some(root) = c.root_in(dialog) else {
         return paint;
@@ -139,14 +146,14 @@ fn paint_surrender_box(
     shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> WolLobbyPaint {
     use crate::app::input::surrender::{self, BODY, SurrenderButton};
     let layout = surrender::layout(renderer, &frontend.screen);
     let mut paint = paint_box(shell_art, frontend, match_state, rules, layout.dialog);
-    let Some(root) = surrender::root(&match_state.match_presentation) else {
+    let Some(root) = surrender::root(match_state.match_presentation) else {
         return paint;
     };
     let text_of = |id: i32| -> Option<String> {
@@ -160,11 +167,11 @@ fn paint_surrender_box(
     };
     let pressed_of = |id: i32| match id {
         0x5AE => Some(surrender::pressed(
-            &match_state.match_presentation,
+            match_state.match_presentation,
             SurrenderButton::Ok,
         )),
         2 => Some(surrender::pressed(
-            &match_state.match_presentation,
+            match_state.match_presentation,
             SurrenderButton::Cancel,
         )),
         _ => None,
@@ -175,7 +182,7 @@ fn paint_surrender_box(
         pressed_of: Some(&pressed_of),
         ..GuiStyle::default()
     };
-    let gui = match_state.match_presentation.dialog_ui.gui();
+    let gui = match_state.match_presentation.dialog_ui().gui();
     extend(
         &mut paint,
         paint_gui_styled(
@@ -313,7 +320,11 @@ pub(crate) fn paint_wol_verify(
         let parts = crate::app::shell_network_setup::verify_mismatch_parts(&renderer.gpu, message);
         let pressed = verify.ok_pressed();
         let look = super::BoxLook::new(
-            atlas.mode_two_dialog_background(side(frontend, match_state, rules)),
+            atlas.mode_two_dialog_background(side(
+                frontend,
+                match_state.presentation_view(),
+                rules,
+            )),
             POPUP_DEPTHS,
         );
         let ok = |id| pressed && id == crate::ui::wol_shell::BOX_OK;
@@ -342,7 +353,7 @@ pub(crate) fn paint_wol_verify(
     let mut paint = paint_box_on(
         shell_art,
         frontend,
-        match_state,
+        match_state.presentation_view(),
         rules,
         layout.dialog,
         scale,
@@ -425,22 +436,20 @@ pub(crate) fn surrender_draw(
     shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> (
     Option<SurrenderDraw>,
-    crate::app::presentation::window_ui::SurrenderTexts,
+    crate::app::window_ui_surface::SurrenderTexts,
 ) {
-    if match_state.match_presentation.in_game_menu
-        != crate::ui::pause_menu::InGameMenuState::Surrender
-    {
+    if !match_state.surrender_menu_open() {
         return (None, Vec::new());
     }
     let raster = crate::app::presentation::window_ui::dialog_raster(
         renderer,
         &frontend.screen,
-        &match_state.input,
+        match_state.input,
     );
     let frame_raster = renderer
         .bit_font
@@ -460,7 +469,7 @@ pub(crate) fn surrender_draw(
     let gpu = &renderer.gpu;
     // The UI camera follows the world camera's scroll (see the message
     // rows): add it back so the dialog stays at its screen pixels.
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let screen = |instances: &[crate::render::batch::SpriteInstance]| {
         let shifted: Vec<_> = instances
             .iter()
@@ -502,12 +511,12 @@ impl SurrenderDraw {
         pass: &mut wgpu::RenderPass<'a>,
         renderer: &'a RendererState,
         shell_art: &'a ShellArt,
-        frontend: &'a FrontendState,
+        screen: &crate::ui::game_screen::GameScreen,
     ) {
         let batch = &renderer.batch_renderer;
         let (width, height) = (
-            renderer.window_chrome_width(&frontend.screen),
-            renderer.window_chrome_height(&frontend.screen),
+            renderer.window_chrome_width(screen),
+            renderer.window_chrome_height(screen),
         );
         if let (Some((buffer, count)), Some(atlas)) = (&self.controls, shell_art.skirmish_chrome())
         {

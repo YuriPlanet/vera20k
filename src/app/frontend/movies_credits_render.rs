@@ -218,7 +218,7 @@ pub(crate) fn render_playback_list<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 gui,
@@ -249,7 +249,7 @@ pub(crate) fn render_playback_list<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 gui,

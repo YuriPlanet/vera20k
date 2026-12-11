@@ -35,12 +35,11 @@ pub(crate) fn press(
 ) -> SuperWeaponClick {
     if right {
         if input
-            .targeting_mode
-            .as_ref()
+            .targeting_mode()
             .and_then(TargetingMode::as_super_weapon)
             .is_some()
         {
-            input.targeting_mode = None;
+            input.clear_targeting_mode();
         }
         return SuperWeaponClick::None;
     }
@@ -62,12 +61,11 @@ pub(crate) fn press(
     if view.use_ai_targeting || !action.is_some_and(|action| !action.eq_ignore_ascii_case("none")) {
         return SuperWeaponClick::Launch(view.type_id);
     }
-    input.targeting_mode = Some(TargetingMode::SuperWeapon(view.display_name.clone()));
-    input.building_placement_preview = None;
+    input.arm_super_weapon(view.display_name.clone());
     gadgets.disable_cursor_modes();
     SuperWeaponClick::Target
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 #[path = "superweapon_cameo_tests.rs"]
 mod tests;

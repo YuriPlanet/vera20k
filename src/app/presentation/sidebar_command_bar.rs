@@ -5,35 +5,35 @@
 //! (`presentation::sidebar_surface`); its gadgets take it in frame pixels.
 
 use super::*;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::picture_hud::{ChromePieces, covering};
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
+use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::command_bar::{CommandBarLayout, spacer_pieces};
 
-pub(crate) fn layout_and_slots(
+pub fn layout_and_slots(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<(CommandBarLayout, Vec<Option<usize>>)> {
     let art = &current_sidebar_chrome(match_state, rules)?.command_bar;
     let layout = layout_on_frame(
         art,
-        crate::app::state::sidebar_frame(
+        crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
-            &frontend.screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            screen,
+            match_state.match_presentation.sidebar_layout_spec(),
         ),
         match_state
             .match_presentation
-            .sidebar_gadget_state
+            .sidebar().gadgets()
             .command_bar_closed,
     )?;
     let multiplayer = !match_state.session_mode().is_single_player();

@@ -593,10 +593,13 @@ impl LauncherOptionsLayout {
             .filter(|setting| match setting {
                 Setting::Slider(LauncherTrackbarId::GameSpeed) => game_speed,
                 // The clips play in a skirmish only (`app::commander_feedback`),
-                // and Original AI changes only offline games (docs/en/vera-ai.md);
-                // under FF's group a 640x480 page has no row left for either box.
+                // Original AI changes only offline games (docs/en/vera-ai.md),
+                // and Allow cheat codes applies only to offline Skirmish/Campaign;
+                // under FF's group a 640x480 page has no row left for offline boxes.
                 Setting::Checkbox(
-                    LauncherCheckboxId::CommanderFeedback | LauncherCheckboxId::OriginalAi,
+                    LauncherCheckboxId::CommanderFeedback
+                        | LauncherCheckboxId::OriginalAi
+                        | LauncherCheckboxId::AllowCheats,
                 ) => !internet,
                 _ => true,
             })
@@ -1943,6 +1946,7 @@ mod tests {
         for id in [
             LauncherCheckboxId::CommanderFeedback,
             LauncherCheckboxId::OriginalAi,
+            LauncherCheckboxId::AllowCheats,
         ] {
             let has_box = |internet| {
                 in_game((800, 600), Category::Gameplay, internet)

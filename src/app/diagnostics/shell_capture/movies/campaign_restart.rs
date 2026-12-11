@@ -225,13 +225,15 @@ impl RestartCapture {
         // Controlled reachable counter lag; the wallet is unchanged. Preserve
         // this display through warm and cold ordinary saved-game admission.
         let saved_counter = if target == RestartTarget::SavedVictory {
-            let owner = crate::app::input::commands::preferred_local_owner_name(&state.match_state)
+            let owner = crate::app::input::commands::preferred_local_owner_name(
+                &state.match_state.sim_runtime,
+            )
                 .context("campaign credits owner")?;
             let actual = before.money.context("campaign wallet")?[0].max(0);
             let projection = &mut state
                 .match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model;
             projection.displayed_credits_or_seed(&owner, actual);
             let target = if actual == 0 { 1000 } else { 0 };
@@ -326,7 +328,7 @@ impl RestartCapture {
                 state
                     .match_state
                     .match_presentation
-                    .sidebar_projection
+                    .sidebar_mut().projection_mut()
                     .model
                     .advance_credits(owner, *target);
             }
@@ -344,7 +346,7 @@ impl RestartCapture {
                 let warm = state
                     .match_state
                     .match_presentation
-                    .sidebar_projection
+                    .sidebar_mut().projection_mut()
                     .model
                     .displayed_credits_or_seed(owner, *actual);
                 ensure!(
@@ -356,13 +358,13 @@ impl RestartCapture {
                     "warm load changed the wallet"
                 );
                 App::return_to_main_menu(state);
-                state.match_state.match_presentation.sidebar_projection = Default::default();
+                state.match_state.match_presentation.sidebar_mut().reset_projection();
                 crate::app::persistence::commands::try_load_save_file(state, &path)
                     .context("cold counter admission through the menu saved-game loader")?;
                 let cold = state
                     .match_state
                     .match_presentation
-                    .sidebar_projection
+                    .sidebar_mut().projection_mut()
                     .model
                     .displayed_credits_or_seed(owner, *actual);
                 ensure!(
@@ -490,39 +492,56 @@ impl RestartCapture {
     /// A physical left press and release on the sidebar's 0xF2 tab, through
     /// the match's chrome.
     fn click_briefing_tab(state: &mut AppState, route: &mut Vec<Value>, frame: u32) -> Result<()> {
-        use crate::app::input::chrome_input;
         let view = crate::app::presentation::sidebar_render::current_sidebar_view(
             &state.match_state.match_presentation,
         )
         .context("no sidebar view")?;
-        let rect = crate::app::state::sidebar_frame(
+        let rect = crate::app::presentation::sidebar_surface::sidebar_frame(
             &state.platform,
             &state.settings,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation.sidebar_layout_spec,
+            state.match_state.match_presentation.sidebar_layout_spec(),
         )
         .rect_to_frame(view.top_buttons[0].rect);
         let point = [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0];
-        state.match_state.input.cursor_x = point[0];
-        state.match_state.input.cursor_y = point[1];
+        state.match_state.input.set_cursor_position(point[0], point[1]);
         for pressed in [true, false] {
-            chrome_input::mouse_button(state, winit::event::MouseButton::Left, pressed);
+            crate::app::in_game_dispatch::chrome_mouse_button(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.diag,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &mut state.persistence,
+                &mut state.settings,
+                winit::event::MouseButton::Left,
+                pressed,
+            );
         }
-        let presentation = &state.match_state.match_presentation;
+        let menus = &state.match_state.menus;
         ensure!(
-            presentation.in_game_menu == crate::ui::pause_menu::InGameMenuState::MissionBriefing,
+            menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::MissionBriefing,
             "the 0xF2 tab did not open the restate briefing"
         );
         // ALL01UMD.MAP's MISSIONMD Briefing key.
         let expected = state.strings.text("Brief:ALL01md");
         ensure!(
-            presentation.restate_text == expected,
+            menus.restate_text() == expected,
             "the restate briefing did not resolve Brief:ALL01md"
         );
         route.push(
             json!({"frame": frame, "action": "0xF2 tab press and release",
-            "point": point, "text_chars": presentation.restate_text.chars().count()}),
+            "point": point, "text_chars": menus.restate_text().chars().count()}),
         );
         Ok(())
     }
@@ -655,8 +674,8 @@ impl RestartCapture {
                 let expected = state.strings.label("MISSION:Sov2Obj2", "MISSION:Sov2Obj2");
                 let row = state
                     .match_state
-                    .match_presentation
-                    .message_list
+                    .messages
+                    .list()
                     .messages()
                     .iter()
                     .find(|row| row.text == expected);
@@ -700,13 +719,16 @@ impl RestartCapture {
                     Self::simulation_tick(&state.match_state.sim_runtime)? == pause.paused_tick,
                     "B5 advanced the campaign simulation"
                 );
-                let now = crate::app::input::tooltips::now_ms(&state.diag, &state.match_state);
+                let now = crate::app::input::tooltips::now_ms(
+                    &state.diag,
+                    state.match_state.presentation_view(),
+                );
                 if now > pause.deadline_ms + 64 {
                     ensure!(
                         state
                             .match_state
-                            .match_presentation
-                            .message_list
+                            .messages
+                            .list()
                             .messages()
                             .iter()
                             .any(|row| row.text == pause.text),
@@ -723,13 +745,16 @@ impl RestartCapture {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let layout = crate::app::input::pause_menu::current_layout(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
-                        &state.match_state,
+                        &state.frontend.screen,
+                        &state.match_state.sim_runtime,
+                        &state.match_state.match_presentation,
+                        state.match_state.live_network.as_ref(),
+                        &state.match_state.menus,
                         rules,
                         &state.settings,
                     )
@@ -739,7 +764,7 @@ impl RestartCapture {
                         .context("B5 Resume")?;
                     let point = click_in_game(state, rect);
                     ensure!(
-                        !state.match_state.match_presentation.in_game_menu.is_open(),
+                        !state.match_state.menus.is_open(),
                         "Resume did not close B5"
                     );
                     route.push(json!({"frame": frame, "action": "Resume press and release", "point": point}));
@@ -754,8 +779,8 @@ impl RestartCapture {
                 ensure!(
                     !state
                         .match_state
-                        .match_presentation
-                        .message_list
+                        .messages
+                        .list()
                         .messages()
                         .iter()
                         .any(|row| row.text == pause.text),
@@ -980,8 +1005,8 @@ impl RestartCapture {
                         // Hold Alt through the modifier-key owner, as a player's
                         // key edge does; `paused` leaves gameplay's admission
                         // snapshot as it was.
-                        state.platform.modifiers.record_key(
-                            &mut state.match_state.input.hotkey_modifiers,
+                        state.match_state.input.record_modifier_key(
+                            &mut state.platform.modifiers,
                             winit::keyboard::KeyCode::AltLeft,
                             None,
                             true,
@@ -1001,8 +1026,8 @@ impl RestartCapture {
                                 );
                             }
                         }
-                        state.platform.modifiers.record_key(
-                            &mut state.match_state.input.hotkey_modifiers,
+                        state.match_state.input.record_modifier_key(
+                            &mut state.platform.modifiers,
                             winit::keyboard::KeyCode::AltLeft,
                             None,
                             false,
@@ -1071,7 +1096,7 @@ impl RestartCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if state.frontend.screen == GameScreen::MainMenu
                     && state.frontend.shell_message_box.is_none()
@@ -1194,7 +1219,7 @@ impl RestartCapture {
                             );
                         }
                         self.opening_view = Some(
-                            json!({"incoming_global0":true,"bookmarks":views.saved_cells(),"tactical_view":crate::app::input::camera::saved_tactical_view(&state.platform, &state.renderer, &state.frontend.screen, &state.match_state, &state.settings)}),
+                            json!({"incoming_global0":true,"bookmarks":views.saved_cells(),"tactical_view":crate::app::input::camera::saved_tactical_view(&state.platform, &state.renderer, &state.frontend.screen, &state.match_state.input, state.match_state.match_presentation.sidebar_layout_spec(), &state.settings)}),
                         );
                     }
                     if self.target == RestartTarget::InheritedTimerVictory {
@@ -1254,8 +1279,8 @@ impl RestartCapture {
         phase: &str,
     ) {
         self.objective_observations.push(json!({"phase": phase,
-            "wall_ms": crate::app::input::tooltips::now_ms(diag, match_state), "tick": Self::simulation_tick(&match_state.sim_runtime).ok(),
-            "rows": match_state.match_presentation.message_list.messages().iter()
+            "wall_ms": crate::app::input::tooltips::now_ms(diag, match_state.presentation_view()), "tick": Self::simulation_tick(&match_state.sim_runtime).ok(),
+            "rows": match_state.messages.list().messages().iter()
                 .map(|row| json!({"text": row.text, "deadline_ms": row.deadline_ms})).collect::<Vec<_>>() }));
     }
 
@@ -1297,13 +1322,14 @@ impl RestartCapture {
         Ok(match self.target {
             RestartTarget::AbortShown => {
                 self.step == Step::Settling(0)
-                    && match_state.match_presentation.in_game_menu
-                        == crate::ui::pause_menu::InGameMenuState::AbortConfirm
+                    && match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::AbortConfirm
                     && crate::app::input::abort::current_abort_layout(
                         platform,
                         renderer,
-                        frontend,
-                        match_state,
+                        &frontend.screen,
+                        &match_state.sim_runtime,
+                        &match_state.match_presentation,
+                        &match_state.menus,
                         rules,
                         settings,
                     )
@@ -1321,7 +1347,7 @@ impl RestartCapture {
             }
             RestartTarget::Restate => {
                 self.step == Step::Settling(0)
-                    && match_state.match_presentation.in_game_menu
+                    && match_state.menus.in_game_menu()
                         == crate::ui::pause_menu::InGameMenuState::MissionBriefing
             }
             RestartTarget::AbortRestarted

@@ -219,7 +219,7 @@ fn near_failure_returns_before_the_null_setter_and_guard_queue() {
     order_walk(&mut sim, &rules, id, (11, 10));
     sim.infantry_stop_driver(id, &rules).unwrap();
     // 0x4D40A6..0x4D40D4: Chebyshev 1 to a non-structural target returns.
-    sim.finish_find_path_failure(
+    sim.finish_find_path_failure_for_test(
         id,
         DriveCoord::cell(11, 10, 0),
         &rules,

@@ -12,7 +12,6 @@ use crate::map::rmg::{SeedDescription, saved_seeds};
 use crate::ui::skirmish_shell::{
     SavedSeedLayout, SavedSeedOutcome, SavedSeedPrompt, SavedSeedPromptPurpose,
 };
-use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -27,9 +26,7 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 
 /// The rows a saved-file browser's list shows on `layout`.
-pub(super) fn saved_browser_rows(layout: &SavedSeedLayout) -> usize {
-    ShellListGeometry::new(layout.list, 0, 0, ListMetrics::scaled(layout.scale)).visible_rows
-}
+pub(super) use crate::app::frontend::shell_layout::saved_browser_rows;
 
 impl App {
     fn saved_seed_browser(
@@ -46,7 +43,9 @@ impl App {
         let browser = frontend.skirmish_shell_state.saved_seed_browser.as_ref()?;
         Some(shell_layout::saved_seed_layout(
             renderer,
-            frontend,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
             browser.mode,
         ))
     }
@@ -70,7 +69,9 @@ impl App {
         let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
         let rows = saved_browser_rows(&shell_layout::saved_seed_layout(
             renderer,
-            frontend,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
             mode,
         ));
         let time = saved_seeds::new_slot_file_time(crate::util::time::SystemTime::now());
@@ -101,18 +102,7 @@ impl App {
         body: String,
         confirm: bool,
     ) -> SavedSeedPrompt<I> {
-        let affirmative = if confirm {
-            strings.label("TXT_YES", "Yes")
-        } else {
-            strings.label("TXT_OK", "OK")
-        };
-        let negative = confirm.then(|| strings.label("TXT_NO", "No"));
-        SavedSeedPrompt {
-            purpose,
-            body,
-            affirmative,
-            negative,
-        }
+        crate::app::frontend::shell_layout::saved_browser_prompt(strings, purpose, body, confirm)
     }
 
     fn show_saved_seed_prompt(
@@ -220,7 +210,9 @@ impl App {
                 Self::refresh_saved_random_maps(game_config, renderer, frontend);
                 let layout = shell_layout::saved_seed_layout(
                     renderer,
-                    frontend,
+                    &frontend.screen,
+                    frontend.shell_route,
+                    &frontend.skirmish_shell_state,
                     SavedSeedMode::Delete,
                 );
                 let rows = saved_browser_rows(&layout);

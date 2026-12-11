@@ -53,14 +53,14 @@ mod lookup;
 pub mod sections;
 pub mod sound_names;
 
+pub use general::DEFAULT_MISSING_CAMEO;
 pub use general::GeneralRules;
+pub(crate) use general::default_missing_cameo;
 pub use general::{
     DEFAULT_AMBIENT_CHANGE_RATE, DEFAULT_AMBIENT_CHANGE_STEP, DEFAULT_MAXIMUM_CHEER_RATE,
     DEFAULT_SURVIVOR_DIVISORS, ambient_change_terms, default_fog_rate, default_shroud_rate,
     read_cliff_back_impassability,
 };
-#[cfg(feature = "phobos")]
-pub use general::{DEFAULT_MISSING_CAMEO, default_missing_cameo};
 pub use sections::{
     BridgeRules, DetailRules, DifficultyRules, ElevationModel, GarrisonRules, GeneralBuildingTypes,
     ParadropList, PrismSupportRules, ProductionRules, RadiationRules,
@@ -893,8 +893,9 @@ pub struct RuleSet {
     pub power_plant_enhancer: crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals,
     /// Phobos `[CombatDamage]` airburst/splits defaults, consumed by the
     /// projectile emitter's nullable type keys.
-    #[cfg(feature = "phobos")]
     pub phobos_airburst: crate::rules::phobos_airburst::PhobosAirburstGlobals,
+    /// Phobos `[CombatDamage]` shrapnel defaults.
+    pub phobos_globals: crate::rules::phobos_globals::PhobosGlobals,
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` names, in `[Sides]` order.
     side_sw_sidebar_art: Vec<crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt>,
     /// Effective side for each country after `[Sides]` membership and the
@@ -1127,7 +1128,6 @@ pub struct RuleSet {
     #[cfg(feature = "phobos")]
     pub invulnerability_globals: crate::rules::invulnerability_rules::InvulnerabilityGlobals,
     /// Phobos `[General]` warhead animation defaults.
-    #[cfg(feature = "phobos")]
     pub phobos_warhead_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals,
     /// Phobos `[DigitalDisplayTypes]` catalog, read per Rules pass by the
     /// ordered Process owner. Empty when no game data registers it.

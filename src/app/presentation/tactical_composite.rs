@@ -25,7 +25,7 @@
 
 /// How often a draw composites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CompositeCadence {
+pub enum CompositeCadence {
     /// Offline play: once per Main_Tick.
     PerMainTick,
     /// Network matches and capture drivers: once per draw.
@@ -39,7 +39,7 @@ const MAX_STEPS_PER_DRAW: u64 = 8;
 
 /// The Main_Tick count and the composites already drawn for it.
 #[derive(Debug, Default)]
-pub(crate) struct TacticalComposite {
+pub struct TacticalComposite {
     ticks: u64,
     shown: u64,
     clock_ms: u64,
@@ -48,7 +48,7 @@ pub(crate) struct TacticalComposite {
 
 impl TacticalComposite {
     /// A Main_Tick ran: an admitted Logic pass or a paced scenario-pause pass.
-    pub(crate) fn note_main_tick(&mut self) {
+    pub fn note_main_tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
     }
 
@@ -76,7 +76,7 @@ impl TacticalComposite {
 
     /// The Main_Ticks counted so far: a picture drawn before the latest one
     /// owes a composite.
-    pub(crate) fn ticks(&self) -> u64 {
+    pub fn ticks(&self) -> u64 {
         self.ticks
     }
 
@@ -93,7 +93,7 @@ impl TacticalComposite {
     }
 
     /// Whether another composite would move the last draw's picture.
-    pub(crate) fn animated(&self) -> bool {
+    pub fn animated(&self) -> bool {
         self.animated
     }
 }

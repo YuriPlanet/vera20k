@@ -111,6 +111,7 @@ Supported extensions:
 - [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` output boosts, `PowerPlant.DamageFactor` and placement range rings)
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` per warhead and globally, and the airborne `DamageSelf` fix)
 - [Projectile gravity](phobos-projectile-gravity.md) (`[Projectile] Gravity=` per projectile type)
+- [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` catalog, warhead and TechnoType attach lists, stat multipliers, tint, discard conditions, expire/revenge/reflect weapons and the weapon-side gates)
@@ -118,10 +119,11 @@ Supported extensions:
 - [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` behind `[Phobos] ShowFlashOnSelecting`)
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md) (`Locomotor=Drive` and friends beside the braced CLSIDs)
 - [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` per TechnoType, `AirstrikeTargets` per warhead, and object targets for non-buildings)
-- [Alternate fire FLH](phobos-alternate-flh.md) (six ports including `AlternateFLH5`, `AlternateFLH.OnTurret`/`ApplyVehicle`, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`, and nested open-topped passengers)
+- [Alternate fire FLH](phobos-alternate-flh.md) (Phobos' port list with `AlternateFLH5` and up, `AlternateFLH.OnTurret`/`ApplyVehicle`, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`, and nested open-topped passengers)
 - [Building-provided self-heal](phobos-self-heal.md) (caps, player-control/ally sharing, `SelfHealGainType` and custom `Pips.SelfHeal.*` frames/offsets)
 - [Radar invisibility by house](phobos-radar-invisible-to-house.md) (`RadarInvisibleToHouse` limits stock `RadarInvisible`'s hidden pixels to chosen house buckets)
 - [Building start facing](phobos-building-start-facing.md) (`BuildingStartFacing`/`BuildingStartFacing.Random` globally and `StartFacing`/`StartFacing.Random` per building type)
+- [Crate improvements](phobos-crate-improvements.md) (`CrateOnlyOnLand`, `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold` and a vehicle type's `CrateGoodie.RerollChance`)
 - [Targeting over-optimization switch](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` makes a ring scan visit every ring instead of stopping at `radius/4` or `radius/2`)
 
 ## Original project and authors

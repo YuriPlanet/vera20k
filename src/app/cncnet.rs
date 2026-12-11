@@ -150,11 +150,13 @@ fn running_match_result(
     sim: Option<&crate::sim::world::Simulation>,
 ) -> Option<(ExternalMatchResult, Option<Vec<String>>)> {
     let sim = sim.filter(|sim| sim.session().started())?;
-    let local = sim
-        .session()
-        .current_house()
-        .and_then(|owner| sim.houses().get(&owner));
+    let local_owner = sim.session().current_house();
+    let local_observer = local_owner.is_some_and(|owner| sim.session().is_observer_house(owner));
+    let local = local_owner.and_then(|owner| sim.houses().get(&owner));
     let result = match (result, local) {
+        (ExternalMatchResult::Quit | ExternalMatchResult::Disconnected, _) if local_observer => {
+            result
+        }
         (ExternalMatchResult::Quit | ExternalMatchResult::Disconnected, Some(house))
             if house.has_won() =>
         {
@@ -611,7 +613,7 @@ impl App {
                             direct.local_port,
                             request.game_speed
                         );
-                        return crate::app::lan_service::begin_direct_spawn(
+                        return crate::app::lan_service_driver::begin_direct_spawn(
                             state.config.game_config(),
                             &mut state.frontend,
                             &state.shell_layout,
@@ -639,7 +641,7 @@ impl App {
                 let mode = network.session.mode.override_file.clone();
                 // A room's rules digest is compared once its official rules
                 // are in (`begin_spawned_match`).
-                crate::app::shell_wol::begin_spawned_match(
+                crate::app::shell_wol_driver::begin_spawned_match(
                     state,
                     network.session,
                     relay,
@@ -672,7 +674,7 @@ impl App {
             expected.rules_digest = None;
         }
         let checked = expected.mismatch(
-            &crate::app::shell_network_setup::agreement::version(),
+            &crate::app::network_build_version(),
             || {
                 let session = session.context("launch has no game mode")?;
                 process_assets
@@ -812,9 +814,19 @@ impl App {
             ExternalMatchResult::Quit,
         );
         crate::web::request_exit(state.external_launch.error());
-        crate::app::shell_wol::discard_spawned_visit(&mut state.frontend);
+        crate::app::shell_wol_driver::discard_spawned_visit(&mut state.frontend);
         if state.match_state.lan_service.is_some() {
-            crate::app::lan_service::close(&state.frontend, &mut state.match_state);
+            let fallback_name = state
+                .frontend
+                .multiplayer_shell_runtime
+                .local_participant()
+                .name;
+            crate::app::lan_service::close(
+                &mut state.match_state.lan_service,
+                state.match_state.live_network.as_mut(),
+                &state.match_state.session,
+                &fallback_name,
+            );
         }
         if state.match_state.session.network_return_context().is_some() {
             state.match_state.session.leave_network();
@@ -912,7 +924,8 @@ impl App {
                     || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                     || crate::app::match_runtime::network_failure::pending(
                         &state.frontend.screen,
-                        &state.match_state,
+                        state.match_state.frame_stopped,
+                        &state.match_state.sim_runtime,
                     )
                 {
                     return false;
@@ -941,7 +954,7 @@ impl App {
                     &mut state.settings,
                     crate::ui::pause_menu::InGameMenuState::AbortConfirm,
                 );
-                let secondary = state.match_state.match_presentation.abort_secondary;
+                let secondary = state.match_state.menus.abort_secondary();
                 match action {
                     SpawnAction::Leave => {
                         log::info!(
@@ -951,7 +964,7 @@ impl App {
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
-                        crate::app::input::abort::activate(
+                        crate::app::menus_driver::activate_abort(
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
@@ -977,7 +990,7 @@ impl App {
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
-                        crate::app::input::abort::activate(
+                        crate::app::menus_driver::activate_abort(
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
@@ -1095,7 +1108,7 @@ impl App {
         }
         external_launch.record_result(|| {
             // A watcher has no result: the followed player's is not its own.
-            if crate::app::match_runtime::watching::active(match_state) {
+            if match_state.is_watching() {
                 return None;
             }
             let sim = match_state
@@ -1265,5 +1278,32 @@ mod tests {
         assert!(opponents_left(&launch, &[0, 1]));
         // Only the ally remains with the local player: still opponents gone.
         assert!(opponents_left(&launch, &[0]));
+    }
+
+    #[test]
+    fn seated_observer_quit_keeps_quit_instead_of_lost() {
+        use crate::sim::house_state::HouseState;
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::with_seed(17);
+        let observer = sim.intern("Observer");
+        sim.register_house(HouseState::new(observer, 0, Some(observer), true, 0, 10));
+        sim.houses_mut_for_test()
+            .get_mut(&observer)
+            .unwrap()
+            .set_is_defeated_for_test(true);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(observer));
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![observer]);
+        sim.publish_scenario_started();
+
+        let session = crate::app::match_runtime::session::MatchSession::default();
+        let (quit, _) =
+            running_match_result(ExternalMatchResult::Quit, &session, Some(&sim)).unwrap();
+        assert_eq!(quit, ExternalMatchResult::Quit);
+        let (disc, _) =
+            running_match_result(ExternalMatchResult::Disconnected, &session, Some(&sim)).unwrap();
+        assert_eq!(disc, ExternalMatchResult::Disconnected);
     }
 }

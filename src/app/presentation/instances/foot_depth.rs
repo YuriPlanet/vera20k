@@ -114,10 +114,10 @@ pub(crate) struct DepthWorld<'a> {
 }
 
 impl<'a> DepthWorld<'a> {
-    pub(crate) fn of(sim_runtime: &'a SimHost) -> Self {
+    pub(crate) fn of(sim_runtime: &'a SimHost, frame: Option<&'a PresentationFrame>) -> Self {
         Self {
             runtime: sim_runtime.presentation(),
-            frame: sim_runtime.frame(),
+            frame,
         }
     }
 }
@@ -126,12 +126,13 @@ impl<'a> DepthWorld<'a> {
 /// SHP infantry and aircraft never pass through this Unit vtable slot +0x55C.
 pub(crate) fn unit_bridge_split(
     sim_runtime: &SimHost,
+    frame: Option<&PresentationFrame>,
     entity: &ObjectRecord,
     unloading_body: bool,
     draw_coord: [i32; 3],
 ) -> bool {
     unit_bridge_split_in(
-        DepthWorld::of(sim_runtime),
+        DepthWorld::of(sim_runtime, frame),
         entity,
         unloading_body,
         Some(draw_coord),
@@ -307,12 +308,13 @@ pub(super) fn shp_z_adjust(
 /// instead of changing the simulation.
 pub(crate) fn unit_z_adjust(
     sim_runtime: &SimHost,
+    frame: Option<&PresentationFrame>,
     entity: &ObjectRecord,
     unloading_body: bool,
     draw_coord: Option<[i32; 3]>,
 ) -> i32 {
     unit_z_adjust_in(
-        DepthWorld::of(sim_runtime),
+        DepthWorld::of(sim_runtime, frame),
         entity,
         unloading_body,
         draw_coord,

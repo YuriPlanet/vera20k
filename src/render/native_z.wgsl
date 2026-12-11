@@ -15,6 +15,13 @@ fn decoded_native_z(depth: f32) -> i32 {
     return i32(round(depth * 65535.0));
 }
 
+// The scratch that snapshots Depth32Float stores its float bits in an R32Uint
+// attachment: swapchain-format device caps on OpenGL compatibility mode offer
+// no float colour target, and the bit pattern round-trips exactly.
+fn decoded_native_z_bits(depth_bits: u32) -> i32 {
+    return decoded_native_z(bitcast<f32>(depth_bits));
+}
+
 // The world row whose Z is the seed's 32768: the view's top row `view_top`
 // (camera_pos.y + native_z_origin_y, the Z buffer's row 0) less the rows the
 // seed has panned (`native_z::ZSeed`). Z rows count from it; clips keep the

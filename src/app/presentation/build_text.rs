@@ -15,11 +15,11 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::phobos_version;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
 use crate::rules::ruleset::RuleSet;
 use crate::ui::game_screen::GameScreen;
@@ -67,7 +67,7 @@ pub(crate) fn build_instances(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
@@ -82,7 +82,7 @@ pub(crate) fn build_instances(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     // Screen-space lanes add back the world camera the UI shader subtracts,
@@ -91,7 +91,8 @@ pub(crate) fn build_instances(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let font = &renderer.bit_font;

@@ -88,8 +88,9 @@ pub(super) fn emit_projectile_shrapnel(
     let source_owner = firer.map(|source| source.owner());
     let center_rx = crate::util::lepton::lepton_to_cell(location.x);
     let center_ry = crate::util::lepton::lepton_to_cell(location.y);
-    // 46A3D6..46A406: GetCell's first ground object must exist and must not
-    // be a Building. Terrain can admit the parent and be a later ring target.
+    // `46A3D6..46A406`: GetCell's first ground object decides admission. The
+    // stock arm refuses empty cells and Buildings; Phobos `Shrapnel.*` widens
+    // that below. Terrain can admit the parent and be a later ring target.
     let bullet_cell = match world.map.resolved_terrain.as_ref() {
         Some(terrain) => {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -109,22 +110,59 @@ pub(super) fn emit_projectile_shrapnel(
             .ok()
             .zip(u16::try_from(center_ry).ok()),
     };
+    // Phobos `BulletClass_Shrapnel_Forced @ 0x46A3D6`
+    // (`Ext/Bullet/Hooks.cpp:252-282`) replaces the stock admission: an empty
+    // cell is admitted only when `Shrapnel.AffectsGround`, which falls back to
+    // the `[CombatDamage]` global. That global is a `Valueable<bool>` defaulting
+    // to `no` (`Ext/Rules/Body.h:464-465`), so an unset key keeps the stock
+    // refusal.
+    let phobos = rules.phobos();
+    let affects_ground = phobos
+        && parent_projectile
+            .shrapnel_affects_ground
+            .unwrap_or(rules.phobos_globals.shrapnel_affects_ground);
+    let affects_buildings = phobos
+        && parent_projectile
+            .shrapnel_affects_buildings
+            .unwrap_or(rules.phobos_globals.shrapnel_affects_buildings);
+    // `Hooks.cpp:262-279`: a building head is admitted only under
+    // `Shrapnel.AffectsBuildings` and becomes the emission's
+    // `InitialTargetBuilding`, which the ring never targets again.
+    let mut initial_target_building = None;
     let admitted = match ground_head(
         &world.substrate.occupancy,
         &world.terrain_objects,
         bullet_cell,
     ) {
-        Some(crate::sim::occupancy::CellObjectMember::Entity(id)) => world
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|object| object.category() != EntityCategory::Structure),
+        Some(crate::sim::occupancy::CellObjectMember::Entity(id)) => {
+            match world.substrate.entities.get(id) {
+                Some(object) if object.category() == EntityCategory::Structure => {
+                    initial_target_building = affects_buildings.then_some(id);
+                    affects_buildings
+                }
+                Some(_) => true,
+                None => false,
+            }
+        }
         Some(crate::sim::occupancy::CellObjectMember::Terrain(_)) => true,
-        None => false,
+        None => affects_ground,
     };
     if !admitted {
         return;
     }
+    let ignore_hit_buildings = phobos
+        && parent_projectile
+            .shrapnel_ignore_hit_buildings
+            .unwrap_or(rules.phobos_globals.shrapnel_ignore_hit_buildings);
+    // `Hooks.cpp:260,348-349`: one emission's previously hit buildings.
+    let mut targets_to_ignore: Vec<u64> = Vec::new();
+    // `Hooks.cpp:309`: replaces the stock alliance test with the shrapnel
+    // weapon's own targeting admission.
+    let use_weapon_targeting = phobos
+        && parent_projectile
+            .shrapnel_use_weapon_targeting
+            .unwrap_or(rules.phobos_globals.shrapnel_use_weapon_targeting);
+    let child_warhead = rules.warhead(child_warhead_name);
 
     let construct = |world: &mut Simulation,
                      target: ProjectileTarget,
@@ -233,11 +271,10 @@ pub(super) fn emit_projectile_shrapnel(
                 flak_scatter: child_projectile.flak_scatter,
                 anti_air: child_projectile.aa,
                 airburst: child_projectile.airburst,
-                explodes_airburst: Some(child_projectile.airburst_arm()),
+                explodes_airburst: Some(child_projectile.airburst_arm(rules.phobos())),
                 inaccurate: child_projectile.inaccurate,
                 floater: child_projectile.floater,
-                #[cfg(feature = "phobos")]
-                gravity: child_projectile.gravity(),
+                gravity: child_projectile.gravity(rules.phobos()),
                 elasticity_bits: child_projectile.elasticity.to_bits(),
                 arcing: child_projectile.arcing,
                 subject_to_solid: rules.ares() && child_projectile.bullet_type_ext.subject_to_solid,
@@ -255,7 +292,7 @@ pub(super) fn emit_projectile_shrapnel(
                     ry,
                 );
             }
-            let _ = laser::create(
+            let _ = laser::create_with_options(
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
@@ -269,6 +306,7 @@ pub(super) fn emit_projectile_shrapnel(
                 0,
                 child_weapon,
                 Some(location),
+                true,
             );
         }
         if child_weapon.is_electric_bolt {
@@ -333,19 +371,77 @@ pub(super) fn emit_projectile_shrapnel(
                 let Some(target) = world.substrate.entities.get(id) else {
                     continue;
                 };
-                if source_owner.is_some_and(|owner| {
-                    world
-                        .house_alliances
-                        .is_allied(&world.interner, owner, target.owner())
-                }) {
+                let is_building = target.category() == EntityCategory::Structure;
+                if is_building {
+                    // `Hooks.cpp:297-305`: never the emission's own building
+                    // head, and not a building another child already hit when
+                    // `Shrapnel.IgnoreHitBuildings` is on.
+                    if Some(id) == initial_target_building {
+                        continue;
+                    }
+                    if ignore_hit_buildings && targets_to_ignore.contains(&id) {
+                        continue;
+                    }
+                }
+                let admitted = if use_weapon_targeting {
+                    source_owner.is_some_and(|owner| {
+                        child_warhead.is_some_and(|warhead| {
+                            super::phobos_airburst::weapon_picking_allows(
+                                &world.substrate.occupancy,
+                                &world.substrate.entities,
+                                &world.interner,
+                                &world.terrain_objects,
+                                &world.house_alliances,
+                                &world.houses,
+                                world.map.resolved_terrain.as_ref(),
+                                rules,
+                                detonation.source_id,
+                                owner,
+                                child_weapon,
+                                warhead,
+                                id,
+                            )
+                        })
+                    })
+                } else {
+                    !source_owner.is_some_and(|owner| {
+                        world
+                            .house_alliances
+                            .is_allied(&world.interner, owner, target.owner())
+                    })
+                };
+                if !admitted {
                     continue;
+                }
+                // `Hooks.cpp:348-349`: record after every other test passed.
+                if is_building && ignore_hit_buildings {
+                    targets_to_ignore.push(id);
                 }
                 ProjectileTarget::Entity(id)
             }
-            // 46A4D7 reads the literal head; Terrain's owner virtual4104A0
+            // 46A4D7 reads the literal head; Terrain's owner virtual 4104A0
             // returns null, so House4F9A90 rejects alliance, not the target.
-            // No Techno, LegalTarget or health filter belongs in this walk.
+            // `UseWeaponTargeting` still applies Phobos' Terrain gates:
+            // LegalTarget/Verses always, cell eligibility unless the weapon
+            // derives `SkipWeaponPicking`.
             Some(crate::sim::occupancy::CellObjectMember::Terrain(id)) => {
+                if use_weapon_targeting
+                    && !child_warhead.is_some_and(|warhead| {
+                        super::phobos_airburst::terrain_picking_allows(
+                            &world.substrate.occupancy,
+                            &world.interner,
+                            &world.terrain_objects,
+                            world.map.resolved_terrain.as_ref(),
+                            rules,
+                            child_weapon,
+                            warhead,
+                            id,
+                            true,
+                        )
+                    })
+                {
+                    continue;
+                }
                 ProjectileTarget::Terrain(id)
             }
             None => continue,
@@ -387,3 +483,7 @@ pub(super) fn emit_projectile_shrapnel(
         emitted += 1;
     }
 }
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "phobos_shrapnel_trigger_tests.rs"]
+mod trigger_tests;

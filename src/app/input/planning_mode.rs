@@ -2,14 +2,13 @@
 //! Native PlanMgr6379C0/637A10, command536750 and connect63AD50.
 
 use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::input::dispatch::selected_in_order;
+use crate::app::input::commands::CommandBus;
+use crate::app::input::dispatch::{SelectionCtx, selected_in_order};
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyResolution};
-use crate::app::input::state::MatchInputState;
+use crate::app::input::messages::MessageCtx;
+use crate::app::input::state::{BandBoxState, MatchInputState};
 use crate::app::match_audio::MatchAudioState;
-use crate::app::match_runtime::sim_host::SimWrite;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -17,24 +16,20 @@ use crate::app::ui_sound::UiSounds;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandEnvelope;
-use crate::sim::selection::SelectionState;
 use crate::sim::world::{
     ClientWorld, PlanningAppendMessage, PlanningPressRefusal, PlanningSelectionCheck,
 };
 use crate::ui::game_screen::GameScreen;
+use crate::ui::sidebar::SidebarChromeLayoutSpec;
 use winit::event::ElementState;
 use winit::keyboard::KeyCode;
 
 /// The local house's PLANCOMMIT that leaving Planning Mode issues
 /// (Planning__EndMode ->637A10), stamped for the current tick.
-pub(crate) fn plan_commit_command(sim: ClientWorld<'_>) -> Option<CommandEnvelope> {
-    let owner = sim.control_projection().local_command_house()?;
-    let record = sim.encode_plan_commit_record(owner)?;
-    Some(CommandEnvelope::synchronized(record, sim.session().tick()))
-}
+pub use crate::app::match_runtime::deferred_effects::plan_commit_command;
 
 #[derive(Debug, Default)]
-pub(crate) struct PlanningInputState {
+pub struct PlanningInputState {
     active: bool,
     key: Option<KeyCode>,
     /// AC4C08: one refusal message and ScoldSound per PlanMgr637270 pass.
@@ -63,32 +58,32 @@ pub(crate) struct PlanningInputState {
 }
 
 impl PlanningInputState {
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.active
     }
-    pub(crate) fn highlighted_node(&self) -> Option<u64> {
+    pub fn highlighted_node(&self) -> Option<u64> {
         self.highlighted_node
     }
     /// Planning__ExecuteEvent's delete hands the local house's highlight to
     /// the deleted node's first member successor (0x006380EE); the node's
     /// destructor clears a highlight on the node itself.
-    pub(crate) fn node_deleted(&mut self, node_id: u64, next_node: Option<u64>) {
+    pub fn node_deleted(&mut self, node_id: u64, next_node: Option<u64>) {
         if next_node.is_some() {
             self.highlighted_node = next_node;
         } else if self.highlighted_node == Some(node_id) {
             self.highlighted_node = None;
         }
     }
-    pub(crate) fn owns_key(&self, key: KeyCode) -> bool {
+    pub fn owns_key(&self, key: KeyCode) -> bool {
         self.key == Some(key)
     }
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         *self = Self::default();
     }
     /// Install supplied state for local-handler comparison fixtures. Player
     /// load uses reset; it does not restore active YR planning.
-    #[cfg(test)]
-    pub(crate) fn restore_active(&mut self, active: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restore_active(&mut self, active: bool) {
         *self = Self {
             active,
             ..Self::default()
@@ -99,12 +94,12 @@ impl PlanningInputState {
     /// House4FC1EE. Return the native OutList event to the caller's existing
     /// scheduler; a House visit must admit it before this frame's dispatch.
     /// Original gamemd controls: tools/spatial_oracle/planning_local_defeat.
-    pub(crate) fn set_active(
+    pub fn set_active(
         &mut self,
         active: bool,
         sim: Option<ClientWorld<'_>>,
         rules: Option<&RuleSet>,
-        selection: &mut SelectionState,
+        selection: &mut BandBoxState,
         sounds: &mut SoundEventQueue,
     ) -> Option<CommandEnvelope> {
         // Command536750 ->731A50 rejects entry after Session+300 is set.
@@ -257,41 +252,29 @@ impl PlanningInputState {
     }
 }
 
-pub(crate) fn key_edge(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+pub fn key_edge(
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     resolution: HotkeyResolution,
     key: KeyCode,
     edge: ElementState,
     repeat: bool,
 ) -> bool {
     let planning = resolution == HotkeyResolution::Command(HotkeyCommand::PlanningMode);
-    let Some(active) =
-        match_state
-            .input
-            .planning
-            .key_transition(planning, key, edge.is_pressed(), repeat)
+    let Some(active) = input
+        .planning
+        .key_transition(planning, key, edge.is_pressed(), repeat)
     else {
         return false;
     };
     // PlanningModeCommandClass::Execute 0x00536750 passes CL=0 (keyboard).
     set_active(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
+        input,
+        bus,
+        match_audio,
         strings,
-        settings,
         active,
         (!repeat).then_some(false),
     );
@@ -300,36 +283,19 @@ pub(crate) fn key_edge(
 
 /// TabClass::Action 0x006D07B4/0x006D07BE passes CL=1 (the command-bar
 /// button); the retail hotkey route is the keyboard's.
-pub(crate) fn toggle(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+pub fn toggle(
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     button: bool,
 ) {
-    let active = !match_state.input.planning.active();
-    set_active(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        settings,
-        active,
-        Some(button),
-    );
+    let active = !input.planning.active();
+    set_active(input, bus, match_audio, strings, active, Some(button));
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum PlanningRefusal {
+pub enum PlanningRefusal {
     Guard,
     Stop,
     Scatter,
@@ -371,99 +337,74 @@ impl PlanningRefusal {
 /// Guard730D60 ->63A0D0, 639130, the append 638120 and PlanMgr637270 share
 /// AC4C08, silent730A90 duration1E0, and Rules+700 ScoldSound.
 /// ClickedEvent6FFE00 ->639FD0 shares them too and scolds once more:
-/// [`refuse_clicked_event`].
-pub(crate) fn refuse(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+/// [`refuse_clicked_event_with`].
+pub fn refuse_with(
+    planning: &mut PlanningInputState,
+    ctx: &mut MessageCtx<'_>,
+    rules: Option<&RuleSet>,
+    match_audio: &mut MatchAudioState,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     action: PlanningRefusal,
 ) {
     let Some(csf_key) = action.csf_key() else {
         return;
     };
-    if !match_state.input.planning.admit_refusal() {
+    if !planning.admit_refusal() {
         return;
     }
-    crate::app::input::messages::post_planning_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        settings,
-        csf_key,
-    );
+    crate::app::input::messages::post_planning_message(ctx, strings, csf_key);
     let sound =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-            .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
-    ui_sound(&mut match_state.match_audio, sound);
+        rules.and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
+    ui_sound(match_audio, sound);
+}
+
+fn refuse_bus(
+    planning: &mut PlanningInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
+    strings: &Strings,
+    action: PlanningRefusal,
+) {
+    let mut ctx = bus.message_ctx();
+    let rules = ctx.rules;
+    refuse_with(planning, &mut ctx, rules, match_audio, strings, action);
 }
 
 /// ClickedEvent6FFE00 ->639FD0 for the Stop, Scatter and Deploy keys: the
-/// latched message of [`refuse`], and an unlatched second ScoldSound on every
+/// latched message of [`refuse_with`], and an unlatched second ScoldSound on every
 /// call. The Stop and Scatter walks end at their first refusal
 /// (`0x00730EF5`, ScatterSelectedObjects `0x00730FE0`), one call; the Deploy
 /// walk goes on (`0x00730D1D`), one call per object it admits.
-pub(crate) fn refuse_clicked_event(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+pub fn refuse_clicked_event_with(
+    planning: &mut PlanningInputState,
+    ctx: &mut MessageCtx<'_>,
+    rules: Option<&RuleSet>,
+    match_audio: &mut MatchAudioState,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     action: PlanningRefusal,
     calls: usize,
 ) {
     let Some(csf_key) = action.csf_key() else {
         return;
     };
-    let (posts, scolds) = match_state.input.planning.clicked_event_refusal(calls);
+    let (posts, scolds) = planning.clicked_event_refusal(calls);
     if posts {
-        crate::app::input::messages::post_planning_message(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            settings,
-            csf_key,
-        );
+        crate::app::input::messages::post_planning_message(ctx, strings, csf_key);
     }
     let sound =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-            .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
+        rules.and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
     for _ in 0..scolds {
-        ui_sound(&mut match_state.match_audio, sound.clone());
+        ui_sound(match_audio, sound.clone());
     }
 }
 
 /// A sim lifecycle output of the append 0x00638120 for `owner`; only the
 /// local house's are shown (event house == PlayerPtr, 0x0063814C).
-pub(crate) fn append_output(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+pub fn append_output(
+    input: &mut MatchInputState,
+    ctx: &mut MessageCtx<'_>,
+    match_audio: &mut MatchAudioState,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     local: bool,
     message: PlanningAppendMessage,
     frame_pass: bool,
@@ -472,18 +413,15 @@ pub(crate) fn append_output(
         return;
     }
     if frame_pass {
-        match_state.input.planning.frame_pass_message = Some(message);
+        input.planning.frame_pass_message = Some(message);
     } else {
-        refuse(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+        let rules = ctx.rules;
+        refuse_with(
+            &mut input.planning,
+            ctx,
+            rules,
+            match_audio,
             strings,
-            settings,
             PlanningRefusal::Append(message),
         );
     }
@@ -498,110 +436,41 @@ pub(crate) fn append_output(
 /// VERA's shared unselect owner (0x0048DC90) also runs. Trigger: a selected
 /// beacon when a planned terminal order or fifteenth node executes. Effect:
 /// the beacon is deselected too. Frequency: rare.
-pub(crate) fn frame_pass(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    let empty = selected_planning_actors(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-    )
-    .is_empty();
-    if let Some(message) = match_state.input.planning.begin_frame_pass(empty) {
-        crate::app::input::dispatch::unselect_all(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+pub fn frame_pass(ctx: &mut SelectionCtx<'_>, strings: &Strings, sounds: &mut UiSounds) {
+    let empty = selected_planning_actors(ctx.input, ctx.bus.sim_runtime, ctx.bus.rules()).is_empty();
+    if let Some(message) = ctx.input.planning.begin_frame_pass(empty) {
+        crate::app::input::dispatch::unselect_all(ctx, sounds);
+        refuse_bus(
+            &mut ctx.input.planning,
+            &mut ctx.bus,
+            ctx.match_audio,
             strings,
-            sounds,
-            settings,
-        );
-        refuse(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            settings,
             PlanningRefusal::Append(message),
         );
     }
-    match_state.input.planning.end_frame_pass();
+    ctx.input.planning.end_frame_pass();
 }
 
 /// 0x0063A120/0x0063A1B0's help: a silent 730A90 post with duration 1E0,
 /// no latch and no sound.
-fn post_help(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    csf_key: Option<&str>,
-) {
+fn post_help(bus: &mut CommandBus<'_>, strings: &Strings, csf_key: Option<&str>) {
     if let Some(csf_key) = csf_key {
-        crate::app::input::messages::post_planning_message(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            settings,
-            csf_key,
-        );
+        let mut ctx = bus.message_ctx();
+        crate::app::input::messages::post_planning_message(&mut ctx, strings, csf_key);
     }
 }
 
 /// Host adaptation: a lost release must not leave the local mode latched.
 /// Commit the streamed plan once before dropping the physical-key owner;
 /// native WM_ACTIVATEAPP planning equivalence is not established here.
-pub(crate) fn release_on_focus_change(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+pub fn release_on_focus_change(
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
 ) {
-    match_state.input.planning.key = None;
-    set_active(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        settings,
-        false,
-        None,
-    );
+    input.planning.key = None;
+    set_active(input, bus, match_audio, strings, false, None);
 }
 
 fn ui_sound(match_audio: &mut MatchAudioState, sound: Option<crate::rules::ruleset::SoundName>) {
@@ -615,32 +484,28 @@ fn ui_sound(match_audio: &mut MatchAudioState, sound: Option<crate::rules::rules
 /// `intro_source` is the OnPress/OnRelease CL source (true for the button);
 /// None for the host focus release, which has no native command.
 fn set_active(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     active: bool,
     intro_source: Option<bool>,
 ) {
     // 0x00731A50/0x00731A78 test Session+300 before 63A120.
-    let defeated = match_state
+    let defeated = bus
         .sim_runtime
         .runtime()
         .is_some_and(|rt| rt.simulation.local_player_defeated());
-    let rt = match_state.sim_runtime.write_sim(SimWrite::Command);
-    let command = match_state.input.planning.set_active(
+    let shell_rules = bus.message_env.shell_rules;
+    let rt = bus.sim_runtime.write_sim(SimWrite::Command);
+    let command = input.planning.set_active(
         active,
         rt.as_ref().map(|rt| rt.simulation.client_world()),
         rt.as_ref()
             .map(|rt| &rt.resources.rules)
             .or(shell_rules.rules()),
-        &mut match_state.input.selection_state,
-        &mut match_state.match_audio.sound_events,
+        &mut input.selection_state,
+        &mut match_audio.sound_events,
     );
     if let (Some(rt), Some(command)) = (rt, command) {
         rt.simulation.issue_local_command(command);
@@ -648,60 +513,36 @@ fn set_active(
     if let Some(button) = intro_source
         && !defeated
     {
-        let message = match_state.input.planning.intro(button, active);
-        post_help(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            settings,
-            message,
-        );
+        let message = input.planning.intro(button, active);
+        post_help(bus, strings, message);
     }
 }
 
 /// Encode resolved missions through the planning producer. Building primary
 /// selection keeps its ordinary Event17 route; unsupported actions are
 /// consumed, never downgraded to immediate orders.
-pub(crate) fn queue_orders(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+pub fn queue_orders(
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     selected: &[u64],
     orders: Vec<CommandEnvelope>,
     clicked_cell: Option<(u16, u16)>,
 ) -> bool {
-    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Command) else {
-        return false;
+    let result = {
+        let Some(rt) = bus.sim_runtime.write_sim(SimWrite::Command) else {
+            return false;
+        };
+        let Some(owner) = rt.simulation.control_projection().local_command_house() else {
+            return false;
+        };
+        queue_orders_in_sim(&mut rt.simulation, owner, selected, orders, clicked_cell)
     };
-    let Some(owner) = rt.simulation.control_projection().local_command_house() else {
-        return false;
-    };
-    match queue_orders_in_sim(&mut rt.simulation, owner, selected, orders, clicked_cell) {
+    match result {
         Ok(_) => true,
         Err(refusal) => {
-            refuse(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                settings,
-                refusal,
-            );
+            refuse_bus(&mut input.planning, bus, match_audio, strings, refusal);
             false
         }
     }
@@ -765,11 +606,12 @@ fn queue_orders_in_sim(
 }
 
 fn selected_planning_actors(
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    rules: Option<&RuleSet>,
 ) -> Vec<u64> {
-    let mut selected = selected_in_order(match_state, rules);
-    if let Some(rt) = match_state.sim_runtime.runtime()
+    let mut selected = selected_in_order(input, sim_runtime, rules);
+    if let Some(rt) = sim_runtime.runtime()
         && rt.simulation.session().has_custom_control_grants()
     {
         let sim = &rt.simulation;
@@ -782,137 +624,189 @@ fn selected_planning_actors(
 /// The hover node AC4CCC (0x00638E60): an own node under the cursor the
 /// selection may connect to. While a right press holds AC4CB0 it keeps the
 /// node it had at the press (0x00638E60's early return).
-pub(crate) fn hover_node(
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning hover query")]
+pub fn hover_node(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
+    rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
-    if let Some(held) = match_state.input.planning.right_hover {
+    if let Some(held) = input.planning.right_hover {
         // Planning nodes are not objects: the presentation copy keeps them.
-        let sim = &match_state.sim_runtime.runtime()?.simulation;
+        let sim = &sim_runtime.runtime()?.simulation;
         return held.filter(|&node| sim.planning_node_exists(node));
     }
-    live_hover_node(platform, renderer, frontend, match_state, rules, settings)
-}
-
-fn live_hover_node(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    settings: &RetailOptionsProfile,
-) -> Option<u64> {
-    crate::app::match_runtime::sim_host::home_answer(
-        &match_state.sim_runtime,
-        &match_state.input.planning.hover_seen,
-        || find_hover_node(platform, renderer, frontend, match_state, rules, settings),
+    live_hover_node(
+        platform,
+        renderer,
+        screen,
+        input,
+        sim_runtime,
+        sidebar_layout_spec,
+        rules,
+        settings,
     )
 }
 
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning hover query")]
+fn live_hover_node(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
+    rules: Option<&RuleSet>,
+    settings: &RetailOptionsProfile,
+) -> Option<u64> {
+    crate::app::match_runtime::sim_host::home_answer(
+        sim_runtime,
+        &input.planning.hover_seen,
+        || {
+            find_hover_node(
+                platform,
+                renderer,
+                screen,
+                input,
+                sim_runtime,
+                sidebar_layout_spec,
+                rules,
+                settings,
+            )
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning hover query")]
 fn find_hover_node(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
+    rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
-    let point = hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)?;
-    let sim = &match_state.sim_runtime.runtime()?.simulation;
+    let point = hover_native_screen(
+        platform,
+        renderer,
+        screen,
+        input,
+        sidebar_layout_spec,
+        settings,
+    )?;
+    let sim = &sim_runtime.runtime()?.simulation;
     let owner = sim.control_projection().local_command_house()?;
     // Only a node under the cursor reads the selection, which walks every
     // object: the cursor asks this at every draw.
     sim.planning_input_node_at_screen(owner, None, point)?;
-    sim.planning_hover_node(owner, &selected_planning_actors(match_state, rules), point)
+    sim.planning_hover_node(
+        owner,
+        &selected_planning_actors(input, sim_runtime, rules),
+        point,
+    )
 }
 
 /// Planning__UpdateNodeHoverCursor 0x0063AB60 answers the planning cursor
 /// over the hover node, and nothing while AC4CB0 is set (0x0063AB76).
-pub(crate) fn node_at_cursor(
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning cursor query")]
+pub fn node_at_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
+    rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
-    if match_state.input.planning.right_hover.is_some() {
+    if input.planning.right_hover.is_some() {
         return None;
     }
-    live_hover_node(platform, renderer, frontend, match_state, rules, settings)
+    live_hover_node(
+        platform,
+        renderer,
+        screen,
+        input,
+        sim_runtime,
+        sidebar_layout_spec,
+        rules,
+        settings,
+    )
 }
 
 /// ScrollClass's left press runs PlanMgr 0x0063A5A0 (0x00693187) before it
 /// takes the capture. A refusal consumes the press, even while the AC4C08
 /// latch keeps its message and ScoldSound back, so the press arms nothing
 /// and its release finds no capture (0x00693232).
-pub(crate) fn refuse_press_at_cursor(
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning press refusal")]
+pub fn refuse_press_at_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    let Some(point) =
-        hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)
-    else {
+    let Some(point) = hover_native_screen(
+        platform,
+        renderer,
+        screen,
+        input,
+        sidebar_layout_spec,
+        settings,
+    ) else {
         return false;
     };
-    let selected = selected_planning_actors(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-    );
-    let Some(refusal) = match_state
+    let selected = selected_planning_actors(input, bus.sim_runtime, bus.rules());
+    let Some(refusal) = bus
         .sim_runtime
         .runtime()
         .and_then(|rt| rt.simulation.planning_press_refusal(&selected, point))
     else {
         return false;
     };
-    refuse(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
+    refuse_bus(
+        &mut input.planning,
+        bus,
+        match_audio,
         strings,
-        settings,
         PlanningRefusal::Press(refusal),
     );
     true
 }
 
 /// The drawing projection and input hit test share the native tactical point.
-pub(crate) fn hover_native_screen(
+pub fn hover_native_screen(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    input: &MatchInputState,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
     settings: &RetailOptionsProfile,
 ) -> Option<[i32; 2]> {
-    if !match_state.input.planning.active() {
+    if !input.planning.active() {
         return None;
     }
     if !crate::app::input::camera::cursor_over_battlefield(
         platform,
         renderer,
         screen,
-        match_state,
+        input,
+        sidebar_layout_spec,
         settings,
     ) {
         return None;
     }
-    Some(cursor_native_screen(&match_state.input))
+    Some(cursor_native_screen(input))
 }
 
 fn cursor_native_screen(input: &MatchInputState) -> [i32; 2] {
@@ -925,9 +819,9 @@ fn input_native_screen(input: &crate::app::input::state::MatchInputState) -> [i3
     // world point at the frame's corner, so the cursor's frame pixel needs
     // no battlefield origin.
     let point = crate::app::match_runtime::sim_tick::screen_point_to_world_with_camera(
-        (input.cursor_x, input.cursor_y),
-        (input.camera_x.round(), input.camera_y.round()),
-        input.zoom_level,
+        (input.cursor_x(), input.cursor_y()),
+        (input.camera_x().round(), input.camera_y().round()),
+        input.zoom_level(),
     );
     [point.0.floor() as i32, point.1.floor() as i32]
 }
@@ -944,56 +838,51 @@ fn input_native_screen(input: &crate::app::input::state::MatchInputState) -> [i3
 /// release over different nodes, or a left click while the right button is
 /// held. Effect: the connect or highlight lands on the release's node.
 /// Frequency: rare.
-pub(crate) fn connect_at_cursor(
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning connect")]
+pub fn connect_at_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    let selected = selected_planning_actors(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-    );
+    let rules = bus.rules();
+    let selected = selected_planning_actors(input, bus.sim_runtime, rules);
     let Some(node) = live_hover_node(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        screen,
+        input,
+        bus.sim_runtime,
+        sidebar_layout_spec,
+        rules,
         settings,
     ) else {
-        return hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)
-            .is_some_and(|point| {
-                match_state
-                    .sim_runtime
-                    .runtime()
-                    .is_some_and(|rt| rt.simulation.planning_release_refused(&selected, point))
-            });
-    };
-    if selected.is_empty() {
-        let message = match_state.input.planning.retain_clicked_node(node);
-        post_help(
+        return hover_native_screen(
             platform,
             renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
+            screen,
+            input,
+            sidebar_layout_spec,
             settings,
-            message,
-        );
+        )
+        .is_some_and(|point| {
+            bus.sim_runtime
+                .runtime()
+                .is_some_and(|rt| rt.simulation.planning_release_refused(&selected, point))
+        });
+    };
+    if selected.is_empty() {
+        let message = input.planning.retain_clicked_node(node);
+        post_help(bus, strings, message);
         return true;
     }
-    let point = cursor_native_screen(&match_state.input);
+    let point = cursor_native_screen(input);
     let mut collected = false;
-    if let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Command)
+    if let Some(rt) = bus.sim_runtime.write_sim(SimWrite::Command)
         && let Some(owner) = rt.simulation.control_projection().local_command_house()
     {
         for actor in rt.simulation.planning_connect_actors(&selected) {
@@ -1007,19 +896,8 @@ pub(crate) fn connect_at_cursor(
             collected |= !rt.simulation.session().has_custom_control_grants();
         }
     }
-    if collected && match_state.input.planning.admit_help(3, 1) {
-        post_help(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            settings,
-            Some("MSG:PlanningModeLoopHelp"),
-        );
+    if collected && input.planning.admit_help(3, 1) {
+        post_help(bus, strings, Some("MSG:PlanningModeLoopHelp"));
     }
     true
 }
@@ -1028,11 +906,11 @@ pub(crate) fn connect_at_cursor(
 /// highlight (FUN_0063AC60) queue its node delete event
 /// (Planning__QueueNodeDeleteEvent 0x00637D00); false without one, where
 /// Delete turns to the selected beacon (0x00731A24).
-pub(crate) fn delete_highlighted(match_state: &mut MatchState) -> bool {
-    let Some(node) = match_state.input.planning.highlighted_node else {
+pub fn delete_highlighted(input: &MatchInputState, sim_runtime: &mut SimHost) -> bool {
+    let Some(node) = input.planning.highlighted_node else {
         return false;
     };
-    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Command) else {
+    let Some(rt) = sim_runtime.write_sim(SimWrite::Command) else {
         return false;
     };
     if !rt.simulation.planning_node_exists(node) {
@@ -1053,53 +931,49 @@ pub(crate) fn delete_highlighted(match_state: &mut MatchState) -> bool {
 /// right-button handlers (0x006932BD..0x006932C4).
 fn tactical_point(input: &MatchInputState) -> [i32; 2] {
     [
-        (input.cursor_x / input.zoom_level).floor() as i32,
-        (input.cursor_y / input.zoom_level).floor() as i32,
+        (input.cursor_x() / input.zoom_level()).floor() as i32,
+        (input.cursor_y() / input.zoom_level()).floor() as i32,
     ]
 }
 
 /// FUN_0063AAC0, called on every tactical right press (0x006932D0) before
 /// the capture test.
-pub(crate) fn right_press(
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for planning right press")]
+pub fn right_press(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    input: &mut MatchInputState,
+    sim_runtime: &SimHost,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
+    rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) {
     let hover = hover_node(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        screen,
+        input,
+        sim_runtime,
+        sidebar_layout_spec,
+        rules,
         settings,
     );
-    let empty = selected_planning_actors(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-    )
-    .is_empty();
-    let point = tactical_point(&match_state.input);
-    match_state.input.planning.right_press(hover, empty, point);
+    let empty = selected_planning_actors(input, sim_runtime, rules).is_empty();
+    let point = tactical_point(input);
+    input.planning.right_press(hover, empty, point);
 }
 
 /// 0x0063AB00, called on every tactical right release (0x0069338A) before
 /// the capture test.
-pub(crate) fn right_release(
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+pub fn right_release(
+    input: &mut MatchInputState,
+    sim_runtime: &SimHost,
+    rules: Option<&RuleSet>,
 ) {
-    let empty = selected_planning_actors(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-    )
-    .is_empty();
-    let point = tactical_point(&match_state.input);
-    match_state.input.planning.right_release(empty, point);
+    let empty = selected_planning_actors(input, sim_runtime, rules).is_empty();
+    let point = tactical_point(input);
+    input.planning.right_release(empty, point);
 }
 
 #[cfg(all(test, tests_app_input_d_z))]
@@ -1132,13 +1006,11 @@ mod tests {
             let coord = sim.planning_draw_graph(local, None, None).nodes[0].coord;
             let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
             let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-            input.camera_x = x - 100.25;
-            input.camera_y = y - 80.75;
-            input.zoom_level = zoom;
+            input.set_camera_position(x - 100.25, y - 80.75);
+            input.set_zoom_level(zoom);
             // Forward projection mirrors the render viewport, including its
             // rounded camera.
-            input.cursor_x = (x as i32 - input.camera_x.round() as i32) as f32 * zoom;
-            input.cursor_y = (y as i32 - input.camera_y.round() as i32) as f32 * zoom;
+            input.set_cursor_position((x as i32 - input.camera_x().round() as i32) as f32 * zoom, (y as i32 - input.camera_y().round() as i32) as f32 * zoom);
             let point = input_native_screen(&input);
             let node = sim.planning_hover_node(local, &[], point);
             assert!(node.is_some(), "zoom {zoom}");
@@ -1540,7 +1412,7 @@ mod tests {
             let mut input = PlanningInputState::default();
             input.restore_active(case["initial"]["active"].as_bool().unwrap());
             input.node_deleted(0, case["initial"]["highlight"].as_u64());
-            let mut selection = SelectionState::new();
+            let mut selection = BandBoxState::new();
             let mut sounds = SoundEventQueue::new();
             assert_eq!(case["rng_before"], case["rng_after"]);
             assert_eq!(case["rng_requests"], serde_json::json!([]));

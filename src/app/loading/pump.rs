@@ -208,9 +208,12 @@ impl GatedProgressSink<'_> {
 
     fn service(&mut self) -> anyhow::Result<()> {
         if let Some(network) = self.network.as_mut() {
+            let rows = &mut *self.progress_row;
             network.milestone(
                 gamemd_ftol_positive_domain(self.progress.current_percent()),
-                self.progress_row,
+                |session, source, percent| {
+                    accept_network_loading_progress_row(session, rows, source, percent);
+                },
             )?;
         }
         Ok(())
@@ -1328,7 +1331,7 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         crate::app::shell_lan::append_chat(
             &state.renderer,
@@ -1367,10 +1370,10 @@ fn service_network_loading_boundary(
             context.session_mode() == crate::app::match_runtime::session::SessionMode::Wol
         })
     {
-        super::super::shell_wol::poll(state);
+        super::super::shell_wol_driver::poll(state);
     }
     if network_loading_active(&state.frontend.screen, &state.loading) {
-        super::super::lan_service::poll(
+        super::super::lan_service_driver::poll(
             state,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
@@ -1458,7 +1461,7 @@ fn play_startup_personal_rules(
 
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // Retiring the Radar FIFO can record an outgoing scenario service.
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     // gamemd reaches Play_Movie only from the shell, whose own Bink loop ends
     // the clip before any caller can start a match, so a scenario load never
     // runs behind a playing movie. VERA's quickplay shortcut loads one while
@@ -1489,12 +1492,15 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let frontend_view = state
+        .frontend
+        .presentation_view(state.match_state.session_mode());
     crate::app::radar_movie::retire(
         &state.platform,
         &state.renderer,
         &state.diag,
-        &state.frontend,
-        &mut state.match_state,
+        frontend_view,
+        &mut state.match_state.presentation_mut(),
         rules_source,
         &state.shell_rules,
         &state.process_assets,
@@ -1505,7 +1511,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     );
     crate::app::chrono_screen::retire(
         &state.frontend.screen,
-        &mut state.match_state,
+        &mut state.match_state.presentation_mut(),
         &mut state.audio,
         wall_ms,
     );
@@ -1524,7 +1530,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         )
         .map(crate::rules::ruleset::RuleSet::skirmish_colors),
     );
@@ -1555,7 +1561,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     ) {
         // ReadScenario68479D..6847C9 projects raw HouseType+BC; ctor-only
@@ -1580,14 +1586,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // GPU allocations (SHP pages up to the texture limit). Nothing draws them
     // once loading begins and the install replaces them, so free them before
     // this load builds its own.
-    let outgoing = &mut state.match_state.match_presentation;
-    outgoing.atlas_growth.cancel();
-    outgoing.sprite_atlas = None;
-    outgoing.zshape_skips.get_mut().forget_frames();
-    outgoing.unit_atlas = None;
-    outgoing.tile_atlas = None;
-    outgoing.overlay_atlas = None;
-    outgoing.bridge_atlas = None;
+    state.match_state.match_presentation.drop_outgoing_map_atlases();
     // Release any bind groups the kept terrain layer holds on those outgoing
     // atlases and their HD twins so GPU memory actually frees before the new
     // match allocates its own.
@@ -1818,7 +1817,10 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     state.platform.capture.running(),
                 )?
             {
-                return network.resume(&mut native.progress_row);
+                let rows = &mut native.progress_row;
+                return network.resume(|session, source, percent| {
+                    accept_network_loading_progress_row(session, rows, source, percent);
+                });
             }
             Ok(true)
         })();
@@ -1949,7 +1951,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
     let result = (|| -> anyhow::Result<Option<MapLoadResult>> {
         let native_theater_cache_mismatch = theater_cache_mismatch(
             state.match_state.loaded_map_source.is_some(),
-            &state.match_state.match_presentation.theater_name,
+            state.match_state.match_presentation.map_view().theater_name(),
             initial.theater_name(),
         );
         // All mid-load milestones (12..98) are emitted inside the loader; the
@@ -2167,7 +2169,9 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             // VERA adaptation: a returning process has nobody to wait for, the
             // others left their own loading long ago and report nothing more.
             if matches!(result.scenario.startup, LoadingStartup::Network(_))
-                && !crate::app::lan_service::online_restore(&state.match_state)
+                && !crate::app::lan_service::online_restore(
+                    state.match_state.lan_service.as_ref(),
+                )
             {
                 let native = native.expect("network load retains its source progress rows");
                 let now = (crate::app::match_runtime::frame_pacer::wall_clock_ms() >> 4) as i32;
@@ -2682,7 +2686,10 @@ fn prepare_loading_session(
             }
             // VERA: the mod's map additions, read once a start, for the
             // matches they reach.
-            let additions = if crate::app::mod_additions::reach(request.startup()) {
+            let additions = if crate::app::mod_additions::reach(
+                request.startup().match_spec().rules().mod_map_additions(),
+                request.startup().physical_map_file(),
+            ) {
                 process_assets.map_additions(assets)
             } else {
                 Ok(None)
@@ -3087,7 +3094,7 @@ pub(crate) fn ensure_native_loading_atlas(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )
             .and_then(|rules| {
                 let schemes = &rules.color_schemes;
@@ -3180,7 +3187,7 @@ pub(crate) fn ensure_native_loading_atlas(
         .zip(crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         ))
         .map(|((composition, skirmish_colors), rules)| {
             composition
@@ -3219,7 +3226,7 @@ pub(crate) fn ensure_native_loading_atlas(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     row.variant,
                     row.country_index,
@@ -3477,7 +3484,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::match_runtime::network_match::post_connection_line(
+                crate::app::match_runtime::network_match_driver::post_connection_line(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
@@ -3497,7 +3504,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,

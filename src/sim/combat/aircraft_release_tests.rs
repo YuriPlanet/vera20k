@@ -108,7 +108,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         infantry.set_type_ref_for_test(sim.interner.intern("E1"));
         infantry.set_category_for_test(EntityCategory::Infantry);
         infantry.set_is_voxel_for_test(false);
-        infantry.set_sub_cell(Some(2));
+        infantry.set_sub_cell_for_test(Some(2));
         infantry.set_passenger_role_for_test(
             crate::sim::passenger::PassengerRole::inside_for_test(1, false),
         );

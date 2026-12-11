@@ -46,10 +46,13 @@ use std::ops::Range;
 
 use vera20k_gui::{Gui, Layer, NodeId, NodeKind, Prop, Rect, Value};
 
-use crate::app::AppState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::renderer_state::RendererState;
 use crate::app::presentation::layout_parts::{PartsHud, Placed};
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::PresentationMatchMut;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::ui::game_screen::GameScreen;
 use crate::assets::csf_file::CsfFile;
 use crate::render::batch::{InstanceBufferPool, RecordedUploads};
 use crate::render::bit_font::BitFont;
@@ -183,60 +186,56 @@ fn label_text(csf: Option<&CsfFile>, label: &str) -> String {
 /// Lays out and paints the match's client nodes for the frame about to be
 /// drawn: nothing in a match without client modules or map parts. Text is
 /// measured and drawn at the font's raster of now.
-pub(crate) fn build(state: &mut AppState) {
-    let Some(ui) = state.match_state.ui_modules.as_ref() else {
+pub(crate) fn build(
+    renderer: &mut RendererState,
+    screen_kind: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+) {
+    let Some(ui) = match_state.ui_modules.as_ref() else {
         return;
     };
     let values = ui.tree.shows_values().then(|| {
-        TextValue::ALL.map(|value| crate::app::presentation::layout_parts::value_text(&state.match_state, value))
+        TextValue::ALL.map(|value| {
+            crate::app::presentation::layout_parts::value_text(
+                match_state.session,
+                match_state.sim_runtime,
+                match_state.match_presentation,
+                value,
+            )
+        })
     });
     let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
-        &state.match_state.sim_runtime,
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
     );
-    let side =
-        crate::app::presentation::sidebar_render::current_sidebar_side(&state.match_state, rules);
+    let side = crate::app::presentation::sidebar_render::current_sidebar_side(
+        match_state.sim_runtime,
+        rules,
+    );
     let screen = Rect::new(
         0,
         0,
-        state.renderer.render_width(&state.frontend.screen) as i32,
-        state.renderer.render_height(&state.frontend.screen) as i32,
+        renderer.render_width(screen_kind) as i32,
+        renderer.render_height(screen_kind) as i32,
     );
     let tint = crate::render::sidebar_text::native_outline_from(
-        state
-            .match_state
-            .match_presentation
-            .sidebar_layout_spec
-            .side_text,
+        match_state.match_presentation.sidebar_layout_spec().side_text,
     );
     // The frame's instances follow the world camera's scroll, which the UI
     // camera takes back off (as the layout's parts over the battlefield).
-    let camera = [
-        state.match_state.input.camera_x,
-        state.match_state.input.camera_y,
-    ];
-    let AppState {
-        renderer,
-        process_assets,
-        strings,
-        match_state,
-        ..
-    } = state;
-    let crate::app::match_runtime::state::MatchState {
-        ui_modules,
-        match_presentation,
-        ..
-    } = match_state;
-    let Some(ui) = ui_modules.as_mut() else {
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+    let Some(ui) = match_state.ui_modules.as_mut() else {
         return;
     };
+    let match_presentation = &mut *match_state.match_presentation;
     // The pictures named since the last frame: a picture file as the file
     // shows it, any other as the side's sidebar draws its own.
-    let source = match_presentation.sidebar_chrome.as_ref().and_then(|set| {
+    let source = match_presentation.atlases().sidebar_chrome().and_then(|set| {
         let resolved = set.resolve_side(side)?;
         Some(PictureSource {
             theme: resolved.actual_theme,
@@ -283,8 +282,8 @@ pub(crate) fn build(state: &mut AppState) {
         values: values.as_ref().map(|values| values.as_slice()),
     };
     ui.tree
-        .layout(match_presentation.dialog_ui.gui_mut(), screen, &measure);
-    let gui = match_presentation.dialog_ui.gui();
+        .layout(match_presentation.dialog_ui_mut().gui_mut(), screen, &measure);
+    let gui = match_presentation.dialog_ui().gui();
     let picture = |name: &str, look, play: Option<ArtPlay>| {
         node_picture(art, pictures, name, look, play.map(|play| (play, now)))
     };
@@ -449,7 +448,7 @@ fn node_part(
 /// frames the shown animations show on the interface's clock as the pass
 /// set it (`UiModules::art_phase`), so a picture that stands still draws
 /// again when one of them steps.
-pub(crate) fn layers_key(gui: &Gui, ui: &UiModules) -> ((usize, u64), u64, u64, u64) {
+pub fn layers_key(gui: &Gui, ui: &UiModules) -> ((usize, u64), u64, u64, u64) {
     let phase = ui.art_phase(gui);
     (layers_revision(gui), ui.tree.looks(), ui.status.revision(), phase)
 }
@@ -488,11 +487,11 @@ pub(crate) fn upload(ui: &UiModules, pool: &mut RecordedUploads<'_>) {
 /// before; without, one stretch of all. A layer without a picture file is
 /// one stretch in the frame's pass.
 pub(crate) fn stretches(
-    match_state: &MatchState,
+    ui_modules: Option<&UiModules>,
     layer: ModuleLayer,
     exact: bool,
 ) -> Vec<(bool, Range<usize>)> {
-    let Some(ui) = match_state.ui_modules.as_ref() else {
+    let Some(ui) = ui_modules else {
         return Vec::new();
     };
     let mut stretches: Vec<(bool, Range<usize>)> = Vec::new();
@@ -513,23 +512,22 @@ pub(crate) fn stretches(
 pub(crate) fn draw<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     renderer: &'a RendererState,
-    match_state: &'a MatchState,
+    ui_modules: Option<&'a UiModules>,
+    presentation: &'a MatchPresentationState,
     pool: &'a InstanceBufferPool,
     layer: ModuleLayer,
     runs: Range<usize>,
     encoded: bool,
 ) {
-    let Some(ui) = match_state.ui_modules.as_ref() else {
+    let Some(ui) = ui_modules else {
         return;
     };
     let Some((buffer, _)) = pool.get(layer.key()) else {
         return;
     };
     let batch = &renderer.batch_renderer;
-    let solid = match_state
-        .match_presentation
-        .selection_overlay
-        .as_ref()
+    let solid = presentation
+        .atlases().selection_overlay()
         .map(|overlay| overlay.white_texture());
     let pictures = ui.art.texture();
     let painted = ui.huds.painted(layer).runs();
@@ -566,7 +564,7 @@ pub(crate) fn draw<'a>(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::app::ui_modules::Source;

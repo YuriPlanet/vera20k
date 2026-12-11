@@ -21,22 +21,22 @@ use crate::sim::intern::InternedId;
 use crate::sim::production::{BuildQueueState, ProductionCategory, QueueItemView};
 use crate::ui::sidebar::cameo_order::CameoRequestState;
 
-pub(crate) const EVA_BUILDING: &str = "EVA_Building";
-pub(crate) const EVA_TRAINING: &str = "EVA_Training";
-pub(crate) const EVA_ON_HOLD: &str = "EVA_OnHold";
-pub(crate) const EVA_CANCELED: &str = "EVA_Canceled";
-pub(crate) const EVA_UNABLE_TO_COMPLY: &str = "EVA_UnableToComply";
+pub const EVA_BUILDING: &str = "EVA_Building";
+pub const EVA_TRAINING: &str = "EVA_Training";
+pub const EVA_ON_HOLD: &str = "EVA_OnHold";
+pub const EVA_CANCELED: &str = "EVA_Canceled";
+pub const EVA_UNABLE_TO_COMPLY: &str = "EVA_UnableToComply";
 /// gamemd's literal at `0x006AAF9D`; when the Rules were read the Ares way
 /// (`RuleSet::ares_form`), Ares plays the type's `EVA.SelectTarget` instead,
 /// whose constructor default is this name.
-pub(crate) const EVA_SELECT_TARGET: &str = "EVA_SelectTarget";
-pub(crate) const EVA_NEW_CONSTRUCTION_OPTIONS: &str = "EVA_NewConstructionOptions";
-pub(crate) const EVA_CANNOT_DEPLOY_HERE: &str = "EVA_CannotDeployHere";
+pub const EVA_SELECT_TARGET: &str = "EVA_SelectTarget";
+pub const EVA_NEW_CONSTRUCTION_OPTIONS: &str = "EVA_NewConstructionOptions";
+pub const EVA_CANNOT_DEPLOY_HERE: &str = "EVA_CannotDeployHere";
 
 /// A press on a build cameo: the left button, or the right one with Shift's
 /// state (modifier bit 0, read at `0x006AAD66`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CameoPress {
+pub enum CameoPress {
     Left,
     Right { shift: bool },
 }
@@ -44,7 +44,7 @@ pub(crate) enum CameoPress {
 /// A mouse-wheel notch over a mobile unit build cameo (VERA convenience, not
 /// native gamemd behavior).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CameoWheel {
+pub enum CameoWheel {
     /// Scroll up: queue one more copy (or resume a held build).
     Increment,
     /// Scroll down: remove one queued copy, or cancel the active build when
@@ -54,7 +54,7 @@ pub(crate) enum CameoWheel {
 
 /// The event a cameo click queues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CameoOrder {
+pub enum CameoOrder {
     /// PRODUCE (event 14): start, queue or resume a build of this type.
     Produce,
     /// SUSPEND (event 15): hold the category's running build.
@@ -69,7 +69,7 @@ pub(crate) enum CameoOrder {
 
 /// What one cameo click does on the clicking machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct CameoClick {
+pub struct CameoClick {
     /// Select6AADC9..6AADF8 drops any active building placement before sound
     /// or event handling when this right-clicked cameo owns a factory.
     pub clear_building_placement: bool,
@@ -122,8 +122,8 @@ pub(crate) struct CameoClick {
 /// drop a placement with a non-NULL product (`0x006AADC9..0x006AADF8`),
 /// including another category's building. The queued-copy arm has no prefix. Source:
 /// tools/sidebar_oracle/cameo_order.md, ready-building histories.
-#[cfg(test)]
-pub(crate) fn cameo_click(
+#[cfg(any(test, feature = "test-support"))]
+pub fn cameo_click(
     queue: &[QueueItemView],
     category: ProductionCategory,
     type_id: Option<InternedId>,
@@ -147,7 +147,7 @@ pub(crate) fn cameo_click(
 /// [`cameo_click`] with VERA's `Building Production Queue` player option. When
 /// enabled, a busy structure strip accepts a left press instead of refusing it
 /// with `EVA_UnableToComply`; the sim owner appends the queued building.
-pub(crate) fn cameo_click_with_queue(
+pub fn cameo_click_with_queue(
     queue: &[QueueItemView],
     category: ProductionCategory,
     type_id: Option<InternedId>,
@@ -218,7 +218,7 @@ pub(crate) fn cameo_click_with_queue(
 ///
 /// Not native. The caller applies it only while the player's
 /// `[VERA] ShiftQueue=` option is on, so the default stays the ported click.
-pub(crate) fn shift_right_cancels_running(click: CameoClick, press: CameoPress) -> CameoClick {
+pub fn shift_right_cancels_running(click: CameoClick, press: CameoPress) -> CameoClick {
     if press == (CameoPress::Right { shift: true }) && click.order == Some(CameoOrder::Suspend) {
         CameoClick {
             eva: Some(EVA_CANCELED),
@@ -247,7 +247,7 @@ pub(crate) fn shift_right_cancels_running(click: CameoClick, press: CameoPress) 
 /// Not native: gamemd routes every wheel notch straight to `SidebarUp` /
 /// `SidebarDown`. Only mobile unit categories reach this decision; structure
 /// and superweapon cameos keep strip scrolling.
-pub(crate) fn cameo_wheel(
+pub fn cameo_wheel(
     queue: &[QueueItemView],
     category: ProductionCategory,
     type_id: Option<InternedId>,
@@ -311,7 +311,7 @@ pub(crate) fn cameo_wheel(
 ///
 /// Not native: `SelectClass::Action @ 0x006AAD00` ignores modifiers on a left
 /// press. The caller applies it only while `[VERA] ShiftQueue=` is on.
-pub(crate) fn front_of_queue(
+pub fn front_of_queue(
     queue: &[QueueItemView],
     category: ProductionCategory,
     type_id: InternedId,
@@ -334,7 +334,7 @@ pub(crate) fn front_of_queue(
 }
 
 /// RTTI 7 (BuildingType): the structure and defense strips.
-pub(crate) fn is_structure_strip(category: ProductionCategory) -> bool {
+pub fn is_structure_strip(category: ProductionCategory) -> bool {
     matches!(
         category,
         ProductionCategory::Building | ProductionCategory::Defense
@@ -346,7 +346,7 @@ pub(crate) fn is_structure_strip(category: ProductionCategory) -> bool {
 /// (Shift + right, and VERA's Shift cancel on the Suspend arm) removes an
 /// unknown set of queue entries of that category; naming the clicked type
 /// would describe only part of what the voice announced.
-pub(crate) fn cancel_names_clicked_type(order: Option<CameoOrder>) -> bool {
+pub fn cancel_names_clicked_type(order: Option<CameoOrder>) -> bool {
     matches!(order, Some(CameoOrder::Abandon { all: false }))
 }
 
@@ -372,8 +372,8 @@ pub(crate) fn cancel_names_clicked_type(order: Option<CameoOrder>) -> bool {
 /// ordinary PRODUCE event, so `FactoryClass::StartProduction`'s own
 /// `[General] MaximumQueuedObjects=` check still refuses the extras, exactly as
 /// repeated fast clicks would.
-#[cfg(test)]
-pub(crate) fn shift_queue_repeat(
+#[cfg(any(test, feature = "test-support"))]
+pub fn shift_queue_repeat(
     category: ProductionCategory,
     own: Option<BuildQueueState>,
     shift: bool,
@@ -385,7 +385,7 @@ pub(crate) fn shift_queue_repeat(
 /// [`shift_queue_repeat`] with the Phobos building queue switch. A structure
 /// strip appends copies only when the queue is enabled; otherwise it keeps
 /// the native single PRODUCE.
-pub(crate) fn shift_queue_repeat_with_queue(
+pub fn shift_queue_repeat_with_queue(
     category: ProductionCategory,
     own: Option<BuildQueueState>,
     shift: bool,
@@ -403,7 +403,7 @@ pub(crate) fn shift_queue_repeat_with_queue(
 
 /// Copies of the PRODUCE event Ares 3.0 queues for a Shift press:
 /// `((modifier & 1) << 2) | 1`.
-pub(crate) const ARES_SHIFT_PRODUCE_COPIES: u32 = 5;
+pub const ARES_SHIFT_PRODUCE_COPIES: u32 = 5;
 
 /// How many PRODUCE events a left press on a build cameo queues, from the
 /// press's Shift state and the player's `[VERA] ShiftQueue=` options.
@@ -419,7 +419,7 @@ pub(crate) const ARES_SHIFT_PRODUCE_COPIES: u32 = 5;
 /// set. The resume of a held build (0x006AB4E8) and the placement arms are other
 /// events and keep their single copy, as in [`shift_queue_repeat_with_queue`].
 /// The player's own count, when the option is on, replaces Ares' five.
-pub(crate) fn produce_copies(
+pub fn produce_copies(
     category: ProductionCategory,
     own: Option<BuildQueueState>,
     shift: bool,
@@ -451,7 +451,7 @@ pub(crate) fn produce_copies(
 
 /// `0x006AB484..0x006AB498` / `0x006AB6A1..0x006AB6C9`: infantry trains,
 /// everything else builds.
-pub(crate) fn start_line_for(category: ProductionCategory) -> &'static str {
+pub fn start_line_for(category: ProductionCategory) -> &'static str {
     if category == ProductionCategory::Infantry {
         EVA_TRAINING
     } else {
@@ -459,7 +459,7 @@ pub(crate) fn start_line_for(category: ProductionCategory) -> &'static str {
     }
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::sim::intern::StringInterner;

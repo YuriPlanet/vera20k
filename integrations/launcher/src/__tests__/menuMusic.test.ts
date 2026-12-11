@@ -3,6 +3,7 @@ import {
   DEFAULT_MENU_MUSIC_VOLUME,
   MENU_MUSIC_CORE_PLAYLIST,
   MENU_MUSIC_EXTRA_TRACKS,
+  MENU_MUSIC_GAIN_SCALE,
   MENU_MUSIC_PLAYLIST,
   MENU_MUSIC_TRACK,
   MenuMusicController,
@@ -79,11 +80,17 @@ describe('MenuMusicController', () => {
     expect(clampMenuMusicVolume(150)).toBe(100);
     expect(clampMenuMusicVolume(35.4)).toBe(35);
 
+    expect(MENU_MUSIC_GAIN_SCALE).toBeCloseTo(0.5, 5);
     expect(menuMusicGainForPercent(0)).toBe(0);
-    expect(menuMusicGainForPercent(100)).toBe(1);
+    expect(menuMusicGainForPercent(100)).toBeCloseTo(0.5, 5);
+    expect(menuMusicGainForPercent(DEFAULT_MENU_MUSIC_VOLUME)).toBeCloseTo(
+      Math.pow(DEFAULT_MENU_MUSIC_VOLUME / 100, 1.45) * 0.5,
+      5
+    );
     const mid = menuMusicGainForPercent(50);
-    expect(mid).toBeGreaterThan(0.25);
-    expect(mid).toBeLessThan(0.5);
+    expect(mid).toBeCloseTo(Math.pow(0.5, 1.45) * 0.5, 5);
+    expect(mid).toBeGreaterThan(0.1);
+    expect(mid).toBeLessThan(0.25);
   });
 
   it('loops Claimed by the Void, preserves fade-in across unchanged applyConfig, suppresses duplicate fade-outs, and resumes smoothly mid-fade', async () => {

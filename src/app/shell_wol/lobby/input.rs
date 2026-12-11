@@ -121,7 +121,7 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,

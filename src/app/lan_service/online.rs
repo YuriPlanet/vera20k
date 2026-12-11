@@ -2,43 +2,41 @@
 //! direct spawn launches and their derived admissions, and the online relay,
 //! latency, restore and start-timing queries on the same service.
 
+use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
 use crate::net::lan_messages::SessionScope;
-use crate::net::reliable::LanConnectionConfig;
-use crate::net::reliable::LanConnections;
-use crate::net::reliable::RetryTiming;
-use crate::net::udp::LanUdpTransport;
-use crate::net::udp::UdpBindConfig;
-use std::net::Ipv4Addr;
-use std::net::SocketAddrV4;
+use crate::net::live_commands::LiveCommandSession;
+use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
+use crate::net::udp::{LanUdpTransport, UdpBindConfig};
+use std::net::{Ipv4Addr, SocketAddrV4};
 
 use super::{
-    AppState, ClientStep, LOBBY_RETRY_TIMING, LanService, PeerAdmission, PeerAdmissionRecord,
-    online_retirement_pending,
+    LOBBY_RETRY_TIMING, LanService, PeerAdmission, PeerAdmissionRecord, online_retirement_pending,
 };
 
 /// The online control plane admits identity and the immutable roster. Once
 /// its UDP probe has completed, transfer that same socket/session owner to
 /// the shared loading/gameplay service. No synthetic connection succeeds here.
-pub(crate) fn install_online_transport(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+pub fn install_online_transport(
+    lan_service: &mut Option<LanService>,
+    live_network: Option<&LiveCommandSession>,
+    session: &mut MatchSession,
     transport: LanUdpTransport,
     host_name: &str,
+    build_version: String,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !online_retirement_pending(match_state),
+        !online_retirement_pending(lan_service.as_ref()),
         "Waiting to confirm departure from the previous online match."
     );
     anyhow::ensure!(
-        match_state.live_network.is_none(),
+        live_network.is_none(),
         "a match already owns its transport"
     );
     anyhow::ensure!(
-        match_state.session.network_return_context()
-            == Some(super::match_runtime::session::NetworkReturnContext::Wol),
+        session.network_return_context() == Some(NetworkReturnContext::Wol),
         "online transport requires an online visit"
     );
-    let launch = match_state
-        .session
+    let launch = session
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("online transport requires an admitted roster"))?;
     anyhow::ensure!(
@@ -55,7 +53,7 @@ pub(crate) fn install_online_transport(
     for source in 0..launch.humans.len() {
         let endpoint = crate::net::udp::relay_peer_endpoint(u8::try_from(source)?)?;
         anyhow::ensure!(
-            match_state.session.network_endpoint(source) == Some(endpoint),
+            session.network_endpoint(source) == Some(endpoint),
             "online participant {source} has no matching relay identity"
         );
     }
@@ -64,20 +62,17 @@ pub(crate) fn install_online_transport(
         .iter()
         .position(|human| human.name == host_name)
         .ok_or_else(|| anyhow::anyhow!("online host is outside the admitted roster"))?;
-    let host_endpoint = match_state
-        .session
+    let host_endpoint = session
         .network_endpoint(host_source)
         .ok_or_else(|| anyhow::anyhow!("online host has no admitted endpoint"))?;
     if watching {
-        match_state
-            .session
-            .admit_local_network_watcher(transport.primary_addr()?)?;
+        session.admit_local_network_watcher(transport.primary_addr()?)?;
     }
-    let mut service = LanService::with_transport(transport);
+    let mut service = LanService::with_transport(transport, build_version);
     // The setup dialog is discarded before loading. Retain the same admitted
     // host binding as LAN so timing authority survives that handoff.
     service.admitted_host = Some((host_name.to_owned(), host_endpoint));
-    match_state.lan_service = Some(service);
+    *lan_service = Some(service);
     Ok(())
 }
 
@@ -86,7 +81,7 @@ pub(crate) fn install_online_transport(
 /// setup scope, one join/admission nonce pair per source, and the bound
 /// remote sources. Only the local index differs between participants.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DirectAdmission {
+pub struct DirectAdmission {
     pub(super) scope: SessionScope,
     /// The local source's pair, as carried by its control proofs.
     pub(super) local: PeerAdmission,
@@ -99,7 +94,7 @@ pub(crate) struct DirectAdmission {
 impl DirectAdmission {
     /// `map` is the launcher's map file: participants keep it in their own
     /// directories, so its bytes, not its resolved path, are shared.
-    pub(crate) fn derive(
+    pub fn derive(
         launch: &crate::skirmish_launch::SkirmishLaunchSession,
         seed: u32,
         peers: &[Option<SocketAddrV4>],
@@ -179,7 +174,11 @@ impl LanService {
     /// (retail 1236) carries no VERA traffic, so it takes an ephemeral port
     /// and never collides with another local participant.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    fn open_direct(local_port: u16, admission: &DirectAdmission) -> std::io::Result<Self> {
+    pub fn open_direct(
+        local_port: u16,
+        admission: &DirectAdmission,
+        build_version: String,
+    ) -> std::io::Result<Self> {
         let transport = LanUdpTransport::bind(
             UdpBindConfig {
                 primary: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, local_port),
@@ -187,13 +186,13 @@ impl LanService {
             },
             LanConnections::new(LanConnectionConfig::default(), LOBBY_RETRY_TIMING),
         )?;
-        let mut service = Self::with_transport(transport);
+        let mut service = Self::with_transport(transport, build_version);
         service.adopt_direct_admission(admission);
         Ok(service)
     }
 
     /// The setup state a completed discovery/join/confirm would have left.
-    pub(super) fn adopt_direct_admission(&mut self, admission: &DirectAdmission) {
+    pub fn adopt_direct_admission(&mut self, admission: &DirectAdmission) {
         self.preadmitted = true;
         self.force_presence = true;
         self.setup_scope = Some(admission.scope);
@@ -214,7 +213,7 @@ impl LanService {
 
     /// The host may send GO once every guest's keepalive has arrived: each
     /// one is running and has admitted this host.
-    pub(super) fn direct_peers_heard(&self) -> bool {
+    pub fn direct_peers_heard(&self) -> bool {
         self.preadmitted
             && self
                 .peer_admissions
@@ -223,195 +222,82 @@ impl LanService {
     }
 }
 
-/// Enter a direct multiplayer spawn (docs/en/spawn.md): the launcher's session
-/// as a LAN setup without a dialog, every endpoint bound from the launch
-/// file, then the ordinary LAN GO handshake (host source 0), loading and
-/// gameplay. Desktop only.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn begin_direct_spawn(
-    game_config: Option<&crate::util::config::GameConfig>,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &mut crate::app::process_assets::ProcessAssets,
-    launch: crate::skirmish_launch::SkirmishLaunchSession,
-    direct: crate::app::frontend::cncnet_spawn::DirectSpawn,
-    seed: u32,
+pub fn begin_online_latency_probe(
+    lan_service: Option<&mut LanService>,
+    session: &MatchSession,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        match_state.lan_service.is_none() && match_state.live_network.is_none(),
-        "a network service is already open"
-    );
-    let map_file = launch
-        .selected_map_file
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("direct launch has no map"))?;
-    let map = crate::util::file_system::read(std::path::Path::new(&map_file))
-        .map_err(|error| anyhow::anyhow!("could not read {map_file}: {error}"))?;
-    let admission = DirectAdmission::derive(&launch, seed, &direct.peers, &map)?;
-    let names: Vec<_> = launch
-        .humans
-        .iter()
-        .map(|human| human.name.clone())
-        .collect();
-    super::shell_network_setup::install_external_setup(
-        game_config,
-        frontend,
-        shell_layout,
-        match_state,
-        process_assets,
-        launch,
-        super::match_runtime::session::NetworkReturnContext::LanLobby,
-        None,
-    )?;
-    for (name, peer) in names.iter().zip(&direct.peers) {
-        if let Some(endpoint) = peer {
-            match_state.session.bind_network_endpoint(name, *endpoint)?;
-        }
-    }
-    match_state.session.set_network_start_seed(seed)?;
-    let mut service = LanService::open_direct(direct.local_port, &admission).map_err(|error| {
-        anyhow::anyhow!("could not open UDP port {}: {error}", direct.local_port)
-    })?;
-    service.start_io_pump()?;
-    // The agreement reads the installed setup, not the service, so it is
-    // made first and installed with the service.
-    service.setup_agreement = Some(super::shell_network_setup::agreement::local(
-        game_config,
-        &match_state.session,
-        process_assets,
-    )?);
-    match_state.lan_service = Some(service);
-    Ok(())
-}
-
-/// The direct spawn host starts the ordinary LAN GO once every guest is up.
-/// A failed launch (`launch_failed`) never does: the participant that ended
-/// it is retired, so the rest may all have answered. A GO that cannot start
-/// returns the step that fails the launch.
-#[must_use]
-pub(super) fn poll_direct_start(
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
-    launch_failed: bool,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-) -> Option<ClientStep> {
-    if !match_state.session.host()
-        || launch_failed
-        || !super::shell_network_setup::external(frontend.network_setup_protocol.as_ref())
-        || !frontend
-            .network_setup_protocol
-            .as_ref()
-            .is_some_and(|protocol| protocol.editable())
-        || !match_state
-            .lan_service
-            .as_ref()
-            .is_some_and(LanService::direct_peers_heard)
-    {
-        return None;
-    }
-    if let Err(error) =
-        super::shell_network_setup::begin_external_lan_go(frontend, shell_layout, match_state)
-    {
-        log::warn!("Direct LAN start failed: {error:#}");
-        return Some(ClientStep::Now(Box::new(|state: &mut AppState| {
-            super::App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"))
-        })));
-    }
-    None
-}
-
-pub(crate) fn begin_online_latency_probe(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-) -> anyhow::Result<()> {
-    let launch = match_state
-        .session
+    let launch = session
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("latency probe requires an admitted roster"))?;
     let sources = (0..launch.humans.len())
         .filter(|source| *source != launch.local_player_index)
         .map(u8::try_from)
         .collect::<Result<Vec<_>, _>>()?;
-    match_state
-        .lan_service
-        .as_mut()
+    lan_service
         .and_then(|service| service.transport.as_mut())
         .ok_or_else(|| anyhow::anyhow!("latency probe has no transport"))?
         .begin_relay_peer_probes(&sources)?;
     Ok(())
 }
 
-pub(crate) fn online_peer_round_trips(
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> Option<Vec<(u8, u32)>> {
-    match_state
-        .lan_service
-        .as_ref()?
+pub fn online_peer_round_trips(lan_service: Option<&LanService>) -> Option<Vec<(u8, u32)>> {
+    lan_service?
         .transport
         .as_ref()?
         .relay_peer_round_trips()
 }
 
-pub(crate) fn has_online_relay_route(
-    match_state: &crate::app::match_runtime::state::MatchState,
+pub fn has_online_relay_route(
+    lan_service: Option<&LanService>,
+    live_network: Option<&LiveCommandSession>,
 ) -> bool {
-    if let Some(live) = match_state.live_network.as_ref() {
+    if let Some(live) = live_network {
         return live.relay_expires().is_some();
     }
-    match_state
-        .lan_service
-        .as_ref()
+    lan_service
         .and_then(|service| service.transport.as_ref())
         .is_some_and(|transport| transport.relay_expires().is_some())
 }
 
-pub(crate) fn renew_online_relay(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+pub fn renew_online_relay(
+    lan_service: Option<&mut LanService>,
+    live_network: Option<&mut LiveCommandSession>,
     address: SocketAddrV4,
     ticket: &[u8],
     key: [u8; 32],
     payload_key: [u8; 32],
 ) -> anyhow::Result<()> {
-    if let Some(live) = match_state.live_network.as_mut() {
+    if let Some(live) = live_network {
         return Ok(live.renew_relay(address, ticket, key, payload_key)?);
     }
-    let transport = match_state
-        .lan_service
-        .as_mut()
+    let transport = lan_service
         .and_then(|service| service.transport.as_mut())
         .ok_or_else(|| anyhow::anyhow!("online renewal has no admitted route"))?;
     Ok(transport.renew_relay(address, ticket, key, payload_key)?)
 }
 
 /// The installed online transport returns to a match under way.
-pub(crate) fn mark_online_restore(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-) -> anyhow::Result<()> {
-    match_state
-        .lan_service
-        .as_mut()
+pub fn mark_online_restore(lan_service: Option<&mut LanService>) -> anyhow::Result<()> {
+    lan_service
         .ok_or_else(|| anyhow::anyhow!("online restore has no transport"))?
         .online_restore = true;
     Ok(())
 }
 
 /// Whether this process is returning to a match the others are already playing.
-pub(crate) fn online_restore(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
-    match_state
-        .lan_service
-        .as_ref()
-        .is_some_and(|service| service.online_restore)
+pub fn online_restore(lan_service: Option<&LanService>) -> bool {
+    lan_service.is_some_and(|service| service.online_restore)
 }
 
 /// Apply the same agreed timing vector on every client before freezing the
 /// start. Native794F6F's outputs stay with their existing session/transport
 /// owners; construction of private channels later inherits this retry policy.
-pub(crate) fn apply_online_timing(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+pub fn apply_online_timing(
+    lan_service: Option<&mut LanService>,
+    session: &mut MatchSession,
     pings: &[i32],
 ) -> anyhow::Result<()> {
-    let count = match_state
-        .session
+    let count = session
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("online timing has no roster"))?
         .humans
@@ -420,14 +306,9 @@ pub(crate) fn apply_online_timing(
         pings.len() == count && pings.iter().all(|ping| (0..=30000).contains(ping)),
         "online timing vector does not match the admitted roster"
     );
-    let host = match_state.session.host();
-    let timing = match_state
-        .session
-        .prepare_wol_timing(pings.iter().copied(), host)?;
-    let service = match_state
-        .lan_service
-        .as_mut()
-        .ok_or_else(|| anyhow::anyhow!("online timing has no transport"))?;
+    let host = session.host();
+    let timing = session.prepare_wol_timing(pings.iter().copied(), host)?;
+    let service = lan_service.ok_or_else(|| anyhow::anyhow!("online timing has no transport"))?;
     let transport = service
         .transport
         .as_mut()

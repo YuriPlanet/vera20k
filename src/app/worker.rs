@@ -9,11 +9,11 @@ use anyhow::Result;
 
 /// Whether this build starts worker threads. The browser build does not, so
 /// the browser uses asynchronous fetch for the login page counts.
-pub(crate) const THREADS: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
+pub const THREADS: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
 
 /// One worker thread whose result arrives on the receiver; `work` gets
 /// `cancel`. `None` when the thread cannot start, or never can ([`THREADS`]).
-pub(crate) fn spawn<T: Send + 'static>(
+pub fn spawn<T: Send + 'static>(
     name: &str,
     cancel: Arc<AtomicBool>,
     work: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static,

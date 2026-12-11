@@ -76,7 +76,7 @@ pub fn push(event: PointerEvent) -> bool {
     wake
 }
 
-pub(crate) fn take() -> Vec<PointerEvent> {
+pub fn take() -> Vec<PointerEvent> {
     QUEUE
         .lock()
         .map(|mut queue| std::mem::take(&mut *queue))
@@ -92,14 +92,14 @@ pub(super) struct Device {
 
 /// Button transitions and zero-axis touchpad samples belong to each device.
 #[derive(Default)]
-pub(crate) struct PointerTracker {
+pub struct PointerTracker {
     devices: HashMap<i32, Device>,
     /// A pencil side-button pulse turns the next stylus contact into a map pan.
     pen_pan_until: Option<i64>,
 }
 
 impl PointerTracker {
-    pub(crate) fn translate(
+    pub fn translate(
         &mut self,
         event: PointerEvent,
         in_game: bool,

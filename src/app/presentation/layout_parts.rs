@@ -20,28 +20,26 @@
 
 use vera20k_gui::{Gui, Layer, NodeId, Origin, Prop, Rect, Rgba, Value};
 
-use crate::app::AppState;
-use crate::app::frontend::state::FrontendState;
+use crate::app::PlatformState;
 use crate::app::input::hotkeys::HotkeyCommand;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::game_screen::GameScreen;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, HudSpace, Material, NodeDraw, Picture};
 use crate::render::retained_hud::{Rest, RetainedHud, rounded};
 use crate::render::sidebar_chrome::SidebarChromeEntry;
 use crate::ui::added_parts::{AddedKind, Holder, TextShows, TextValue};
-use crate::ui::game_screen::GameScreen;
 use crate::ui::match_layout::{MatchLayout, MoneyText};
 use crate::ui::sidebar::{SidebarPart, SidebarTheme};
 
 /// What a layout button's `Command=` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ButtonCommand {
+pub enum ButtonCommand {
     /// A command-bar button, by its place in `COMMAND_NAMES`.
     Bar(usize),
     Hotkey(HotkeyCommand),
@@ -123,10 +121,15 @@ impl StockParts {
 /// The money counter's text when the layout has it show another value
 /// than the credits; `None` for the credits, which the counter formats
 /// itself (an observer's shows the match's time).
-pub(crate) fn money_value_text(match_state: &MatchState) -> Option<String> {
-    match match_state.match_presentation.stock_parts.money.value {
+pub(crate) fn money_value_text(match_state: PresentationMatch<'_>) -> Option<String> {
+    match match_state.match_presentation.sidebar().stock_parts().money.value {
         TextValue::Credits => None,
-        value => Some(value_text(match_state, value)),
+        value => Some(value_text(
+            &match_state.session,
+            &match_state.sim_runtime,
+            &match_state.match_presentation,
+            value,
+        )),
     }
 }
 
@@ -232,12 +235,14 @@ impl Written<'_> {
 }
 
 /// What a text part shows now.
-pub(crate) fn value_text(match_state: &MatchState, value: TextValue) -> String {
-    let view = crate::app::presentation::sidebar_render::current_sidebar_view(
-        &match_state.match_presentation,
-    );
-    let sim = match_state
-        .sim_runtime
+pub(crate) fn value_text(
+    session: &crate::app::match_runtime::session::MatchSession,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    presentation: &MatchPresentationState,
+    value: TextValue,
+) -> String {
+    let view = crate::app::presentation::sidebar_render::current_sidebar_view(presentation);
+    let sim = sim_runtime
         .presentation()
         .map(|runtime| &runtime.simulation);
     let house = || {
@@ -250,11 +255,7 @@ pub(crate) fn value_text(match_state: &MatchState, value: TextValue) -> String {
         }
         TextValue::Power => view.map_or(0, |view| view.power_produced).to_string(),
         TextValue::Drain => view.map_or(0, |view| view.power_drained).to_string(),
-        TextValue::Name => match_state
-            .session
-            .local_player_name()
-            .unwrap_or_default()
-            .to_owned(),
+        TextValue::Name => session.local_player_name().unwrap_or_default().to_owned(),
         // Fifteen frames to the second, as the timers count.
         TextValue::Time => crate::app::presentation::super_timers::time_text(
             sim.map_or(0, |sim| (sim.session().binary_frame() / 15) as i32),
@@ -278,30 +279,30 @@ fn label_text(strings: &Strings, label: &str) -> String {
 pub(crate) fn placed(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<Placed> {
-    let parts = &match_state.match_presentation.added_parts;
+    let parts = match_state.match_presentation.sidebar().added_parts();
     if parts.is_empty() {
         return Vec::new();
     }
     let font = &renderer.bit_font;
-    let side = crate::app::state::sidebar_frame(
+    let side = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        screen,
+        match_state.match_presentation.sidebar_layout_spec(),
     )
     .side_area();
     let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
+        screen,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let field = [x as i32, y as i32, width as i32, height as i32];
@@ -343,7 +344,12 @@ pub(crate) fn placed(
                 AddedKind::Text { shows } => {
                     let text = match (written.and_then(|w| w.text(Prop::Label)), shows) {
                         (Some(label), _) => label_text(strings, label),
-                        (None, TextShows::Value(value)) => value_text(match_state, *value),
+                        (None, TextShows::Value(value)) => value_text(
+                            &match_state.session,
+                            &match_state.sim_runtime,
+                            &match_state.match_presentation,
+                            *value,
+                        ),
                         (None, TextShows::Label(label)) => label_text(strings, label),
                     };
                     (text, false, None)
@@ -484,12 +490,12 @@ pub(crate) fn click_rect(
     let [x, y, width, height] = placed.rect;
     match placed.holder {
         Holder::Field | Holder::Group(_) => placed.rect,
-        Holder::Side => crate::app::state::sidebar_frame(
+        Holder::Side => crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
             screen,
-            &presentation.sidebar_layout_spec,
+            presentation.sidebar_layout_spec(),
         )
         .rect_to_frame_px(crate::ui::sidebar::Rect {
             x: x as f32,
@@ -500,13 +506,14 @@ pub(crate) fn click_rect(
     }
 }
 
-/// Give the command of the layout's button `index`, as its key or its
-/// command-bar button would.
-pub(crate) fn clicked(state: &mut AppState, index: usize, right: bool) {
-    let command = state
-        .match_state
-        .match_presentation
-        .added_parts
+/// The command of the layout's added button `index`, if any.
+pub(crate) fn button_command(
+    presentation: &MatchPresentationState,
+    index: usize,
+) -> Option<ButtonCommand> {
+    presentation
+        .sidebar()
+        .added_parts()
         .get(index)
         .and_then(|part| match &part.kind {
             AddedKind::Button { command, .. } => command.as_deref().and_then(command_named),
@@ -516,50 +523,7 @@ pub(crate) fn clicked(state: &mut AppState, index: usize, right: bool) {
             | AddedKind::List
             | AddedKind::Group { .. }
             | AddedKind::CameoGrid { .. } => None,
-        });
-    if let Some(command) = command {
-        run(state, command, right);
-    }
-}
-
-/// Give `command` as its key or its command-bar button would: an added
-/// button's, or a built-in button's the layout gives another command.
-pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
-    match command {
-        ButtonCommand::Bar(id) => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::dispatch::dispatch_command_bar(
-                &mut state.platform,
-                &state.config,
-                &mut state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &mut state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                id,
-                right,
-            )
-        }
-        ButtonCommand::Hotkey(command) => crate::app::input::dispatch::handle_hotkey_pressed(
-            state,
-            crate::app::input::hotkeys::HotkeyResolution::Command(command),
-            // The key matters only to the developer chords of an unbound key.
-            winit::keyboard::KeyCode::F24,
-        ),
-    }
+        })
 }
 
 /// The added parts as HUDs: the sidebar's and the battlefield's, which

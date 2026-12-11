@@ -16,7 +16,7 @@ use super::{
     SHELL_DROPDOWN_DEPTH, SHELL_DROPDOWN_TEXT_DEPTH, SHELL_MODAL_PANEL_RGB,
 };
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::maps::Maps;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;

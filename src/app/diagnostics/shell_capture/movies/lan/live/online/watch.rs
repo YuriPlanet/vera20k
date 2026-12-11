@@ -7,7 +7,6 @@
 //! usual message, which `LiveLanCapture::after_present` fails on.
 
 use super::*;
-use crate::app::match_runtime::watching;
 use winit::event::MouseButton;
 
 /// Frames the watcher must play once it has caught up.
@@ -292,7 +291,7 @@ impl LiveRoundFlow {
         frame: u32,
     ) -> Result<()> {
         ensure!(
-            frontend.screen == GameScreen::InGame && watching::active(match_state),
+            frontend.screen == GameScreen::InGame && match_state.is_watching(),
             "the watched match ended {} frames after its catch-up, before {FRAMES_AFTER_CATCH_UP}",
             run.frames_after
         );
@@ -310,7 +309,7 @@ impl LiveRoundFlow {
             );
         }
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
-        if watching::catching_up(match_state, now_ms) {
+        if match_state.watcher_catching_up(now_ms) {
             if !run.catch_up_seen || run.caught_up_frame.is_some() {
                 self.record(frame, &format!("Catching up at native frame {native}"));
             }
@@ -422,7 +421,7 @@ impl LiveRoundFlow {
         frame: u32,
     ) -> Result<()> {
         let from = run.pan_from.context("right drag start")?;
-        let camera = (match_state.input.camera_x, match_state.input.camera_y);
+        let camera = (match_state.input.camera_x(), match_state.input.camera_y());
         if camera == from {
             let waited = run.since.elapsed();
             ensure!(
@@ -431,12 +430,15 @@ impl LiveRoundFlow {
                 PAN_WAIT.as_secs()
             );
             if waited >= PAN_WAIT / 2 && !run.pan_turned {
-                match_state.input.cursor_x -= 2.0 * PAN_PIXELS;
+                let (x, y) = match_state.input.cursor_position();
+                match_state
+                    .input
+                    .set_cursor_position(x - 2.0 * PAN_PIXELS, y);
                 run.pan_turned = true;
             }
             return Ok(());
         }
-        watching::mouse(
+        crate::app::input_driver::watching_mouse(
             platform,
             renderer,
             frontend,
@@ -609,13 +611,14 @@ fn begin_pan(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
-            settings
+            &match_state.input,
+            match_state.match_presentation.sidebar_layout_spec(),
+            settings,
         ),
         "the resting pointer is off the battlefield"
     );
-    let from = (match_state.input.camera_x, match_state.input.camera_y);
-    watching::mouse(
+    let from = (match_state.input.camera_x(), match_state.input.camera_y());
+    crate::app::input_driver::watching_mouse(
         platform,
         renderer,
         frontend,
@@ -626,7 +629,8 @@ fn begin_pan(
         MouseButton::Right,
         true,
     );
-    match_state.input.cursor_x += PAN_PIXELS;
+    let (x, y) = match_state.input.cursor_position();
+    match_state.input.set_cursor_position(x + PAN_PIXELS, y);
     Ok(from)
 }
 
@@ -642,12 +646,12 @@ fn press(
     code: KeyCode,
 ) -> Result<()> {
     ensure!(
-        frontend.screen == GameScreen::InGame && watching::active(match_state),
+        frontend.screen == GameScreen::InGame && match_state.is_watching(),
         "{code:?} reached no watched match"
     );
     for pressed in [true, false] {
         ensure!(
-            watching::key(
+            crate::app::input_driver::watching_key(
                 platform,
                 match_state,
                 rules_source,

@@ -1,13 +1,9 @@
 //! Foot PerCell4D8D67..4D8DA4: a promoted mobile outside the playfield
 //! asks its class IsLeavingMap before UnInit, then skips the Techno tail.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
-use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::combat::TargetKind;
-use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
 use crate::sim::world::intern_rule_type_ids;
-use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::rng_state;
 
 const PLAYFIELD: crate::sim::cell_rect::PlayfieldBounds =
@@ -45,24 +41,6 @@ fn retreat(sim: &mut Simulation, id: u64) {
         .unwrap()
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Retreat), 0);
-}
-
-fn team(sim: &mut Simulation, id: u64, action: TeamScriptAction) -> u64 {
-    let owner = sim.substrate.entities.get(id).unwrap().owner();
-    let script = sim.interner.intern("EXIT-CONTROL");
-    sim.team_script_vm
-        .vm_mut()
-        .register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: vec![action],
-        });
-    sim.team_script_vm.vm_mut().create_team(
-        owner,
-        script,
-        vec![id],
-        sim.session.binary_frame() as i32,
-    )
 }
 
 /// The stored membership is the earlier promotion, not a fresh geometry test.
@@ -141,54 +119,6 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng
     );
-}
-
-#[test]
-fn inside_ingress_guard_team_and_turn_completion_do_not_remove_the_grizzly() {
-    let Some(rules) = retail_rules() else {
-        return;
-    };
-    for (name, cell, promoted, guard_team, reason) in [
-        ("inside", (12, 12), true, false, PerCellReason::Arrival),
-        ("ingress", (20, 20), false, false, PerCellReason::Arrival),
-        ("guard team", (20, 20), true, true, PerCellReason::Arrival),
-        ("turn", (20, 20), true, false, PerCellReason::TurnComplete),
-    ] {
-        let mut sim = arena(&rules);
-        crate::sim::team_script_vm::attach(&mut sim);
-        let id = grizzly(&mut sim, &rules, cell);
-        sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .set_in_playfield(promoted);
-        if guard_team {
-            team(
-                &mut sim,
-                id,
-                TeamScriptAction {
-                    action_id: 11,
-                    argument: MissionType::Guard as i32,
-                },
-            );
-            retreat(&mut sim, id);
-        }
-        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        sim.per_cell_process(id, reason, &rules, None, &mut FrameEffects::default())
-            .unwrap();
-        let actor = sim.substrate.entities.get(id).unwrap();
-        assert!(actor.lifecycle.object_alive(), "{name}");
-        assert!(
-            sim.substrate.pending_delete.object_ids().is_empty(),
-            "{name}"
-        );
-        assert_eq!(
-            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-            rng,
-            "{name}"
-        );
-    }
 }
 
 #[test]
@@ -299,64 +229,4 @@ fn a_train_heading_back_to_the_playfield_stays_but_an_exiting_train_leaves() {
             "{destination:?}",
         );
     }
-}
-
-/// Start on the playfield; script3 supplies an off-playfield waypoint and
-/// the existing Team/path/Drive owners carry the tank through normal ticks.
-/// No test write supplies the exit position, membership or removal.
-#[test]
-fn a_retail_grizzly_team_walks_out_and_retires_through_the_production_tick() {
-    let Some(rules) = retail_rules() else {
-        return;
-    };
-    let mut sim = arena(&rules);
-    crate::sim::team_script_vm::attach(&mut sim);
-    sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
-    let id = grizzly(&mut sim, &rules, (12, 12));
-    sim.spawn_object_at_height("E1", "Americans", 8, 16, 0, 0, &rules)
-        .unwrap();
-    sim.session
-        .install_waypoints(&std::collections::HashMap::from([(
-            0,
-            crate::map::waypoints::Waypoint {
-                index: 0,
-                rx: 22,
-                ry: 22,
-            },
-        )]));
-    let team = team(
-        &mut sim,
-        id,
-        TeamScriptAction {
-            action_id: 3,
-            argument: 0,
-        },
-    );
-    sim.team_script_vm.vm_mut().seek_line_for_test(team, 0);
-    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
-    let mut moved = false;
-    let mut last = None;
-    for _ in 0..600 {
-        if !sim.substrate.entities.contains(id) {
-            break;
-        }
-        let actor = sim.substrate.entities.get(id).unwrap();
-        let cell = (actor.position.rx(), actor.position.ry());
-        moved |= cell != (12, 12);
-        last = Some((cell, actor.mission.current(), actor.navigation.nav_com()));
-        let commands = sim.take_due_commands();
-        sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-    }
-    assert!(moved, "the Team's Move must run: {last:?}");
-    assert!(
-        !sim.substrate.entities.contains(id),
-        "the exiting tank must retire: {last:?}",
-    );
-    assert!(sim.team_script_vm.team_for_member(id).is_none());
-    assert!(
-        sim.substrate
-            .occupancy
-            .validate_memberships(&sim.substrate.entities)
-            .is_ok(),
-    );
 }

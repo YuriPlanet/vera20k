@@ -11,15 +11,17 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::frontend::state::FrontendState;
+use crate::app::PlatformState;
 use crate::app::input::state::MatchInputState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::picture_hud::{ChromeHud, ChromePieces, PictureHud, covering};
-use crate::app::presentation::sidebar_render::{current_sidebar_chrome, current_sidebar_view};
+use crate::app::presentation::sidebar_render::{
+    current_sidebar_chrome, current_sidebar_side, current_sidebar_view,
+};
 use crate::app::presentation::text_hud::TextHud;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
+use crate::ui::game_screen::GameScreen;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::{BitFont, Fit};
 use crate::render::sidebar_chrome::SidebarChromeEntry;
@@ -29,7 +31,7 @@ use crate::ui::sidebar::{
 };
 
 #[path = "sidebar_command_bar.rs"]
-pub(crate) mod command_bar;
+pub mod command_bar;
 
 // ---------------------------------------------------------------------------
 // Chrome art instances
@@ -46,72 +48,77 @@ pub(crate) struct ChromePaint {
 /// The sidebar column's chrome this frame, drawn by its nodes on the match's
 /// chrome layer, the buttons by theirs: none without a view or the atlas.
 pub(crate) fn build_sidebar_chrome_instances(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) -> Vec<SpriteInstance> {
-    if current_sidebar_view(&match_state.match_presentation).is_none()
-        || current_sidebar_chrome(
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                &match_state.sim_runtime,
-            ),
-        )
-        .is_none()
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let side = current_sidebar_side(match_state.sim_runtime, rules);
+    if current_sidebar_view(match_state.match_presentation).is_none()
+        || match_state
+            .match_presentation
+            .atlases()
+            .sidebar_chrome()
+            .and_then(|set| set.resolve_side(side))
+            .is_none()
     {
         return Vec::new();
     }
     let Some(nodes) =
-        crate::app::input::chrome_input::paint_nodes(&mut match_state.match_presentation)
+        crate::app::input::chrome_input::paint_nodes(match_state.match_presentation)
     else {
         return Vec::new();
     };
-    let presentation = &mut match_state.match_presentation;
-    let (order, drawn) =
-        sidebar_paint_order(&nodes.sidebar_parts, presentation.sidebar_layout_spec);
-    let mut hud = std::mem::take(&mut presentation.chrome_paint.sidebar);
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+    let presentation = &mut *match_state.match_presentation;
+    let no_radar_anim = presentation.radar().radar_anim().is_none();
+    let (dialog_ui, chrome_paint, sidebar, atlases) =
+        presentation.sidebar_chrome_draw_parts_mut();
+    let spec = *sidebar.layout_spec();
+    let (order, drawn) = sidebar_paint_order(&nodes.sidebar_parts, spec);
+    let mut hud = std::mem::take(&mut chrome_paint.sidebar);
     let parts = &nodes.sidebar_parts;
-    let mut frame = hud.frame(presentation.dialog_ui.gui_mut(), nodes.tree, parts, parts);
-    if let (Some(view), Some(atlas)) = (
-        current_sidebar_view(&match_state.match_presentation),
-        current_sidebar_chrome(
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                &match_state.sim_runtime,
-            ),
-        ),
-    ) {
-        let presentation = &match_state.match_presentation;
-        let spec = presentation.sidebar_layout_spec;
-        draw_sidebar_chrome_with_six_tabs(
-            &mut frame,
-            &|part: SidebarPart, key: ArtKey, index: usize| {
-                if spec.six_tabs && part == SidebarPart::Middle && key == ArtKey::Art && index == 0
-                {
-                    atlas
-                        .six_tabs_middle()
-                        .or_else(|| atlas.art(part, key, index))
-                } else {
-                    atlas.art(part, key, index)
-                }
-            },
-            &|tab_index: usize, frame_index: usize| atlas.six_tab_art(tab_index, frame_index),
-            spec,
-            view,
-            &presentation.power_bar_anim,
-            [match_state.input.camera_x, match_state.input.camera_y],
-            presentation.radar_anim.is_none(),
-        );
+    {
+        let mut frame = hud.frame(dialog_ui.gui_mut(), nodes.tree, parts, parts);
+        if let (Some(view), Some(atlas)) = (
+            sidebar.projection().view(),
+            atlases
+                .sidebar_chrome()
+                .and_then(|set| set.resolve_side(side))
+                .map(|resolved| resolved.atlas),
+        ) {
+            draw_sidebar_chrome_with_six_tabs(
+                &mut frame,
+                &|part: SidebarPart, key: ArtKey, index: usize| {
+                    if spec.six_tabs
+                        && part == SidebarPart::Middle
+                        && key == ArtKey::Art
+                        && index == 0
+                    {
+                        atlas
+                            .six_tabs_middle()
+                            .or_else(|| atlas.art(part, key, index))
+                    } else {
+                        atlas.art(part, key, index)
+                    }
+                },
+                &|tab_index: usize, frame_index: usize| atlas.six_tab_art(tab_index, frame_index),
+                spec,
+                view,
+                sidebar.power_bar_anim(),
+                camera,
+                no_radar_anim,
+            );
+        }
     }
-    let presentation = &mut match_state.match_presentation;
     let instances = hud
-        .finish(presentation.dialog_ui.gui_mut(), &order[..drawn])
+        .finish(dialog_ui.gui_mut(), &order[..drawn])
         .to_vec();
-    presentation.chrome_paint.sidebar = hud;
+    chrome_paint.sidebar = hud;
     instances
 }
 
@@ -137,69 +144,74 @@ pub(crate) fn sidebar_paint_order(
 pub(crate) fn build_command_bar_instances(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &GameScreen,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Vec<SpriteInstance> {
-    if current_sidebar_chrome(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-    )
-    .is_none()
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let side = current_sidebar_side(match_state.sim_runtime, rules);
+    if match_state
+        .match_presentation
+        .atlases()
+        .sidebar_chrome()
+        .and_then(|set| set.resolve_side(side))
+        .is_none()
     {
         return Vec::new();
     }
     let bar = command_bar::layout_and_slots(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        screen,
+        match_state.as_view(),
+        rules,
         settings,
     );
     let Some(nodes) =
-        crate::app::input::chrome_input::paint_nodes(&mut match_state.match_presentation)
+        crate::app::input::chrome_input::paint_nodes(match_state.match_presentation)
     else {
         return Vec::new();
     };
     let slots = bar.as_ref().map_or(&[][..], |(_, slots)| slots.as_slice());
     let (order, drawn) = command_bar::paint_order(&nodes, slots);
-    let presentation = &mut match_state.match_presentation;
-    let mut hud = std::mem::take(&mut presentation.chrome_paint.bar);
-    let mut frame = hud.frame(
-        presentation.dialog_ui.gui_mut(),
-        nodes.tree,
-        &nodes.bar_parts,
-        &nodes.bar_buttons,
-    );
-    if let (Some((layout, slots)), Some(atlas)) = (
-        &bar,
-        current_sidebar_chrome(
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                &match_state.sim_runtime,
-            ),
-        ),
-    ) {
-        let camera = [match_state.input.camera_x, match_state.input.camera_y];
-        command_bar::draw(
-            &mut frame,
-            &atlas.command_bar,
-            *layout,
-            slots,
-            &match_state.match_presentation.sidebar_gadget_state,
-            camera,
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+    let (dialog_ui, chrome_paint, sidebar, atlases) =
+        match_state.match_presentation.sidebar_chrome_draw_parts_mut();
+    let mut hud = std::mem::take(&mut chrome_paint.bar);
+    {
+        let mut frame = hud.frame(
+            dialog_ui.gui_mut(),
+            nodes.tree,
+            &nodes.bar_parts,
+            &nodes.bar_buttons,
         );
+        if let (Some((layout, slots)), Some(atlas)) = (
+            &bar,
+            atlases
+                .sidebar_chrome()
+                .and_then(|set| set.resolve_side(side))
+                .map(|resolved| resolved.atlas),
+        ) {
+            command_bar::draw(
+                &mut frame,
+                &atlas.command_bar,
+                *layout,
+                slots,
+                sidebar.gadgets(),
+                camera,
+            );
+        }
     }
-    let presentation = &mut match_state.match_presentation;
     let instances = hud
-        .finish(presentation.dialog_ui.gui_mut(), &order[..drawn])
+        .finish(dialog_ui.gui_mut(), &order[..drawn])
         .to_vec();
-    presentation.chrome_paint.bar = hud;
+    chrome_paint.bar = hud;
     instances
 }
 
@@ -527,7 +539,7 @@ pub(crate) type AresStatusTexts = std::collections::HashMap<String, [String; 5]>
 
 /// Resolve every type's Ares `Text.*` labels through the shared CSF owner,
 /// once per match (`install_world_presentation`).
-pub(crate) fn ares_status_texts(
+pub fn ares_status_texts(
     rules: &crate::rules::ruleset::RuleSet,
     text: impl Fn(&str) -> String,
 ) -> AresStatusTexts {
@@ -876,12 +888,12 @@ pub(crate) fn build_darken_instance(
 /// strip quads. Native status/badge text strips retain their separate owner.
 pub(crate) fn build_sidebar_cameo_instances(
     renderer: &RendererState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     view: &SidebarView,
     labels: CameoStatusLabels<'_>,
 ) -> SidebarCameoInstances {
-    let Some(atlas) = match_state.match_presentation.sidebar_cameo_atlas.as_ref() else {
+    let Some(atlas) = match_state.match_presentation.atlases().sidebar_cameo_atlas() else {
         return SidebarCameoInstances::default();
     };
     let mut instances = Vec::new();
@@ -891,7 +903,7 @@ pub(crate) fn build_sidebar_cameo_instances(
     let mut label_overlay = Vec::new();
     let mut unavailable = Vec::new();
     let mut flash = Vec::new();
-    let co = [match_state.input.camera_x, match_state.input.camera_y];
+    let co = [match_state.input.camera_x(), match_state.input.camera_y()];
     let chrome =
         crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules);
     let gclock_frames: &[SidebarChromeEntry] =
@@ -900,14 +912,14 @@ pub(crate) fn build_sidebar_cameo_instances(
     let hovered_slot = hovered_cameo_slot(
         crate::app::input::chrome_input::hovered_cameo(&match_state.match_presentation),
         view.items.len(),
-        crate::app::input::campaign_input::is_locked(match_state),
+        match_state.is_input_locked(),
     );
     // SetSidebarTextColor72F440 writes B0FA1C, which Draw packs at 6A9A4F.
     // The layout's `[Cameos] LabelColor=`, by default the side text colour.
     let hover_tint = crate::render::sidebar_text::native_outline_from(
         match_state
             .match_presentation
-            .sidebar_layout_spec
+            .sidebar_layout_spec()
             .label_text,
     );
     for (slot_index, item) in view.items.iter().enumerate() {
@@ -1061,7 +1073,7 @@ pub(crate) fn build_sidebar_cameo_instances(
 /// pair, its flag 70 pixels right and down (`0x006AA0F1..0x006AA154`,
 /// `0x006AA1E3..0x006AA2C9`). Begins and finishes the tree's frame.
 pub(crate) fn draw_observer_strip<'a>(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     view: Option<&SidebarView>,
     pictures: &'a mut PictureHud,
@@ -1069,7 +1081,7 @@ pub(crate) fn draw_observer_strip<'a>(
     pictures.begin();
     let houses = view.and_then(|view| view.observer.as_deref());
     if let (Some(houses), Some(atlas)) = (houses, current_sidebar_chrome(match_state, rules)) {
-        let co = [match_state.input.camera_x, match_state.input.camera_y];
+        let co = [match_state.input.camera_x(), match_state.input.camera_y()];
         let art = &atlas.observer_art;
         pictures.part(OBSERVER);
         for house in houses {
@@ -1157,14 +1169,14 @@ pub(crate) struct SidebarHuds {
 /// and draws nothing of this without the retail FNT.
 pub(crate) fn draw_cameo_labels(
     bit_font: &BitFont,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     view: &SidebarView,
     labels: CameoStatusLabels<'_>,
     ready_tint: [f32; 3],
     huds: &mut SidebarHuds,
 ) {
-    let co = [match_state.input.camera_x, match_state.input.camera_y];
+    let co = [match_state.input.camera_x(), match_state.input.camera_y()];
     let font = bit_font;
     let height = font.cell_height();
     let cameos = SidebarPart::Cameos.name();
@@ -1534,4 +1546,359 @@ mod tests {
             false
         ));
     }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter and configured retail assets; executes native sidebar packed drawing"]
+    fn darken_indices_clip_native_size_and_load_later_status_layers() {
+        use crate::app::presentation::sidebar_surface::{
+            SidebarPart, SidebarSurface, test_gpu::{composite, frame_pixel, gpu, has_packed_scratch, window_scale_of},
+        };
+        use crate::render::batch::BatchRenderer;
+        use crate::ui::sidebar::SidebarFrame;
+        use crate::render::terrain_draw::{PackedSpriteKind, TerrainDrawRenderer};
+        use wgpu::util::DeviceExt;
+        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        use crate::assets::pal_file::Palette;
+        use crate::render::batch::SpriteInstance;
+        use crate::render::sidebar_chrome::SidebarDarkenMask;
+        use crate::render::terrain_draw_gpu_tests::encoded;
+        use crate::ui::sidebar::Rect;
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let gpu = gpu();
+        let path = std::env::var_os("RA2_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                crate::util::config::GameConfig::load()
+                    .ok()
+                    .map(|config| config.paths.ra2_dir)
+            })
+            .expect("retail data is required for the explicit sidebar GPU test");
+        let assets = AssetManager::new(&path, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+        // Exercise the original global resolver and production frame decoder.
+        let source = assets
+            .load_file_from_mix("DARKEN.SHP")
+            .expect("retail DARKEN.SHP");
+        assert_eq!(
+            crate::util::sha256::sha256_hex(&source.bytes),
+            "c4455fb08203e0089af30dab37553854a892ba73eb3e00bb0fdf049576cf4e8a"
+        );
+        let palette = Palette::from_rgb(|_| [255, 37, 91]);
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+        let retail =
+            SidebarDarkenMask::from_bytes(&gpu.device, &gpu.queue, &batch, &source.bytes, &palette)
+                .unwrap();
+        assert_eq!(
+            (
+                retail.texture.width,
+                retail.texture.height,
+                retail.frame_origin
+            ),
+            (75, 52, [0.0; 2])
+        );
+        let custom_indices: Vec<u8> = (0..75 * 52)
+            .map(|i| if i % 7 == 0 { 0 } else { 3 })
+            .collect();
+        let custom = SidebarDarkenMask {
+            texture: batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &vec![255; 75 * 52 * 4],
+                75,
+                52,
+                Some(&custom_indices),
+            ),
+            frame_origin: [3.0, 4.0],
+        };
+        let native_half =
+            crate::test_fixture::bytes("tools/terrain_draw_oracle/fixtures/half-rgb565.bin");
+        let at = usize::from(u16::MAX) * 2;
+        let half_white = encoded(
+            u16::from_le_bytes([native_half[at], native_half[at + 1]]),
+            FORMAT,
+        );
+        let frame = SidebarFrame::native(400, 300);
+        let mut world = batch.camera_uniform();
+        world.camera_pos = [123.25, 456.75];
+        world.zoom = 1.5;
+        batch.write_camera(&gpu.queue, world);
+        let slot = Rect {
+            x: frame.layout_left() + 24.0,
+            y: 100.0,
+            w: 60.0,
+            h: 48.0,
+        };
+        let solid =
+            batch.create_texture_on_device(&gpu.device, &gpu.queue, &[255, 0, 0, 255], 1, 1, None);
+        let hold_solid =
+            batch.create_texture_on_device(&gpu.device, &gpu.queue, &[0, 0, 255, 255], 1, 1, None);
+        let clock_texture = batch.create_texture_on_device(
+            &gpu.device,
+            &gpu.queue,
+            &[0, 0, 0, 255],
+            1,
+            1,
+            Some(&[1]),
+        );
+        let clock_frames = vec![
+            crate::render::sidebar_chrome::SidebarChromeEntry {
+                uv_origin: [0.0; 2],
+                uv_size: [1.0; 2],
+                pixel_size: [60.0, 48.0],
+            };
+            55
+        ];
+        // Zoomed to 300%, each piece covers its pixels' 3x3 blocks, which the
+        // copy shows at the window's pixels.
+        let zoomed = frame.in_window(300, false);
+        for (frame, mask, synthetic) in [
+            (frame, &retail, false),
+            (frame, &custom, true),
+            (zoomed, &retail, false),
+            (zoomed, &custom, true),
+        ] {
+            let mut renderer = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, FORMAT, &batch);
+            let mut surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, frame);
+            surface.write_cameras(&gpu.queue, batch.ui_camera_uniform());
+            surface.prepare_packed(&gpu.device, &renderer);
+            let instance = crate::app::presentation::sidebar_build::build_darken_instance(
+                mask,
+                slot,
+                world.camera_pos,
+                1,
+            )
+            .unwrap();
+            assert_eq!(
+                instance.size,
+                if synthetic {
+                    [57.0, 44.0]
+                } else {
+                    [60.0, 48.0]
+                }
+            );
+            let buffer = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::bytes_of(&instance),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let status = SpriteInstance {
+                position: [
+                    slot.x + world.camera_pos[0] + 10.0,
+                    slot.y + world.camera_pos[1] + 10.0,
+                ],
+                size: [2.0; 2],
+                uv_size: [1.0; 2],
+                tint: [1.0; 3],
+                alpha: 1.0,
+                depth: 0.00042,
+                ..Default::default()
+            };
+            let status_buffer = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::bytes_of(&status),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let clock = crate::app::presentation::sidebar_build::build_gclock_instance(
+                &clock_frames,
+                53.0 / 54.0,
+                slot,
+                world.camera_pos,
+            )
+            .unwrap();
+            let clock_buffer = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::bytes_of(&clock),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let hold = SpriteInstance {
+                position: [
+                    slot.x + world.camera_pos[0] + 20.0,
+                    slot.y + world.camera_pos[1] + 20.0,
+                ],
+                ..status
+            };
+            let hold_buffer = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::bytes_of(&hold),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let pixels = composite(&gpu, &surface, FORMAT, (400, 300), |encoder| {
+                drop(surface.begin_pass(SidebarPart::Column, encoder, wgpu::Color::WHITE));
+                surface.draw_packed_layer(
+                    &mut renderer,
+                    encoder,
+                    &batch,
+                    &buffer,
+                    &[instance],
+                    &mask.texture,
+                    PackedSpriteKind::IndexMask,
+                );
+                let mut pass = surface.begin_load_pass(SidebarPart::Column, encoder);
+                pass.set_pipeline(batch.overlay_pipeline());
+                pass.set_bind_group(0, surface.camera(SidebarPart::Column), &[]);
+                pass.set_bind_group(1, &solid.bind_group, &[]);
+                pass.set_vertex_buffer(0, status_buffer.slice(..));
+                pass.draw(0..6, 0..1);
+                drop(pass);
+                // The original404 reads the earlier badge glyph destination.
+                surface.draw_packed_layer(
+                    &mut renderer,
+                    encoder,
+                    &batch,
+                    &clock_buffer,
+                    &[clock],
+                    &clock_texture,
+                    PackedSpriteKind::UiPalette,
+                );
+                let mut pass = surface.begin_load_pass(SidebarPart::Column, encoder);
+                pass.set_pipeline(batch.overlay_pipeline());
+                pass.set_bind_group(0, surface.camera(SidebarPart::Column), &[]);
+                pass.set_bind_group(1, &hold_solid.bind_group, &[]);
+                pass.set_vertex_buffer(0, hold_buffer.slice(..));
+                pass.draw(0..6, 0..1);
+                drop(pass);
+                drop(surface.begin_pass(SidebarPart::Bar, encoder, wgpu::Color::BLACK));
+            });
+            for y in 98..154 {
+                for x in 22..102 {
+                    let local = [x as i32 - 24, y as i32 - 100];
+                    let inside = local[0] >= 0 && local[0] < 60 && local[1] >= 0 && local[1] < 48;
+                    let admitted = inside
+                        && if synthetic {
+                            let sx = local[0] - 3;
+                            let sy = local[1] - 4;
+                            sx >= 0 && sy >= 0 && custom_indices[(sy * 75 + sx) as usize] != 0
+                        } else {
+                            true
+                        };
+                    let half_word = |word: u16| {
+                        let at = usize::from(word) * 2;
+                        u16::from_le_bytes([native_half[at], native_half[at + 1]])
+                    };
+                    let expected = if (20..22).contains(&local[0]) && (20..22).contains(&local[1]) {
+                        [255, 0, 0, 255] // later HOLD/status stays above clock
+                    } else if (10..12).contains(&local[0]) && (10..12).contains(&local[1]) {
+                        encoded(half_word(0xf800), FORMAT) // earlier badge was read by404
+                    } else if admitted {
+                        encoded(half_word(half_word(u16::MAX)), FORMAT)
+                    } else if inside {
+                        half_white
+                    } else {
+                        [255; 4]
+                    };
+                    assert_eq!(
+                        frame_pixel(
+                            &pixels,
+                            400,
+                            window_scale_of(frame),
+                            frame.frame_left() as u32 + x,
+                            y
+                        ),
+                        expected,
+                        "scale={} synthetic={synthetic} ({x},{y})",
+                        frame.draw_scale()
+                    );
+                }
+            }
+            // Scratch survives same-size frame changes; a real resize retires
+            // it with its source attachments instead of switching tactical data.
+            surface.set_frame(&gpu.device, &gpu.queue, frame);
+            assert!(has_packed_scratch(&surface));
+            surface.set_frame(&gpu.device, &gpu.queue, SidebarFrame::native(400, 301));
+            assert!(!has_packed_scratch(&surface));
+            surface.prepare_packed(&gpu.device, &renderer);
+            assert!(has_packed_scratch(&surface));
+        }
+    }
+
+    /// At Large the column surface holds 1.5 pixels per sidebar pixel, so a
+    /// packed mask must cover the 1.5x pixels its cell shows, through the 1:1
+    /// copy. A whole-scale packed rectangle would leave the mask's right and
+    /// bottom thirds unmasked.
+    #[test]
+    #[ignore = "requires a wgpu adapter; executes the production sidebar packed drawing at Large"]
+    fn a_large_packed_mask_covers_its_shown_cell() {
+        use crate::app::presentation::sidebar_surface::{
+            SidebarPart, SidebarSurface, test_gpu::{composite, gpu, pixel},
+        };
+        use crate::render::batch::BatchRenderer;
+        use crate::ui::sidebar::SidebarFrame;
+        use crate::render::terrain_draw::{PackedSpriteKind, TerrainDrawRenderer};
+        use wgpu::util::DeviceExt;
+        use crate::app::presentation::sidebar_build::build_darken_instance;
+        use crate::render::sidebar_chrome::SidebarDarkenMask;
+        use crate::ui::sidebar::Rect;
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let gpu = gpu();
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+        let frame = SidebarFrame::new(400, 300, 150).in_window(100, false);
+        assert_eq!(frame.surface_draw_size(), (252, 300));
+        let mut renderer = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, FORMAT, &batch);
+        let mut surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, frame);
+        surface.write_cameras(&gpu.queue, batch.ui_camera_uniform());
+        surface.prepare_packed(&gpu.device, &renderer);
+        let indices = vec![3u8; 60 * 48];
+        let mask = SidebarDarkenMask {
+            texture: batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &vec![255; 60 * 48 * 4],
+                60,
+                48,
+                Some(&indices),
+            ),
+            frame_origin: [0.0; 2],
+        };
+        let slot = Rect {
+            x: frame.layout_left() + 24.0,
+            y: 100.0,
+            w: 60.0,
+            h: 48.0,
+        };
+        let instance = build_darken_instance(&mask, slot, [0.0; 2], 1).unwrap();
+        let buffer = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::bytes_of(&instance),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let pixels = composite(&gpu, &surface, FORMAT, (400, 300), |encoder| {
+            drop(surface.begin_pass(SidebarPart::Column, encoder, wgpu::Color::WHITE));
+            surface.draw_packed_layer(
+                &mut renderer,
+                encoder,
+                &batch,
+                &buffer,
+                &[instance],
+                &mask.texture,
+                PackedSpriteKind::IndexMask,
+            );
+        });
+        // The cell (24, 100)-(84, 148) in sidebar pixels covers
+        // (36, 150)-(126, 222) on the 1.5x surface, copied 1:1 at the column.
+        let column_x = frame.column().0;
+        let white = [255u8; 4];
+        assert_ne!(
+            pixel(&pixels, 400, column_x + 36 + 45, 150 + 36),
+            white,
+            "the cell's middle is masked"
+        );
+        for (x, y) in [
+            (column_x + 35, 150 + 36),
+            (column_x + 36 + 90, 150 + 36),
+            (column_x + 36 + 45, 149),
+            (column_x + 36 + 45, 150 + 72),
+        ] {
+            assert_eq!(pixel(&pixels, 400, x, y), white, "({x}, {y}) is outside");
+        }
+    }
+
 }

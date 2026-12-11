@@ -8,8 +8,8 @@ use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::abort::{AbortButton, AbortSecondary};
 use crate::ui::shell::pause_menu::{PauseMenuButton, PauseMenuTemplate};
 
-fn menu_dialog(match_presentation: &MatchPresentationState) -> u32 {
-    match crate::app::input::pause_menu::current_template(match_presentation) {
+fn menu_dialog(menus: &crate::app::input::menus_state::MatchMenusState) -> u32 {
+    match crate::app::input::pause_menu::current_template(menus) {
         PauseMenuTemplate::Offline => 0xb5,
         PauseMenuTemplate::Network => 0xbba,
         PauseMenuTemplate::Internet => 0xff,
@@ -113,9 +113,9 @@ impl AbortReturnInput {
             "pause menu requires bare Escape"
         );
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: winit::keyboard::KeyCode::Escape,
                 logical: &escape,
                 unmodified: &escape,
@@ -129,18 +129,17 @@ impl AbortReturnInput {
         // Queue_Options647040 publishes an OPTIONS event. Its ordinary
         // EventClass tail, rather than the key edge, requests the modal.
         if advance
-            && state.match_state.match_presentation.in_game_menu
+            && state.match_state.menus.in_game_menu()
                 != crate::ui::pause_menu::InGameMenuState::Menu
         {
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         }
         ensure!(
             !advance
-                || state.match_state.match_presentation.in_game_menu
-                    == crate::ui::pause_menu::InGameMenuState::Menu,
+                || state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Menu,
             "ordinary Escape did not open B5"
         );
-        route.push(json!({"frame": frame, "action": "Escape press", "dialog": menu_dialog(&state.match_state.match_presentation)}));
+        route.push(json!({"frame": frame, "action": "Escape press", "dialog": menu_dialog(&state.match_state.menus)}));
         Ok(Self {
             phase: if advance {
                 AbortInputPhase::Menu
@@ -159,7 +158,7 @@ impl AbortReturnInput {
         frame: u32,
     ) -> Result<bool> {
         if self.phase == AbortInputPhase::AwaitMenu {
-            if state.match_state.match_presentation.in_game_menu != InGameMenuState::Menu {
+            if state.match_state.menus.in_game_menu() != InGameMenuState::Menu {
                 return Ok(false);
             }
             self.phase = AbortInputPhase::Menu;
@@ -173,10 +172,10 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu == InGameMenuState::Menu
+                    state.match_state.menus.in_game_menu() == InGameMenuState::Menu
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
@@ -188,14 +187,14 @@ impl AbortReturnInput {
                         ),
                     "the in-game menu did not present with its required loaded artwork"
                 );
-                let dialog = menu_dialog(&state.match_state.match_presentation);
+                let dialog = menu_dialog(&state.match_state.menus);
                 // The window handler's modal branch consumes the press. Its
                 // paused Escape release reaches this existing KeyEdge owner.
                 let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
                 let paused_at_event = state.match_state.paused();
-                crate::app::input::keyboard::in_game_key_edge(
+                crate::app::input_driver::in_game_key_edge(
                     state,
-                    crate::app::input::keyboard::InGameKeyEdge {
+                    crate::app::types::InGameKeyEdge {
                         physical: winit::keyboard::KeyCode::Escape,
                         logical: &escape,
                         unmodified: &escape,
@@ -216,20 +215,22 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let mut layout = crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    state.match_state.live_network.as_ref(),
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
                 .context("B5 has no loaded hit geometry")?;
                 if self.stop_at_menu {
-                    let internet = state.match_state.match_presentation.pause_menu_template
-                        == crate::ui::shell::pause_menu::PauseMenuTemplate::Internet;
+                    let internet = state.match_state.menus.pause_menu_template() == crate::ui::shell::pause_menu::PauseMenuTemplate::Internet;
                     if internet {
                         // The menu opens on Game Controls; FF's group heads
                         // the Game Options page, which Options' column shows:
@@ -251,13 +252,16 @@ impl AbortReturnInput {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             layout = crate::app::input::pause_menu::current_layout(
                                 &state.platform,
                                 &state.renderer,
-                                &state.frontend,
-                                &state.match_state,
+                                &state.frontend.screen,
+                                &state.match_state.sim_runtime,
+                                &state.match_state.match_presentation,
+                                state.match_state.live_network.as_ref(),
+                                &state.match_state.menus,
                                 rules,
                                 &state.settings,
                             )
@@ -281,7 +285,7 @@ impl AbortReturnInput {
                             1,
                         );
                         let point = click_in_game(state, target);
-                        let pause = state.match_state.match_presentation.internet_pause;
+                        let pause = *state.match_state.menus.internet_pause();
                         ensure!(
                             pause.positions[InternetSlider::Speed as usize] == 6,
                             "physical FF speed jump did not reach the fastest position"
@@ -302,8 +306,12 @@ impl AbortReturnInput {
                     .with_context(|| format!("the in-game menu has no {press:?}"))?;
                 let point = press_in_game(state, rect);
                 ensure!(
-                    crate::app::input::pause_menu::button_states(&state.match_state)
-                        [press as usize]
+                    crate::app::input::pause_menu::button_states(
+                        &state.match_state.sim_runtime,
+                        &state.match_state.match_presentation,
+                        state.match_state.live_network.as_ref(),
+                        &state.match_state.menus,
+                    )[press as usize]
                         .pressed,
                     "physical {press:?} press missed its loaded control"
                 );
@@ -315,21 +323,24 @@ impl AbortReturnInput {
             }
             AbortInputPhase::AbortPressed => {
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu == InGameMenuState::Menu
-                        && crate::app::input::pause_menu::button_states(&state.match_state)
-                            [PauseMenuButton::Abort as usize]
+                    state.match_state.menus.in_game_menu() == InGameMenuState::Menu
+                        && crate::app::input::pause_menu::button_states(
+                            &state.match_state.sim_runtime,
+                            &state.match_state.match_presentation,
+                            state.match_state.live_network.as_ref(),
+                            &state.match_state.menus,
+                        )[PauseMenuButton::Abort as usize]
                             .pressed,
                     "the menu press changed before its presented release"
                 );
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
                 );
                 if self.surrender.is_some() {
                     ensure!(
-                        state.match_state.match_presentation.in_game_menu
-                            == InGameMenuState::Surrender,
+                        state.match_state.menus.in_game_menu() == InGameMenuState::Surrender,
                         "a tournament game's B5 Abort release did not open the Surrender box"
                     );
                     route.push(json!({"frame": frame, "action": "Abort release",
@@ -338,12 +349,11 @@ impl AbortReturnInput {
                     return Ok(false);
                 }
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu
-                        == InGameMenuState::AbortConfirm,
+                    state.match_state.menus.in_game_menu() == InGameMenuState::AbortConfirm,
                     "physical B5 Abort release did not open B6"
                 );
                 route.push(json!({"frame": frame, "action": "Abort release",
-                    "dialog": menu_dialog(&state.match_state.match_presentation)}));
+                    "dialog": menu_dialog(&state.match_state.menus)}));
                 self.phase = AbortInputPhase::Modal;
             }
             AbortInputPhase::Modal => {
@@ -353,11 +363,10 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu
-                        == InGameMenuState::AbortConfirm
+                    state.match_state.menus.in_game_menu() == InGameMenuState::AbortConfirm
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
@@ -375,13 +384,15 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let layout = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -407,7 +418,7 @@ impl AbortReturnInput {
                 let point = press_in_game(state, rect);
                 ensure!(
                     crate::app::input::dialog_page::pressed(
-                        &state.match_state.match_presentation.dialog_ui,
+                        state.match_state.match_presentation.dialog_ui(),
                         choice.id()
                     ),
                     "physical B6 {choice:?} press missed its loaded control"
@@ -420,7 +431,7 @@ impl AbortReturnInput {
             }
             AbortInputPhase::SurrenderBox => {
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu == InGameMenuState::Surrender
+                    state.match_state.menus.in_game_menu() == InGameMenuState::Surrender
                         && state.shell_art.skirmish_chrome().is_some(),
                     "the Surrender box did not present with its loaded artwork"
                 );
@@ -450,7 +461,7 @@ impl AbortReturnInput {
                 self.phase = AbortInputPhase::SurrenderOkPressed;
             }
             AbortInputPhase::SurrenderOkPressed => {
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
@@ -471,8 +482,8 @@ impl AbortReturnInput {
                     .count();
                 let destructs = queued_destructs(&state.match_state.sim_runtime)?;
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu == InGameMenuState::Closed
-                        && !state.match_state.match_presentation.modal_latch
+                    state.match_state.menus.in_game_menu() == InGameMenuState::Closed
+                        && !state.match_state.menus.modal_latch()
                         && exits == 1
                         && destructs == 1,
                     "Surrender OK must queue the player's DESTRUCT and EXIT: {exits} EXIT, \
@@ -489,10 +500,9 @@ impl AbortReturnInput {
             }
             AbortInputPhase::ChoicePressed if self.choice == Some(AbortButton::Secondary) => {
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu
-                        == InGameMenuState::AbortConfirm
+                    state.match_state.menus.in_game_menu() == InGameMenuState::AbortConfirm
                         && crate::app::input::dialog_page::pressed(
-                            &state.match_state.match_presentation.dialog_ui,
+                            state.match_state.match_presentation.dialog_ui(),
                             AbortButton::Secondary.id()
                         ),
                     "B6 secondary capture changed before its presented press/release"
@@ -503,28 +513,29 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let secondary = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
                 .context("B6 has no loaded geometry")?
                 .secondary_kind;
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
                 );
                 if secondary == AbortSecondary::Observe {
                     ensure!(
-                        state.match_state.match_presentation.in_game_menu
-                            == InGameMenuState::Closed
-                            && !state.match_state.match_presentation.modal_latch
+                        state.match_state.menus.in_game_menu() == InGameMenuState::Closed
+                            && !state.match_state.menus.modal_latch()
                             && queued_destructs(&state.match_state.sim_runtime)? == 1,
                         "physical Observe did not close B6, clear the latch and queue DESTRUCT"
                     );
@@ -549,8 +560,7 @@ impl AbortReturnInput {
                     );
                 } else {
                     ensure!(
-                        state.match_state.match_presentation.in_game_menu
-                            == InGameMenuState::Closed
+                        state.match_state.menus.in_game_menu() == InGameMenuState::Closed
                             && state.match_state.scenario_restart_requested,
                         "physical Restart did not close B6 and raise the restart request"
                     );
@@ -567,10 +577,9 @@ impl AbortReturnInput {
             }
             AbortInputPhase::ChoicePressed => {
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu
-                        == InGameMenuState::AbortConfirm
+                    state.match_state.menus.in_game_menu() == InGameMenuState::AbortConfirm
                         && crate::app::input::dialog_page::pressed(
-                            &state.match_state.match_presentation.dialog_ui,
+                            state.match_state.match_presentation.dialog_ui(),
                             AbortButton::Leave.id()
                         ),
                     "B6 Leave capture changed before its presented press/release"
@@ -597,26 +606,28 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let destructs = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
                 .context("B6 has no loaded geometry")?
                 .secondary_kind
                     == AbortSecondary::Observe;
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
                 );
                 ensure!(
-                    state.match_state.match_presentation.in_game_menu == InGameMenuState::Closed
+                    state.match_state.menus.in_game_menu() == InGameMenuState::Closed
                         && !state.match_state.paused(),
                     "physical Leave did not release the ordinary modal pause"
                 );

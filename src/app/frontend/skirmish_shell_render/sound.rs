@@ -38,13 +38,19 @@ pub(crate) fn render_sound_shell<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     crate::app::input::sound::sync(
         platform,
         renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
+        &frontend.screen,
+        &match_state.sim_runtime,
+        &mut match_state.match_presentation,
+        &mut match_state.menus,
+        rules,
         settings,
     )
     .expect("active B8 geometry");
@@ -56,7 +62,7 @@ pub(crate) fn render_sound_shell<R>(
         dialogs,
         shell_layout,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
         &DIALOG,
@@ -81,7 +87,7 @@ pub(crate) fn render_sound_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 ui,

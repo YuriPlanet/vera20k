@@ -40,7 +40,7 @@ pub(crate) struct ParticleBuildStats;
 /// Read-only projection of the actual piece submitted by this builder. It is
 /// collected only under the existing map diagnostic presentation policy.
 #[derive(Debug, Clone, serde::Serialize)]
-pub(crate) struct ParticleDrawObservation {
+pub struct ParticleDrawObservation {
     system_id: u64,
     particle_id: u64,
     particle_native_id: i32,
@@ -462,7 +462,7 @@ pub(super) fn build_ares_particle_draws(
     // ignoreShroud unless FogOfWar (SpecialFlags 0x1000) is on.
     let fog_viewer = input
         .local_owner
-        .filter(|_| sim.session().game_options().fog_of_war);
+        .filter(|_| super::helpers::effective_fog_of_war(sim, input.local_owner));
     let cells = sim
         .resolved_terrain()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated);

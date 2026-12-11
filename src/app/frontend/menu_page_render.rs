@@ -25,13 +25,14 @@ use crate::app::frontend::main_menu_shell_render::{
 };
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::frontend::shell_cursor::software_cursor;
 use crate::app::frontend::shell_pass::{
-    ShellComposition, TexturedDraw, encode_shell_pass, software_cursor,
+    ShellComposition, TexturedDraw, encode_shell_pass,
 };
 use crate::app::frontend::shell_transition::{ColumnDraw, ShellSlideKind};
 use crate::app::frontend::skirmish_shell_render::gui_paint::{ButtonArt, GuiStyle, paint_gui_ids};
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::saved_games_page::SavedGamesPage;
@@ -937,7 +938,7 @@ pub(crate) fn encode_family_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 gui,
@@ -962,7 +963,7 @@ pub(crate) fn encode_family_page<R>(
         shell_art,
         frontend,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         [title, status],
         scale,
@@ -1109,7 +1110,7 @@ mod tests {
         // RGB565 presentation.
         let shared = include_str!("shell_pass.rs");
         let encoder = &shared[shared
-            .find("pub(crate) fn encode_shell_pass")
+            .find("pub fn encode_shell_pass")
             .expect("shared encoder")..];
         let source_view = encoder
             .find("shell_surface_presenter.source_render_view()")

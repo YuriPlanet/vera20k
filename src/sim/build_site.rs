@@ -29,7 +29,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::building_upgrades::can_install_building_upgrade;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
-#[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -305,12 +304,6 @@ pub(crate) fn is_clear_to_build(
     native_cells: Option<&NativeCellQuery<'_>>,
     lifted: Option<&LiftedUnit>,
 ) -> bool {
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = session;
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = houses;
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = debug_tools;
     // Original47C632 returns true while the shared A8E7AC bracket is raised.
     // Building440580 still enters449440; the bypass belongs to this cell
     // decision, not to a caller-specific skipping of Building's admission.
@@ -342,8 +335,7 @@ pub(crate) fn is_clear_to_build(
     if !crate::sim::cell_rect::retained_cell_is_in_playfield(cell, playfield_bounds, cells) {
         return false;
     }
-    // Deliberate developer override; object occupancy and bounds above still apply.
-    #[cfg(feature = "debug-tools")]
+    // Deliberate offline trainer override; object occupancy and bounds above still apply.
     if ty.is_some()
         && house.is_some_and(|house| {
             debug_flags_for(session, debug_tools, houses, house).build_anywhere

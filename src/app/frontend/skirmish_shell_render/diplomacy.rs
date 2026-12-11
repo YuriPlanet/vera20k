@@ -47,16 +47,29 @@ pub(crate) fn render_diplomacy_shell<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let mode = match_state.session_mode();
+    let taunts_on = frontend.multiplayer_shell_runtime.taunts_on(mode);
+    let skirmish_map = super::skirmish_selected_map_name(frontend, maps);
     let (_, view) = crate::app::input::diplomacy::sync(
         platform,
         renderer,
-        frontend,
+        &frontend.screen,
+        &match_state.session,
+        &match_state.sim_runtime,
+        &match_state.messages,
+        &mut match_state.match_presentation,
+        &mut match_state.menus,
         maps,
-        match_state,
-        rules_source,
-        shell_rules,
+        rules,
         strings,
         settings,
+        taunts_on,
+        skirmish_map,
     )
     .expect("active 0x73 geometry");
     let frame = super::in_game_shell::paint_dialog(
@@ -67,7 +80,7 @@ pub(crate) fn render_diplomacy_shell<R>(
         dialogs,
         shell_layout,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
         &DIALOG,
@@ -105,7 +118,7 @@ pub(crate) fn render_diplomacy_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 ui,
@@ -122,7 +135,7 @@ pub(crate) fn render_diplomacy_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 ui,
@@ -146,7 +159,7 @@ pub(crate) fn render_diplomacy_shell<R>(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     strings,
                     ui,
@@ -170,7 +183,7 @@ pub(crate) fn render_diplomacy_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 ui,

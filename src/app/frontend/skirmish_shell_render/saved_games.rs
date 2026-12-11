@@ -17,7 +17,7 @@ use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
@@ -271,17 +271,17 @@ pub(crate) fn render_saved_game_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             settings,
         );
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
-        let presentation = &match_state.match_presentation;
-        let crate::ui::pause_menu::InGameMenuState::SavedGame(_) = presentation.in_game_menu else {
+        let menus = &match_state.menus;
+        let crate::ui::pause_menu::InGameMenuState::SavedGame(_) = menus.in_game_menu() else {
             return Ok(());
         };
         // The browser is open for as long as the menu shows it.
-        let Some(browser) = presentation.saved_game_browser.as_ref() else {
+        let Some(browser) = menus.saved_game_browser() else {
             return Ok(());
         };
         let layout = paint
@@ -297,7 +297,7 @@ pub(crate) fn render_saved_game_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             shell_art.skirmish_chrome(),
@@ -393,7 +393,7 @@ pub(crate) fn render_saved_game_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 browser.ui.gui(),
@@ -418,7 +418,7 @@ pub(crate) fn render_saved_game_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             shell_art.skirmish_chrome(),

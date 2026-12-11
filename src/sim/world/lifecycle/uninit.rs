@@ -350,7 +350,7 @@ fn queue_uninit_delete(
 
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn despawn_entity(&mut self, stable_id: u64) {
+    pub fn despawn_entity_for_test(&mut self, stable_id: u64) {
         self.uninit(stable_id);
     }
 
@@ -562,6 +562,16 @@ impl Simulation {
                 self.finalize_and_remove_common(passenger, context.reborrow(), game_state);
             }
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn finalize_and_remove_common_for_test(
+        &mut self,
+        stable_id: u64,
+        context: UninitContext<'_>,
+        game_state: i32,
+    ) {
+        self.finalize_and_remove_common(stable_id, context, game_state)
     }
 
     /// Shared physical destructor owner for deferred retirement, direct Cargo

@@ -26,22 +26,315 @@
 //! where its pixels are the window's, over the copy where they are not
 //! ([`column_text`]).
 
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::render::batch::{BatchRenderer, CameraUniform};
 use crate::render::bit_font::TextRaster;
 use crate::render::scaled_copy::ScaledSurface;
 use crate::render::terrain_draw::{
     PackedCompositePiece, PackedSpriteKind, PackedSurface, TerrainDrawRenderer,
 };
-use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::SidebarFrame;
+
+/// Touch HUD stage constants shared with `mobile_hud` so `sidebar_frame_for`
+/// computes radar sizing from `PlatformState` without reaching up into
+/// `Presentation`.
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub const TOUCH_HUD_DESIGN_W: f64 = 1280.0;
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub const TOUCH_HUD_DESIGN_H: f64 = 590.0;
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub const TOUCH_HUD_DESIGN_SCALE: (f64, f64) = (0.5, 1.25);
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+const TOUCH_HUD_RADAR_DESIGN_W: f64 = 190.0;
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+const TOUCH_HUD_RADAR_SIDEBAR_W: f64 = 168.0;
+
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub fn touch_hud_active() -> bool {
+    crate::touch_hud::active()
+}
+
+#[cfg(not(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
+pub fn touch_hud_active() -> bool {
+    false
+}
+
+/// The sidebar's size (frame pixels per 100 sidebar pixels) that draws the
+/// radar as large as the touch overlay around it, on a frame `frame_width`
+/// wide. `None` while the touch HUD is off.
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub fn touch_hud_sidebar_percent(
+    platform: &crate::app::PlatformState,
+    frame_width: u32,
+) -> Option<u32> {
+    if !touch_hud_active() {
+        return None;
+    }
+    let window = platform.window.inner_size();
+    let dpr = platform.window.scale_factor().max(0.5);
+    let (css_w, css_h) = (
+        f64::from(window.width.max(1)) / dpr,
+        f64::from(window.height.max(1)) / dpr,
+    );
+    let scale = (css_w / TOUCH_HUD_DESIGN_W)
+        .min(css_h / TOUCH_HUD_DESIGN_H)
+        .clamp(TOUCH_HUD_DESIGN_SCALE.0, TOUCH_HUD_DESIGN_SCALE.1);
+    let window_px = TOUCH_HUD_RADAR_DESIGN_W * scale * dpr;
+    let frame_px = window_px * f64::from(frame_width.max(1)) / f64::from(window.width.max(1));
+    Some(((frame_px / TOUCH_HUD_RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
+}
+
+/// Whether HD art is on (`render::hd_switch`), and whether its debug tint is: the
+/// `VERA20K_HD_ART` capture override, else `[VERA] HdArt=`, which the Options
+/// list and the HD art key (Page Up) set. Either way only with an HD art pack
+/// (`render::hd_art::pack_available`): without one the setting is kept but
+/// draws nothing.
+pub fn hd_art_on(
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> (bool, bool) {
+    if !crate::render::hd_art::pack_available() {
+        return (false, false);
+    }
+    crate::render::hd_switch::env_override().unwrap_or((settings.hd_art_on(), false))
+}
+
+/// The sidebar's place and size in the match frame (`ui::sidebar::frame`),
+/// drawn at the window's pixels when the match zooms. `spec` is the side's
+/// layout (`MatchPresentationState::sidebar_layout_spec`).
+pub fn sidebar_frame(
+    platform: &crate::app::PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+) -> SidebarFrame {
+    sidebar_frame_in(
+        platform,
+        settings,
+        renderer,
+        screen,
+        spec,
+        renderer.render_size(screen),
+    )
+}
+
+/// [`sidebar_frame`] laid out in `size` pixels instead of the screen's: the
+/// in-game shell paints at window chrome pixels, which a whole-map spectator
+/// frame is larger than (`RendererState::window_chrome_size`).
+pub fn sidebar_frame_in(
+    platform: &crate::app::PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    (width, height): (u32, u32),
+) -> SidebarFrame {
+    let zoom = renderer
+        .match_zoom_pass(screen)
+        .map_or(100, |pass| pass.geometry().percent);
+    let capture = platform.capture.choices();
+    // Touch HUD computes `sidebar_percent` continuously from screen geometry
+    // (often 150% or another non-100-multiple). Drawing at a whole scale
+    // prevents 1 px minimap borders from rasterizing at alternating 1/2 px
+    // thicknesses (2 px vs 4 px after 2x copy) and keeps minimap cells crisp.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let touch_hud = touch_hud_active();
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let touch_hud = false;
+    let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
+        zoom,
+        touch_hud || settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
+    );
+    // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
+    // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
+    // Touch HUD also keeps a whole draw scale on unzoomed non-integer screens.
+    if touch_hud || hd_art_on(settings).0 {
+        frame.with_whole_draw_scale()
+    } else {
+        frame
+    }
+}
+
+/// [`sidebar_frame`] for a frame of `width` x `height`. Captures take their
+/// own size (`CapturePresentation`), Normal unless the profile says.
+pub fn sidebar_frame_for(
+    platform: &crate::app::PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    width: u32,
+    height: u32,
+) -> SidebarFrame {
+    // The browser touch HUD sizes its radar to the page's overlay.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if let Some(percent) = touch_hud_sidebar_percent(platform, width) {
+        return SidebarFrame::for_layout(width, height, percent, spec);
+    }
+    let size = settings.sidebar_size(platform.capture.choices());
+    // The side's layout decides how wide the column is and where it and
+    // the bar sit.
+    SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
+}
+
+/// Tactical viewport rectangle `(x, y, width, height)` in frame pixels for a
+/// given sidebar layout specification.
+pub fn tactical_viewport_px_for_spec(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> (u32, u32, u32, u32) {
+    #[cfg(feature = "telemetry-dashboard")]
+    if *screen == crate::ui::game_screen::GameScreen::InGame
+        && let Some((width, height)) = renderer.spectator_view_size()
+    {
+        return (0, 0, width, height);
+    }
+    sidebar_frame(platform, settings, renderer, screen, spec).tactical_rect()
+}
+
+/// One battlefield overlay piece's box `[x, y, width, height]` in frame pixels.
+pub fn field_part_rect_for_spec(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    part: crate::ui::field_layout::FieldPart,
+) -> [i32; 4] {
+    let (x, y, width, height) =
+        tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
+    spec.field
+        .part_rect(part, [x as i32, y as i32, width as i32, height as i32])
+}
+
+/// Plain-data view anchor for the in-match message list, computed from Leaf
+/// viewport/layout state so `Layer::Messages` never reaches up into `Input` or
+/// `Presentation`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MessageLaneView {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub typing: bool,
+}
+
+/// Compute the message list's frame-space anchor and typing animation switch.
+pub fn message_lane_view(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    typing: bool,
+) -> MessageLaneView {
+    let [x, y, width, _] = field_part_rect_for_spec(
+        platform,
+        renderer,
+        screen,
+        spec,
+        settings,
+        crate::ui::field_layout::FieldPart::Messages,
+    );
+    let (_, tactical_y, _, _) =
+        tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
+    let top = renderer.performance_overlay.message_top();
+    #[cfg(target_os = "android")]
+    let (x, y) = {
+        let window = platform.window.inner_size();
+        let (dx, dy) = crate::util::display_insets::frame_offset(
+            (renderer.render_width(screen), renderer.render_height(screen)),
+            (window.width, window.height),
+        );
+        (x + dx, y.max(tactical_y as i32 + top + dy))
+    };
+    #[cfg(not(target_os = "android"))]
+    let y = y.max(tactical_y as i32 + top);
+    MessageLaneView {
+        x,
+        y,
+        width,
+        typing,
+    }
+}
+
+/// Loads `CAMEO.PAL` first for sidebar cameo rendering, falling back to the
+/// later palette names on installs without it.
+pub fn load_sidebar_cameo_palette(
+    asset_manager: &crate::assets::asset_manager::AssetManager,
+) -> Option<crate::assets::pal_file::Palette> {
+    let palette_names = [
+        "cameo.pal",
+        "cameomd.pal",
+        "mousepal.pal",
+        "anim.pal",
+        "unittem.pal",
+        "unit.pal",
+        "temperat.pal",
+    ];
+    for name in palette_names {
+        if let Some(palette) =
+            crate::render::sidebar_cameo_atlas::load_cameo_palette(asset_manager, name)
+        {
+            log::info!("Sidebar cameos using palette {}", name);
+            return Some(palette);
+        }
+    }
+    log::warn!("Sidebar cameo palette not found");
+    None
+}
 
 /// A part of the sidebar with a surface of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SidebarPart {
+pub enum SidebarPart {
     /// The sidebar itself: a column, or a band on the top or the bottom
     /// edge.
     Column,
@@ -49,7 +342,7 @@ pub(crate) enum SidebarPart {
     Bar,
 }
 
-pub(crate) struct SidebarSurface {
+pub struct SidebarSurface {
     column: PartSurface,
     bar: PartSurface,
     frame: SidebarFrame,
@@ -66,7 +359,7 @@ pub(crate) struct SidebarSurface {
 }
 
 /// Every instance stream the sidebar's surfaces draw (`draw_passes`).
-pub(crate) const SIDEBAR_STREAMS: [&str; 16] = [
+pub const SIDEBAR_STREAMS: [&str; 16] = [
     "sidebar_chrome",
     "sidebar_cameo",
     "sidebar_cameo_hover",
@@ -87,28 +380,28 @@ pub(crate) const SIDEBAR_STREAMS: [&str; 16] = [
 
 /// The stream of the radar's viewport outline, the one that moves with the
 /// camera on the sidebar.
-pub(crate) const VIEWPORT_OUTLINE: &str = "viewport_rect";
+pub const VIEWPORT_OUTLINE: &str = "viewport_rect";
 
 /// Every input of the sidebar's draw besides its frame and camera. Equal
 /// inputs draw equal pixels, so the surfaces already hold them.
 #[derive(PartialEq)]
-pub(crate) struct SidebarPicture {
+pub struct SidebarPicture {
     /// The generation of each instance stream it draws.
-    pub(crate) streams: Vec<u64>,
+    pub streams: Vec<u64>,
     /// The texture of each layer that has one.
-    pub(crate) textures: Vec<Option<wgpu::BindGroup>>,
+    pub textures: Vec<Option<wgpu::BindGroup>>,
     /// The generations of the minimap's and the housing's pictures.
-    pub(crate) radar: [u64; 2],
+    pub radar: [u64; 2],
     /// The generation of the [`VIEWPORT_OUTLINE`], and whether it lies
     /// wholly on the minimap's quad.
-    pub(crate) outline: u64,
-    pub(crate) outline_on_minimap: bool,
-    pub(crate) text_in_surface: bool,
+    pub outline: u64,
+    pub outline_on_minimap: bool,
+    pub text_in_surface: bool,
 }
 
 /// How much of the surfaces a frame draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SidebarRedraw {
+pub enum SidebarRedraw {
     /// They already hold the picture.
     Nothing,
     /// Only the minimap's composition, or an outline that stays on it,
@@ -128,7 +421,7 @@ struct PartSurface {
 impl SidebarSurface {
     /// Surfaces for `frame` that the batch pipelines draw in `format`, copied
     /// into a frame pass with a Depth32Float attachment.
-    pub(crate) fn new(
+    pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
@@ -183,7 +476,7 @@ impl SidebarSurface {
     }
 
     /// Follow a new frame size or Sidebar size.
-    pub(crate) fn set_frame(
+    pub fn set_frame(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -206,7 +499,7 @@ impl SidebarSurface {
 
     /// What this frame must draw for `picture`, recording it as the one the
     /// surfaces will hold.
-    pub(crate) fn redraw_for(&mut self, picture: SidebarPicture) -> SidebarRedraw {
+    pub fn redraw_for(&mut self, picture: SidebarPicture) -> SidebarRedraw {
         // Scrolling moves the streams and their camera together.
         let camera = CameraUniform {
             camera_pos: [0.0; 2],
@@ -235,7 +528,7 @@ impl SidebarSurface {
 
     /// The column's pixels under `quad`, as a scissor rect; None if it is off
     /// the surface.
-    pub(crate) fn column_area(
+    pub fn column_area(
         &self,
         quad: &crate::render::batch::SpriteInstance,
     ) -> Option<[u32; 4]> {
@@ -255,7 +548,7 @@ impl SidebarSurface {
     }
 
     /// Whether all of `quads` lie within the column pixels `area`.
-    pub(crate) fn quads_within(
+    pub fn quads_within(
         &self,
         area: [u32; 4],
         quads: &[crate::render::batch::SpriteInstance],
@@ -291,7 +584,7 @@ impl SidebarSurface {
     /// corner in layout space. Write them after this frame's camera and Z
     /// origin. The bar's corner also shifts the camera row `vs_depth` reads;
     /// that moves all of the bar's layers alike, so their order stands.
-    pub(crate) fn write_cameras(&mut self, queue: &wgpu::Queue, ui: CameraUniform) {
+    pub fn write_cameras(&mut self, queue: &wgpu::Queue, ui: CameraUniform) {
         let ui = sidebar_ui(ui);
         if self.written_ui == Some(ui) {
             return;
@@ -339,7 +632,7 @@ impl SidebarSurface {
     /// The camera the column's text draws with in the surface:
     /// [`Self::camera`], or one at the surface's own pixels while they are
     /// finer than the sidebar's ([`column_text`]).
-    pub(crate) fn text_camera(&self) -> &wgpu::BindGroup {
+    pub fn text_camera(&self) -> &wgpu::BindGroup {
         if self.frame.draw_scale() > 1.0 {
             &self.text_camera
         } else {
@@ -347,7 +640,7 @@ impl SidebarSurface {
         }
     }
 
-    pub(crate) fn prepare_packed(&mut self, device: &wgpu::Device, renderer: &TerrainDrawRenderer) {
+    pub fn prepare_packed(&mut self, device: &wgpu::Device, renderer: &TerrainDrawRenderer) {
         self.packed.get_or_insert_with(|| {
             renderer.create_packed_surface(
                 device,
@@ -361,7 +654,7 @@ impl SidebarSurface {
     /// StripDraw6A9B46 follows the base cameo and precedes flash/clock/text.
     /// The destination operation has no Z admission or writes; the surface
     /// keeps its earlier layer depth for the resumed ordinary Load pass.
-    pub(crate) fn draw_packed_layer(
+    pub fn draw_packed_layer(
         &self,
         renderer: &mut TerrainDrawRenderer,
         encoder: &mut wgpu::CommandEncoder,
@@ -404,13 +697,13 @@ impl SidebarSurface {
     }
 
     /// The camera bind group that draws into `part`'s surface.
-    pub(crate) fn camera(&self, part: SidebarPart) -> &wgpu::BindGroup {
+    pub fn camera(&self, part: SidebarPart) -> &wgpu::BindGroup {
         &self.part(part).camera
     }
 
     /// Begin the pass that draws `part`: its whole surface cleared to `clear`,
     /// depth to empty.
-    pub(crate) fn begin_pass<'e>(
+    pub fn begin_pass<'e>(
         &self,
         part: SidebarPart,
         encoder: &'e mut wgpu::CommandEncoder,
@@ -424,7 +717,7 @@ impl SidebarSurface {
         )
     }
 
-    pub(crate) fn begin_load_pass<'e>(
+    pub fn begin_load_pass<'e>(
         &self,
         part: SidebarPart,
         encoder: &'e mut wgpu::CommandEncoder,
@@ -434,7 +727,7 @@ impl SidebarSurface {
 
     /// Begin the pass that redraws `area` of the column in place: the rest of
     /// its colour stays, and depth restarts for the layers drawn there.
-    pub(crate) fn begin_area_pass<'e>(
+    pub fn begin_area_pass<'e>(
         &self,
         encoder: &'e mut wgpu::CommandEncoder,
         [x, y, width, height]: [u32; 4],
@@ -488,7 +781,7 @@ impl SidebarSurface {
     /// composition's pixels, `scale` per frame pixel, cut to `target`, the
     /// composition's size (`RendererState::frame_to_composition`). The
     /// scissor is left on the strip.
-    pub(crate) fn composite(
+    pub fn composite(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         scale: f32,
@@ -513,7 +806,7 @@ impl SidebarSurface {
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
-    pub(crate) fn composite_area(
+    pub fn composite_area(
         &self,
         queue: &wgpu::Queue,
         pass: &mut wgpu::RenderPass<'_>,
@@ -533,7 +826,7 @@ impl SidebarSurface {
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
-    pub(crate) fn frame(&self) -> SidebarFrame {
+    pub fn frame(&self) -> SidebarFrame {
         self.frame
     }
 }
@@ -542,10 +835,11 @@ impl SidebarSurface {
 /// frame is the original cold steel; custom/unknown sides use it too.
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-pub(crate) fn touch_hud_frame(side: &str) -> crate::render::scaled_copy::RoundedFrame {
+pub fn touch_hud_frame(side: &str) -> crate::render::scaled_copy::RoundedFrame {
     let border_rgba = match side {
         "soviet" => [198, 124, 118, 150],
         "yuri" => [174, 134, 198, 150],
@@ -561,10 +855,11 @@ pub(crate) fn touch_hud_frame(side: &str) -> crate::render::scaled_copy::Rounded
 /// 9 px corner radius, 1 px inner stroke in `HudPalette.Allied.border`.
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-pub(crate) const TOUCH_HUD_RADAR_FRAME: crate::render::scaled_copy::RoundedFrame =
+pub const TOUCH_HUD_RADAR_FRAME: crate::render::scaled_copy::RoundedFrame =
     crate::render::scaled_copy::RoundedFrame {
         corner_radius: 9.0,
         border_width: 1.0,
@@ -576,10 +871,11 @@ pub(crate) const TOUCH_HUD_RADAR_FRAME: crate::render::scaled_copy::RoundedFrame
 /// never pull in pixels outside the radar aperture.
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-pub(crate) fn area_to_target_rect(
+pub fn area_to_target_rect(
     scale: f32,
     target: (u32, u32),
     area: crate::ui::sidebar::Rect,
@@ -615,13 +911,13 @@ fn window_scale(frame: SidebarFrame) -> f32 {
 /// The column's text layers in their draw order: the queue counts
 /// (`0x006A9D7B`), the Ready and Super labels (`0x006A9D94`), then the HOLD
 /// label (`0x006AA014`) and the credits.
-pub(crate) const TEXT_LAYERS: [&str; 3] =
+pub const TEXT_LAYERS: [&str; 3] =
     ["sidebar_queue_text", "sidebar_label_text", "sidebar_text"];
 
 /// Where the sidebar column's text (its queue counts, labels and credits)
 /// is drawn this frame, with the raster it is emitted for there.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum ColumnText {
+pub enum ColumnText {
     /// In the column's surface, between its other layers: at the surface's
     /// pixels, through the raster while they are finer than the sidebar's
     /// ([`SidebarSurface::text_camera`]).
@@ -636,7 +932,7 @@ pub(crate) enum ColumnText {
 
 impl ColumnText {
     /// The raster the text is emitted for; `None` is the surface's own.
-    pub(crate) fn raster(self) -> Option<TextRaster> {
+    pub fn raster(self) -> Option<TextRaster> {
         match self {
             Self::Surface(raster) => raster,
             Self::Frame(raster) | Self::Window(raster) => Some(raster),
@@ -644,39 +940,9 @@ impl ColumnText {
     }
 }
 
-/// Where the column's text goes this frame. It is laid out in sidebar pixels
-/// and drawn at the window's: in the surface, in gamemd's order among the
-/// column's layers (`StripClass::Draw`, `0x006A9A3E..0x006AA014`), while
-/// each surface pixel shows as one window pixel. Otherwise (the Large size,
-/// or a zoom between whole steps) the column's copy would resample it, so
-/// it goes over the copy: in the window after the zoom, or in the frame
-/// without one or under the Surrender box, where the battlefield's text
-/// stays too. Over the copy, the build clock (`0x006A9E97`) no longer blends
-/// over the queue counts gamemd draws before it.
-pub(crate) fn column_text(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    match_state: &MatchState,
-    settings: &RetailOptionsProfile,
-) -> ColumnText {
-    let input = &match_state.input;
-    place_column_text(
-        crate::app::state::sidebar_frame(
-            platform,
-            settings,
-            renderer,
-            screen,
-            &match_state.match_presentation.sidebar_layout_spec,
-        ),
-        [input.camera_x, input.camera_y],
-        crate::app::presentation::window_ui::battlefield_raster(renderer, screen, match_state),
-    )
-}
-
-/// [`column_text`] for `frame`, the UI camera at `camera`, and `window`, the
-/// battlefield's window raster this frame.
-fn place_column_text(
+/// Where the column's text goes for `frame`, the UI camera at `camera`, and
+/// `window`, the battlefield's window raster this frame.
+pub fn place_column_text(
     frame: SidebarFrame,
     [camera_x, camera_y]: [f32; 2],
     window: Option<TextRaster>,
@@ -707,19 +973,18 @@ fn place_column_text(
     }
 }
 
-#[cfg(all(test, tests_app_presentation))]
-mod tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_gpu {
     use super::*;
     use crate::render::gpu::block_on;
     use std::time::Duration;
-    use wgpu::util::DeviceExt;
 
-    struct Gpu {
-        device: wgpu::Device,
-        queue: wgpu::Queue,
+    pub struct Gpu {
+        pub device: wgpu::Device,
+        pub queue: wgpu::Queue,
     }
 
-    fn gpu() -> Gpu {
+    pub fn gpu() -> Gpu {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .expect("explicit sidebar surface GPU test requires adapter");
@@ -728,7 +993,7 @@ mod tests {
         Gpu { device, queue }
     }
 
-    fn extent((width, height): (u32, u32)) -> wgpu::Extent3d {
+    pub fn extent((width, height): (u32, u32)) -> wgpu::Extent3d {
         wgpu::Extent3d {
             width,
             height,
@@ -736,42 +1001,18 @@ mod tests {
         }
     }
 
-    /// Write `texel(x, y)` into every pixel of `part`'s surface.
-    fn fill(
-        gpu: &Gpu,
-        surface: &SidebarSurface,
-        part: SidebarPart,
-        texel: impl Fn(u32, u32) -> [u8; 4],
-    ) {
-        let (width, height) = match part {
-            SidebarPart::Column => surface.frame.surface_draw_size(),
-            SidebarPart::Bar => surface.frame.bar_draw_size(),
-        };
-        let texels: Vec<u8> = (0..height)
-            .flat_map(|y| (0..width).map(move |x| (x, y)))
-            .flat_map(|(x, y)| texel(x, y))
-            .collect();
-        gpu.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: surface.part(part).surface.color_texture(),
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &texels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            extent((width, height)),
-        );
+    pub fn window_scale_of(frame: SidebarFrame) -> f32 {
+        super::window_scale(frame)
+    }
+
+    pub fn has_packed_scratch(surface: &SidebarSurface) -> bool {
+        surface.packed.is_some()
     }
 
     /// Run `draw`, then composite the surfaces into a match composition pass
     /// with a depth attachment, as the match does, and read it back as BGRA:
     /// the `frame_size` frame at the window's pixels its zoom gives.
-    fn composite(
+    pub fn composite(
         gpu: &Gpu,
         surface: &SidebarSurface,
         format: wgpu::TextureFormat,
@@ -851,16 +1092,55 @@ mod tests {
             .unwrap()
     }
 
-    fn pixel(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    pub fn pixel(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
         let at = ((y * width + x) * 4) as usize;
         pixels[at..at + 4].try_into().unwrap()
     }
 
     /// The top-left composition pixel of frame pixel `(x, y)` in a
     /// [`composite`] of a `width`-wide frame at `scale`, a whole zoom.
-    fn frame_pixel(pixels: &[u8], width: u32, scale: f32, x: u32, y: u32) -> [u8; 4] {
+    pub fn frame_pixel(pixels: &[u8], width: u32, scale: f32, x: u32, y: u32) -> [u8; 4] {
         let scale = scale as u32;
         pixel(pixels, width * scale, x * scale, y * scale)
+    }
+}
+
+#[cfg(all(test, tests_app_leaf))]
+mod tests {
+    use super::test_gpu::{Gpu, composite, extent, gpu, pixel};
+    use super::*;
+    use std::time::Duration;
+
+    /// Write `texel(x, y)` into every pixel of `part`'s surface.
+    fn fill(
+        gpu: &Gpu,
+        surface: &SidebarSurface,
+        part: SidebarPart,
+        texel: impl Fn(u32, u32) -> [u8; 4],
+    ) {
+        let (width, height) = match part {
+            SidebarPart::Column => surface.frame.surface_draw_size(),
+            SidebarPart::Bar => surface.frame.bar_draw_size(),
+        };
+        let texels: Vec<u8> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| texel(x, y))
+            .collect();
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: surface.part(part).surface.color_texture(),
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &texels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            extent((width, height)),
+        );
     }
 
     /// The column's text draws in the surface where the surface pixels are the
@@ -971,346 +1251,6 @@ mod tests {
                     "bar ({x}, {y})"
                 );
             }
-        }
-    }
-
-    #[test]
-    #[ignore = "requires a wgpu adapter and configured retail assets; executes native sidebar packed drawing"]
-    fn darken_indices_clip_native_size_and_load_later_status_layers() {
-        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
-        use crate::assets::pal_file::Palette;
-        use crate::render::batch::SpriteInstance;
-        use crate::render::sidebar_chrome::SidebarDarkenMask;
-        use crate::render::terrain_draw_gpu_tests::encoded;
-        use crate::ui::sidebar::Rect;
-        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
-        let gpu = gpu();
-        let path = std::env::var_os("RA2_DIR")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                crate::util::config::GameConfig::load()
-                    .ok()
-                    .map(|config| config.paths.ra2_dir)
-            })
-            .expect("retail data is required for the explicit sidebar GPU test");
-        let assets = AssetManager::new(&path, MediaArchiveMode::STOCK_DIGITAL).unwrap();
-        // Exercise the original global resolver and production frame decoder.
-        let source = assets
-            .load_file_from_mix("DARKEN.SHP")
-            .expect("retail DARKEN.SHP");
-        assert_eq!(
-            crate::util::sha256::sha256_hex(&source.bytes),
-            "c4455fb08203e0089af30dab37553854a892ba73eb3e00bb0fdf049576cf4e8a"
-        );
-        let palette = Palette::from_rgb(|_| [255, 37, 91]);
-        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
-        let retail =
-            SidebarDarkenMask::from_bytes(&gpu.device, &gpu.queue, &batch, &source.bytes, &palette)
-                .unwrap();
-        assert_eq!(
-            (
-                retail.texture.width,
-                retail.texture.height,
-                retail.frame_origin
-            ),
-            (75, 52, [0.0; 2])
-        );
-        let custom_indices: Vec<u8> = (0..75 * 52)
-            .map(|i| if i % 7 == 0 { 0 } else { 3 })
-            .collect();
-        let custom = SidebarDarkenMask {
-            texture: batch.create_texture_on_device(
-                &gpu.device,
-                &gpu.queue,
-                &vec![255; 75 * 52 * 4],
-                75,
-                52,
-                Some(&custom_indices),
-            ),
-            frame_origin: [3.0, 4.0],
-        };
-        let native_half =
-            crate::test_fixture::bytes("tools/terrain_draw_oracle/fixtures/half-rgb565.bin");
-        let at = usize::from(u16::MAX) * 2;
-        let half_white = encoded(
-            u16::from_le_bytes([native_half[at], native_half[at + 1]]),
-            FORMAT,
-        );
-        let frame = SidebarFrame::native(400, 300);
-        let mut world = batch.camera_uniform();
-        world.camera_pos = [123.25, 456.75];
-        world.zoom = 1.5;
-        batch.write_camera(&gpu.queue, world);
-        let slot = Rect {
-            x: frame.layout_left() + 24.0,
-            y: 100.0,
-            w: 60.0,
-            h: 48.0,
-        };
-        let solid =
-            batch.create_texture_on_device(&gpu.device, &gpu.queue, &[255, 0, 0, 255], 1, 1, None);
-        let hold_solid =
-            batch.create_texture_on_device(&gpu.device, &gpu.queue, &[0, 0, 255, 255], 1, 1, None);
-        let clock_texture = batch.create_texture_on_device(
-            &gpu.device,
-            &gpu.queue,
-            &[0, 0, 0, 255],
-            1,
-            1,
-            Some(&[1]),
-        );
-        let clock_frames = vec![
-            crate::render::sidebar_chrome::SidebarChromeEntry {
-                uv_origin: [0.0; 2],
-                uv_size: [1.0; 2],
-                pixel_size: [60.0, 48.0],
-            };
-            55
-        ];
-        // Zoomed to 300%, each piece covers its pixels' 3x3 blocks, which the
-        // copy shows at the window's pixels.
-        let zoomed = frame.in_window(300, false);
-        for (frame, mask, synthetic) in [
-            (frame, &retail, false),
-            (frame, &custom, true),
-            (zoomed, &retail, false),
-            (zoomed, &custom, true),
-        ] {
-            let mut renderer = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, FORMAT, &batch);
-            let mut surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, frame);
-            surface.write_cameras(&gpu.queue, batch.ui_camera_uniform());
-            surface.prepare_packed(&gpu.device, &renderer);
-            let instance = crate::app::presentation::sidebar_build::build_darken_instance(
-                mask,
-                slot,
-                world.camera_pos,
-                1,
-            )
-            .unwrap();
-            assert_eq!(
-                instance.size,
-                if synthetic {
-                    [57.0, 44.0]
-                } else {
-                    [60.0, 48.0]
-                }
-            );
-            let buffer = gpu
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents: bytemuck::bytes_of(&instance),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-            let status = SpriteInstance {
-                position: [
-                    slot.x + world.camera_pos[0] + 10.0,
-                    slot.y + world.camera_pos[1] + 10.0,
-                ],
-                size: [2.0; 2],
-                uv_size: [1.0; 2],
-                tint: [1.0; 3],
-                alpha: 1.0,
-                depth: 0.00042,
-                ..Default::default()
-            };
-            let status_buffer = gpu
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents: bytemuck::bytes_of(&status),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-            let clock = crate::app::presentation::sidebar_build::build_gclock_instance(
-                &clock_frames,
-                53.0 / 54.0,
-                slot,
-                world.camera_pos,
-            )
-            .unwrap();
-            let clock_buffer = gpu
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents: bytemuck::bytes_of(&clock),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-            let hold = SpriteInstance {
-                position: [
-                    slot.x + world.camera_pos[0] + 20.0,
-                    slot.y + world.camera_pos[1] + 20.0,
-                ],
-                ..status
-            };
-            let hold_buffer = gpu
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents: bytemuck::bytes_of(&hold),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-            let pixels = composite(&gpu, &surface, FORMAT, (400, 300), |encoder| {
-                drop(surface.begin_pass(SidebarPart::Column, encoder, wgpu::Color::WHITE));
-                surface.draw_packed_layer(
-                    &mut renderer,
-                    encoder,
-                    &batch,
-                    &buffer,
-                    &[instance],
-                    &mask.texture,
-                    PackedSpriteKind::IndexMask,
-                );
-                let mut pass = surface.begin_load_pass(SidebarPart::Column, encoder);
-                pass.set_pipeline(batch.overlay_pipeline());
-                pass.set_bind_group(0, surface.camera(SidebarPart::Column), &[]);
-                pass.set_bind_group(1, &solid.bind_group, &[]);
-                pass.set_vertex_buffer(0, status_buffer.slice(..));
-                pass.draw(0..6, 0..1);
-                drop(pass);
-                // The original404 reads the earlier badge glyph destination.
-                surface.draw_packed_layer(
-                    &mut renderer,
-                    encoder,
-                    &batch,
-                    &clock_buffer,
-                    &[clock],
-                    &clock_texture,
-                    PackedSpriteKind::UiPalette,
-                );
-                let mut pass = surface.begin_load_pass(SidebarPart::Column, encoder);
-                pass.set_pipeline(batch.overlay_pipeline());
-                pass.set_bind_group(0, surface.camera(SidebarPart::Column), &[]);
-                pass.set_bind_group(1, &hold_solid.bind_group, &[]);
-                pass.set_vertex_buffer(0, hold_buffer.slice(..));
-                pass.draw(0..6, 0..1);
-                drop(pass);
-                drop(surface.begin_pass(SidebarPart::Bar, encoder, wgpu::Color::BLACK));
-            });
-            for y in 98..154 {
-                for x in 22..102 {
-                    let local = [x as i32 - 24, y as i32 - 100];
-                    let inside = local[0] >= 0 && local[0] < 60 && local[1] >= 0 && local[1] < 48;
-                    let admitted = inside
-                        && if synthetic {
-                            let sx = local[0] - 3;
-                            let sy = local[1] - 4;
-                            sx >= 0 && sy >= 0 && custom_indices[(sy * 75 + sx) as usize] != 0
-                        } else {
-                            true
-                        };
-                    let half_word = |word: u16| {
-                        let at = usize::from(word) * 2;
-                        u16::from_le_bytes([native_half[at], native_half[at + 1]])
-                    };
-                    let expected = if (20..22).contains(&local[0]) && (20..22).contains(&local[1]) {
-                        [255, 0, 0, 255] // later HOLD/status stays above clock
-                    } else if (10..12).contains(&local[0]) && (10..12).contains(&local[1]) {
-                        encoded(half_word(0xf800), FORMAT) // earlier badge was read by404
-                    } else if admitted {
-                        encoded(half_word(half_word(u16::MAX)), FORMAT)
-                    } else if inside {
-                        half_white
-                    } else {
-                        [255; 4]
-                    };
-                    assert_eq!(
-                        frame_pixel(
-                            &pixels,
-                            400,
-                            window_scale(frame),
-                            frame.frame_left() as u32 + x,
-                            y
-                        ),
-                        expected,
-                        "scale={} synthetic={synthetic} ({x},{y})",
-                        frame.draw_scale()
-                    );
-                }
-            }
-            // Scratch survives same-size frame changes; a real resize retires
-            // it with its source attachments instead of switching tactical data.
-            surface.set_frame(&gpu.device, &gpu.queue, frame);
-            assert!(surface.packed.is_some());
-            surface.set_frame(&gpu.device, &gpu.queue, SidebarFrame::native(400, 301));
-            assert!(surface.packed.is_none());
-            surface.prepare_packed(&gpu.device, &renderer);
-            assert!(surface.packed.is_some());
-        }
-    }
-
-    /// At Large the column surface holds 1.5 pixels per sidebar pixel, so a
-    /// packed mask must cover the 1.5x pixels its cell shows, through the 1:1
-    /// copy. A whole-scale packed rectangle would leave the mask's right and
-    /// bottom thirds unmasked.
-    #[test]
-    #[ignore = "requires a wgpu adapter; executes the production sidebar packed drawing at Large"]
-    fn a_large_packed_mask_covers_its_shown_cell() {
-        use crate::app::presentation::sidebar_build::build_darken_instance;
-        use crate::render::sidebar_chrome::SidebarDarkenMask;
-        use crate::ui::sidebar::Rect;
-        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
-        let gpu = gpu();
-        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
-        let frame = SidebarFrame::new(400, 300, 150).in_window(100, false);
-        assert_eq!(frame.surface_draw_size(), (252, 300));
-        let mut renderer = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, FORMAT, &batch);
-        let mut surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, frame);
-        surface.write_cameras(&gpu.queue, batch.ui_camera_uniform());
-        surface.prepare_packed(&gpu.device, &renderer);
-        let indices = vec![3u8; 60 * 48];
-        let mask = SidebarDarkenMask {
-            texture: batch.create_texture_on_device(
-                &gpu.device,
-                &gpu.queue,
-                &vec![255; 60 * 48 * 4],
-                60,
-                48,
-                Some(&indices),
-            ),
-            frame_origin: [0.0; 2],
-        };
-        let slot = Rect {
-            x: frame.layout_left() + 24.0,
-            y: 100.0,
-            w: 60.0,
-            h: 48.0,
-        };
-        let instance = build_darken_instance(&mask, slot, [0.0; 2], 1).unwrap();
-        let buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None,
-                contents: bytemuck::bytes_of(&instance),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let pixels = composite(&gpu, &surface, FORMAT, (400, 300), |encoder| {
-            drop(surface.begin_pass(SidebarPart::Column, encoder, wgpu::Color::WHITE));
-            surface.draw_packed_layer(
-                &mut renderer,
-                encoder,
-                &batch,
-                &buffer,
-                &[instance],
-                &mask.texture,
-                PackedSpriteKind::IndexMask,
-            );
-        });
-        // The cell (24, 100)-(84, 148) in sidebar pixels covers
-        // (36, 150)-(126, 222) on the 1.5x surface, copied 1:1 at the column.
-        let column_x = frame.column().0;
-        let white = [255u8; 4];
-        assert_ne!(
-            pixel(&pixels, 400, column_x + 36 + 45, 150 + 36),
-            white,
-            "the cell's middle is masked"
-        );
-        for (x, y) in [
-            (column_x + 35, 150 + 36),
-            (column_x + 36 + 90, 150 + 36),
-            (column_x + 36 + 45, 149),
-            (column_x + 36 + 45, 150 + 72),
-        ] {
-            assert_eq!(pixel(&pixels, 400, x, y), white, "({x}, {y}) is outside");
         }
     }
 

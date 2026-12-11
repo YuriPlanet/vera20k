@@ -23,6 +23,37 @@ use crate::rules::ini_parser::IniSection;
 use crate::rules::phobos_shields::AffectedHouse;
 use crate::rules::phobos_switch::phobos_read;
 
+/// Phobos `PositionFollow` (`Utilities/Enum.h`): which endpoint a laser
+/// re-reads every frame. `LaserPositionUpdate=` is `Valueable`, default none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PhobosLaserPositionUpdate {
+    #[default]
+    None,
+    Firer,
+    Target,
+    All,
+}
+
+impl PhobosLaserPositionUpdate {
+    pub const fn includes_firer(self) -> bool {
+        matches!(self, Self::Firer | Self::All)
+    }
+
+    pub const fn includes_target(self) -> bool {
+        matches!(self, Self::Target | Self::All)
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "firer" => Some(Self::Firer),
+            "target" => Some(Self::Target),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
 /// A weapon definition parsed from a rules.ini section.
 ///
 /// Weapons are the bridge between units and damage. A unit fires a weapon,
@@ -287,23 +318,28 @@ pub struct WeaponType {
     pub rof_random_delay: Option<crate::rules::ini_value::PartialIntPair>,
     /// Phobos `WeaponTypeExt::CanTargetHouses` (`AffectedHouse::All` default),
     /// read for `Splits.UseWeaponTargeting`.
-    #[cfg(feature = "phobos")]
     pub(crate) phobos_can_target_houses: crate::rules::phobos_shields::AffectedHouse,
+    /// Phobos `CanTarget.DriverKilled` (`Valueable<bool>`, default **yes**):
+    /// when `no`, `SkipWeaponPicking` cannot be taken even though the
+    /// shrapnel/Splits hooks test no driver-killed state themselves.
+    pub(crate) phobos_can_target_driver_killed: bool,
     /// Phobos `CanTarget`, `CanTarget.MinHealth`/`MaxHealth` and
     /// `CanTargetVeterancy`, read for `Splits.UseWeaponTargeting`.
-    #[cfg(feature = "phobos")]
     pub(crate) phobos_weapon_targeting: crate::rules::phobos_airburst::PhobosWeaponTargeting,
     /// Phobos `WeaponTypeExt::Laser_IsSingleColor` (`IsSingleColor=`): a
     /// simulated child laser draws one color instead of the inner/outer pair.
-    #[cfg(feature = "phobos")]
     pub phobos_laser_is_single_color: bool,
     /// Phobos `WeaponTypeExt::LaserThickness` (`LaserThickness=`,
     /// constructor default 3): a simulated child laser's line count.
-    #[cfg(feature = "phobos")]
     pub phobos_laser_thickness: i32,
+    /// Phobos `LaserPositionUpdate=`: update a live laser's firer or target
+    /// endpoint every frame (`Misc/Hooks.LaserDraw.cpp`).
+    pub phobos_laser_position_update: PhobosLaserPositionUpdate,
+    /// Phobos `LaserPositionUpdate.StopOnFirerConvert=`: when set, a firer
+    /// whose type changes stops being tracked; `None` inherits `[AudioVisual]`.
+    pub phobos_laser_position_update_stop_on_firer_convert: Option<bool>,
     /// Phobos `WeaponTypeExt::Beam_IsHouseColor` (`Beam.IsHouseColor=`): a
     /// simulated child radiation beam takes the firing House's laser color.
-    #[cfg(feature = "phobos")]
     pub phobos_beam_is_house_color: bool,
     /// Kratos `NoMoneyNoTalk` (`WeaponTypeExt::TypeData`): the shot needs this
     /// much available money (`can_fire` in `sim::combat::fire_error`); a
@@ -347,16 +383,53 @@ impl WeaponType {
     }
 
     /// Phobos `CanTargetHouses=`, default `AffectedHouse::All`.
-    #[cfg(feature = "phobos")]
     pub const fn can_target_houses(&self) -> crate::rules::phobos_shields::AffectedHouse {
         self.phobos_can_target_houses
     }
 
     /// Phobos `CanTarget`, health range and `CanTargetVeterancy`, defaults
     /// `All`/`0.0`/`1.0`/`All`.
-    #[cfg(feature = "phobos")]
     pub const fn weapon_targeting(&self) -> crate::rules::phobos_airburst::PhobosWeaponTargeting {
         self.phobos_weapon_targeting
+    }
+
+    /// Phobos `WeaponTypeExt::SkipWeaponPicking`
+    /// (`Ext/WeaponType/Body.cpp:224-237`): `CanTarget`, `CanTargetHouses`,
+    /// the health range, `CanTargetVeterancy`, the AttachEffect lists and
+    /// `CanTarget.DriverKilled` all hold their defaults, so
+    /// `Splits.UseWeaponTargeting` and `Shrapnel.UseWeaponTargeting` can skip
+    /// the per-Techno picking pass and only keep `LegalTarget`/`Verses`.
+    pub fn skip_weapon_picking(&self) -> bool {
+        let targeting = self.weapon_targeting();
+        targeting.can_target.bits() == crate::rules::phobos_crit::AffectedTarget::ALL.bits()
+            && self.can_target_houses().bits()
+                == crate::rules::phobos_shields::AffectedHouse::ALL.bits()
+            && targeting.min_health <= 0.0
+            && targeting.max_health >= 1.0
+            && targeting.veterancy == crate::rules::phobos_airburst::AffectedVeterancy::ALL
+            && !self.has_attach_effect_gates()
+            && self.phobos_can_target_driver_killed
+    }
+
+    /// Phobos `CanTarget.DriverKilled=`, constructor default **yes**.
+    pub const fn can_target_driver_killed(&self) -> bool {
+        self.phobos_can_target_driver_killed
+    }
+
+    /// Phobos `LaserPositionUpdate=`; the switch gates the extension read.
+    pub fn laser_position_update(&self, phobos: bool) -> PhobosLaserPositionUpdate {
+        if phobos {
+            self.phobos_laser_position_update
+        } else {
+            PhobosLaserPositionUpdate::None
+        }
+    }
+
+    /// Phobos `LaserPositionUpdate.StopOnFirerConvert=`, falling back to the
+    /// `[AudioVisual]` global.
+    pub fn laser_position_update_stop_on_firer_convert(&self, global: bool) -> bool {
+        self.phobos_laser_position_update_stop_on_firer_convert
+            .unwrap_or(global)
     }
 
     pub fn ammo_cost(&self) -> i32 {
@@ -507,27 +580,48 @@ impl WeaponType {
             laser_duration: i32::from(section.read_int("LaserDuration", 10) as i8),
             rad_level: section.read_int("RadLevel", 0),
             rad_type,
-            #[cfg(feature = "phobos")]
-            phobos_can_target_houses: crate::rules::phobos_shields::read_affected_house(
-                section,
-                "CanTargetHouses",
-                crate::rules::phobos_shields::AffectedHouse::ALL,
-            ),
-            #[cfg(feature = "phobos")]
-            phobos_weapon_targeting: crate::rules::phobos_airburst::read_weapon_targeting(section),
+            phobos_can_target_houses: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_shields::read_affected_house(
+                    section,
+                    "CanTargetHouses",
+                    crate::rules::phobos_shields::AffectedHouse::ALL,
+                )
+            }),
+            phobos_can_target_driver_killed: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_ares_bool("CanTarget.DriverKilled", true)
+            }),
+            phobos_weapon_targeting: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_airburst::read_weapon_targeting(section)
+            }),
             // Phobos `Valueable<T>` reads through the shared Ares parser: a
             // failed conversion keeps the constructor's value.
-            #[cfg(feature = "phobos")]
-            phobos_laser_is_single_color: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_bool("IsSingleColor", false)
+            phobos_laser_is_single_color: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::ares_switch::not_ares_read(|| {
+                    section.read_ares_bool("IsSingleColor", false)
+                })
             }),
-            #[cfg(feature = "phobos")]
-            phobos_laser_thickness: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("LaserThickness", 3)
+            phobos_laser_thickness: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::ares_switch::not_ares_read(|| {
+                    section.read_ares_int("LaserThickness", 3)
+                })
             }),
-            #[cfg(feature = "phobos")]
-            phobos_beam_is_house_color: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_bool("Beam.IsHouseColor", false)
+            phobos_laser_position_update: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_string_with(
+                    "LaserPositionUpdate",
+                    32,
+                    PhobosLaserPositionUpdate::None,
+                    |current, raw| PhobosLaserPositionUpdate::parse(raw).unwrap_or(current),
+                )
+            }),
+            phobos_laser_position_update_stop_on_firer_convert:
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section
+                        .read_phobos_nullable_bool("LaserPositionUpdate.StopOnFirerConvert", None)
+                }),
+            phobos_beam_is_house_color: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::ares_switch::not_ares_read(|| {
+                    section.read_ares_bool("Beam.IsHouseColor", false)
+                })
             }),
 
             // The constructor's nulls and empty list (`0x00771C70`); the

@@ -521,7 +521,7 @@ impl LiveRoundFlow {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.heartbeat(
             &state.renderer,
@@ -655,7 +655,7 @@ impl LiveRoundFlow {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             &state.settings,
                         ),
@@ -845,7 +845,7 @@ impl LiveRoundFlow {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let view = setup::view(
                     &state.renderer,
@@ -1072,7 +1072,7 @@ impl LiveRoundFlow {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     self.write_prefix(core, &state.match_state, rules, frame)?;
                 }
@@ -1087,7 +1087,7 @@ impl LiveRoundFlow {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             frame,
                         )?;
@@ -1096,7 +1096,7 @@ impl LiveRoundFlow {
                         return Ok(());
                     }
                     self.current_round = Some(
-                        json!({"runtime":core.round_receipt(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, &state.match_state.sim_runtime))?}),
+                        json!({"runtime":core.round_receipt(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, state.match_state.sim_runtime.rules()))?}),
                     );
                     if self.latency_failure.is_none()
                         && let Some(reason) = core
@@ -1634,14 +1634,14 @@ impl LiveRoundFlow {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             &state.settings,
                         ),
                         self.config.as_ref().is_some_and(|config| config.latency),
                     )? =>
             {
-                if crate::app::shell_wol::online_cleanup_pending(
+                if crate::app::shell_wol_driver::online_cleanup_pending(
                     &state.frontend,
                     &state.match_state,
                 ) {
@@ -1678,7 +1678,7 @@ impl LiveRoundFlow {
                     "visits_retired":visits_retired,"setup_retired":setup_retired,
                     "transport_retired":transport_retired,"session_retired":session_retired,
                     "scenario_retired":scenario_retired,
-                    "online_cleanup_pending":crate::app::shell_wol::online_cleanup_pending(&state.frontend, &state.match_state),
+                    "online_cleanup_pending":crate::app::shell_wol_driver::online_cleanup_pending(&state.frontend, &state.match_state),
                     "online_logout_acknowledged":acknowledged}));
                 self.record(
                     frame,

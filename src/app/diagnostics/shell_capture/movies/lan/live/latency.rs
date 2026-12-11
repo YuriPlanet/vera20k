@@ -248,7 +248,9 @@ pub(super) struct LatencyCapture {
 
 impl LatencyCapture {
     pub(super) fn observe_setup(&mut self, match_state: &MatchState) {
-        if let Some(rtt) = crate::app::lan_service::online_peer_round_trips(match_state) {
+        if let Some(rtt) =
+            crate::app::lan_service::online_peer_round_trips(match_state.lan_service.as_ref())
+        {
             self.peer_rtt = Some(rtt);
         }
     }
@@ -401,13 +403,13 @@ impl LatencyCapture {
                     self.prepared = Some(PreparedView {
                         at: ObservationTime::now(),
                         frame,
-                        camera: (input.camera_x, input.camera_y),
-                        zoom: input.zoom_level,
+                        camera: (input.camera_x(), input.camera_y()),
+                        zoom: input.zoom_level(),
                         viewport: crate::app::input::camera::tactical_viewport_px(
                             &state.platform,
                             &state.renderer,
                             &state.frontend.screen,
-                            &state.match_state.match_presentation,
+                            state.match_state.match_presentation.sidebar_layout_spec(),
                             &state.settings,
                         ),
                         first_draw: None,
@@ -453,14 +455,14 @@ impl LatencyCapture {
         if let Some(prepared) = self.prepared.as_mut() {
             let input = &state.match_state.input;
             if prepared.maintained
-                && (prepared.camera != (input.camera_x, input.camera_y)
-                    || prepared.zoom != input.zoom_level
+                && (prepared.camera != (input.camera_x(), input.camera_y())
+                    || prepared.zoom != input.zoom_level()
                     || prepared.viewport
                         != crate::app::input::camera::tactical_viewport_px(
                             &state.platform,
                             &state.renderer,
                             &state.frontend.screen,
-                            &state.match_state.match_presentation,
+                            state.match_state.match_presentation.sidebar_layout_spec(),
                             &state.settings,
                         ))
             {

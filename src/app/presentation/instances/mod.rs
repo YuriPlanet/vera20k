@@ -20,6 +20,12 @@
 
 mod helpers;
 pub(crate) use helpers::*;
+#[cfg(any(test, feature = "test-support"))]
+pub use helpers::tactical_entity_encounter_order;
+pub use helpers::{
+    drawn_type_uses_voxel, tactical_band_preflight_entity_encounter_order,
+    tactical_screen_entity_encounter_order,
+};
 mod anim_draw;
 #[cfg(all(test, tests_app_presentation_instances))]
 mod anim_translucency_tests;
@@ -29,6 +35,7 @@ mod parachute_scene_tests;
 
 mod units;
 pub(crate) use units::*;
+pub use units::{build_unit_instances, drawn_model_id};
 
 mod model_units;
 pub(crate) use model_units::begin_model_frame;
@@ -40,6 +47,7 @@ pub(crate) use hd_units::load_hd_voxels;
 
 mod shp;
 pub(crate) use shp::*;
+pub use shp::resolve_object_shp_frame;
 
 mod overlays;
 pub(crate) use overlays::*;
@@ -55,6 +63,7 @@ pub(crate) use projectiles::*;
 
 mod particles;
 pub(crate) use particles::*;
+pub use particles::ParticleDrawObservation;
 
 mod voxel_anims;
 pub(crate) use voxel_anims::*;

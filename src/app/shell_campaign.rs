@@ -336,7 +336,7 @@ impl App {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let events = Self::campaign_pointer(
             &state.renderer.gpu,
@@ -358,7 +358,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             Self::handle_campaign_mouse_move(
                 &state.renderer.gpu,
@@ -627,8 +627,7 @@ impl App {
             log::warn!("Campaign Intro/Brief lookup failed: {error:#}");
             None
         });
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         if let Some(movie) = movie {
             // StartScenario683AB0 stops the shell theme before Intro/Brief;
             // PlayMovie's pause/resume therefore cannot revive INTRO here.

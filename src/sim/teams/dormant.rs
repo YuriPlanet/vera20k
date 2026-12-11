@@ -22,6 +22,11 @@ pub struct DormantTeams {
     saved: Option<SavedTeams>,
     /// Team work that needs the scripts was reported for this world.
     reported: bool,
+    /// A test runs this world without the scripts on purpose
+    /// ([`Self::run_without_scripts_for_test`]): its team work is reported,
+    /// and a debug build does not stop.
+    #[cfg(any(test, feature = "test-support"))]
+    on_purpose: bool,
 }
 
 impl DormantTeams {
@@ -32,6 +37,8 @@ impl DormantTeams {
             definitions,
             saved,
             reported: false,
+            #[cfg(any(test, feature = "test-support"))]
+            on_purpose: false,
         }
     }
 
@@ -82,7 +89,9 @@ impl DormantTeams {
     /// attaches the drivers in one place (`vera20k_core::attach_sim_drivers`,
     /// the headless scenario loader), so this is a bug: a debug build stops,
     /// a release build logs it once per world. Only this crate's own tests,
-    /// which cannot link a crate above it, run a world without its teams.
+    /// which cannot link a crate above it, and a test of this stand-in that
+    /// says so ([`Self::run_without_scripts_for_test`]) run a world without
+    /// its teams.
     #[cold]
     fn work_without_scripts(&mut self, what: &str) {
         if std::mem::replace(&mut self.reported, true) {
@@ -90,7 +99,11 @@ impl DormantTeams {
         }
         const MISSING: &str = "but no team scripts hold this world's teams \
                                (vera20k_core::attach_sim_drivers): no team runs, forms or arrives";
-        if cfg!(all(debug_assertions, not(test))) {
+        #[cfg(any(test, feature = "test-support"))]
+        let stop = !self.on_purpose;
+        #[cfg(not(any(test, feature = "test-support")))]
+        let stop = true;
+        if cfg!(all(debug_assertions, not(test))) && stop {
             panic!("{what}, {MISSING}");
         }
         log::error!("{what}, {MISSING}");
@@ -100,6 +113,14 @@ impl DormantTeams {
     #[cfg(any(test, feature = "test-support"))]
     pub fn reported_for_test(&self) -> bool {
         self.reported
+    }
+
+    /// Runs this world without the scripts on purpose, as a test of this
+    /// stand-in above this crate does: its team work is reported and logged,
+    /// and a debug build does not stop.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_without_scripts_for_test(&mut self) {
+        self.on_purpose = true;
     }
 }
 

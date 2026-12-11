@@ -3,13 +3,13 @@
 //! Original constructor4D0EF0 and DrawAll4D1890 retain only type/frame records,
 //! house, and XYZ. Neither a source entity nor its current art state is read.
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     ObjectLayerPass, ObjectPieceInstance, ObjectTexture, lower_fogged_object_pieces,
 };
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::map::houses::HouseColorMap;
 use crate::map::lighting::CellLightGrid;
 use crate::render::batch::{DepthAxis, SpriteInstance};
@@ -31,36 +31,38 @@ pub(crate) fn build_fogged_instances(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     high_terrain: HighTerrainLift,
 ) -> ObjectLayerPass {
     let (Some(runtime), Some(atlas)) = (
         match_state.sim_runtime.presentation(),
-        match_state.match_presentation.sprite_atlas.as_ref(),
+        match_state.match_presentation.atlases().sprite_atlas(),
     ) else {
         return ObjectLayerPass::default();
     };
-    if match_state.sandbox_full_visibility {
+    if match_state.sandbox_full_visibility() {
         return ObjectLayerPass::default();
     }
     let sim = &runtime.simulation;
-    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .and_then(|owner| sim.interner().get(&owner))
     else {
         return ObjectLayerPass::default();
     };
+    if !super::helpers::effective_fog_of_war(sim, Some(viewer)) {
+        return ObjectLayerPass::default();
+    }
     let presentation = &match_state.match_presentation;
     let input = FrozenDrawInputs {
         interner: sim.interner(),
         rules: &runtime.resources.rules,
         atlas,
-        lighting: presentation.lighting.grid(),
+        lighting: presentation.effects().lighting().grid(),
         house_colors: presentation.effective_house_color_map(),
         axis: super::depth_axis(&match_state.match_presentation),
         building_zshape: presentation
-            .building_zshape
-            .as_ref()
+            .atlases().building_zshape()
             .map(|zshape| zshape.frame_offset),
         view_left: crate::app::presentation::render::tactical_world_view(
             platform,
@@ -70,15 +72,15 @@ pub(crate) fn build_fogged_instances(
             settings,
         )
         .camera[0],
-        zshape_skips: &presentation.zshape_skips,
-        detail_level: presentation.in_game_options.detail_level as i32,
+        zshape_skips: presentation.zshape_skips_cell(),
+        detail_level: presentation.in_game_options().detail_level as i32,
         high_terrain,
     };
     // A saved picture far off the view puts no pixel on it: its cell passes
     // it by before its pieces are built and uploaded. DrawAll4D1890's order
     // among the rest stands.
-    let zoom = match_state.input.zoom_level;
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let zoom = match_state.input.zoom_level();
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let viewport = [
         renderer.render_width(screen) as f32 / zoom,
         renderer.render_height(screen) as f32 / zoom,

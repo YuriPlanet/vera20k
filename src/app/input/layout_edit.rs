@@ -26,11 +26,12 @@ use vera20k_gui::{NodeId, NodeKind, Prop, Value};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
 use crate::app::presentation::{field_parts, layout_parts, sidebar_render};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -122,19 +123,19 @@ pub(crate) struct Target {
     per_pixel: [f32; 2],
 }
 
-pub(crate) fn active(presentation: &MatchPresentationState) -> bool {
-    presentation.layout_edit.is_some()
+pub fn active(presentation: &MatchPresentationState) -> bool {
+    presentation.sidebar().layout_edit().is_some()
 }
 
 /// The Edit Layout key: turn the mode on, or leave it without saving. It
 /// exists in a match only.
-pub(crate) fn toggle(
+pub fn toggle(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -176,7 +177,7 @@ pub(crate) fn toggle(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -187,26 +188,27 @@ pub(crate) fn toggle(
 
 /// Turn the mode on, for the key or Options' Edit Layout button. A match only,
 /// and a mode already on stays as it is.
-pub(crate) fn start(
+pub fn start(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
+    _rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
-    if frontend.screen != crate::ui::game_screen::GameScreen::InGame
+    if *frontend.screen != crate::ui::game_screen::GameScreen::InGame
         || active(&match_state.match_presentation)
     {
         return;
     }
-    let presentation = &mut match_state.match_presentation;
-    presentation.layout_edit = Some(LayoutEditState {
-        before: presentation.player_layout_text.clone(),
+    let sidebar = match_state.match_presentation.sidebar_mut();
+    let before = sidebar.player_layout_text().to_vec();
+    *sidebar.layout_edit_mut() = Some(LayoutEditState {
+        before,
         ..Default::default()
     });
     // Whatever the mouse was doing in the match ends here; the mode's dialog
@@ -215,31 +217,31 @@ pub(crate) fn start(
     crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
     match_state
         .match_presentation
-        .dialog_ui
+        .dialog_ui_mut()
         .push_modal(EDIT_DIALOG);
-    crate::app::input::messages::post_layout_edit(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
-        rules_source,
         shell_rules,
-        strings,
-        sounds,
         settings,
+    );
+    crate::app::input::messages::post_layout_edit(
+        &mut ctx,
+        sounds,
         crate::app::input::messages::LayoutEditLine::On,
     );
 }
 
 /// Esc while the mode is on: leave it without saving.
-pub(crate) fn cancel(
+pub fn cancel(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -271,8 +273,8 @@ fn finish(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -281,13 +283,14 @@ fn finish(
     settings: &RetailOptionsProfile,
     save: bool,
 ) {
-    let presentation = &mut match_state.match_presentation;
-    let Some(edit) = presentation.layout_edit.take() else {
+    let (dialog_ui, sidebar) = match_state.match_presentation.chrome_and_dialog_ui_mut();
+    let (edit_slot, player_text, _, _) = sidebar.layout_edit_and_text_mut();
+    let Some(edit) = edit_slot.take() else {
         return;
     };
-    presentation.dialog_ui.close(EDIT_DIALOG);
-    let changed = presentation.player_layout_text != edit.before;
-    if edit.leave(&mut presentation.player_layout_text, save) {
+    dialog_ui.close(EDIT_DIALOG);
+    let changed = *player_text != edit.before;
+    if edit.leave(player_text, save) {
         crate::app::presentation::player_layout::write(
             platform,
             config,
@@ -310,17 +313,17 @@ fn finish(
         );
     }
     let mut sounds = UiSounds::default();
-    crate::app::input::messages::post_layout_edit(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
-        rules_source,
         shell_rules,
-        strings,
-        &mut sounds,
         settings,
+    );
+    crate::app::input::messages::post_layout_edit(
+        &mut ctx,
+        &mut sounds,
         if save {
             crate::app::input::messages::LayoutEditLine::Saved
         } else {
@@ -328,7 +331,7 @@ fn finish(
         },
     );
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
@@ -341,8 +344,8 @@ fn reset(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -351,20 +354,21 @@ fn reset(
     settings: &RetailOptionsProfile,
 ) {
     let Some(side) = sidebar_render::local_side_name(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .map(str::to_owned) else {
         return;
     };
-    let presentation = &mut match_state.match_presentation;
-    let Some(layout) = presentation.match_layouts.layout_name_for_side(Some(&side)) else {
+    let sidebar = match_state.match_presentation.sidebar_mut();
+    let Some(layout) = sidebar.match_layouts().layout_name_for_side(Some(&side)) else {
         return;
     };
-    presentation.player_layout_text = crate::ui::match_layout::MatchLayoutFile::without_layout(
-        &presentation.player_layout_text,
+    let next = crate::ui::match_layout::MatchLayoutFile::without_layout(
+        sidebar.player_layout_text(),
         layout,
     );
+    sidebar.set_player_layout_text(next);
     relayout(
         platform,
         renderer,
@@ -386,8 +390,8 @@ fn relayout(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -436,20 +440,20 @@ fn dragged(start: [i32; 2], per_pixel: [f32; 2], delta: [i32; 2]) -> [i32; 2] {
 pub(crate) fn targets(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<Target> {
     let presentation = &match_state.match_presentation;
-    let spec = presentation.sidebar_layout_spec;
-    let frame = crate::app::state::sidebar_frame(
+    let spec = *presentation.sidebar_layout_spec();
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        frontend.screen,
+        match_state.match_presentation.sidebar_layout_spec(),
     );
     let scale = frame.scale();
     let to_frame = |x: f32, y: f32, w: f32, h: f32| frame.rect_to_frame_px(Rect { x, y, w, h });
@@ -462,7 +466,7 @@ pub(crate) fn targets(
     let layout = sidebar_render::current_sidebar_layout(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation,
         settings,
     );
@@ -517,7 +521,7 @@ pub(crate) fn targets(
         let [x, y, w, h] = field_parts::rect(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.screen,
             &match_state.match_presentation,
             settings,
             part,
@@ -551,14 +555,14 @@ pub(crate) fn targets(
     let placed = layout_parts::placed(
         platform,
         renderer,
-        frontend,
+        frontend.screen,
         match_state,
         rules,
         strings,
         settings,
     );
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
-    for (index, part) in presentation.added_parts.iter().enumerate() {
+    for (index, part) in presentation.sidebar().added_parts().iter().enumerate() {
         let part_scale = match part.holder {
             Holder::Side => scale,
             Holder::Field => 1.0,
@@ -573,7 +577,7 @@ pub(crate) fn targets(
                 layout_parts::click_rect(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.screen,
                     &match_state.match_presentation,
                     settings,
                     placed,
@@ -624,7 +628,7 @@ fn buttons(
         platform,
         renderer,
         screen,
-        presentation,
+        presentation.sidebar_layout_spec(),
         settings,
     );
     let [x, y, w, h] = [x, y, w, h].map(|v| v as i32);
@@ -647,8 +651,8 @@ fn buttons(
 fn sync_nodes(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -658,19 +662,19 @@ fn sync_nodes(
         platform,
         renderer,
         frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
     );
     let buttons = buttons(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation,
         settings,
     );
-    let ui = &mut match_state.match_presentation.dialog_ui;
+    let ui = match_state.match_presentation.dialog_ui_mut();
     if ui.root_in(EDIT_DIALOG).is_none() {
         ui.push_modal(EDIT_DIALOG);
     }
@@ -713,20 +717,20 @@ fn sync_nodes(
 
 /// The button the mode's dialog holds pressed.
 fn pressed_button(presentation: &MatchPresentationState) -> Option<EditButton> {
-    let ui = &presentation.dialog_ui;
+    let ui = presentation.dialog_ui();
     let node = ui.pressed_node_in(EDIT_DIALOG)?;
     EditButton::of(ui.gui().id_of(node)?)
 }
 
 /// A left press on a button holds it; one elsewhere grabs the topmost part
 /// under the cursor. Letting go over the held button runs it.
-pub(crate) fn mouse(
+pub fn mouse(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -751,7 +755,7 @@ pub(crate) fn mouse(
             strings,
             settings,
         );
-        let ui = &mut match_state.match_presentation.dialog_ui;
+        let ui = match_state.match_presentation.dialog_ui_mut();
         ui.on_pointer_move(cursor.0, cursor.1);
         ui.on_pointer_down(cursor.0, cursor.1);
         let _ = ui.drain_events();
@@ -769,19 +773,19 @@ pub(crate) fn mouse(
                 per_pixel: target.per_pixel,
                 at: target.xy,
             });
-        if let Some(edit) = &mut match_state.match_presentation.layout_edit {
+        if let Some(edit) = match_state.match_presentation.sidebar_mut().layout_edit_mut() {
             edit.grab = grab;
         }
         return;
     }
-    let ui = &mut match_state.match_presentation.dialog_ui;
+    let ui = match_state.match_presentation.dialog_ui_mut();
     ui.on_pointer_up(cursor.0, cursor.1);
     let events = ui.drain_events();
     let ran = events.iter().find_map(|event| match event {
         vera20k_gui::UiEvent::Activated { node } => EditButton::of(ui.gui().id_of(*node)?),
         _ => None,
     });
-    let Some(edit) = &mut match_state.match_presentation.layout_edit else {
+    let Some(edit) = match_state.match_presentation.sidebar_mut().layout_edit_mut() else {
         return;
     };
     edit.grab = None;
@@ -819,12 +823,12 @@ pub(crate) fn mouse(
 }
 
 /// A grabbed part follows the cursor.
-pub(crate) fn cursor_moved(
+pub fn cursor_moved(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -833,7 +837,7 @@ pub(crate) fn cursor_moved(
     settings: &RetailOptionsProfile,
 ) {
     let cursor = match_state.input.cursor_px();
-    let Some(edit) = &mut match_state.match_presentation.layout_edit else {
+    let Some(edit) = match_state.match_presentation.sidebar_mut().layout_edit_mut() else {
         return;
     };
     let Some(grab) = &mut edit.grab else {
@@ -850,20 +854,21 @@ pub(crate) fn cursor_moved(
     grab.at = at;
     let name = grab.name.clone();
     let Some(side) = sidebar_render::local_side_name(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .map(str::to_owned) else {
         return;
     };
-    let presentation = &mut match_state.match_presentation;
-    presentation.player_layout_text = placed_in_text(
-        &presentation.player_layout_text,
-        presentation.match_layouts.layout_name_for_side(Some(&side)),
+    let sidebar = match_state.match_presentation.sidebar_mut();
+    let next = placed_in_text(
+        sidebar.player_layout_text(),
+        sidebar.match_layouts().layout_name_for_side(Some(&side)),
         &side,
         &name,
         at,
     );
+    sidebar.set_player_layout_text(next);
     relayout(
         platform,
         renderer,
@@ -916,8 +921,8 @@ fn placed_in_text(
 pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -927,7 +932,7 @@ pub(crate) fn instances(
     Vec<SpriteInstance>,
     Vec<SpriteInstance>,
 ) {
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let pieces = pieces(
         platform,
         renderer,
@@ -955,18 +960,18 @@ pub(crate) enum EditPiece {
 fn pieces(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<EditPiece> {
-    let Some(edit) = &match_state.match_presentation.layout_edit else {
+    let Some(edit) = match_state.match_presentation.sidebar().layout_edit() else {
         return Vec::new();
     };
     // The side's text colour as its layout gives it.
     let tint = crate::render::sidebar_text::native_outline_from(
-        match_state.match_presentation.sidebar_layout_spec.side_text,
+        match_state.match_presentation.sidebar_layout_spec().side_text,
     );
     let font = &renderer.bit_font;
     let grabbed = edit.grab.as_ref().map(|grab| grab.name.as_str());
@@ -1023,7 +1028,7 @@ fn pieces(
     for (button, label, rect) in buttons(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.screen,
         &match_state.match_presentation,
         settings,
     ) {
@@ -1110,7 +1115,7 @@ fn draw_pieces(
     (boxes, sides, hud.glyphs().copied().collect())
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

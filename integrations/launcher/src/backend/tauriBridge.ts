@@ -185,9 +185,13 @@ export interface LauncherUpdateInfo {
   latestVersion: string | null;
   latestTag: string | null;
   updateAvailable: boolean;
+  verified?: boolean;
+  verificationStatus?: 'verified' | 'github' | 'manual' | 'new_key' | 'none' | 'unavailable' | string;
   notes: string[];
   assetName: string | null;
   assetUrl: string | null;
+  installerSha256?: string | null;
+  installerSize?: number | null;
   releasePageUrl: string;
   publishedAt: string | null;
   error: string | null;
@@ -201,6 +205,7 @@ export interface UpdateCheckResult {
 }
 
 export interface InstallerDownloadProgress {
+  target?: 'engine' | 'launcher' | string;
   downloadedBytes: number;
   totalBytes: number;
   percent: number;
@@ -214,6 +219,11 @@ export interface InstallerDownloadResult {
   sha256: string;
   sizeBytes: number;
   reusedCached: boolean;
+}
+
+export interface InstallApplyResult {
+  mode: 'installed' | 'restarting' | 'launched_installer' | string;
+  installedBin: string | null;
 }
 
 export interface RetailArchiveStatus {
@@ -1425,9 +1435,29 @@ export async function downloadEngineInstaller(): Promise<InstallerDownloadResult
   return invoke<InstallerDownloadResult>('download_engine_installer');
 }
 
+export async function downloadLauncherInstaller(): Promise<InstallerDownloadResult> {
+  return invoke<InstallerDownloadResult>('download_launcher_installer');
+}
+
 export async function cancelEngineDownload(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke('cancel_engine_download');
+}
+
+export async function installEngineInstaller(
+  path: string,
+  veraBin: string | null,
+  ra2Dir: string | null
+): Promise<InstallApplyResult> {
+  return invoke<InstallApplyResult>('install_engine_installer', {
+    path,
+    veraBin,
+    ra2Dir,
+  });
+}
+
+export async function installLauncherInstaller(path: string): Promise<InstallApplyResult> {
+  return invoke<InstallApplyResult>('install_launcher_installer', { path });
 }
 
 export async function openDownloadedInstaller(path: string): Promise<void> {

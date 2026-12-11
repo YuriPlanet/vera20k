@@ -109,13 +109,13 @@ mod orders;
 mod queue;
 mod self_click;
 
-pub(crate) use action::AttackAction;
+pub use action::AttackAction;
 use action::AttackDispatch;
 pub(super) use action::HealerAction;
-pub(crate) use action::OrderModifier;
-pub(crate) use action::armed_action;
+pub use action::OrderModifier;
+pub use action::armed_action;
 use action::armed_action_with;
-pub(crate) use action::attack_action;
+pub use action::attack_action;
 pub(in crate::app::input) use action::attack_action_with;
 pub(super) use action::ctrl_forces_attack_rung;
 pub(super) use action::healer_guards_itself;
@@ -127,8 +127,8 @@ use action::infantry_arm_attacks_with;
 pub(super) use action::object_action_answers_friendly;
 #[cfg(test)]
 use action::object_attack_is_admitted;
-pub(crate) use action::resolve_order_modifiers;
-pub(crate) use action::resolved_unit_in_range;
+pub use action::resolve_order_modifiers;
+pub use action::resolved_unit_in_range;
 use action::shrouded_object_action;
 use action::target_is_immune;
 use building::BuildingClick;
@@ -166,10 +166,10 @@ pub(super) use entry::hovered_entry_action;
 pub(super) use entry::infantry_garrisons;
 use entry::infantry_garrisons_with;
 pub(super) use entry::vehicle_capture_action;
-pub(crate) use formation::formation_unit_count;
+pub use formation::formation_unit_count;
 use formation::locked_move_cells;
-pub(crate) use formation::queue_formation_line;
-pub(crate) use formation::toggle_formation_lock;
+pub use formation::queue_formation_line;
+pub use formation::toggle_formation_lock;
 pub(super) use infantry::InfantryAttackAction;
 pub(super) use infantry::InfantryC4Action;
 pub(super) use infantry::ares_ivan_grinds;
@@ -180,8 +180,8 @@ use infantry::infantry_attack_action_with;
 pub(super) use infantry::infantry_c4_action;
 use infantry::infantry_c4_action_with;
 use infantry::infiltrator_capture_orders;
-pub(crate) use infantry::ivan_bomb_object_refused;
-pub(crate) use infantry::ivan_bomb_refused;
+pub use infantry::ivan_bomb_object_refused;
+pub use infantry::ivan_bomb_refused;
 use infantry::ivan_cannot_bomb;
 use infantry::object_click_release;
 use infantry::shot_is_illegal;
@@ -197,13 +197,13 @@ use orders::restore_selection_dispatch_order;
 #[cfg(test)]
 use orders::retain_context_orders;
 use orders::unit_repair_branch_orders;
-pub(crate) use queue::ContextOrderTarget;
+pub use queue::ContextOrderTarget;
 use queue::LeftRelease;
 use queue::ReleaseAction;
 #[cfg(test)]
 use queue::berserk_selection_click;
 use queue::left_release;
-pub(crate) use queue::{ContextClick, try_queue_context_order};
+pub use queue::{ContextClick, try_queue_context_order};
 pub(super) use self_click::AresDeactivatedAction;
 pub(super) use self_click::ares_deactivated_action;
 pub(super) use self_click::ares_emp_deployer_refuses_itself;
@@ -270,16 +270,9 @@ mod retail_self_deploy_tests;
 #[path = "building_bunker_self_click_tests.rs"]
 mod building_bunker_self_click_tests;
 
-#[cfg(all(
-    test,
-    any(
-        tests_app_input_a_c,
-        tests_app_presentation_instances,
-        tests_app_presentation_render
-    )
-))]
+#[cfg(any(all(test, tests_app_input_a_c), feature = "test-support"))] // shared by test groups
 #[path = "context_order_retail_ifv_repair_tests.rs"]
-pub(in crate::app) mod retail_ifv_repair_tests;
+pub mod retail_ifv_repair_tests;
 
 #[cfg(all(test, tests_app_input_a_c))]
 mod stationary_attack_dispatch_tests {

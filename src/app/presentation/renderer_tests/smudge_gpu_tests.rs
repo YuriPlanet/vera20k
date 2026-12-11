@@ -151,9 +151,21 @@ fn retail_crater11_matches_original_cell_raster() {
     let mode =
         crate::rules::ini_parser::IniFile::from_bytes(assets.get_ref("MPBattleMD.ini").unwrap())
             .unwrap();
-    let (mut rules, _, art, _) =
-        crate::app::loading::init_helpers::load_rules_with_merged_ini(&assets, Some(&mode), None)
-            .unwrap();
+    let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
+    let mut native_owner = crate::rules::retail_sources::load_startup_rules(
+        &assets,
+        std::sync::Arc::clone(audio.sounds()),
+        std::sync::Arc::clone(audio.eva()),
+    )
+    .unwrap();
+    let no_map = crate::rules::ini_parser::IniFile::from_str("");
+    let (mut rules, _, art, _) = native_owner
+        .load_scenario(
+            crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(&mode)),
+            &no_map,
+        )
+        .unwrap()
+        .into_parts();
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
     rules.bind_terrain_assets(
         &assets,

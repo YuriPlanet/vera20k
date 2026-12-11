@@ -1,21 +1,21 @@
 //! What the world may ask of computer teams, and what it keeps of them.
 //!
-//! The team scripts (`sim::team_script_vm`) own every live team, its members
+//! The team scripts (`vera20k-sim-teams`) own every live team, its members
 //! and its script. The other areas of the simulation read and tell the teams
 //! only through [`TeamRoster`]: which team an object is in, what that team
 //! lets its members do, and the member calls an object makes on its team
 //! (`Add_Member`, a damage report). The world holds whoever implements it
 //! in a box. What leaving a team does to the member itself is the world's
-//! (`membership`). The team scripts' own passes over the
-//! world (each team's update, the computer's team creation) are still
-//! `Simulation` methods the frame calls by name.
+//! (`membership`). The team scripts' own passes over the world (each
+//! team's update, the computer's team creation, a trigger's
+//! reinforcements) are their driver's ([`crate::sim::drivers::TeamDriver`]).
 //!
 //! Two things about teams are this module's own, so that starting, saving,
 //! describing and upgrading a world name none of the team scripts' types:
 //! the definitions teams are built from ([`TeamDefinitions`], read from the
 //! AI registry here), and the shape live teams are saved in ([`SavedTeams`]).
 //! Reading a save still builds the team scripts over the two
-//! (`team_script_vm::roster`).
+//! (the team scripts' `roster`).
 //!
 //! ## Dependency rules
 //! - Names only world parts and plain values; never the team scripts.
@@ -216,7 +216,7 @@ pub trait TeamView {
 }
 
 /// The live teams, as the world outside the team scripts reads and tells
-/// them. `sim::team_script_vm` implements it.
+/// them. The team scripts (`vera20k-sim-teams`) implement it.
 pub trait TeamRoster: Any + Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;

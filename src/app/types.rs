@@ -11,11 +11,29 @@
 
 use crate::util::time::{Duration, Instant};
 
-use winit::keyboard::KeyCode;
+use winit::event::ElementState;
+use winit::keyboard::{Key, KeyCode, KeyLocation};
+
+/// IME state/target vocabulary re-exported at the Leaf vocabulary path so
+/// layers below `Entry` never reach through `app::state` or `input::ime`.
+pub use crate::app::state::platform::ime::{COMPOSITION_RGB, ImeState, ImeTarget};
+
+/// One in-game keyboard edge (press or release) delivered to chat, menus, and
+/// hotkey dispatch.
+pub struct InGameKeyEdge<'a> {
+    pub physical: KeyCode,
+    pub logical: &'a Key,
+    pub unmodified: &'a Key,
+    pub location: KeyLocation,
+    pub state: ElementState,
+    pub repeat: bool,
+    /// The characters the press types (WM_CHAR), for the chat edit.
+    pub text: Option<&'a str>,
+}
 
 /// Background clear color — black, matching the shroud/fog of war in RA2.
 /// Areas outside the isometric terrain diamond are not visible in the original game.
-pub(crate) const CLEAR_COLOR: wgpu::Color = wgpu::Color {
+pub const CLEAR_COLOR: wgpu::Color = wgpu::Color {
     r: 0.0,
     g: 0.0,
     b: 0.0,
@@ -23,16 +41,16 @@ pub(crate) const CLEAR_COLOR: wgpu::Color = wgpu::Color {
 };
 
 /// Fixed deterministic simulation rate — re-exported from util::fixed_math.
-pub(crate) const SIM_TICK_HZ: u32 = crate::util::fixed_math::SIM_TICK_HZ;
+pub const SIM_TICK_HZ: u32 = crate::util::fixed_math::SIM_TICK_HZ;
 /// Integer tick duration used by deterministic step execution. It paces the
 /// client's frames; the simulated clock itself counts native logic frames
 /// (`ScenarioSession::total_sim_ms`), so a step of 22 ms does not make a
 /// simulation second shorter than one stepped at 66 ms.
-pub(crate) const SIM_TICK_MS: u32 = 1000 / SIM_TICK_HZ;
+pub const SIM_TICK_MS: u32 = 1000 / SIM_TICK_HZ;
 
 /// Next right-click order mode selected via hotkey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OrderMode {
+pub enum OrderMode {
     Move,
     AttackMove,
 }
@@ -44,12 +62,12 @@ pub(crate) enum OrderMode {
 /// the release performs the tap action only when it arrives within 500 ms.
 /// This is presentation/input state, never lockstep simulation state.
 #[derive(Debug, Default)]
-pub(crate) struct TypeSelectInputState {
+pub struct TypeSelectInputState {
     pressed_at: Option<Instant>,
     physical_key: Option<KeyCode>,
     selection_mode: SelectionNavigationMode,
-    pub(crate) across_map: bool,
-    pub(crate) last_outcome: Option<TypeSelectOutcome>,
+    across_map: bool,
+    last_outcome: Option<TypeSelectOutcome>,
 }
 
 /// Shared native B0FE54 mode; ordinary selection clears it (731D00).
@@ -66,7 +84,7 @@ enum SelectionNavigationMode {
 /// Health733380 and Veterancy7336C0 share a retained source vector but keep
 /// independent last categories and restore distinct selection modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CategoryNavigationKind {
+pub enum CategoryNavigationKind {
     Health,
     Veterancy,
 }
@@ -81,17 +99,30 @@ impl CategoryNavigationKind {
 }
 
 impl TypeSelectInputState {
-    pub(crate) fn held(&self) -> bool {
+    pub fn held(&self) -> bool {
         self.pressed_at.is_some()
     }
 
-    pub(crate) fn owns_key(&self, physical_key: KeyCode) -> bool {
+    pub fn across_map(&self) -> bool {
+        self.across_map
+    }
+
+    pub fn last_outcome(&self) -> Option<TypeSelectOutcome> {
+        self.last_outcome
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_across_map_for_test(&mut self, across_map: bool) {
+        self.across_map = across_map;
+    }
+
+    pub fn owns_key(&self, physical_key: KeyCode) -> bool {
         self.physical_key == Some(physical_key)
     }
 
     /// Arm on the first press edge. Auto-repeat and duplicate press events do
     /// not move the timestamp.
-    pub(crate) fn press(&mut self, physical_key: KeyCode, now: Instant, repeat: bool) {
+    pub fn press(&mut self, physical_key: KeyCode, now: Instant, repeat: bool) {
         if repeat || self.pressed_at.is_some() {
             return;
         }
@@ -100,7 +131,7 @@ impl TypeSelectInputState {
     }
 
     /// Clear the matching held edge and report whether the release is a tap.
-    pub(crate) fn release(&mut self, physical_key: KeyCode, now: Instant) -> bool {
+    pub fn release(&mut self, physical_key: KeyCode, now: Instant) -> bool {
         if self.physical_key != Some(physical_key) {
             return false;
         }
@@ -111,7 +142,7 @@ impl TypeSelectInputState {
         now.saturating_duration_since(pressed_at) <= Duration::from_millis(500)
     }
 
-    pub(crate) fn clear_held(&mut self) {
+    pub fn clear_held(&mut self) {
         self.pressed_at = None;
         self.physical_key = None;
     }
@@ -119,7 +150,7 @@ impl TypeSelectInputState {
     /// TypeSelect's scope byte persists independently of SelectionMode. A held
     /// batch consumes the old scope first; its successful Select then resets
     /// SelectionMode, so a following short-release tap must restart on-screen.
-    pub(crate) fn note_successful_selection_mutation(&mut self, clear_scope: bool) {
+    pub fn note_successful_selection_mutation(&mut self, clear_scope: bool) {
         self.selection_mode = SelectionNavigationMode::Ordinary;
         if clear_scope {
             self.across_map = false;
@@ -127,13 +158,13 @@ impl TypeSelectInputState {
         }
     }
 
-    pub(crate) fn prepare_tap_scope(&mut self) {
+    pub fn prepare_tap_scope(&mut self) {
         if self.selection_mode != SelectionNavigationMode::Type {
             self.across_map = false;
         }
     }
 
-    pub(crate) fn finish_tap(&mut self, outcome: TypeSelectOutcome, across_map: bool) {
+    pub fn finish_tap(&mut self, outcome: TypeSelectOutcome, across_map: bool) {
         self.selection_mode = SelectionNavigationMode::Type;
         self.across_map = across_map;
         self.last_outcome = Some(outcome);
@@ -141,13 +172,13 @@ impl TypeSelectInputState {
 
     /// P732280 uses mode1; TypeSelect732950 uses mode2. They share only
     /// B0FE64's scope byte. Switching commands restarts the screen preflight.
-    pub(crate) fn prepare_combatant_scope(&mut self) {
+    pub fn prepare_combatant_scope(&mut self) {
         if self.selection_mode != SelectionNavigationMode::Combatant {
             self.across_map = false;
         }
     }
 
-    pub(crate) fn finish_combatant_selection(
+    pub fn finish_combatant_selection(
         &mut self,
         outcome: TypeSelectOutcome,
         across_map: bool,
@@ -157,17 +188,17 @@ impl TypeSelectInputState {
         self.last_outcome = Some(outcome);
     }
 
-    pub(crate) fn reset_scope(&mut self) {
+    pub fn reset_scope(&mut self) {
         self.note_successful_selection_mutation(true);
     }
 
-    pub(crate) fn category_navigation_continues(&self, kind: CategoryNavigationKind) -> bool {
+    pub fn category_navigation_continues(&self, kind: CategoryNavigationKind) -> bool {
         self.selection_mode == kind.selection_mode()
     }
 
     /// Read-only capture projection of the existing native mode/scope owner.
     /// P mode1, T mode2, Health mode3 and Y mode4 share one scope byte.
-    pub(crate) fn selection_scope_view(&self) -> (&'static str, bool, Option<&'static str>) {
+    pub fn selection_scope_view(&self) -> (&'static str, bool, Option<&'static str>) {
         let mode = match self.selection_mode {
             SelectionNavigationMode::Ordinary => "ordinary",
             SelectionNavigationMode::Combatant => "combatant",
@@ -184,7 +215,7 @@ impl TypeSelectInputState {
 
     /// Health733380 /Y7336C0 restore mode3/4 after Select resets
     /// the mode. Neither writes the P/T map byte B0FE64.
-    pub(crate) fn finish_category_navigation(
+    pub fn finish_category_navigation(
         &mut self,
         kind: CategoryNavigationKind,
         has_candidates: bool,
@@ -199,14 +230,14 @@ impl TypeSelectInputState {
 
 /// Localized HUD outcomes emitted by the native TypeSelect action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TypeSelectOutcome {
+pub enum TypeSelectOutcome {
     Empty,
     Map,
     Screen,
 }
 
 impl TypeSelectOutcome {
-    pub(crate) const fn csf_key(self) -> &'static str {
+    pub const fn csf_key(self) -> &'static str {
         match self {
             Self::Empty => "MSG:NothingSelected",
             Self::Map => "MSG:SelAcrossMap",
@@ -215,11 +246,52 @@ impl TypeSelectOutcome {
     }
 }
 
+/// The rate limit `[0x00825C88]`: a taunt is sent at most once per 5000 ms
+/// of `timeGetTime`.
+const TAUNT_INTERVAL_MS: i32 = 5000;
+
+/// The process-static `timeGetTime` of the last sent taunt, `[0x00825C88]`.
+/// It starts at -1 (`None`) and nothing resets it between games; its only
+/// writer runs once every gate has passed (`0x005363C6`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TauntClock {
+    last_ms: Option<u32>,
+}
+
+impl TauntClock {
+    /// `last == -1 || now - last > 5000`: a 32-bit subtraction and a signed
+    /// compare (`0x0053638C..0x00536394`), so the gap survives the
+    /// `timeGetTime` wrap.
+    pub fn admits(self, now_ms: u64) -> bool {
+        self.last_ms
+            .is_none_or(|last| (now_ms as u32).wrapping_sub(last) as i32 > TAUNT_INTERVAL_MS)
+    }
+
+    pub fn sent(&mut self, now_ms: u64) {
+        self.last_ms = Some(now_ms as u32);
+    }
+}
+
+/// Where a record draws and is picked, in world screen pixels: the column
+/// from its body down to anything it draws below it. The object loop's
+/// pass-by (`instances::PassByWindow`) and the cursor pick's pre-filter
+/// (`entity_pick`) read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScreenSpan {
+    pub x: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// Last presented world-pixel anchors of interpolated mobile units, by entity
+/// stable id (`presentation::unit_motion::UnitMotion::painted_anchors`).
+pub type PaintedAnchors = crate::util::lookup_hash::LookupMap<u64, [f32; 2]>;
+
 // Cursor identity and software-cursor DTOs are render-owned (F06);
 // re-exported so app consumers keep their paths.
-pub(crate) use crate::render::cursor_atlas::{CursorId, SoftwareCursor, SoftwareCursorSequence};
+pub use crate::render::cursor_atlas::{CursorId, SoftwareCursor, SoftwareCursorSequence};
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 
@@ -260,7 +332,7 @@ mod tests {
 /// Each direction selects one row of the compiled cursor descriptor table:
 /// rows 1..8 while the view can still scroll, rows 9..16 when it cannot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScrollDir {
+pub enum ScrollDir {
     N,
     NE,
     E,
@@ -272,7 +344,7 @@ pub(crate) enum ScrollDir {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CursorFeedbackKind {
+pub enum CursorFeedbackKind {
     /// Native Action0: normal arrow, without a move or attack action.
     Default,
     /// Empty-selection hover over a selectable object. gamemd's
@@ -387,12 +459,54 @@ pub(crate) enum CursorFeedbackKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HoverTargetKind {
+pub enum HoverTargetKind {
     FriendlyUnit,
     FriendlyStructure,
     EnemyUnit,
     EnemyStructure,
     HiddenEnemy,
+}
+
+/// Client-side handles installed by ManualPlace4FB840. The House factory
+/// remains the owner of the completed object; these are cursor references,
+/// not a second ready-object registry. Type is independent of product pointer
+/// lifetime in DispatchPointerExpired7258D0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildingPlacementTarget {
+    type_id: String,
+    product_id: Option<u64>,
+    /// House+30 at4FB8C4 is captured as the existing command House identity.
+    owner: crate::sim::intern::InternedId,
+}
+
+impl BuildingPlacementTarget {
+    pub fn new(
+        type_id: String,
+        product_id: Option<u64>,
+        owner: crate::sim::intern::InternedId,
+    ) -> Self {
+        Self {
+            type_id,
+            product_id,
+            owner,
+        }
+    }
+
+    pub fn type_id(&self) -> &str {
+        &self.type_id
+    }
+
+    pub fn product_id(&self) -> Option<u64> {
+        self.product_id
+    }
+
+    pub fn clear_product_id(&mut self) {
+        self.product_id = None;
+    }
+
+    pub fn owner(&self) -> crate::sim::intern::InternedId {
+        self.owner
+    }
 }
 
 /// Mutually-exclusive cursor-on-tactical-map targeting modes.
@@ -403,10 +517,10 @@ pub(crate) enum HoverTargetKind {
 /// The variant payload is the type_id (interned section name) the
 /// targeting refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TargetingMode {
+pub enum TargetingMode {
     /// Ready building waiting to be placed on the tactical map.
     /// Type and cursor handles owned by the match input machine.
-    BuildingPlacement(crate::app::input::state::BuildingPlacementTarget),
+    BuildingPlacement(BuildingPlacementTarget),
     /// Charged superweapon waiting for a target cell.
     /// Payload: SW INI section name (e.g., "LightningStormSpecial").
     SuperWeapon(String),

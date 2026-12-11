@@ -7,7 +7,7 @@
 //! The pending guard is HouseClass::Manual_Place4FB852..4FB859: any pending
 //! building rejects a new entry, including another type's completed building.
 
-use super::MatchInputState;
+use crate::app::input::state::MatchInputState;
 use crate::app::input::hotkeys::HotkeyBindings;
 use crate::app::input::sidebar_eva::{self, CameoClick, CameoOrder, CameoPress};
 use crate::app::sidebar_projection::{SidebarProjectionState, cameo_candidates};
@@ -305,8 +305,7 @@ fn refresh_fixture_sidebar(
         .advance_cameo_requests(&fixture.sim, fixture.owner);
     let armed = fixture
         .input
-        .targeting_mode
-        .as_ref()
+        .targeting_mode()
         .and_then(TargetingMode::as_building_placement)
         .map(|name| ArmedSidebarEntry::BuildingPlacement(name.to_owned()));
     let (power_produced, power_drained) =
@@ -525,7 +524,7 @@ fn arm_gapowr_with_preview(fixture: &mut Fixture) -> production::BuildingPlaceme
     )
     .expect("armed ready factory supplies its real placement preview");
     assert!(preview.valid, "clear adjacent healthy-yard placement site");
-    fixture.input.building_placement_preview = Some(preview.clone());
+    fixture.input.set_building_placement_preview(Some(preview.clone()));
     preview
 }
 
@@ -566,8 +565,7 @@ fn submit_ready_building(
 fn submit_current_building(fixture: &mut Fixture, cell: (u16, u16)) -> CommandEnvelope {
     let name = fixture
         .input
-        .targeting_mode
-        .as_ref()
+        .targeting_mode()
         .and_then(TargetingMode::as_building_placement)
         .expect("the current actual product type supplies PLACE")
         .to_string();
@@ -581,10 +579,12 @@ fn submit_current_building(fixture: &mut Fixture, cell: (u16, u16)) -> CommandEn
         Some(fixture.rules.overlay_registry()),
     )
     .expect("ready object's real preview");
-    let active_preview = fixture
-        .input
-        .building_placement_preview
-        .get_or_insert_with(|| preview.clone());
+    if fixture.input.building_placement_preview().is_none() {
+        fixture
+            .input
+            .set_building_placement_preview(Some(preview.clone()));
+    }
+    let active_preview = fixture.input.building_placement_preview().unwrap();
     assert!(
         preview.in_build_area && active_preview.foundation_visible,
         "native local proximity/visibility gates admit the PLACE event"
@@ -606,13 +606,14 @@ fn submit_current_building(fixture: &mut Fixture, cell: (u16, u16)) -> CommandEn
         .rules
         .object(&name)
         .map(production::category_for_object);
-    fixture.input.submit_building_placement(
-        &mut fixture.projection.model,
-        Some(preview),
-        category,
-    );
-    assert!(fixture.input.targeting_mode.is_none());
-    assert!(fixture.input.building_placement_preview.is_none());
+    if let Some(product_id) = fixture
+        .input
+        .submit_building_placement(Some(preview), category)
+    {
+        fixture.projection.model.clear_ready_building(product_id);
+    }
+    assert!(fixture.input.targeting_mode().is_none());
+    assert!(fixture.input.building_placement_preview().is_none());
     assert!(fixture.input.building_placement_issuer().is_none());
     command
 }
@@ -635,7 +636,7 @@ fn pending_grid_marks_the_release_foundation_and_uses_its_ground_height() {
     let _command = submit_current_building(&mut fixture, clicked);
 
     let draws = crate::render::selection_overlay::placement_cell_draws(
-        fixture.input.building_placement_preview.as_ref(),
+        fixture.input.building_placement_preview(),
         fixture.input.pending_building_placement_preview(),
         false,
     );
@@ -660,7 +661,7 @@ fn pending_grid_marks_the_release_foundation_and_uses_its_ground_height() {
     ));
     assert!(fixture.input.pending_building_placement_preview().is_none());
     assert_same_preview(
-        fixture.input.building_placement_preview.as_ref().unwrap(),
+        fixture.input.building_placement_preview().unwrap(),
         &hover,
     );
 }
@@ -776,7 +777,7 @@ fn building_and_defense_tab_history_outlives_the_single_saved_retry() {
             .building_placement_view()
             .saved_retry
             .unwrap()
-            .product_id,
+            .product_id(),
         Some(held[1].1),
     );
     assert_eq!(
@@ -1200,7 +1201,7 @@ fn assert_old_infantry_cameo_released(fixture: &mut Fixture, order: u64) {
         "the old cameo must not draw the successor's clock or Hold"
     );
     let preview = arm_gapowr_with_preview(fixture);
-    let pending = fixture.input.targeting_mode.clone();
+    let pending = fixture.input.targeting_mode().cloned();
     let click = press_cameo(
         fixture,
         "E1",
@@ -1210,8 +1211,8 @@ fn assert_old_infantry_cameo_released(fixture: &mut Fixture, order: u64) {
     assert_eq!(click.order, None, "no E1 copy remains queued");
     assert!(!click.sound);
     assert!(!click.clear_building_placement);
-    assert_eq!(fixture.input.targeting_mode, pending);
-    let retained = fixture.input.building_placement_preview.as_ref().unwrap();
+    assert_eq!(fixture.input.targeting_mode(), pending.as_ref());
+    let retained = fixture.input.building_placement_preview().unwrap();
     assert_same_preview(retained, &preview);
 }
 
@@ -1445,21 +1446,19 @@ fn assert_current_matches_native(fixture: &Fixture, expected: &serde_json::Value
     assert_eq!(
         fixture
             .input
-            .targeting_mode
-            .as_ref()
+            .targeting_mode()
             .and_then(TargetingMode::as_building_placement),
         expected["current_type"].as_str(),
     );
-    let product_present = match fixture.input.targeting_mode.as_ref() {
-        Some(TargetingMode::BuildingPlacement(target)) => target.product_id.is_some(),
+    let product_present = match fixture.input.targeting_mode() {
+        Some(TargetingMode::BuildingPlacement(target)) => target.product_id().is_some(),
         _ => false,
     };
     assert_eq!(product_present, !expected["current_product"].is_null());
     assert_eq!(
         fixture
             .input
-            .targeting_mode
-            .as_ref()
+            .targeting_mode()
             .and_then(TargetingMode::as_building_placement)
             .is_some(),
         expected["active_foundation"].as_str() != Some("0x0"),
@@ -1470,21 +1469,21 @@ fn assert_saved_matches_native(fixture: &Fixture, expected: &serde_json::Value) 
     assert_eq!(
         fixture
             .input
-            .saved_building_placement
-            .as_ref()
-            .map(|saved| saved.target.type_id()),
+            .building_placement_view()
+            .saved_retry
+            .map(|saved| saved.type_id()),
         expected["saved_type"].as_str(),
     );
     assert_eq!(
         fixture
             .input
-            .saved_building_placement
-            .as_ref()
-            .is_some_and(|saved| saved.target.product_id.is_some()),
+            .building_placement_view()
+            .saved_retry
+            .is_some_and(|saved| saved.product_id().is_some()),
         !expected["saved_product"].is_null(),
     );
     assert_eq!(
-        fixture.input.saved_building_placement.is_some(),
+        fixture.input.building_placement_view().saved_retry.is_some(),
         expected["saved_foundation"].as_str() != Some("0x0"),
     );
 }
@@ -1555,7 +1554,7 @@ fn assert_pending_repeat(name: &str, tab: SidebarTab) {
         fixture.sim.mapgen_rng().logical_state(),
     );
     let preview = arm_gapowr_with_preview(&mut fixture);
-    let pending_before = fixture.input.targeting_mode.clone();
+    let pending_before = fixture.input.targeting_mode().cloned();
     let entered = press_ready_cameo(&mut fixture, name, tab);
 
     let queue_after: Vec<_> =
@@ -1618,20 +1617,18 @@ fn assert_pending_repeat(name: &str, tab: SidebarTab) {
     assert_eq!(
         fixture
             .input
-            .targeting_mode
-            .as_ref()
+            .targeting_mode()
             .and_then(TargetingMode::as_building_placement),
         Some("GAPOWR"),
         "the first completed building remains pending"
     );
     assert_eq!(
-        fixture.input.targeting_mode, pending_before,
+        fixture.input.targeting_mode(), pending_before.as_ref(),
         "a refused entry also retains the actual product and House issuer"
     );
     let after = fixture
         .input
-        .building_placement_preview
-        .as_ref()
+        .building_placement_preview()
         .expect("pending preview is retained");
     assert_same_preview(after, &preview);
 }
@@ -1666,8 +1663,8 @@ fn own_ready_cameo_right_clears_other_category_pending_before_abandon() {
         assert!(click.sound);
         assert_eq!(click.eva, Some(sidebar_eva::EVA_CANCELED));
         assert_eq!(click.order, Some(CameoOrder::Abandon { all: shift }));
-        assert!(fixture.input.targeting_mode.is_none());
-        assert!(fixture.input.building_placement_preview.is_none());
+        assert!(fixture.input.targeting_mode().is_none());
+        assert!(fixture.input.building_placement_preview().is_none());
         assert_eq!(ready_identities(&fixture), identities_before);
         assert_eq!(
             production::credits_for_owner(&fixture.sim, "Americans"),
@@ -1730,7 +1727,7 @@ fn queued_only_cameo_right_retains_pending_and_preview_before_abandon() {
                 && item.state == BuildQueueState::Queued
         }));
         let preview = arm_gapowr_with_preview(&mut fixture);
-        let pending_before = fixture.input.targeting_mode.clone();
+        let pending_before = fixture.input.targeting_mode().cloned();
         let identities_before = ready_identities(&fixture);
         let hash_before = fixture.sim.state_hash();
         let credits_before = production::credits_for_owner(&fixture.sim, "Americans");
@@ -1748,14 +1745,13 @@ fn queued_only_cameo_right_retains_pending_and_preview_before_abandon() {
         assert_eq!(
             fixture
                 .input
-                .targeting_mode
-                .as_ref()
+                .targeting_mode()
                 .and_then(TargetingMode::as_building_placement),
             Some("GAPOWR")
         );
-        assert_eq!(fixture.input.targeting_mode, pending_before);
+        assert_eq!(fixture.input.targeting_mode(), pending_before.as_ref());
         assert_same_preview(
-            fixture.input.building_placement_preview.as_ref().unwrap(),
+            fixture.input.building_placement_preview().unwrap(),
             &preview,
         );
         assert_eq!(ready_identities(&fixture), identities_before);
@@ -1789,7 +1785,7 @@ fn late_stationary_blocker_restores_saved_product_and_requests_preview_refresh()
     };
     let product = ready_product(&fixture, "GAPOWR");
     let command = submit_ready_building(&mut fixture, "GAPOWR", SidebarTab::Building, (8, 4));
-    assert!(fixture.input.saved_building_placement.is_some());
+    assert!(fixture.input.building_placement_view().saved_retry.is_some());
     let blocker = install_late_stationary_blocker(&mut fixture, (8, 4));
     let credits = production::credits_for_owner(&fixture.sim, "Americans");
     let frame = advance_commands(&mut fixture, &[command]);
@@ -1812,18 +1808,18 @@ fn late_stationary_blocker_restores_saved_product_and_requests_preview_refresh()
     );
     let owner = fixture.owner;
     assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 1);
-    let Some(TargetingMode::BuildingPlacement(target)) = fixture.input.targeting_mode.as_ref()
+    let Some(TargetingMode::BuildingPlacement(target)) = fixture.input.targeting_mode()
     else {
         panic!("failed Unlimbo restores the exact saved placement");
     };
     assert_eq!(target.type_id(), "GAPOWR");
-    assert_eq!(target.product_id, Some(product));
-    assert_eq!(target.owner, fixture.owner);
+    assert_eq!(target.product_id(), Some(product));
+    assert_eq!(target.owner(), fixture.owner);
     assert_eq!(
         fixture.input.building_placement_issuer(),
         Some(fixture.owner)
     );
-    assert!(fixture.input.saved_building_placement.is_none());
+    assert!(fixture.input.building_placement_view().saved_retry.is_none());
     assert_eq!(ready_product(&fixture, "GAPOWR"), product);
     let native = native_placement_after(
         "admitted_then_blocked_retry_then_abandon",
@@ -1905,9 +1901,9 @@ fn same_frame_success_then_failure_clears_backup_in_both_building_orders() {
         );
         let owner = fixture.owner;
         assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 0);
-        assert!(fixture.input.targeting_mode.is_none());
-        assert!(fixture.input.building_placement_preview.is_none());
-        assert!(fixture.input.saved_building_placement.is_none());
+        assert!(fixture.input.targeting_mode().is_none());
+        assert!(fixture.input.building_placement_preview().is_none());
+        assert!(fixture.input.building_placement_view().saved_retry.is_none());
         let history = if orders[0].0 == "GAPILL" {
             "queued_same_cell_GAPILL_then_GAPOWR"
         } else {
@@ -1999,9 +1995,9 @@ fn retry_then_linked_abandon_preserves_current_until_product_expiry_in_the_same_
         retries += usize::from(consume_lifecycle_output(&mut fixture, output, Some(owner)));
     }
     assert_eq!(retries, 1);
-    assert!(fixture.input.targeting_mode.is_none());
-    assert!(fixture.input.building_placement_preview.is_none());
-    assert!(fixture.input.saved_building_placement.is_none());
+    assert!(fixture.input.targeting_mode().is_none());
+    assert!(fixture.input.building_placement_preview().is_none());
+    assert!(fixture.input.building_placement_view().saved_retry.is_none());
     assert!(fixture.sim.entities().get(abandoned_product).is_none());
     assert_eq!(ready_product(&fixture, "GAPOWR"), retained_product);
     let native = native_placement_after("queued_failure_then_abandon", "local_event_corridor", 0);
@@ -2173,8 +2169,8 @@ fn abandon_then_place_rejects_early_without_retry_or_cannot_deploy() {
     }));
     let owner = fixture.owner;
     assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 0);
-    assert!(fixture.input.targeting_mode.is_none());
-    assert!(fixture.input.saved_building_placement.is_none());
+    assert!(fixture.input.targeting_mode().is_none());
+    assert!(fixture.input.building_placement_view().saved_retry.is_none());
     assert!(fixture.sim.entities().get(product).is_none());
     assert_eq!(
         production::ready_buildings_for_owner(
@@ -2202,16 +2198,16 @@ fn remote_success_and_retry_facts_do_not_consume_the_local_backup() {
     let remote = fixture.sim.intern("Russians");
     for local_house in [None, Some(remote)] {
         assert_eq!(consume_frame_outputs(&mut fixture, &frame, local_house), 0);
-        assert!(fixture.input.targeting_mode.is_none());
-        let saved = fixture.input.saved_building_placement.as_ref().unwrap();
-        assert_eq!(saved.target.type_id(), "GAPILL");
-        assert_eq!(saved.target.product_id, Some(second_product));
-        assert_eq!(saved.target.owner, fixture.owner);
+        assert!(fixture.input.targeting_mode().is_none());
+        let saved = fixture.input.building_placement_view().saved_retry.unwrap();
+        assert_eq!(saved.type_id(), "GAPILL");
+        assert_eq!(saved.product_id(), Some(second_product));
+        assert_eq!(saved.owner(), fixture.owner);
     }
     let owner = fixture.owner;
     assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 0);
-    assert!(fixture.input.targeting_mode.is_none());
-    assert!(fixture.input.saved_building_placement.is_none());
+    assert!(fixture.input.targeting_mode().is_none());
+    assert!(fixture.input.building_placement_view().saved_retry.is_none());
 }
 
 #[test]
@@ -2220,20 +2216,20 @@ fn remote_other_category_abandon_does_not_clear_the_current_building() {
         return;
     };
     let preview = arm_gapowr_with_preview(&mut fixture);
-    let pending = fixture.input.targeting_mode.clone();
+    let pending = fixture.input.targeting_mode().cloned();
     let abandon = cancel_envelope(&fixture, "GAPILL");
     let frame = advance_commands(&mut fixture, &[abandon]);
     let remote = fixture.sim.intern("Russians");
     assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(remote)), 0);
-    assert_eq!(fixture.input.targeting_mode, pending);
+    assert_eq!(fixture.input.targeting_mode(), pending.as_ref());
     assert_same_preview(
-        fixture.input.building_placement_preview.as_ref().unwrap(),
+        fixture.input.building_placement_preview().unwrap(),
         &preview,
     );
     let owner = fixture.owner;
     assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 0);
-    assert!(fixture.input.targeting_mode.is_none());
-    assert!(fixture.input.building_placement_preview.is_none());
+    assert!(fixture.input.targeting_mode().is_none());
+    assert!(fixture.input.building_placement_preview().is_none());
 }
 
 /// DispatchPointerExpired7258D0's product-only control keeps type/foundation;
@@ -2262,14 +2258,13 @@ fn current_product_expiry_retains_type_and_preview_but_has_no_issuer() {
     assert_eq!(
         fixture
             .input
-            .targeting_mode
-            .as_ref()
+            .targeting_mode()
             .and_then(TargetingMode::as_building_placement),
         Some("GAPOWR")
     );
     assert!(fixture.input.building_placement_issuer().is_none());
     assert_same_preview(
-        fixture.input.building_placement_preview.as_ref().unwrap(),
+        fixture.input.building_placement_preview().unwrap(),
         &preview,
     );
     let native = native_placement_after("current_product_expiry", "dispatch_pointer_expired", 0);
@@ -2309,7 +2304,7 @@ fn current_product_expiry_retains_type_and_preview_but_has_no_issuer() {
         "TacticalRight4AAD34 tests current product, not the retained type"
     );
     assert_same_preview(
-        fixture.input.building_placement_preview.as_ref().unwrap(),
+        fixture.input.building_placement_preview().unwrap(),
         &preview,
     );
     assert!(!press_ready_cameo(
@@ -2351,14 +2346,13 @@ fn null_product_cameo_right_retains_orphan_until_house_abandon() {
     assert_eq!(
         fixture
             .input
-            .targeting_mode
-            .as_ref()
+            .targeting_mode()
             .and_then(TargetingMode::as_building_placement),
         Some("GAPOWR"),
         "Select6AADCF's current-product guard does not admit the orphan"
     );
     assert_same_preview(
-        fixture.input.building_placement_preview.as_ref().unwrap(),
+        fixture.input.building_placement_preview().unwrap(),
         &preview,
     );
     let abandon = cancel_envelope(&fixture, "GAPOWR");
@@ -2368,8 +2362,8 @@ fn null_product_cameo_right_retains_orphan_until_house_abandon() {
         vec![LifecycleOutput::BuildingProductionAbandoned { owner }]
     );
     consume_frame_outputs(&mut fixture, &frame, Some(owner));
-    assert!(fixture.input.targeting_mode.is_none());
-    assert!(fixture.input.building_placement_preview.is_none());
+    assert!(fixture.input.targeting_mode().is_none());
+    assert!(fixture.input.building_placement_preview().is_none());
     assert_current_matches_native(
         &fixture,
         native_placement_after(
@@ -2464,7 +2458,7 @@ fn null_product_house_abandon_accepts_nonzero_buildcat_without_a_held_type() {
             "HouseAbandon4FABF6 skips the index match for a NULL held object"
         );
         consume_frame_outputs(&mut fixture, &frame, Some(owner));
-        assert!(fixture.input.targeting_mode.is_none());
+        assert!(fixture.input.targeting_mode().is_none());
         assert_current_matches_native(
             &fixture,
             native_placement_after("null_product_requested_category_guards", "house_abandon", 1),
@@ -2638,7 +2632,7 @@ fn same_factory_rearm_retains_the_old_cameos_factory_link_and_construction_order
     assert!(click.clear_building_placement);
     assert!(click.sound);
     assert_eq!(click.order, Some(CameoOrder::Abandon { all: false }));
-    assert!(fixture.input.targeting_mode.is_none());
+    assert!(fixture.input.targeting_mode().is_none());
     assert_current_matches_native(
         &fixture,
         native_placement_after(
@@ -2678,8 +2672,7 @@ fn same_factory_rearm_retains_the_old_cameos_factory_link_and_construction_order
     assert_eq!(
         fixture
             .input
-            .targeting_mode
-            .as_ref()
+            .targeting_mode()
             .and_then(TargetingMode::as_building_placement),
         Some("GAPILE")
     );
@@ -2736,15 +2729,15 @@ fn saved_product_expiry_clears_backup_without_clearing_another_current_product()
         "GAPILL",
         SidebarTab::Defense
     ));
-    let pending = fixture.input.targeting_mode.clone();
+    let pending = fixture.input.targeting_mode().cloned();
     fixture
         .sim
         .detach_all_pointer_expired(product, &fixture.rules, &mut FrameEffects::default());
     let frame = advance_commands(&mut fixture, &[submitted]);
     let owner = fixture.owner;
     assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 0);
-    assert_eq!(fixture.input.targeting_mode, pending);
-    assert!(fixture.input.saved_building_placement.is_none());
+    assert_eq!(fixture.input.targeting_mode(), pending.as_ref());
+    assert!(fixture.input.building_placement_view().saved_retry.is_none());
     assert_saved_matches_native(
         &fixture,
         native_placement_after("saved_product_expiry", "dispatch_pointer_expired", 0),
@@ -2789,8 +2782,8 @@ fn saved_product_expiry_clears_backup_without_clearing_another_current_product()
         vec![LifecycleOutput::BuildingPlacementRetry { owner }]
     );
     assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 0);
-    assert!(fixture.input.targeting_mode.is_none());
-    assert!(fixture.input.saved_building_placement.is_none());
+    assert!(fixture.input.targeting_mode().is_none());
+    assert!(fixture.input.building_placement_view().saved_retry.is_none());
 }
 
 #[test]
@@ -2805,13 +2798,13 @@ fn fresh_targeting_reset_drops_current_and_saved_without_consuming_factories() {
         "GAPILL",
         SidebarTab::Defense
     ));
-    assert!(fixture.input.saved_building_placement.is_some());
+    assert!(fixture.input.building_placement_view().saved_retry.is_some());
     let hash = fixture.sim.state_hash();
     fixture.input.reset_targeting_for_new_world();
 
-    assert!(fixture.input.targeting_mode.is_none());
-    assert!(fixture.input.building_placement_preview.is_none());
-    assert!(fixture.input.saved_building_placement.is_none());
+    assert!(fixture.input.targeting_mode().is_none());
+    assert!(fixture.input.building_placement_preview().is_none());
+    assert!(fixture.input.building_placement_view().saved_retry.is_none());
     assert!(fixture.input.building_placement_issuer().is_none());
     assert_eq!(ready_identities(&fixture), identities);
     assert_eq!(fixture.sim.state_hash(), hash);
@@ -2839,7 +2832,7 @@ fn sentinel_placement_keeps_human_factories_and_current_without_retry_or_eva() {
         return;
     };
     let preview = arm_gapowr_with_preview(&mut fixture);
-    let pending = fixture.input.targeting_mode.clone();
+    let pending = fixture.input.targeting_mode().cloned();
     let identities = ready_identities(&fixture);
     let product = ready_product(&fixture, "GAPOWR");
     fixture
@@ -2872,9 +2865,9 @@ fn sentinel_placement_keeps_human_factories_and_current_without_retry_or_eva() {
         }));
         let owner = fixture.owner;
         assert_eq!(consume_frame_outputs(&mut fixture, &frame, Some(owner)), 0);
-        assert_eq!(fixture.input.targeting_mode, pending);
+        assert_eq!(fixture.input.targeting_mode(), pending.as_ref());
         assert_same_preview(
-            fixture.input.building_placement_preview.as_ref().unwrap(),
+            fixture.input.building_placement_preview().unwrap(),
             &preview,
         );
         assert_eq!(ready_identities(&fixture), identities);
@@ -2924,22 +2917,17 @@ fn a_refused_place_drops_the_saved_pending_foundation() {
         }],
         wall_autofill_cells: vec![],
     };
-    input.saved_building_placement = Some(super::SavedBuildingPlacement {
-        target: super::BuildingPlacementTarget {
-            type_id: "GAPOWR".to_owned(),
-            product_id: Some(42),
+    input.seed_pending_building_placement_for_test(crate::app::types::BuildingPlacementTarget::new(
+            "GAPOWR".to_owned(),
+            Some(42),
             owner,
-        },
-        category: Some(ProductionCategory::Building),
-        retry_preview: None,
-        pending_preview: Some(pending_preview.clone()),
-    });
+        ), Some(ProductionCategory::Building), Some(pending_preview.clone()));
     assert!(input.pending_building_placement_preview().is_some());
     // Arm an unrelated Defense building as the active cursor to verify refusal
     // never cancels active targeting_mode.
     assert!(input.begin_building_placement("GAPILL", 99, owner));
-    let active_cursor = input.targeting_mode.clone();
-    input.building_placement_preview = Some(pending_preview);
+    let active_cursor = input.targeting_mode().cloned();
+    input.set_building_placement_preview(Some(pending_preview));
 
     // Wrong owner, wrong category, and wrong cell all leave saved untouched.
     for ignored in [
@@ -2960,9 +2948,9 @@ fn a_refused_place_drops_the_saved_pending_foundation() {
         },
     ] {
         assert!(!input.apply_lifecycle_output(&ignored, Some(owner)));
-        assert!(input.saved_building_placement.is_some());
+        assert!(input.building_placement_view().saved_retry.is_some());
         assert!(input.pending_building_placement_preview().is_some());
-        assert_eq!(input.targeting_mode, active_cursor);
+        assert_eq!(input.targeting_mode(), active_cursor.as_ref());
     }
 
     // Matching owner + category + cell drops the saved pending foundation while
@@ -2975,8 +2963,8 @@ fn a_refused_place_drops_the_saved_pending_foundation() {
         },
         Some(owner),
     ));
-    assert!(input.saved_building_placement.is_none());
+    assert!(input.building_placement_view().saved_retry.is_none());
     assert!(input.pending_building_placement_preview().is_none());
-    assert_eq!(input.targeting_mode, active_cursor);
-    assert!(input.building_placement_preview.is_some());
+    assert_eq!(input.targeting_mode(), active_cursor.as_ref());
+    assert!(input.building_placement_preview().is_some());
 }

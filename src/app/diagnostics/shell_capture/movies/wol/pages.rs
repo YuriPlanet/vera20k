@@ -102,14 +102,13 @@ impl WolCapture {
     pub(super) fn ingame_page(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let on_battlefield = |state: &AppState| {
             state.frontend.screen == GameScreen::InGame
-                && state.match_state.match_presentation.in_game_menu
-                    == crate::ui::pause_menu::InGameMenuState::Closed
+                && state.match_state.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::Closed
                 && !crate::app::shell_wol::page::open(state.frontend.wol.as_ref())
         };
         let before = state
             .match_state
-            .match_presentation
-            .message_list
+            .messages
+            .list()
             .messages()
             .len();
         service_event(
@@ -120,7 +119,7 @@ impl WolCapture {
                 ansi: true,
             },
         );
-        let messages = state.match_state.match_presentation.message_list.messages();
+        let messages = state.match_state.messages.list().messages();
         ensure!(
             messages.len() == before + 1
                 && messages
@@ -135,9 +134,9 @@ impl WolCapture {
             winit::event::ElementState::Pressed,
             winit::event::ElementState::Released,
         ] {
-            crate::app::input::keyboard::in_game_key_edge(
+            crate::app::input_driver::in_game_key_edge(
                 state,
-                crate::app::input::keyboard::InGameKeyEdge {
+                crate::app::types::InGameKeyEdge {
                     physical: winit::keyboard::KeyCode::KeyU,
                     logical: &u,
                     unmodified: &u,

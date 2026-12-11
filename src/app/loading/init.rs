@@ -1025,7 +1025,7 @@ pub struct PresentationLoadAssets {
     /// This match's Ares `GraphicalText.Image/Palette` overlay art. `None`
     /// keeps the process InitGame art.
     pub(crate) outcome_banner_side_art:
-        Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
+        Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
     /// The local country's `[EndGameScreens]` card for the in-game banner.
     pub(crate) end_game_banner: Option<crate::app::presentation::outcome_banner::EndGameBanner>,
     pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,

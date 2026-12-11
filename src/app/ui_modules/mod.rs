@@ -69,7 +69,7 @@
 pub(crate) mod field;
 pub(crate) mod host;
 pub(crate) mod local;
-pub(crate) mod paint;
+pub mod paint;
 pub(crate) mod reads;
 pub(crate) mod status;
 pub(crate) mod storage;
@@ -83,10 +83,24 @@ use vera20k_wasm_ext::{ClientEvent, ClientModule, Fault, Limits};
 
 pub(crate) use vera20k_wasm_ext::client::Source;
 
-use crate::app::AppState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
+use crate::app::config::Config;
+use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::shell_rules::ShellRules;
+use crate::app::strings::Strings;
+use crate::audio::sfx::SfxPlayer;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::ext_modules::{ClientOutbox, MapUi, WasmPolicy};
+use crate::ui::game_screen::GameScreen;
 use crate::util::time::Instant;
 use host::FrameHost;
 use local::{LocalEffects, LocalInputs, LocalState};
@@ -96,6 +110,21 @@ use tree::UiTree;
 
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use crate::sim::ext_modules::client_reads::Viewer;
+
+/// Narrow disjoint context for running client extension modules (`ui.wasm`).
+pub struct UiModuleCtx<'a> {
+    pub platform: &'a PlatformState,
+    pub config: &'a Config,
+    pub renderer: &'a RendererState,
+    pub diag: &'a DiagnosticsState,
+    pub frontend: PresentationFrontend<'a>,
+    pub match_state: PresentationMatchMut<'a>,
+    pub shell_rules: &'a ShellRules,
+    pub process_assets: &'a ProcessAssets,
+    pub strings: &'a Strings,
+    pub sfx_player: &'a mut Option<SfxPlayer>,
+    pub settings: &'a RetailOptionsProfile,
+}
 
 /// Module log lines shown in the console per module and render frame; the
 /// rest go to the log file only (as the simulation modules' `log`).
@@ -107,7 +136,7 @@ const MAP_LAYOUT_PREFIX: &str = "VeraUI";
 /// What the loader read for the match's client modules, before the world is
 /// installed: the bytes, the map's `[VeraUI]` sections and its storage key.
 #[derive(Default)]
-pub(crate) struct UiModuleSources {
+pub struct UiModuleSources {
     pub mod_module: Option<Arc<[u8]>>,
     pub map_module: Option<Vec<u8>>,
     /// The map's `[VeraUI]` and `[VeraUI.<part>]` sections, if any.
@@ -129,7 +158,7 @@ impl UiModuleSources {
     /// (`[VeraWasmUIPack]`). A client module is presentation only, so one
     /// that cannot be read is left out with a notice instead of stopping
     /// the match.
-    pub(crate) fn read(
+    pub fn read(
         assets: &crate::assets::asset_manager::AssetManager,
         map: &IniFile,
         map_source: &crate::map::source::LoadedMapSource,
@@ -176,7 +205,7 @@ impl UiModuleSources {
     /// ([`crate::map::source::reread_saved_map_ini`]; a save does not carry
     /// the map's INI). A map file that is gone or changed leaves the map's
     /// parts out, logged; the mod's module still loads.
-    pub(crate) fn read_restored(
+    pub fn read_restored(
         assets: &crate::assets::asset_manager::AssetManager,
         map_source: &crate::map::source::LoadedMapSource,
         ra2_dir: Option<&std::path::Path>,
@@ -250,7 +279,7 @@ struct Slot {
 }
 
 /// The match's loaded client modules and their per-match state.
-pub(crate) struct UiModules {
+pub struct UiModules {
     /// Mod first, then map (RFC section 5's source order).
     slots: Vec<Slot>,
     /// The mod's `[VeraWasm] MapUI=`.
@@ -302,7 +331,7 @@ impl UiModules {
     /// Forget the pictures, drawn on a device that is gone: the nodes name
     /// them again on the next paint (`App::recover_graphics`).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn forget_art(&mut self) {
+    pub fn forget_art(&mut self) {
         self.art = Default::default();
         self.pictures.forget();
     }
@@ -503,35 +532,30 @@ fn source_label(source: Source) -> &'static str {
 /// Whether the match is catching up: a rejoin restoring the match or a
 /// watcher playing its way to the present (RFC 11: client modules do not
 /// run, notifications are suspended).
-fn catching_up(match_state: &MatchState) -> bool {
+fn catching_up(match_state: PresentationMatch<'_>) -> bool {
     match_state
         .live_network
-        .as_ref()
         .is_some_and(|live| live.restoring_match())
-        || crate::app::match_runtime::watching::catching_up(
-            match_state,
-            crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
-        )
+        || match_state
+            .watcher_catching_up(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32)
 }
 
 /// This player's view (RFC 10, "Client reads"). A watcher is a spectator
 /// that sees the whole map on the observer's view. Observer seats and shell
 /// replays see the whole map. Read every frame as a live watcher changes view.
-fn viewer(state: &AppState) -> Viewer {
+fn viewer(frontend: PresentationFrontend<'_>, match_state: PresentationMatch<'_>) -> Viewer {
     let spectator = |sees_whole_map| Viewer {
         house: 0,
         spectator: true,
         sees_whole_map,
     };
-    if state.frontend.replays.playing() {
+    if frontend.replays_playing {
         return spectator(true);
     }
-    if crate::app::match_runtime::watching::active(&state.match_state) {
-        return spectator(crate::app::match_runtime::watching::whole_map(
-            &state.match_state,
-        ));
+    if match_state.is_watching() {
+        return spectator(match_state.watching_whole_map());
     }
-    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
+    let Some(runtime) = match_state.sim_runtime.runtime() else {
         return spectator(false);
     };
     let sim = &runtime.simulation;
@@ -550,36 +574,60 @@ fn viewer(state: &AppState) -> Viewer {
 }
 
 /// The cell under a screen point when the point is over the battlefield.
-fn battlefield_cell(state: &AppState, x: f32, y: f32) -> Option<(u16, u16)> {
-    let (left, top, width, height) = viewport(state);
+fn battlefield_cell(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    settings: &RetailOptionsProfile,
+    x: f32,
+    y: f32,
+) -> Option<(u16, u16)> {
+    let (left, top, width, height) = viewport(platform, renderer, screen, presentation, settings);
     let inside = x >= left as f32
         && y >= top as f32
         && x < (left + width) as f32
         && y < (top + height) as f32;
-    inside.then(|| crate::app::match_runtime::sim_tick::screen_point_to_world_cell(&state.match_state, x, y))
+    inside.then(|| {
+        crate::app::input::camera::screen_point_to_world_cell(input, sim_runtime, x, y)
+    })
 }
 
 /// The battlefield's frame-pixel rect.
-fn viewport(state: &AppState) -> (u32, u32, u32, u32) {
+fn viewport(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    presentation: &MatchPresentationState,
+    settings: &RetailOptionsProfile,
+) -> (u32, u32, u32, u32) {
     crate::app::input::camera::tactical_viewport_px(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &state.match_state.match_presentation,
-        &state.settings,
+        platform,
+        renderer,
+        screen,
+        presentation.sidebar_layout_spec(),
+        settings,
     )
 }
 
 /// What the camera and settings references read this frame.
-fn local_inputs(state: &AppState) -> LocalInputs {
-    let (left, top, width, height) = viewport(state);
+fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
+    let (left, top, width, height) = viewport(
+        ctx.platform,
+        ctx.renderer,
+        ctx.frontend.screen,
+        ctx.match_state.match_presentation,
+        ctx.settings,
+    );
     let centre = (
         left as f32 + width as f32 / 2.0,
         top as f32 + height as f32 / 2.0,
     );
-    let input = &state.match_state.input;
+    let input = &*ctx.match_state.input;
     let type_id = |name: &str| {
-        let runtime = state.match_state.sim_runtime.runtime()?;
+        let runtime = ctx.match_state.sim_runtime.runtime()?;
         runtime
             .resources
             .rules
@@ -588,7 +636,17 @@ fn local_inputs(state: &AppState) -> LocalInputs {
     };
     let (submits, submitted) = input.building_placement_submits();
     LocalInputs {
-        camera_cell: battlefield_cell(state, centre.0, centre.1),
+        camera_cell: battlefield_cell(
+            ctx.platform,
+            ctx.renderer,
+            ctx.frontend.screen,
+            input,
+            ctx.match_state.sim_runtime,
+            ctx.match_state.match_presentation,
+            ctx.settings,
+            centre.0,
+            centre.1,
+        ),
         placement: input.armed_building_type().and_then(type_id),
         placement_submits: (submits, submitted.and_then(type_id)),
     }
@@ -599,14 +657,18 @@ fn local_inputs(state: &AppState) -> LocalInputs {
 /// match, `match_runtime::restore::commit_prepared_load` for a restored
 /// save): the mod's `ui.wasm`, then the map's under `[VeraWasm] MapUI=`, the
 /// map's `[VeraUI]` parts, then `client_init` for each module.
-pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
-    drop_modules(&mut state.match_state);
+pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSources) {
+    drop_modules(
+        ctx.match_state.ui_modules,
+        ctx.match_state.sim_runtime,
+        ctx.match_state.match_presentation,
+    );
     let mut lines: Vec<(String, bool)> = sources
         .problems
         .iter()
         .map(|problem| (problem.clone(), true))
         .collect();
-    if state.match_state.sim_runtime.runtime().is_none() {
+    if ctx.match_state.sim_runtime.runtime().is_none() {
         return;
     }
     // Read from the mod's own rulesmd.ini each time, so a restored save
@@ -615,7 +677,7 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
     // refused a bad one. A restored save is not refused, and its file or room
     // may have changed since, so an error there is shown and the defaults
     // apply.
-    let (map_ui, policy) = state.process_assets.native_rules().map_or_else(
+    let (map_ui, policy) = ctx.process_assets.native_rules().map_or_else(
         || (MapUi::default(), Ok(WasmPolicy::default())),
         |rules| {
             let mod_rules = rules.selected_rules_root();
@@ -635,14 +697,7 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         ));
         WasmPolicy::default()
     });
-    let storage_root = storage_root(state);
-    let mod_key = state
-        .frontend
-        .mods
-        .active
-        .as_ref()
-        .map(|active| crate::app::mods::name_and_version(active.dir.path(), &active.folder).0)
-        .unwrap_or_else(|| "RA2".to_owned());
+    let storage_root = storage_root(ctx.config);
     let mut ui = UiModules::new(map_ui);
     let mut load =
         |source: Source, bytes: &[u8], limits: Limits, key: &str| match ClientModule::load(
@@ -660,7 +715,7 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
             }
         };
     if let Some(bytes) = sources.mod_module.as_deref() {
-        load(Source::Mod, bytes, Limits::MOD, &mod_key);
+        load(Source::Mod, bytes, Limits::MOD, mod_key);
     }
     let map_allowed = map_ui != MapUi::No;
     if let Some(bytes) = sources.map_module.as_deref() {
@@ -675,7 +730,7 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
     }
     let map_layout = sources.map_layout.filter(|_| map_allowed);
     if let Some(layout) = map_layout.as_ref() {
-        let gui = state.match_state.match_presentation.dialog_ui.gui_mut();
+        let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
         let problems = ui.tree.add_map_parts(gui, layout, map_ui, |name| {
             crate::app::presentation::layout_parts::command_named(name).is_some()
         });
@@ -686,9 +741,9 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         );
     }
     if !ui.slots.is_empty() {
-        let viewer = viewer(state);
-        let inputs = local_inputs(state);
-        let runtime = state
+        let viewer = viewer(ctx.frontend, ctx.match_state.as_view());
+        let inputs = local_inputs(ctx);
+        let runtime = ctx
             .match_state
             .sim_runtime
             .runtime()
@@ -700,14 +755,14 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
             source: Source::Mod,
         };
         let mut out = CallOutput::default();
-        let gui = state.match_state.match_presentation.dialog_ui.gui_mut();
+        let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
         ui.call_each(gui, &view, &inputs, &mut out, |module, host| module.init(host));
         lines.extend(out.lines);
         // `client_init` may only look names up and log (appendix 2.2):
         // nothing of it reaches the app.
         drop(out.effects);
     }
-    if let Some(runtime) = state.match_state.sim_runtime.runtime() {
+    if let Some(runtime) = ctx.match_state.sim_runtime.runtime() {
         let sim = &runtime.simulation;
         let type_id = |name: &str| sim.interner().get(name).map(|id| id.index());
         let names = status::Names {
@@ -730,7 +785,7 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
     if !ui.slots.is_empty() {
         // The simulation cannot see client modules: a match whose only
         // modules are `ui.wasm` still needs the `SimEvent`s forwarded.
-        if let Some(runtime) = state
+        if let Some(runtime) = ctx
             .match_state
             .sim_runtime
             .write_sim(crate::app::match_runtime::sim_host::SimWrite::Presentation)
@@ -743,9 +798,12 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         || !ui.status.is_empty()
         || !ui.pending_lines.is_empty()
     {
-        state.match_state.sim_runtime.capture_status_amounts(ui.status.has_templates());
-        state.match_state.ui_modules = Some(ui);
-        rebind_game_keys(&mut state.match_state);
+        ctx.match_state
+            .match_presentation
+            .effects_mut().frame_cache_mut()
+            .capture_status_amounts(ctx.match_state.sim_runtime, ui.status.has_templates());
+        *ctx.match_state.ui_modules = Some(ui);
+        rebind_game_keys(ctx.match_state.ui_modules, ctx.match_state.input);
     }
 }
 
@@ -753,22 +811,29 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
 /// `[VeraUI]` parts off the match's `Gui`: a new scenario or a restored save
 /// (`reset_scenario_exit_runtime`) and [`install`]. A load in the middle of
 /// a match keeps that `Gui`, so the nodes would outlive their modules.
-pub(crate) fn drop_modules(match_state: &mut MatchState) {
-    if match_state.ui_modules.take().is_none() {
+pub fn drop_modules(
+    ui_modules: &mut Option<UiModules>,
+    sim_runtime: &SimHost,
+    match_presentation: &mut MatchPresentationState,
+) {
+    if ui_modules.take().is_none() {
         return;
     }
-    match_state.sim_runtime.set_local_looks(Default::default());
-    match_state.sim_runtime.capture_status_amounts(false);
-    let gui = match_state.match_presentation.dialog_ui.gui_mut();
+    match_presentation
+        .effects_mut().frame_cache_mut()
+        .set_local_looks(sim_runtime, Default::default());
+    match_presentation
+        .effects_mut().frame_cache_mut()
+        .capture_status_amounts(sim_runtime, false);
+    let gui = match_presentation.dialog_ui_mut().gui_mut();
     for origin in [tree::MOD_MODULE, tree::MAP_MODULE, tree::MAP_LAYOUT] {
         gui.remove_origin(origin);
     }
 }
 
 /// `wasm-storage/` in the user's VERA profile folder (RFC 10, "Storage").
-fn storage_root(state: &AppState) -> PathBuf {
-    state
-        .config
+fn storage_root(config: &Config) -> PathBuf {
+    config
         .game_config()
         .map(|config| config.paths.wasm_storage_dir())
         .unwrap_or_else(|| PathBuf::from("wasm-storage"))
@@ -777,7 +842,7 @@ fn storage_root(state: &AppState) -> PathBuf {
 /// Takes the simulation's client outbox at a frame's tail and keeps it for
 /// the next render frame; during catch-up, or without client modules, it is
 /// dropped (RFC 11: notifications are suspended while catching up).
-pub(crate) fn collect_sim_outbox(match_state: &mut MatchState) {
+pub fn collect_sim_outbox(match_state: &mut PresentationMatchMut<'_>) {
     if match_state
         .ui_modules
         .as_ref()
@@ -785,7 +850,7 @@ pub(crate) fn collect_sim_outbox(match_state: &mut MatchState) {
     {
         return;
     }
-    let catching_up = catching_up(match_state);
+    let catching_up = catching_up(match_state.as_view());
     let Some(outbox) = match_state.sim_runtime.take_client_outbox() else {
         return;
     };
@@ -801,59 +866,61 @@ pub(crate) fn collect_sim_outbox(match_state: &mut MatchState) {
 
 /// One render frame of the match's client modules (see the module docs,
 /// "Frame order"). Nothing without modules or outside the battlefield.
-pub(crate) fn render_frame(state: &mut AppState) {
-    if state.match_state.ui_modules.is_none()
-        || state.frontend.screen != crate::ui::game_screen::GameScreen::InGame
-    {
-        return;
+/// Returns any `[VeraUI]` map button commands clicked this frame for the
+/// `Layer::Entry` frame loop to run.
+pub fn render_frame(
+    ctx: &mut UiModuleCtx<'_>,
+) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
+    if ctx.match_state.ui_modules.is_none() || *ctx.frontend.screen != GameScreen::InGame {
+        return Vec::new();
     }
     // The animations step on the interface's clock, set on every pass so a
     // probe judges the picture by the frames due now (`paint::layers_key`).
-    if let Some(ui) = state.match_state.ui_modules.as_mut() {
+    if let Some(ui) = ctx.match_state.ui_modules.as_mut() {
         let now = ui.clock_ms();
         ui.tree.set_clock(now);
     }
-    let pending = state
+    let pending = ctx
         .match_state
         .ui_modules
         .as_mut()
         .map(|ui| std::mem::take(&mut ui.pending_lines))
         .unwrap_or_default();
-    post_lines(state, pending);
-    if catching_up(&state.match_state) {
-        if let Some(ui) = state.match_state.ui_modules.as_mut() {
+    post_lines(ctx, pending);
+    if catching_up(ctx.match_state.as_view()) {
+        if let Some(ui) = ctx.match_state.ui_modules.as_mut() {
             ui.started = false;
             ui.outbox = ClientOutbox::default();
             ui.last_render = None;
         }
-        return;
+        return Vec::new();
     }
-    let viewer = viewer(state);
-    let inputs = local_inputs(state);
+    let viewer = viewer(ctx.frontend, ctx.match_state.as_view());
+    let inputs = local_inputs(ctx);
     let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
-        &state.match_state.sim_runtime,
+        ctx.frontend.rules_source,
+        ctx.shell_rules,
+        ctx.match_state.sim_runtime.rules(),
     );
-    let selected = crate::app::input::dispatch::selected_in_order(&state.match_state, rules);
-    let playback = state.match_state.match_diagnostics.is_replay_playback();
+    let selected = crate::app::input::dispatch::selected_in_order(
+        ctx.match_state.input,
+        ctx.match_state.sim_runtime,
+        rules,
+    );
+    let playback = ctx.match_state.match_diagnostics.is_replay_playback();
     let now = Instant::now();
     let mut out = CallOutput::default();
     {
-        let match_state = &mut state.match_state;
         // Client reads need the live world: the frame a lent tick publishes
         // holds no objects. While a tick has the world, this render frame
         // skips the modules; their events wait for the next one.
         let (Some(ui), Some(runtime)) = (
-            match_state.ui_modules.as_mut(),
-            match_state.sim_runtime.home_runtime(),
+            ctx.match_state.ui_modules.as_mut(),
+            ctx.match_state.sim_runtime.home_runtime(),
         ) else {
-            return;
+            return Vec::new();
         };
-        let gui = match_state.match_presentation.dialog_ui.gui_mut();
+        let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
         // The animations played once to their end say so before the modules
         // hear this frame's events.
         ui.tree.end_art(gui, &ui.pictures);
@@ -861,8 +928,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             // Static map parts only: the tree's events have no reader, but
             // their buttons' commands run.
             ui.tree.take_events(&mut Vec::new());
-            run_map_part_commands(state);
-            return;
+            return take_map_part_commands(ctx.match_state.ui_modules);
         }
         let dt = ui
             .last_render
@@ -880,23 +946,32 @@ pub(crate) fn render_frame(state: &mut AppState) {
         ui.local.set_playback(playback);
         ui.run_frame(gui, &view, &inputs, &selected, dt, &mut out);
     }
-    post_lines(state, out.lines);
-    apply_effects(state, out.effects);
-    run_map_part_commands(state);
-    publish_local_looks(&mut state.match_state);
+    post_lines(ctx, out.lines);
+    apply_effects(ctx, out.effects);
+    let commands = take_map_part_commands(ctx.match_state.ui_modules);
+    publish_local_looks(
+        ctx.match_state.ui_modules,
+        ctx.match_state.sim_runtime,
+        ctx.match_state.match_presentation,
+    );
+    commands
 }
 
 /// The decorations' `Tint`, `TintIntensity` and `HideAnchor` on their
 /// objects (the map's only under `MapUI=full`), handed to the frames ([`crate::app::match_runtime::sim_host::SimHost::set_local_looks`]):
 /// a later decoration's tint replaces an earlier one's on the same object.
 /// Only when the decorations changed since the last frame.
-fn publish_local_looks(match_state: &mut MatchState) {
-    let Some(ui) = match_state.ui_modules.as_mut() else {
+fn publish_local_looks(
+    ui_modules: &mut Option<UiModules>,
+    sim_runtime: &SimHost,
+    match_presentation: &mut MatchPresentationState,
+) {
+    let Some(ui) = ui_modules.as_mut() else {
         return;
     };
-    match_state
-        .sim_runtime
-        .capture_status_amounts(ui.status.has_templates());
+    match_presentation
+        .effects_mut().frame_cache_mut()
+        .capture_status_amounts(sim_runtime, ui.status.has_templates());
     let revision = ui.tree.attached_revision();
     if ui.published_looks == Some(revision) {
         return;
@@ -923,136 +998,115 @@ fn publish_local_looks(match_state: &mut MatchState) {
         look.hidden |= attached.hide_anchor;
     }
     looks.retain(|_, look| look.tint.is_some() || look.hidden);
-    match_state.sim_runtime.set_local_looks(looks);
+    match_presentation
+        .effects_mut().frame_cache_mut()
+        .set_local_looks(sim_runtime, looks);
 }
 
-/// The map's `[VeraUI]` buttons clicked this frame run their `Command=` as
-/// the `veraui.ini` buttons do (`presentation::layout_parts::run`).
-fn run_map_part_commands(state: &mut AppState) {
-    let commands = state
-        .match_state
-        .ui_modules
+/// Collect the map's `[VeraUI]` buttons clicked this frame so the
+/// `Layer::Entry` frame loop runs them as `veraui.ini` buttons do.
+fn take_map_part_commands(
+    ui_modules: &mut Option<UiModules>,
+) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
+    let commands = ui_modules
         .as_mut()
         .map(|ui| ui.tree.take_commands())
         .unwrap_or_default();
-    for name in commands {
-        if let Some(command) = crate::app::presentation::layout_parts::command_named(&name) {
-            crate::app::presentation::layout_parts::run(state, command, false);
-        }
-    }
+    commands
+        .into_iter()
+        .filter_map(|name| crate::app::presentation::layout_parts::command_named(&name))
+        .collect()
 }
 
 /// The modules' log lines and faults in the in-game console, as the
 /// simulation modules' (`TriggerEffect::ExtModuleNotice`/`ExtModuleStopped`).
-fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
+fn post_lines(ctx: &mut UiModuleCtx<'_>, lines: Vec<(String, bool)>) {
     if lines.is_empty() {
         return;
     }
     let name = crate::i18n::tr("VERA:ModuleSender");
     for (line, fault) in lines {
-        if fault {
-            let text = crate::i18n::tr_fill("VERA:ModuleStopped", &[("reason", &line)]);
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::messages::post_chat_line(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.strings,
-                &mut sounds,
-                &state.settings,
-                &name,
-                &text,
+        let (body, color) = if fault {
+            (
+                crate::i18n::tr_fill("VERA:ModuleStopped", &[("reason", &line)]),
                 [1.0, 0.4, 0.4],
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
+            )
         } else {
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::messages::post_chat_line(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.strings,
-                &mut sounds,
-                &state.settings,
-                &name,
-                &line,
-                [1.0, 0.8, 0.4],
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
-        }
+            (line, [1.0, 0.8, 0.4])
+        };
+        let mut sounds = UiSounds::default();
+        let mut msg_ctx = ctx.match_state.message_ctx(
+            ctx.platform,
+            ctx.renderer,
+            ctx.diag,
+            ctx.frontend,
+            ctx.shell_rules,
+            ctx.settings,
+        );
+        crate::app::input::messages::post_chat_line(&mut msg_ctx, &mut sounds, &name, &body, color);
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                ctx.frontend.rules_source,
+                ctx.shell_rules,
+                ctx.match_state.sim_runtime.rules(),
+            ),
+            ctx.process_assets.audio_catalog(),
+            ctx.sfx_player,
+            sounds,
+        );
     }
 }
 
 /// Queued commands go through the local player's ordinary command path
 /// (`input::commands::try_schedule_command`: replays and locks refuse them
 /// there); the other effects are [`local::apply`]'s.
-fn apply_effects(state: &mut AppState, effects: LocalEffects) {
-    local::apply(effects, state);
+fn apply_effects(ctx: &mut UiModuleCtx<'_>, effects: LocalEffects) {
+    local::apply(effects, ctx);
 }
 
 /// Pointer motion over the match, before the game sees it.
-pub(crate) fn pointer_moved(state: &mut AppState) {
-    if state.match_state.ui_modules.is_none() {
+pub fn pointer_moved(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    ui_modules: &mut Option<UiModules>,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    match_presentation: &MatchPresentationState,
+    settings: &RetailOptionsProfile,
+) {
+    let Some(ui) = ui_modules.as_mut() else {
         return;
-    }
-    let (x, y) = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+    };
+    let (x, y) = (input.cursor_x(), input.cursor_y());
+    let cell = battlefield_cell(
+        platform,
+        renderer,
+        screen,
+        input,
+        sim_runtime,
+        match_presentation,
+        settings,
+        x,
+        y,
     );
-    let cell = battlefield_cell(state, x, y);
-    let match_state = &mut state.match_state;
-    if let Some(ui) = match_state.ui_modules.as_mut() {
-        let gui = match_state.match_presentation.dialog_ui.gui();
-        ui.tree.pointer_move(gui, x as i32, y as i32, cell);
-    }
+    let gui = match_presentation.dialog_ui().gui();
+    ui.tree.pointer_move(gui, x as i32, y as i32, cell);
 }
 
 /// A left or right button edge over the match, before the game sees it.
 /// True: the tree took it (a clickable node, a `Dismiss`, a captured map
 /// click), and the game must not see it; a consumed press's release is
 /// taken too.
-pub(crate) fn pointer_button(
-    state: &mut AppState,
+pub fn pointer_button(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    ui_modules: &mut Option<UiModules>,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    match_presentation: &mut MatchPresentationState,
+    settings: &RetailOptionsProfile,
     button: winit::event::MouseButton,
     pressed: bool,
 ) -> bool {
@@ -1061,19 +1115,25 @@ pub(crate) fn pointer_button(
         winit::event::MouseButton::Right => 1,
         _ => return false,
     };
-    if state.match_state.ui_modules.is_none() {
+    if ui_modules.is_none() {
         return false;
     }
-    let (x, y) = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+    let (x, y) = (input.cursor_x(), input.cursor_y());
+    let cell = battlefield_cell(
+        platform,
+        renderer,
+        screen,
+        input,
+        sim_runtime,
+        match_presentation,
+        settings,
+        x,
+        y,
     );
-    let cell = battlefield_cell(state, x, y);
-    let match_state = &mut state.match_state;
-    let Some(ui) = match_state.ui_modules.as_mut() else {
+    let Some(ui) = ui_modules.as_mut() else {
         return false;
     };
-    let gui = match_state.match_presentation.dialog_ui.gui_mut();
+    let gui = match_presentation.dialog_ui_mut().gui_mut();
     let bit = 1 << index;
     if !pressed {
         // A held button comes up wherever the release is.
@@ -1093,11 +1153,12 @@ pub(crate) fn pointer_button(
 
 /// Esc in the match, before the game's own: true when it dismissed a
 /// module's node (`Dismiss`).
-pub(crate) fn key_escape(state: &mut AppState) -> bool {
-    let match_state = &mut state.match_state;
-    let gui = match_state.match_presentation.dialog_ui.gui();
-    match_state
-        .ui_modules
+pub fn key_escape(
+    ui_modules: &mut Option<UiModules>,
+    match_presentation: &MatchPresentationState,
+) -> bool {
+    let gui = match_presentation.dialog_ui().gui();
+    ui_modules
         .as_mut()
         .is_some_and(|ui| ui.tree.key_escape(gui))
 }
@@ -1107,13 +1168,13 @@ pub(crate) fn key_escape(state: &mut AppState) -> bool {
 /// binding_logical_key`) and `modifiers` theirs, so a module hotkey reads the
 /// key word a game binding would (`virtual key | Shift 0x100 | Ctrl 0x200 |
 /// Alt 0x400`). True when a module hotkey fired.
-pub(crate) fn key_unused(
-    state: &mut AppState,
+pub fn key_unused(
+    ui_modules: &mut Option<UiModules>,
     key: &winit::keyboard::Key,
     location: winit::keyboard::KeyLocation,
     modifiers: winit::keyboard::ModifiersState,
 ) -> bool {
-    let Some(ui) = state.match_state.ui_modules.as_mut() else {
+    let Some(ui) = ui_modules.as_mut() else {
         return false;
     };
     let Some(virtual_key) = crate::app::input::hotkeys::logical_virtual_key(key, location) else {
@@ -1125,16 +1186,13 @@ pub(crate) fn key_unused(
 
 /// Tells the modules' hotkeys which keys the game's bindings hold: at the
 /// match's start and whenever the player rebinds (game hotkeys win, RFC 10).
-pub(crate) fn rebind_game_keys(match_state: &mut MatchState) {
-    let MatchState {
-        ui_modules, input, ..
-    } = match_state;
+pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputState) {
     if let Some(ui) = ui_modules.as_mut() {
         ui.local.set_game_keys(input.hotkey_bindings.bound_keys());
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     #[test]

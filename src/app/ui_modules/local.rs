@@ -30,9 +30,9 @@ use vera20k_wasm_ext::client::{
 };
 use vera20k_wasm_ext::{ActionParams, ClientEvent, Invalid, Order, Source, Status, property_name};
 
-use super::Viewer;
+use super::{UiModuleCtx, Viewer};
 use super::reads::{self, ClientView};
-use crate::app::AppState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::command::Command;
 use crate::sim::ext_modules::{
@@ -931,7 +931,7 @@ pub(crate) fn key_text(encoded: u16) -> Option<String> {
 /// order, then the commands into the local player's command stream, as the
 /// player's own input would send them (`input::commands`). A command the
 /// stream does not take (replay playback, locked input) is dropped.
-pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
+pub(crate) fn apply(effects: LocalEffects, ctx: &mut UiModuleCtx<'_>) {
     use crate::app::match_runtime::sim_host::SimWrite;
     for effect in effects.effects {
         match effect {
@@ -939,7 +939,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 let target = match cell {
                     None => crate::sim::world::TriggerSoundTarget::Centered,
                     Some((x, y)) => {
-                        let Some([x, y, z]) = cell_coord(state, x, y) else {
+                        let Some([x, y, z]) = cell_coord(ctx.match_state.sim_runtime, x, y) else {
                             continue;
                         };
                         crate::sim::world::TriggerSoundTarget::Coordinate {
@@ -948,7 +948,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                         }
                     }
                 };
-                state.match_state.match_audio.sound_events.push(
+                ctx.match_state.match_audio.sound_events.push(
                     crate::audio::events::GameSoundEvent::TriggerAudio {
                         reference: crate::rules::sound_ini::SoundReference::Index(sound),
                         target,
@@ -956,19 +956,21 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 );
             }
             LocalEffect::Speech { event } => {
-                crate::app::input::dispatch::push_local_eva(
-                    &mut state.match_state.match_audio,
+                crate::app::presentation::sidebar_actions::push_local_eva(
+                    ctx.match_state.match_audio,
                     &event,
                 );
             }
             LocalEffect::Camera { cell, velocity } => {
-                if let Some(coord) = cell_coord(state, cell.0, cell.1) {
+                if let Some(coord) = cell_coord(ctx.match_state.sim_runtime, cell.0, cell.1) {
+                    let (input, world) = ctx.match_state.camera_mut();
                     crate::app::input::camera::apply_trigger_camera(
-                        &state.platform,
-                        &state.renderer,
-                        &state.frontend.screen,
-                        &mut state.match_state,
-                        &state.settings,
+                        ctx.platform,
+                        ctx.renderer,
+                        ctx.frontend.screen,
+                        input,
+                        world,
+                        ctx.settings,
                         coord,
                         velocity,
                     );
@@ -976,76 +978,86 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
             }
             LocalEffect::Select { objects, additive } => {
                 let mut sounds = UiSounds::default();
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                let mut sel_ctx = ctx.match_state.selection_ctx(
+                    ctx.platform,
+                    ctx.renderer,
+                    ctx.diag,
+                    ctx.frontend,
+                    ctx.shell_rules,
+                    ctx.settings,
                 );
                 crate::app::input::dispatch::queue_selection_snapshot_command(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.strings,
+                    &mut sel_ctx,
                     &mut sounds,
-                    &state.settings,
                     objects,
                     additive,
                 );
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
-                        ),
-                        &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        ctx.frontend.rules_source,
+                        ctx.shell_rules,
+                        ctx.match_state.sim_runtime.rules(),
                     ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
+                    ctx.process_assets.audio_catalog(),
+                    ctx.sfx_player,
                     sounds,
                 );
             }
             LocalEffect::Flash { object, frames } => {
-                if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Command) {
+                if let Some(runtime) = ctx.match_state.sim_runtime.write_sim(SimWrite::Command) {
                     runtime.simulation.flash_object_locally(object, frames);
                 }
             }
             LocalEffect::Message { text, rgb } => {
-                crate::app::input::messages::post_module_message(state, &text, rgb);
+                let mut sounds = UiSounds::default();
+                let mut msg_ctx = ctx.match_state.message_ctx(
+                    ctx.platform,
+                    ctx.renderer,
+                    ctx.diag,
+                    ctx.frontend,
+                    ctx.shell_rules,
+                    ctx.settings,
+                );
+                crate::app::input::messages::post_module_message(
+                    &mut msg_ctx,
+                    ctx.strings,
+                    &mut sounds,
+                    &text,
+                    rgb,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        ctx.frontend.rules_source,
+                        ctx.shell_rules,
+                        ctx.match_state.sim_runtime.rules(),
+                    ),
+                    ctx.process_assets.audio_catalog(),
+                    ctx.sfx_player,
+                    sounds,
+                );
             }
             LocalEffect::BeginPlacement { tab } => {
                 let mut sounds = UiSounds::default();
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
-                );
-                crate::app::input::dispatch::place_ready_building_for_tab(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.strings,
+                crate::app::presentation::sidebar_actions::place_ready_building_for_tab(
+                    ctx.platform,
+                    ctx.renderer,
+                    ctx.diag,
+                    ctx.frontend,
+                    &mut ctx.match_state,
+                    ctx.shell_rules,
+                    ctx.strings,
                     &mut sounds,
-                    &state.settings,
+                    ctx.settings,
                     tab,
                 );
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
-                        ),
-                        &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        ctx.frontend.rules_source,
+                        ctx.shell_rules,
+                        ctx.match_state.sim_runtime.rules(),
                     ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
+                    ctx.process_assets.audio_catalog(),
+                    ctx.sfx_player,
                     sounds,
                 );
             }
@@ -1055,17 +1067,15 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
         return;
     }
     let Some(owner) =
-        crate::app::input::commands::preferred_command_owner(&state.match_state.sim_runtime)
+        crate::app::input::commands::preferred_command_owner(ctx.match_state.sim_runtime)
     else {
         return;
     };
     for command in effects.commands {
-        if crate::app::input::commands::try_schedule_command(
-            &mut state.match_state,
-            &owner,
-            command,
-        )
-        .is_none()
+        if ctx
+            .match_state
+            .try_schedule_command(&owner, command)
+            .is_none()
         {
             log::debug!("ui.wasm: a module's command did not enter the command stream");
         }
@@ -1074,13 +1084,13 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
 
 /// A cell's centre as trigger actions 48 and 112 resolve it (ground, or a
 /// bridge deck): `Simulation::trigger_cell_coord`.
-fn cell_coord(state: &AppState, x: u16, y: u16) -> Option<[i32; 3]> {
-    let runtime = state.match_state.sim_runtime.runtime()?;
+fn cell_coord(sim_runtime: &SimHost, x: u16, y: u16) -> Option<[i32; 3]> {
+    let runtime = sim_runtime.runtime()?;
     let cell = (i16::try_from(x).ok()?, i16::try_from(y).ok()?);
     runtime.simulation.trigger_cell_coord(cell)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::sim::ext_modules::{ClientNotify, ClientSimEvent};

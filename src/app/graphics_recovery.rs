@@ -224,14 +224,12 @@ impl App {
             anyhow::bail!("lost while a movie played");
         }
         // What outlives the old device: the radar's alerts and its housing.
-        let presentation = &state.match_state.match_presentation;
-        let radar_events = presentation
-            .minimap
-            .as_ref()
+        let radar = state.match_state.match_presentation.radar();
+        let radar_events = radar
+            .minimap()
             .map(|minimap| minimap.saved_radar_events());
-        let radar_housing = presentation
-            .radar_anim
-            .as_ref()
+        let radar_housing = radar
+            .radar_anim()
             .map(|radar| radar.saved_housing());
         Self::drop_device_art(state);
 
@@ -255,18 +253,22 @@ impl App {
         };
         bit_font.set_noto(state.settings.font().uses_noto());
         if crate::util::ra2_launch::enabled() {
-            state.match_state.match_presentation.ra2_shell_cursor =
-                state.process_assets.manager().and_then(|assets| {
-                    crate::render::cursor_atlas::build_ra2_shell_cursor(
-                        &gpu,
-                        &parts.batch_renderer,
-                        assets,
-                        state.process_assets.shell_cursor_picture_sizes(),
-                    )
-                });
+            let cursor = state.process_assets.manager().and_then(|assets| {
+                crate::render::cursor_atlas::build_ra2_shell_cursor(
+                    &gpu,
+                    &parts.batch_renderer,
+                    assets,
+                    state.process_assets.shell_cursor_picture_sizes(),
+                )
+            });
+            state
+                .match_state
+                .match_presentation
+                .atlases_mut()
+                .set_ra2_shell_cursor(cursor);
         }
         let outcome_banner_art = state.process_assets.manager().and_then(|assets| {
-            crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
+            crate::app::outcome_banner_art::OutcomeBannerArt::build(
                 &gpu,
                 &parts.batch_renderer,
                 assets,
@@ -282,7 +284,12 @@ impl App {
         Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);
 
         if state.match_state.sim_runtime.runtime().is_none()
-            || state.match_state.match_presentation.terrain_grid.is_none()
+            || state
+                .match_state
+                .match_presentation
+                .map_view()
+                .terrain_grid()
+                .is_none()
         {
             Self::refresh_sidebar(state);
             return Ok(None);
@@ -304,12 +311,15 @@ impl App {
     }
 
     fn refresh_sidebar(state: &mut AppState) {
+        let frontend_view = state
+            .frontend
+            .presentation_view(state.match_state.session_mode());
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            frontend_view,
+            &mut state.match_state.presentation_mut(),
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -332,32 +342,7 @@ impl App {
         frontend.wol_art.clear();
         frontend.score_art = None;
         frontend.campaign_score_art = None;
-        let presentation = &mut state.match_state.match_presentation;
-        presentation.atlas_growth.cancel();
-        presentation.atlas_check = Default::default();
-        presentation.tile_atlas = None;
-        presentation.building_zshape = None;
-        presentation.unit_atlas = None;
-        presentation.palette_set = None;
-        presentation.sprite_atlas = None;
-        presentation.zshape_skips.get_mut().forget_frames();
-        presentation.overlay_atlas = None;
-        presentation.bridge_atlas = None;
-        presentation.sidebar_cameo_atlas = None;
-        presentation.sidebar_chrome = None;
-        presentation.outcome_banner_side_art = None;
-        presentation.end_game_banner = None;
-        presentation.software_cursor = None;
-        presentation.ra2_shell_cursor = None;
-        presentation.minimap = None;
-        presentation.radar_anim = None;
-        presentation.radar_animation_source = None;
-        presentation.radar_content_insets = None;
-        presentation.selection_overlay = None;
-        presentation.beacon_art = None;
-        presentation.shroud_buffer = None;
-        presentation.sw_sidebar_art = None;
-        presentation.placement_preview_art.borrow_mut().reset();
+        state.match_state.match_presentation.drop_device_art();
         if let Some(modules) = state.match_state.ui_modules.as_mut() {
             modules.forget_art();
         }
@@ -372,26 +357,33 @@ impl App {
             radar_housing,
             ..
         } = art;
-        let presentation = &mut state.match_state.match_presentation;
-        presentation.tile_atlas = built.tile_atlas;
-        presentation.building_zshape = built.building_zshape;
-        presentation.unit_atlas = built.unit_atlas;
-        presentation.palette_set = built.palette_set;
-        presentation.sprite_atlas = built.sprite_atlas;
-        presentation.overlay_atlas = built.overlay_atlas;
-        presentation.bridge_atlas = built.bridge_atlas;
-        presentation.sidebar_cameo_atlas = built.sidebar_cameo_atlas;
-        presentation.sidebar_chrome = built.sidebar_chrome;
-        presentation.outcome_banner_side_art = built.outcome_banner_side_art;
-        presentation.end_game_banner = built.end_game_banner;
-        presentation.software_cursor = built.software_cursor;
-        presentation.sw_sidebar_art = built.sw_sidebar_art;
+        state.match_state.match_presentation.install_world_atlases(
+            crate::app::presentation::state_owners::WorldAtlasInstall {
+                tile_atlas: built.tile_atlas,
+                building_zshape: built.building_zshape,
+                unit_atlas: built.unit_atlas,
+                palette_set: built.palette_set,
+                sprite_atlas: built.sprite_atlas,
+                overlay_atlas: built.overlay_atlas,
+                bridge_atlas: built.bridge_atlas,
+                sidebar_cameo_atlas: built.sidebar_cameo_atlas,
+                sidebar_chrome: built.sidebar_chrome,
+                outcome_banner_side_art: built.outcome_banner_side_art,
+                end_game_banner: built.end_game_banner,
+                sw_sidebar_art: built.sw_sidebar_art,
+                software_cursor: built.software_cursor,
+            },
+        );
         // The scenario's own GAME.FNT, as the world's install chose it.
         if let Some(fnt) = &built.fnt_file {
             state.renderer.use_game_font(fnt);
         }
         // The radar housing comes back as a load restores it, silent.
-        presentation.loaded_radar_housing = radar_housing;
+        state
+            .match_state
+            .match_presentation
+            .radar_mut()
+            .set_loaded_radar_housing(radar_housing);
 
         use crate::app::loading::transitions as built_with;
         let mut minimap = built_with::build_minimap(&state.renderer, &state.match_state);
@@ -399,14 +391,17 @@ impl App {
             minimap
                 .restore_radar_events(crate::render::radar::ClientRadarEvents::from_saved(events)?);
         }
-        state.match_state.match_presentation.minimap = minimap;
-        state.match_state.match_presentation.selection_overlay =
-            Some(built_with::build_selection_overlay(
-                &state.renderer,
-                &state.match_state,
-                &state.process_assets,
-            ));
-        state.match_state.match_presentation.beacon_art = built_with::build_beacon_art(
+        state
+            .match_state
+            .match_presentation
+            .radar_mut()
+            .set_minimap(minimap);
+        let selection_overlay = Some(built_with::build_selection_overlay(
+            &state.renderer,
+            &state.match_state,
+            &state.process_assets,
+        ));
+        let beacon_art = built_with::build_beacon_art(
             &state.renderer,
             &state.match_state,
             crate::app::shell_rules::active_rules(
@@ -415,17 +410,22 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.process_assets,
         );
-        state.match_state.match_presentation.shroud_buffer = built_with::build_shroud_buffer(
+        let shroud_buffer = built_with::build_shroud_buffer(
             &state.config,
             &state.renderer,
             &state.frontend,
             &state.match_state,
             &state.process_assets,
         );
+        state
+            .match_state
+            .match_presentation
+            .atlases_mut()
+            .install_post_map_gpu(selection_overlay, beacon_art, shroud_buffer);
         Self::refresh_sidebar(state);
         Ok(())
     }
@@ -460,8 +460,8 @@ impl App {
         )?
         .with_context(|| format!("cannot load theater {theater_name}"))?;
         let terrain_grid = presentation
-            .terrain_grid
-            .as_ref()
+            .map_view()
+            .terrain_grid()
             .context("no terrain grid")?;
         let terrain = simulation
             .resolved_terrain()
@@ -484,14 +484,14 @@ impl App {
             theater.extension,
             &theater_name,
             Some(rules),
-            &presentation.house_color_map,
+            presentation.house_color_map(),
             Some(&theater.unit_palette),
             Some(&theater.iso_palette),
         )
         .start_loading(gpu, batch)?;
         let overlays = crate::app::frontend::skirmish::build_overlay_presentation(
-            presentation.overlays.as_slice(),
-            &presentation.terrain_objects,
+            presentation.map_view().overlays().as_slice(),
+            presentation.map_view().terrain_objects(),
             assets,
             gpu,
             batch,
@@ -512,12 +512,12 @@ impl App {
             simulation,
             rules,
             terrain,
-            presentation.lighting.saved_config(),
-            presentation.in_game_options.detail_level,
+            presentation.effects().lighting().saved_config(),
+            presentation.in_game_options().detail_level,
             tile_atlas,
             manifest,
             overlays,
-            presentation.house_color_map.clone(),
+            presentation.house_color_map().clone(),
             None,
         )?;
         Ok((assets, job))

@@ -263,7 +263,7 @@ fn connect(
     Ok(socket)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
     use std::net::TcpListener;

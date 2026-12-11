@@ -20,16 +20,17 @@ use crate::sim::production;
 use crate::ui::sidebar::{self, ArtKey, SidebarPart, SidebarView};
 
 // Re-export instance builders so callers don't need to know about the split.
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 pub(crate) use crate::app::presentation::sidebar_build::{
     build_command_bar_instances, build_sidebar_cameo_instances, build_sidebar_chrome_instances,
 };
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{
+    PresentationFrontend, PresentationMatch, PresentationMatchMut,
+};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::ui::game_screen::GameScreen;
 
@@ -39,8 +40,8 @@ use crate::ui::game_screen::GameScreen;
 
 /// Return the one retained sidebar projection. Reading it never advances
 /// credits, clears targeting, or clamps scroll state.
-pub(crate) fn current_sidebar_view(presentation: &MatchPresentationState) -> Option<&SidebarView> {
-    presentation.sidebar_projection.view()
+pub fn current_sidebar_view(presentation: &MatchPresentationState) -> Option<&SidebarView> {
+    presentation.sidebar().projection().view()
 }
 
 /// Where the sidebar's parts sit: the retained view's layout, or, before a
@@ -56,13 +57,13 @@ pub(crate) fn current_sidebar_layout(
     match current_sidebar_view(presentation) {
         Some(view) => view.layout,
         None => sidebar::compute_layout_with_spec(
-            presentation.sidebar_layout_spec,
-            crate::app::state::sidebar_frame(
+            *presentation.sidebar_layout_spec(),
+            crate::app::presentation::sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
                 screen,
-                &presentation.sidebar_layout_spec,
+                presentation.sidebar_layout_spec(),
             ),
         ),
     }
@@ -71,7 +72,7 @@ pub(crate) fn current_sidebar_layout(
 /// The money the credits counter counts toward: `CreditsClass::AI @
 /// 0x004A2600` reads the player's Available_Money and shows a balance at or
 /// below zero as 0 (`0x004A2687..0x004A2698`).
-pub(crate) fn counter_credits(sim: &crate::sim::world::Simulation, owner: &str) -> i32 {
+pub fn counter_credits(sim: &crate::sim::world::Simulation, owner: &str) -> i32 {
     production::credits_for_owner(sim, owner).max(0)
 }
 
@@ -84,8 +85,8 @@ pub(crate) fn counter_credits(sim: &crate::sim::world::Simulation, owner: &str) 
 /// ends with. Residual: Input runs before Logic (Main_Tick 0x0055D8AB), so
 /// gamemd counts toward the balance one frame older; the counter starts
 /// moving one frame later there, which a player cannot see.
-pub(crate) fn advance_sidebar_credits(
-    match_state: &mut MatchState,
+pub fn advance_sidebar_credits(
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     visits: u64,
@@ -93,7 +94,7 @@ pub(crate) fn advance_sidebar_credits(
     if visits == 0 {
         return;
     }
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+    let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
         return;
     };
     let Some(sim) = match_state
@@ -114,13 +115,14 @@ pub(crate) fn advance_sidebar_credits(
             .elapsed_seconds(crate::app::match_runtime::frame_pacer::wall_clock_ms());
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar_mut()
+            .projection_mut()
             .model
             .set_observer_clock(&owner_name, seconds);
         return;
     }
     let credits = counter_credits(sim, &owner_name);
-    let projection = &mut match_state.match_presentation.sidebar_projection;
+    let projection = match_state.match_presentation.sidebar_mut().projection_mut();
     let mut last_step = None;
     for _ in 0..visits {
         let Some(step) = projection.model.advance_credits(&owner_name, credits) else {
@@ -137,7 +139,7 @@ pub(crate) fn advance_sidebar_credits(
     // only (the observer branch draws elapsed time instead). Draw plays it
     // once per picture and clears the latch, so a pass plays at most one.
     let Some(sound_id) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| {
                 crate::app::sidebar_projection::credit_tick_sound(&rules.general.credit_ticks, tick)
                     .map(|name| rules.sound_name(name))
@@ -180,12 +182,12 @@ fn apply_cameo_transitions(
 /// transitions, never from a view consumer. It derives the simulation's
 /// inputs afresh, so a transition that wrote the world outside a frame needs
 /// no revision of its own.
-pub(crate) fn refresh_sidebar_projection(
+pub fn refresh_sidebar_projection(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -212,12 +214,12 @@ pub(crate) fn refresh_sidebar_projection(
 /// The frame pass's republish on every unlocked presentation pass: the same
 /// refresh, reusing the simulation inputs kept for the world's revision
 /// ([`crate::app::sidebar_projection::SidebarSimInputs`]).
-pub(crate) fn republish_sidebar_projection(
+pub fn republish_sidebar_projection(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -247,7 +249,7 @@ pub(crate) fn republish_sidebar_projection(
 /// it before its first frame (`loading::transitions`).
 pub(crate) fn sidebar_layout_spec(
     platform: &PlatformState,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> crate::ui::sidebar::SidebarChromeLayoutSpec {
@@ -297,11 +299,11 @@ pub(crate) fn sidebar_layout_spec(
 
 /// The local player's side by its `[Sides]` name, as `[Layouts]` names it.
 pub(crate) fn local_side_name<'a>(
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
 ) -> Option<&'a str> {
     let rules = rules?;
-    let side = u8::try_from(current_sidebar_side(match_state, Some(rules))).ok()?;
+    let side = u8::try_from(current_sidebar_side(&match_state.sim_runtime, Some(rules))).ok()?;
     rules.side_name(crate::rules::ruleset::SideIdx(side))
 }
 
@@ -312,10 +314,10 @@ pub(crate) fn local_side_name<'a>(
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 pub(crate) fn touch_hud_side(
-    match_state: &MatchState,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> &'static str {
-    match current_sidebar_side(match_state, rules) {
+    match current_sidebar_side(sim_runtime, rules) {
         1 => "soviet",
         2 => "yuri",
         _ => "allied",
@@ -324,12 +326,15 @@ pub(crate) fn touch_hud_side(
 
 /// Whether the local side uses the allied position table: Phobos'
 /// `Sidebar.GDIPositions=`, else whether its pictures are the Allies'.
-fn gdi_positions(match_state: &MatchState, rules: Option<&crate::rules::ruleset::RuleSet>) -> bool {
+fn gdi_positions(
+    match_state: PresentationMatch<'_>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> bool {
     let allied = current_sidebar_theme(match_state, rules)
         == crate::render::sidebar_chrome::SidebarTheme::Allied;
     #[cfg(feature = "phobos")]
     return rules.map_or(allied, |rules| {
-        rules.side_gdi_positions(current_sidebar_side(match_state, Some(rules)))
+        rules.side_gdi_positions(current_sidebar_side(&match_state.sim_runtime, Some(rules)))
     });
     #[cfg(not(feature = "phobos"))]
     allied
@@ -338,10 +343,10 @@ fn gdi_positions(match_state: &MatchState, rules: Option<&crate::rules::ruleset:
 /// The `veraui.ini` layout of the local player's side, if the file gives it
 /// one.
 fn side_layout<'a>(
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
 ) -> Option<&'a crate::ui::match_layout::MatchLayout> {
-    match_state.match_presentation.match_layouts.for_side(
+    match_state.match_presentation.sidebar().match_layouts().for_side(
         local_side_name(match_state, rules),
         gdi_positions(match_state, rules),
     )
@@ -358,17 +363,18 @@ fn added_grids(
     settings: &RetailOptionsProfile,
 ) -> Vec<sidebar::AddedGrid> {
     use crate::ui::added_parts::{AddedKind, Holder};
-    let spec = presentation.sidebar_layout_spec;
-    let side = crate::app::state::sidebar_frame(
+    let spec = *presentation.sidebar_layout_spec();
+    let side = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
         screen,
-        &presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
     )
     .side_area();
     presentation
-        .added_parts
+        .sidebar()
+        .added_parts()
         .iter()
         .enumerate()
         .filter_map(|(part, added)| {
@@ -389,7 +395,8 @@ fn added_grids(
                 columns,
                 rows,
                 scroll_rows: presentation
-                    .added_grid_scroll
+                    .sidebar()
+                    .added_grid_scroll()
                     .get(part)
                     .copied()
                     .unwrap_or(0),
@@ -402,38 +409,36 @@ fn added_grids(
 /// picture, which is taken with the original interface.
 pub(crate) fn refresh_added_parts(
     platform: &PlatformState,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
     let map_picture = platform.capture.map_picture();
     let added = side_layout(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .filter(|_| !map_picture)
     .map(|layout| layout.added().clone());
-    let kept = &mut match_state.match_presentation.added_parts;
-    match added {
-        Some(added) if !std::sync::Arc::ptr_eq(&added, kept) => *kept = added,
-        None if !kept.is_empty() => *kept = Default::default(),
-        _ => {}
-    }
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .replace_added_parts(added);
     // What the layout gives the built-in parts, read again only when the
     // layout or the side's pictures change.
     use crate::app::presentation::layout_parts::StockParts;
     let theme = current_sidebar_theme(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let original = crate::ui::match_layout::MatchLayout::original(gdi_positions(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     ));
-    let kept = &match_state.match_presentation.stock_parts;
+    let kept = match_state.match_presentation.sidebar().stock_parts();
     let stock = match side_layout(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .filter(|_| !map_picture)
     {
@@ -443,7 +448,10 @@ pub(crate) fn refresh_added_parts(
         None => Some(StockParts::default()),
     };
     if let Some(stock) = stock {
-        match_state.match_presentation.stock_parts = stock;
+        match_state
+            .match_presentation
+            .sidebar_mut()
+            .set_stock_parts(stock);
     }
 }
 
@@ -451,8 +459,8 @@ fn refresh_projection(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -476,24 +484,28 @@ fn refresh_projection(
     );
     let spec = sidebar_layout_spec(
         platform,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
-    match_state.match_presentation.sidebar_layout_spec = spec;
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .set_layout_spec(spec);
     refresh_added_parts(platform, match_state, rules_source, shell_rules);
     // The sidebar lays out on its own surface (`ui::sidebar::SidebarFrame`).
-    let sidebar_frame = crate::app::state::sidebar_frame(
+    let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        frontend.screen,
+        match_state.match_presentation.sidebar_layout_spec(),
     );
     let visible_rows = sidebar::compute_layout_with_spec(spec, sidebar_frame).side2_tile_count;
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
-        match_state.match_presentation.sidebar_projection.clear();
-        match_state.match_presentation.left_sw_bar.clear_plan();
+    let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
+        let sidebar = match_state.match_presentation.sidebar_mut();
+        sidebar.projection_mut().clear();
+        sidebar.left_sw_bar_mut().clear_plan();
         return;
     };
     let Some(owner) = match_state.sim_runtime.presentation().map(|runtime| {
@@ -503,8 +515,9 @@ fn refresh_projection(
             .get(&owner_name)
             .unwrap_or_default()
     }) else {
-        match_state.match_presentation.sidebar_projection.clear();
-        match_state.match_presentation.left_sw_bar.clear_plan();
+        let sidebar = match_state.match_presentation.sidebar_mut();
+        sidebar.projection_mut().clear();
+        sidebar.left_sw_bar_mut().clear_plan();
         return;
     };
     // A scenario's first projection seeds its strips from every building's
@@ -512,7 +525,8 @@ fn refresh_projection(
     // the live world, which waits for a pass that holds it.
     let seed_additions = if match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar()
+        .projection()
         .model
         .needs_cameo_seed(owner)
     {
@@ -531,15 +545,26 @@ fn refresh_projection(
     // its strips hold and are about to add.
     let asked = match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar()
+        .projection()
         .model
         .asked_types(&seed_additions);
-    match_state.sim_runtime.ask_sidebar_types(&asked);
-    match_state.sim_runtime.ensure_frame();
+    match_state
+        .match_presentation
+        .effects_mut()
+        .frame_cache_mut()
+        .ask_sidebar_types(&match_state.sim_runtime, &asked);
+    match_state
+        .match_presentation
+        .ensure_frame(match_state.sim_runtime);
     let inputs = {
-        let Some(frame) = match_state.sim_runtime.frame() else {
-            match_state.match_presentation.sidebar_projection.clear();
-            match_state.match_presentation.left_sw_bar.clear_plan();
+        let Some(frame) = match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+        else {
+            let sidebar = match_state.match_presentation.sidebar_mut();
+            sidebar.projection_mut().clear();
+            sidebar.left_sw_bar_mut().clear_plan();
             return;
         };
         // Only a lent tick's frame can miss a type, one asked after the tick
@@ -548,8 +573,9 @@ fn refresh_projection(
             return;
         }
         let Some(inputs) = frame.scene.ui.sidebar() else {
-            match_state.match_presentation.sidebar_projection.clear();
-            match_state.match_presentation.left_sw_bar.clear_plan();
+            let sidebar = match_state.match_presentation.sidebar_mut();
+            sidebar.projection_mut().clear();
+            sidebar.left_sw_bar_mut().clear_plan();
             return;
         };
         std::sync::Arc::clone(inputs)
@@ -569,7 +595,11 @@ fn refresh_projection(
     let left_sw_plan = crate::app::presentation::left_sw_bar::plan(
         crate::app::presentation::left_sw_bar::LeftSwPlanParams {
             active: left_sw_active,
-            expanded: match_state.match_presentation.left_sw_bar.is_expanded(),
+            expanded: match_state
+                .match_presentation
+                .sidebar()
+                .left_sw_bar()
+                .is_expanded(),
             rules,
             interner: sim.interner(),
             csf: strings.table(),
@@ -577,10 +607,10 @@ fn refresh_projection(
             views: &inputs.sw_views,
             frame: sidebar_frame,
             screen_size: (
-                renderer.render_width(&frontend.screen) as f32,
-                renderer.render_height(&frontend.screen) as f32,
+                renderer.render_width(frontend.screen) as f32,
+                renderer.render_height(frontend.screen) as f32,
             ),
-            message_rows: match_state.match_presentation.message_list.messages().len(),
+            message_rows: match_state.messages.messages().len(),
             layout_pref: settings.left_support_power_layout(),
             scale_pref: settings.left_support_power_scale(),
         },
@@ -592,9 +622,9 @@ fn refresh_projection(
     let sw_plan = crate::app::presentation::sw_sidebar::plan(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        frontend.screen,
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
         owner,
@@ -624,7 +654,8 @@ fn refresh_projection(
     };
     let cameos = match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar_mut()
+        .projection_mut()
         .cameo_candidates(
             sim,
             rules,
@@ -634,117 +665,101 @@ fn refresh_projection(
             &right_sw_views,
             reuse_sim_inputs,
         );
-    match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .set_cameo_columns(spec.columns());
-    let reconciled = match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .reconcile_cameos(owner, &cameos, visible_rows, &seed_additions, rules.ares());
-    match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .set_observer_entries(inputs.observers.as_ref().map(Vec::len));
-    match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .set_cameo_frame(sim.session().binary_frame() as i32);
-    match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .reconcile_factory_links(sim, owner);
-    match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .advance_cameo_requests(sim, owner);
+    let reconciled = {
+        let model = &mut match_state
+            .match_presentation
+            .sidebar_mut()
+            .projection_mut()
+            .model;
+        model.set_cameo_columns(spec.columns());
+        let reconciled =
+            model.reconcile_cameos(owner, &cameos, visible_rows, &seed_additions, rules.ares());
+        model.set_observer_entries(inputs.observers.as_ref().map(Vec::len));
+        model.set_cameo_frame(sim.session().binary_frame() as i32);
+        model.reconcile_factory_links(sim, owner);
+        model.advance_cameo_requests(sim, owner);
+        reconciled
+    };
     {
         let presentation = &mut match_state.match_presentation;
-        apply_cameo_transitions(
-            reconciled.transitions(),
-            &mut presentation.active_sidebar_tab,
-            &mut presentation.sidebar_gadget_state,
-        );
-        // Normalize active tab when 6-tab mode toggles live, and track split
-        // unit counts for independent scrolling & empty-subtab fallback.
-        let six_tabs = presentation.sidebar_layout_spec.six_tabs;
-        presentation.active_sidebar_tab = presentation.active_sidebar_tab.normalize(six_tabs);
-        let six_counts = if six_tabs {
-            let counts = sidebar::six_tab_unit_counts(
-                presentation.sidebar_projection.model.cameo_strips(),
-                &inputs.build_options,
-            );
-            // If the selected unit sub-tab became empty (e.g., last Airbase
-            // lost), relocate cleanly to the first populated unit sub-tab.
-            if matches!(
-                presentation.active_sidebar_tab,
-                sidebar::SidebarTab::Vehicle
-                    | sidebar::SidebarTab::Aircraft
-                    | sidebar::SidebarTab::Naval
-            ) && counts[presentation.active_sidebar_tab.tab_index() - 3] == 0
-                && let Some(fallback) = [
-                    sidebar::SidebarTab::Vehicle,
-                    sidebar::SidebarTab::Aircraft,
-                    sidebar::SidebarTab::Naval,
-                ]
-                .into_iter()
-                .find(|tab| counts[tab.tab_index() - 3] > 0)
-            {
-                presentation.active_sidebar_tab = fallback;
-            }
-            Some(counts)
-        } else {
-            None
-        };
-        presentation
-            .sidebar_projection
-            .model
-            .set_six_tab_unit_counts(six_counts);
+        {
+            let sidebar = presentation.sidebar_mut();
+            let (active_tab, gadgets) = sidebar.active_tab_and_gadgets_mut();
+            apply_cameo_transitions(reconciled.transitions(), active_tab, gadgets);
+            // Normalize active tab when 6-tab mode toggles live, and track split
+            // unit counts for independent scrolling & empty-subtab fallback.
+            let six_tabs = sidebar.layout_spec().six_tabs;
+            let mut active = sidebar.active_tab().normalize(six_tabs);
+            let six_counts = if six_tabs {
+                let counts = sidebar::six_tab_unit_counts(
+                    sidebar.projection().model.cameo_strips(),
+                    &inputs.build_options,
+                );
+                // If the selected unit sub-tab became empty (e.g., last Airbase
+                // lost), relocate cleanly to the first populated unit sub-tab.
+                if matches!(
+                    active,
+                    sidebar::SidebarTab::Vehicle
+                        | sidebar::SidebarTab::Aircraft
+                        | sidebar::SidebarTab::Naval
+                ) && counts[active.tab_index() - 3] == 0
+                    && let Some(fallback) = [
+                        sidebar::SidebarTab::Vehicle,
+                        sidebar::SidebarTab::Aircraft,
+                        sidebar::SidebarTab::Naval,
+                    ]
+                    .into_iter()
+                    .find(|tab| counts[tab.tab_index() - 3] > 0)
+                {
+                    active = fallback;
+                }
+                Some(counts)
+            } else {
+                None
+            };
+            sidebar.set_active_tab(active);
+            sidebar
+                .projection_mut()
+                .model
+                .set_six_tab_unit_counts(six_counts);
+        }
         // When the Left Support Powers bar is toggled ON during a paused
         // Options refresh (`!reuse_sim_inputs`), drop any Defense-tab flash
         // that came only from ready superweapons while keeping a flash from a
         // completed Defense building waiting to be placed.
         if left_sw_active
             && !reuse_sim_inputs
-            && presentation.sidebar_gadget_state.tab_flashes[1].is_active()
-            && let Some(frame) = match_state.sim_runtime.frame()
+            && presentation.sidebar().gadgets().tab_flashes[1].is_active()
+            && let Some(frame) = presentation.frame(&match_state.sim_runtime)
             && !presentation
-                .sidebar_projection
+                .sidebar()
+                .projection()
                 .model
-                .ready_building_tabs(sim, frame, owner)[1]
+                .ready_building_tabs(sim, &frame, owner)[1]
         {
-            presentation.sidebar_gadget_state.tab_flashes[1].stop();
+            presentation.sidebar_mut().gadgets_mut().tab_flashes[1].stop();
         }
     }
     if reconciled.build_inserted() {
-        crate::app::input::dispatch::push_local_eva(
+        crate::app::presentation::sidebar_actions::push_local_eva(
             &mut match_state.match_audio,
             crate::app::input::sidebar_eva::EVA_NEW_CONSTRUCTION_OPTIONS,
         );
         let mut sounds = UiSounds::default();
-        crate::app::input::messages::post_eva_new_construction(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
-            rules_source,
             shell_rules,
-            strings,
-            &mut sounds,
             settings,
         );
+        crate::app::input::messages::post_eva_new_construction(&mut ctx, &mut sounds);
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -754,7 +769,8 @@ fn refresh_projection(
 
     let display_credits = match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar_mut()
+        .projection_mut()
         .model
         .displayed_credits_or_seed(&owner_name, inputs.credits);
     let (
@@ -766,11 +782,11 @@ fn refresh_projection(
         top_btn_sizes,
     ) = {
         let atlas = current_sidebar_chrome(
-            match_state,
+            match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         );
         let size = |part| {
@@ -793,8 +809,7 @@ fn refresh_projection(
     // App targeting state -> the sidebar-owned armed projection (F06 seam).
     let armed_entry = match_state
         .input
-        .targeting_mode
-        .as_ref()
+        .targeting_mode()
         .map(|mode| match mode {
             crate::app::types::TargetingMode::BuildingPlacement(section) => {
                 sidebar::ArmedSidebarEntry::BuildingPlacement(section.type_id().to_string())
@@ -804,9 +819,9 @@ fn refresh_projection(
             }
         });
     let view_inputs = SidebarViewInputs {
-        spec: match_state.match_presentation.sidebar_layout_spec,
+        spec: *match_state.match_presentation.sidebar_layout_spec(),
         frame: sidebar_frame,
-        tab: match_state.match_presentation.active_sidebar_tab,
+        tab: match_state.match_presentation.sidebar().active_tab(),
         credits: display_credits,
         sim: inputs,
         button_sizes: [
@@ -820,11 +835,11 @@ fn refresh_projection(
         ],
         armed: armed_entry,
         supers: right_sw_views,
-        gadgets: match_state.match_presentation.sidebar_gadget_state.clone(),
+        gadgets: match_state.match_presentation.sidebar().gadgets().clone(),
         grids: added_grids(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.screen,
             &match_state.match_presentation,
             settings,
         ),
@@ -840,7 +855,8 @@ fn refresh_projection(
     // and compare.
     let holds = match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar()
+        .projection()
         .view_holds_for(&view_inputs);
     if !holds || crate::sim::live_read_check_enabled() {
         let view = build_view(
@@ -851,7 +867,7 @@ fn refresh_projection(
             &view_inputs,
             owner,
         );
-        let projection = &mut match_state.match_presentation.sidebar_projection;
+        let projection = match_state.match_presentation.sidebar_mut().projection_mut();
         if holds {
             assert_eq!(
                 projection.view(),
@@ -862,11 +878,15 @@ fn refresh_projection(
         projection.replace_built_view(view, view_inputs);
     }
     {
-        let sw = &mut match_state.match_presentation.sw_sidebar;
+        let sw = match_state.match_presentation.sidebar_mut().sw_sidebar_mut();
         sw.layout = sw_plan.0;
         sw.entries = sw_plan.1;
     }
-    match_state.match_presentation.left_sw_bar.set_plan(
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .left_sw_bar_mut()
+        .set_plan(
         left_sw_plan.0,
         left_sw_plan.1,
         left_sw_plan.2,
@@ -877,7 +897,7 @@ fn refresh_projection(
 /// The view a refresh retains, built from `inputs` and the projection's
 /// strips and Factory links, with each cameo's art and drawn state.
 fn build_view(
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
@@ -933,7 +953,8 @@ fn build_view(
         [inputs.button_sizes[5], inputs.button_sizes[6]],
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar()
+            .projection()
             .model
             .cameo_strips(),
     );
@@ -955,12 +976,16 @@ fn build_view(
         &inputs.supers,
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar()
+            .projection()
             .model
             .cameo_strips(),
     );
     {
-        let scroll = &mut match_state.match_presentation.added_grid_scroll;
+        let scroll = match_state
+            .match_presentation
+            .sidebar_mut()
+            .added_grid_scroll_mut();
         for grid in &view.added_grids {
             if scroll.len() <= grid.part {
                 scroll.resize(grid.part + 1, 0);
@@ -977,11 +1002,11 @@ fn build_view(
             .map(|rt| &rt.simulation)
     {
         let entries = crate::app::presentation::observer_strip::observer_entries(
-            match_state,
+            match_state.match_presentation,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             sim,
@@ -989,7 +1014,8 @@ fn build_view(
         );
         let top = match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar()
+            .projection()
             .model
             .cameo_strips()
             .scroll_row(inputs.tab);
@@ -1000,10 +1026,11 @@ fn build_view(
     // only writer.
     match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar_mut()
+        .projection_mut()
         .model
         .set_scroll_row(inputs.tab, view.scroll_rows);
-    if let Some(atlas) = match_state.match_presentation.sidebar_cameo_atlas.as_ref() {
+    if let Some(atlas) = match_state.match_presentation.atlases().sidebar_cameo_atlas() {
         let simulation = match_state
             .sim_runtime
             .presentation()
@@ -1012,7 +1039,7 @@ fn build_view(
         let rules = crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         );
         for item in &mut view.items {
             item.alt_cameo = !item.is_superweapon
@@ -1043,7 +1070,9 @@ fn build_view(
     // write as every later frame, so it is never built from other rules.
     if let (Some(runtime), Some(frame)) = (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime),
     ) {
         let sim = &runtime.simulation;
         let armed_building = inputs
@@ -1053,12 +1082,13 @@ fn build_view(
             .and_then(|name| sim.interner().get(name));
         match_state
             .match_presentation
-            .sidebar_projection
+            .sidebar()
+            .projection()
             .model
             .apply_cameo_draw_state(
                 &mut view,
                 sim,
-                frame,
+                &frame,
                 &runtime.resources.rules,
                 owner,
                 armed_building,
@@ -1077,15 +1107,19 @@ fn build_view(
 /// RepaintForRemovedObject 6A5F20, RepaintSidebar 6A60A0 and
 /// RepaintSidebarFor2Frames 6A60E0 only set redraw flags and RedrawUntilFrame;
 /// VERA draws the sidebar every frame, so they have no port.
-pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut MatchState) {
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+pub fn refresh_sidebar_cameo_draw_state(match_state: &mut PresentationMatchMut<'_>) {
+    let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
         return;
     };
     // The entries' availability is the frame's (`presentation::frame`).
-    match_state.sim_runtime.ensure_frame();
+    match_state
+        .match_presentation
+        .ensure_frame(match_state.sim_runtime);
     let (Some(runtime), Some(frame)) = (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime),
     ) else {
         return;
     };
@@ -1093,17 +1127,16 @@ pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut MatchState) {
     let owner = sim.interner().get(&owner_name).unwrap_or_default();
     let armed_building = match_state
         .input
-        .targeting_mode
-        .as_ref()
+        .targeting_mode()
         .and_then(crate::app::types::TargetingMode::as_building_placement)
         .and_then(|name| sim.interner().get(name));
-    match_state
-        .match_presentation
-        .sidebar_projection
-        .refresh_cameo_draw_state(sim, frame, &runtime.resources.rules, owner, armed_building);
-    if !match_state.match_presentation.left_sw_bar.is_empty() {
+    let sidebar = match_state.match_presentation.sidebar_mut();
+    sidebar
+        .projection_mut()
+        .refresh_cameo_draw_state(sim, &frame, &runtime.resources.rules, owner, armed_building);
+    if !sidebar.left_sw_bar().is_empty() {
         crate::app::presentation::left_sw_bar::refresh_draw_state(
-            &mut match_state.match_presentation.left_sw_bar,
+            sidebar.left_sw_bar_mut(),
             sim,
             &runtime.resources.rules,
             owner,
@@ -1192,11 +1225,11 @@ fn shows_alt_cameo(
 /// fallback).
 pub(crate) fn minimap_shown(presentation: &MatchPresentationState) -> bool {
     presentation
-        .sidebar_layout_spec
+        .sidebar_layout_spec()
         .shows(crate::ui::sidebar::SidebarPart::Radar)
         && presentation
-            .radar_anim
-            .as_ref()
+            .radar()
+            .radar_anim()
             .is_none_or(|ra| ra.is_minimap_visible())
 }
 
@@ -1205,57 +1238,84 @@ pub(crate) fn minimap_shown(presentation: &MatchPresentationState) -> bool {
 pub(crate) fn is_cursor_over_radar_gadget(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    input: &crate::app::input::state::MatchInputState,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    let (x, y) = sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
-    match_state
-        .match_presentation
-        .sidebar_layout_spec
+    let (x, y) = sidebar_cursor(platform, renderer, screen, input, presentation, settings);
+    presentation
+        .sidebar_layout_spec()
         .shows(crate::ui::sidebar::SidebarPart::Radar)
-        && active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings)
-            .contains(x, y)
+        && active_minimap_screen_rect(
+            platform,
+            renderer,
+            screen,
+            sim_runtime,
+            presentation,
+            rules,
+            settings,
+        )
+        .contains(x, y)
 }
 
-pub(crate) fn is_cursor_over_minimap(
+pub fn is_cursor_over_minimap(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    input: &crate::app::input::state::MatchInputState,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> bool {
     // Minimap interaction disabled when radar is not online.
-    if !minimap_shown(&match_state.match_presentation) {
+    if !minimap_shown(presentation) {
         return false;
     }
-    let Some(minimap) = &match_state.match_presentation.minimap else {
+    let Some(minimap) = presentation.radar().minimap() else {
         return false;
     };
-    let rect =
-        active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
-    let (x, y) = sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
+    let rect = active_minimap_screen_rect(
+        platform,
+        renderer,
+        screen,
+        sim_runtime,
+        presentation,
+        rules,
+        settings,
+    );
+    let (x, y) = sidebar_cursor(platform, renderer, screen, input, presentation, settings);
     minimap.contains_screen_point_in_rect(x, y, rect.x, rect.y, rect.w, rect.h)
 }
 
-pub(crate) fn minimap_camera_target(
+pub fn minimap_camera_target(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    input: &crate::app::input::state::MatchInputState,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<crate::render::radar::NativeRadarCameraTarget> {
-    let rect =
-        active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
+    let rect = active_minimap_screen_rect(
+        platform,
+        renderer,
+        screen,
+        sim_runtime,
+        presentation,
+        rules,
+        settings,
+    );
     let (cursor_x, cursor_y) =
-        sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
-    let minimap = match_state.match_presentation.minimap.as_ref()?;
+        sidebar_cursor(platform, renderer, screen, input, presentation, settings);
+    let minimap = presentation.radar().minimap()?;
     // Input may run before any render: the frame of the current world.
-    let frame = match_state.sim_runtime.frame()?;
-    let runtime = match_state.sim_runtime.presentation();
+    let frame = presentation.frame(sim_runtime)?;
+    let runtime = sim_runtime.presentation();
     let native_facts = runtime.and_then(|runtime| {
         let view = runtime.view();
         Some((
@@ -1266,20 +1326,20 @@ pub(crate) fn minimap_camera_target(
     let (tactical_w, tactical_h) = crate::app::input::camera::tactical_viewport_size(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
+        screen,
+        presentation.sidebar_layout_spec(),
         settings,
     );
     native_facts.and_then(|(terrain, map_size)| {
         minimap.native_click_target_in_rect(
             cursor_x,
             cursor_y,
-            sidebar_cursor_centre(platform, renderer, &frontend.screen, match_state, settings),
+            sidebar_cursor_centre(platform, renderer, screen, input, presentation, settings),
             rect.x,
             rect.y,
             rect.w,
             rect.h,
-            frame,
+            frame.as_ref(),
             terrain,
             map_size,
             (tactical_w as i32, tactical_h as i32),
@@ -1292,46 +1352,62 @@ pub(crate) fn minimap_camera_target(
 pub(crate) fn minimap_input_target(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    input: &crate::app::input::state::MatchInputState,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<crate::render::radar::NativeRadarInputTarget> {
-    let rect =
-        active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
+    let rect = active_minimap_screen_rect(
+        platform,
+        renderer,
+        screen,
+        sim_runtime,
+        presentation,
+        rules,
+        settings,
+    );
     // Input may run before any render: the frame of the current world.
-    let frame = match_state.sim_runtime.frame()?;
-    match_state
-        .match_presentation
-        .minimap
-        .as_ref()?
+    let frame = presentation.frame(sim_runtime)?;
+    presentation
+        .radar()
+        .minimap()?
         .native_input_target_in_rect(
-            sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings),
-            sidebar_cursor_centre(platform, renderer, &frontend.screen, match_state, settings),
+            sidebar_cursor(platform, renderer, screen, input, presentation, settings),
+            sidebar_cursor_centre(platform, renderer, screen, input, presentation, settings),
             [rect.x, rect.y, rect.w, rect.h],
-            frame,
+            frame.as_ref(),
         )
 }
 
-pub(crate) fn minimap_object_click_position(
+pub fn minimap_object_click_position(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     id: u64,
 ) -> Option<[u32; 2]> {
-    let rect =
-        active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
-    let minimap = match_state.match_presentation.minimap.as_ref()?;
+    let rect = active_minimap_screen_rect(
+        platform,
+        renderer,
+        screen,
+        sim_runtime,
+        presentation,
+        rules,
+        settings,
+    );
+    let minimap = presentation.radar().minimap()?;
     let (x, y) = minimap.native_object_click_point_in_rect(id, [rect.x, rect.y, rect.w, rect.h])?;
-    let [x, y, ..] = crate::app::state::sidebar_frame(
+    let [x, y, ..] = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        screen,
+        presentation.sidebar_layout_spec(),
     )
     .rect_to_frame_px(crate::ui::sidebar::Rect {
         x,
@@ -1345,18 +1421,25 @@ pub(crate) fn minimap_object_click_position(
 pub(crate) fn update_camera_from_minimap_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    screen: &GameScreen,
+    match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     let native_target = minimap_camera_target(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        screen,
+        match_state.sim_runtime,
+        match_state.input,
+        match_state.match_presentation,
+        rules,
         settings,
     );
     if let Some(target) = native_target {
@@ -1364,11 +1447,13 @@ pub(crate) fn update_camera_from_minimap_cursor(
         // together from the complete CellClass center XYZ. The camera owner
         // discards any pending scroll request when setting the absolute view.
         let (x, y, z) = target.world_leptons;
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::center_camera_on_lepton_point(
             platform,
             renderer,
-            &frontend.screen,
-            match_state,
+            screen,
+            input,
+            world,
             settings,
             x,
             y,
@@ -1379,12 +1464,13 @@ pub(crate) fn update_camera_from_minimap_cursor(
     let rect = active_minimap_screen_rect(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        screen,
+        match_state.sim_runtime,
+        match_state.match_presentation,
+        rules,
         settings,
     );
-    let Some(minimap) = match_state.match_presentation.minimap.as_ref() else {
+    let Some(minimap) = match_state.match_presentation.radar().minimap() else {
         return;
     };
     if minimap.has_playfield_authority() {
@@ -1394,19 +1480,25 @@ pub(crate) fn update_camera_from_minimap_cursor(
     }
 
     // Mapless/headless presentation fixture adapter only.
-    let (cursor_x, cursor_y) =
-        sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
-    let sw = renderer.render_width(&frontend.screen) as f32;
-    let sh = renderer.render_height(&frontend.screen) as f32;
+    let (cursor_x, cursor_y) = sidebar_cursor(
+        platform,
+        renderer,
+        screen,
+        match_state.input,
+        match_state.match_presentation,
+        settings,
+    );
+    let sw = renderer.render_width(screen) as f32;
+    let sh = renderer.render_height(screen) as f32;
     // A view centre becomes a camera position through the centring size.
     let (tactical_w, tactical_h) = crate::app::input::camera::tactical_centring_size(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
+        screen,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
-    let z = match_state.input.zoom_level;
+    let z = match_state.input.zoom_level();
     let (cx, cy) = minimap.camera_top_left_for_screen_point_in_rect(
         cursor_x,
         cursor_y,
@@ -1417,11 +1509,13 @@ pub(crate) fn update_camera_from_minimap_cursor(
         rect.w,
         rect.h,
     );
-    crate::app::input::camera::set_camera_position(&mut match_state.input, (cx, cy));
+    let (input, world) = match_state.camera_mut();
+    crate::app::input::camera::set_camera_position(input, (cx, cy));
     crate::app::input::camera::clamp_camera_to_playable_area(
         platform,
         renderer,
-        match_state,
+        input,
+        world,
         settings,
         sw,
         sh,
@@ -1433,17 +1527,18 @@ fn sidebar_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    input: &crate::app::input::state::MatchInputState,
+    presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> (f32, f32) {
-    crate::app::state::sidebar_frame(
+    crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
     )
-    .point_to_layout(match_state.input.cursor_x, match_state.input.cursor_y)
+    .point_to_layout(input.cursor_x(), input.cursor_y())
 }
 
 /// The centre of the window pixel under the cursor, in the same layout space.
@@ -1453,54 +1548,47 @@ fn sidebar_cursor_centre(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    input: &crate::app::input::state::MatchInputState,
+    presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> (f32, f32) {
     let half = 0.5
         / renderer
             .match_zoom_pass(screen)
             .map_or(1.0, |pass| pass.geometry().scale());
-    crate::app::state::sidebar_frame(
+    crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        presentation.sidebar_layout_spec(),
     )
-    .point_to_layout(
-        match_state.input.cursor_x + half,
-        match_state.input.cursor_y + half,
-    )
+    .point_to_layout(input.cursor_x() + half, input.cursor_y() + half)
 }
 
 /// The radar aperture in the sidebar's layout space. Input regions take it in
 /// frame pixels through [`crate::ui::sidebar::SidebarFrame::rect_to_frame`].
-pub(crate) fn active_minimap_screen_rect(
+pub fn active_minimap_screen_rect(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> crate::ui::sidebar::Rect {
-    if current_sidebar_chrome(match_state, rules).is_some() {
-        current_sidebar_layout(
-            platform,
-            renderer,
-            &frontend.screen,
-            &match_state.match_presentation,
-            settings,
-        )
-        .minimap_rect(&match_state.match_presentation.sidebar_layout_spec)
+    if current_sidebar_resolution_parts(sim_runtime, presentation, rules).is_some() {
+        current_sidebar_layout(platform, renderer, screen, presentation, settings)
+            .minimap_rect(presentation.sidebar_layout_spec())
     } else {
         // Archives without any sidebar art (`build_sidebar_chrome_set`'s
         // `None`) still draw the map, in the battlefield's corner.
-        let (_, sh) = crate::app::state::sidebar_frame(
+        let (_, sh) = crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
-            &frontend.screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            screen,
+            presentation.sidebar_layout_spec(),
         )
         .layout_screen();
         let (x, y, w, h) = crate::render::radar::minimap::default_minimap_rect(sh);
@@ -1517,19 +1605,19 @@ pub(crate) fn active_minimap_screen_rect(
 /// builds the local side's at load, and a change of local house asks here.
 pub(crate) fn ensure_current_sidebar_chrome(
     renderer: &RendererState,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
 ) {
     let side = current_sidebar_side(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        &match_state.sim_runtime,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let Some(assets) = process_assets.manager() else {
         return;
     };
-    if let Some(set) = match_state.match_presentation.sidebar_chrome.as_mut() {
+    if let Some(set) = match_state.match_presentation.atlases_mut().sidebar_chrome_mut() {
         set.ensure_side(side, &renderer.gpu, &renderer.batch_renderer, assets);
     }
 }
@@ -1541,36 +1629,36 @@ pub(crate) fn ensure_current_sidebar_chrome(
 pub(crate) fn prepare_smooth_sidebar(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
-    let hd_art = crate::app::state::hd_art_on(settings).0;
+    let hd_art = crate::app::presentation::sidebar_surface::hd_art_on(settings).0;
     let scale = (settings.draws_smooth_sidebar(platform.capture.choices()) || hd_art)
         .then(|| {
-            crate::app::state::sidebar_frame(
+            crate::app::presentation::sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
-                &frontend.screen,
-                &match_state.match_presentation.sidebar_layout_spec,
+                frontend.screen,
+                match_state.match_presentation.sidebar_layout_spec(),
             )
             .draw_scale()
         })
         .filter(|scale| *scale >= 2.0 && scale.fract() == 0.0)
         .map(|scale| scale as u32);
     let side = current_sidebar_side(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        &match_state.sim_runtime,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
-    let presentation = &mut match_state.match_presentation;
-    if let Some(atlas) = presentation.sidebar_cameo_atlas.as_mut() {
+    let atlases = match_state.match_presentation.atlases_mut();
+    if let Some(atlas) = atlases.sidebar_cameo_atlas_mut() {
         atlas.set_smooth_scale(gpu, batch, scale, hd_art);
     }
-    if let Some(set) = presentation.sidebar_chrome.as_mut() {
+    if let Some(set) = atlases.sidebar_chrome_mut() {
         set.set_smooth_scale(side, gpu, batch, scale, hd_art);
     }
 }
@@ -1579,16 +1667,16 @@ pub(crate) fn prepare_smooth_sidebar(
 /// the sidebar draws: a side without a retained Side sidebar configuration
 /// draws the stock sidebar. Before a set exists, the game's Ares switch
 /// (`RuleSet::ares`) decides.
-pub(crate) fn current_sidebar_theme(
-    match_state: &MatchState,
+pub fn current_sidebar_theme(
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> crate::render::sidebar_chrome::SidebarTheme {
-    let ares = match match_state.match_presentation.sidebar_chrome.as_ref() {
+    let ares = match match_state.match_presentation.atlases().sidebar_chrome() {
         Some(set) => set.ares(),
         None => rules.is_some_and(|rules| rules.ares()),
     };
     crate::render::sidebar_chrome::sidebar_theme_for_side(
-        current_sidebar_side(match_state, rules),
+        current_sidebar_side(&match_state.sim_runtime, rules),
         ares,
     )
 }
@@ -1596,19 +1684,16 @@ pub(crate) fn current_sidebar_theme(
 /// When Ares plays in the game (`RuleSet::ares`), the active native
 /// Scenario.Side owns Ares MIX selection. Otherwise the retail sandbox retains
 /// its development owner switch. Neither path rewrites House identity.
-pub(crate) fn current_sidebar_side(
-    match_state: &MatchState,
+pub fn current_sidebar_side(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> i32 {
     let ares = rules.is_some_and(|rules| rules.ares());
-    let sim = match_state
-        .sim_runtime
-        .presentation()
-        .map(|rt| &rt.simulation);
+    let sim = sim_runtime.presentation().map(|rt| &rt.simulation);
     let owner = if ares {
         None
     } else {
-        preferred_local_owner_name(match_state)
+        preferred_local_owner_name(sim_runtime)
     };
     project_sidebar_side(sim, owner.as_deref(), ares)
 }
@@ -1617,7 +1702,7 @@ pub(crate) fn current_sidebar_side(
 /// Original68781F/534FA0 and Ares1002FA00 consume the installed Scenario.Side
 /// when Ares plays in the game (`ares`, `RuleSet::ares`); the ordinary sandbox
 /// retains its existing live-owner development switch.
-pub(crate) fn project_sidebar_side(
+pub fn project_sidebar_side(
     simulation: Option<&crate::sim::world::Simulation>,
     owner: Option<&str>,
     ares: bool,
@@ -1634,16 +1719,32 @@ pub(crate) fn project_sidebar_side(
         .unwrap_or(0)
 }
 
-fn current_sidebar_resolution<'a>(
-    match_state: &'a MatchState,
+fn current_sidebar_resolution_parts<'a>(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    presentation: &'a MatchPresentationState,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
 ) -> Option<crate::render::sidebar_chrome::ResolvedSidebarChrome<'a>> {
-    let set = match_state.match_presentation.sidebar_chrome.as_ref()?;
-    set.resolve_side(current_sidebar_side(match_state, rules))
+    let set = presentation.atlases().sidebar_chrome()?;
+    set.resolve_side(current_sidebar_side(sim_runtime, rules))
 }
 
-pub(crate) fn current_sidebar_chrome<'a>(
-    match_state: &'a MatchState,
+fn current_sidebar_resolution<'a>(
+    match_state: PresentationMatch<'a>,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+) -> Option<crate::render::sidebar_chrome::ResolvedSidebarChrome<'a>> {
+    current_sidebar_resolution_parts(&match_state.sim_runtime, &match_state.match_presentation, rules)
+}
+
+pub fn current_sidebar_chrome_parts<'a>(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    presentation: &'a MatchPresentationState,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+) -> Option<&'a crate::render::sidebar_chrome::SidebarChromeAtlas> {
+    current_sidebar_resolution_parts(sim_runtime, presentation, rules).map(|resolved| resolved.atlas)
+}
+
+pub fn current_sidebar_chrome<'a>(
+    match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
 ) -> Option<&'a crate::render::sidebar_chrome::SidebarChromeAtlas> {
     current_sidebar_resolution(match_state, rules).map(|resolved| resolved.atlas)
@@ -1656,8 +1757,8 @@ fn refresh_radar_animation_source(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    frontend: PresentationFrontend<'_>,
+    match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
@@ -1666,8 +1767,8 @@ fn refresh_radar_animation_source(
     settings: &RetailOptionsProfile,
 ) {
     let Some(resolved) = current_sidebar_resolution(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     ) else {
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         crate::app::radar_movie::retire(
@@ -1686,16 +1787,16 @@ fn refresh_radar_animation_source(
         );
         // No housing is left to settle and end the radar's static.
         crate::app::radar_movie::end_radar_sound_loop(audio);
-        let presentation = &mut match_state.match_presentation;
-        presentation.radar_anim = None;
-        presentation.radar_animation_source = None;
-        presentation.radar_content_insets = None;
+        match_state
+            .match_presentation
+            .radar_mut()
+            .install_radar_anim(None, None, None);
         return;
     };
     if match_state
         .match_presentation
-        .radar_animation_source
-        .as_ref()
+        .radar()
+        .radar_animation_source()
         .is_some_and(|current| {
             current.requested_theme == resolved.requested_theme
                 && current.actual_theme == resolved.actual_theme
@@ -1708,41 +1809,20 @@ fn refresh_radar_animation_source(
     let frames = resolved.atlas.radar_frames.clone();
     let [width, height] = resolved.atlas.radar_frame_size;
     let insets = resolved.atlas.radar_content_insets;
-    let presentation = &mut match_state.match_presentation;
-    if let Some(radar) = presentation.radar_anim.as_mut() {
-        if !radar.replace_frames(
+    let installed = match_state
+        .match_presentation
+        .radar_mut()
+        .install_or_replace_radar_anim(
             renderer.gpu.device(),
             renderer.gpu.queue(),
             &renderer.batch_renderer,
             frames,
             width,
             height,
-        ) {
-            presentation.radar_anim = None;
-        }
-    } else {
-        presentation.radar_anim = crate::render::radar::anim::RadarAnimState::new(
-            renderer.gpu.device(),
-            renderer.gpu.queue(),
-            &renderer.batch_renderer,
-            frames,
-            width,
-            height,
+            identity,
+            insets,
         );
-        if let Some(radar) = presentation.radar_anim.as_mut() {
-            //652E90 source installation does not request a new availability
-            //edge. A new scenario arrives with has_radar clear and opens on
-            //its first House update; a loaded one arrives with its saved
-            //housing, which MouseLoad5BE092 restores silent.
-            match presentation.loaded_radar_housing.take() {
-                Some(saved) => radar.restore_saved_housing(saved),
-                None => radar.restore_availability(presentation.has_radar),
-            }
-        }
-    }
-    presentation.radar_animation_source = Some(identity);
-    presentation.radar_content_insets = Some(insets);
-    if presentation.radar_anim.is_none() {
+    if !installed {
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         crate::app::radar_movie::retire(
             platform,

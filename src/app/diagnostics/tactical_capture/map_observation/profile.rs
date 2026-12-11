@@ -89,14 +89,15 @@ impl MapPresentationProfile {
             return Ok(());
         };
         ensure!(
-            state.match_state.input.zoom_target == 1.0,
+            state.match_state.input.zoom_target() == 1.0,
             "presentation.wheel_zoom requires the loaded battle at the stock view distance"
         );
         camera::ease_zoom_to_centre(
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &mut state.match_state,
+            &mut state.match_state.input,
+            state.match_state.match_presentation.sidebar_layout_spec(),
             &state.settings,
             target,
         );
@@ -104,15 +105,17 @@ impl MapPresentationProfile {
             if camera::zoom_settled(&state.match_state.input) {
                 break;
             }
+            let (input, world) = state.match_state.camera_mut();
             camera::animate_zoom(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
             );
         }
-        let zoom = state.match_state.input.zoom_level;
+        let zoom = state.match_state.input.zoom_level();
         ensure!(
             camera::zoom_settled(&state.match_state.input) && (zoom - target).abs() <= 1e-6,
             "presentation.wheel_zoom settled at zoom {zoom}, not {target} \
@@ -335,9 +338,7 @@ pub(super) fn literal_modifier_edges(
     pressed: bool,
 ) {
     let mut edge = |code| {
-        platform
-            .modifiers
-            .record_key(&mut input.hotkey_modifiers, code, None, pressed, false);
+        input.record_modifier_key(&mut platform.modifiers, code, None, pressed, false);
     };
     if pressed {
         codes.iter().copied().for_each(&mut edge);

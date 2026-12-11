@@ -58,6 +58,11 @@ Thumbs.db
 /docs/atlas/*
 !/docs/atlas/review-state.json
 !/docs/atlas/translation-baseline.json
+!/docs/stats/
+# Engine Stats & Rust Health is built by .github/workflows/docs-pages.yml from
+# its hash-pinned ledger; HTML, JSON payload and SVG badges are generated.
+/docs/stats/*
+!/docs/stats/rust-grades.json
 !/docs/examples/
 !/docs/readme/
 !/docs/ar/

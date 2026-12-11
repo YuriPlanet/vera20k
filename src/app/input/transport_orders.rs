@@ -16,7 +16,7 @@ use crate::sim::intern::InternedId;
 /// Structures unload their actual occupants or an InfantryAbsorb Cargo;
 /// mobile transports retain their passenger-count gate.
 /// The same projection authorizes the transport for the cursor and the key.
-pub(crate) fn unload_command(
+pub fn unload_command(
     sim: &crate::sim::world::Simulation,
     entity: &GameEntity,
     obj: Option<&ObjectType>,

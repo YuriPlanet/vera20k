@@ -1,4 +1,4 @@
-use crate::config::app_data_dir;
+use crate::config::{self, app_data_dir};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -20,7 +20,7 @@ pub const LAUNCHER_GITHUB_LATEST_API: &str =
     "https://api.github.com/repos/YuriPlanet/vera20k/releases?per_page=20";
 pub const LAUNCHER_GITHUB_RELEASES_URL: &str =
     "https://github.com/YuriPlanet/vera20k/releases";
-pub const LAUNCHER_RELEASE_TAG_PREFIX: &str = "launcher-v";
+const LEGACY_LAUNCHER_TAG_PREFIX: &str = "launcher-v";
 
 const SUPPORTED_UPDATER_VERSION: u32 = 1;
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -31,6 +31,9 @@ const LAUNCHER_USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (+https://vera20k.org)"
 );
+
+#[cfg(windows)]
+const VERA_INNO_APP_ID: &[u8] = b"{9C9BFC32-A7B8-48ED-A428-72333354BDDB}";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SemVer {
@@ -70,6 +73,12 @@ impl SemVer {
             patch,
         })
     }
+
+    /// Parses a strict canonical `MAJOR.MINOR.PATCH` string with no prefix or suffix.
+    pub fn parse_strict(raw: &str) -> Option<Self> {
+        let parsed = Self::parse(raw)?;
+        (raw == parsed.to_string()).then_some(parsed)
+    }
 }
 
 impl std::fmt::Display for SemVer {
@@ -87,6 +96,8 @@ pub fn current_platform_key() -> &'static str {
         "macos-x64"
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         "linux"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "linux-arm64"
     } else {
         "unknown"
     }
@@ -98,6 +109,16 @@ fn installer_suffix(platform: &str) -> Option<&'static str> {
         "macos" => Some("-macos-arm64.dmg"),
         "macos-x64" => Some("-macos-x64.dmg"),
         "linux" => Some("-linux-x64.AppImage"),
+        "linux-arm64" => Some("-linux-arm64.AppImage"),
+        _ => None,
+    }
+}
+
+fn launcher_manifest_target(platform: &str) -> Option<(&'static str, &'static str)> {
+    match platform {
+        "windows" => Some(("windows", "-windows-x64-setup.exe")),
+        "macos" | "macos-x64" => Some(("macos", "-macos-universal.dmg")),
+        "linux" => Some(("linux", "-linux-x64.deb")),
         _ => None,
     }
 }
@@ -127,9 +148,13 @@ pub struct LauncherUpdateInfo {
     pub latest_version: Option<String>,
     pub latest_tag: Option<String>,
     pub update_available: bool,
+    pub verified: bool,
+    pub verification_status: String,
     pub notes: Vec<String>,
     pub asset_name: Option<String>,
     pub asset_url: Option<String>,
+    pub installer_sha256: Option<String>,
+    pub installer_size: Option<u64>,
     pub release_page_url: String,
     pub published_at: Option<String>,
     pub error: Option<String>,
@@ -147,6 +172,7 @@ pub struct UpdateCheckResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallerDownloadProgress {
+    pub target: String,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
     pub percent: u8,
@@ -162,6 +188,13 @@ pub struct InstallerDownloadResult {
     pub sha256: String,
     pub size_bytes: u64,
     pub reused_cached: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallApplyResult {
+    pub mode: String,
+    pub installed_bin: Option<String>,
 }
 
 #[derive(Default)]
@@ -243,6 +276,8 @@ struct ManifestHeader {
 struct ManifestFiles {
     #[serde(default)]
     files: BTreeMap<String, ManifestFileEntry>,
+    #[serde(default)]
+    launcher_files: BTreeMap<String, ManifestFileEntry>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -278,6 +313,23 @@ pub enum ManifestOffer {
     },
 }
 
+enum VerifiedHeader {
+    Trusted {
+        version: SemVer,
+        tag: String,
+        notes: Vec<String>,
+    },
+    Manual {
+        version: SemVer,
+        tag: String,
+        notes: Vec<String>,
+    },
+    NewKey {
+        version: SemVer,
+        tag: String,
+    },
+}
+
 fn decode_pubkey(b64: &str) -> Option<[u8; 32]> {
     base64::engine::general_purpose::STANDARD
         .decode(b64.trim())
@@ -290,17 +342,14 @@ fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Cryptographically verifies a VERA20k release manifest (`latest.json`) and its
-/// base64 Ed25519 signature (`manifest.json.sig`) against the pinned update public key.
-pub fn verify_engine_manifest(
+fn verify_signed_manifest_header(
     manifest_bytes: &[u8],
     sig_bytes: &[u8],
     pubkey_b64: &str,
-    platform: &str,
-) -> Result<ManifestOffer, String> {
+) -> Result<VerifiedHeader, String> {
     let header: ManifestHeader =
         serde_json::from_slice(manifest_bytes).map_err(|e| format!("Invalid manifest JSON: {e}"))?;
-    let version = SemVer::parse(&header.version)
+    let version = SemVer::parse_strict(&header.version)
         .ok_or_else(|| format!("Manifest has invalid version: {}", header.version))?;
     let expected_tag = format!("v{version}");
     if header.tag != expected_tag {
@@ -328,7 +377,7 @@ pub fn verify_engine_manifest(
     if !signed_by(&pinned_key) {
         let rotated = header.update_key.as_deref().and_then(decode_pubkey);
         if rotated.is_some_and(|k| signed_by(&k)) {
-            return Ok(ManifestOffer::NewKey {
+            return Ok(VerifiedHeader::NewKey {
                 version,
                 tag: expected_tag,
             });
@@ -337,37 +386,32 @@ pub fn verify_engine_manifest(
     }
 
     if header.updater > SUPPORTED_UPDATER_VERSION {
-        return Ok(ManifestOffer::Manual {
+        return Ok(VerifiedHeader::Manual {
             version,
             tag: expected_tag,
             notes: header.notes,
         });
     }
 
-    let Some(suffix) = installer_suffix(platform) else {
-        return Ok(ManifestOffer::Manual {
-            version,
-            tag: expected_tag,
-            notes: header.notes,
-        });
-    };
+    Ok(VerifiedHeader::Trusted {
+        version,
+        tag: expected_tag,
+        notes: header.notes,
+    })
+}
 
-    let files_doc: ManifestFiles = serde_json::from_slice(manifest_bytes)
-        .map_err(|e| format!("Invalid manifest files table: {e}"))?;
-    let Some(entry) = files_doc.files.get(platform) else {
-        return Ok(ManifestOffer::Manual {
-            version,
-            tag: expected_tag,
-            notes: header.notes,
-        });
-    };
-
+fn validate_manifest_file_entry(
+    entry: &ManifestFileEntry,
+    version: SemVer,
+    tag: String,
+    expected_name: &str,
+    notes: Vec<String>,
+) -> Result<VerifiedRelease, String> {
     let safe_name = !entry.name.starts_with('.')
         && entry
             .name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    let expected_name = format!("vera20k-{version}{suffix}");
     if !safe_name || entry.name != expected_name {
         return Err(format!(
             "Manifest names unexpected installer file: {}",
@@ -395,15 +439,130 @@ pub fn verify_engine_manifest(
         return Err("Manifest installer SHA-256 is malformed".to_string());
     }
 
-    Ok(ManifestOffer::Verified(VerifiedRelease {
+    Ok(VerifiedRelease {
         version,
-        tag: expected_tag,
+        tag,
         key: entry.key.clone(),
         name: entry.name.clone(),
         sha256: sha_lower,
         size: entry.size,
-        notes: header.notes,
-    }))
+        notes,
+    })
+}
+
+/// Cryptographically verifies a VERA20k release manifest (`latest.json`) and its
+/// base64 Ed25519 signature (`manifest.json.sig`) against the pinned update public key
+/// for the game engine's `files` table.
+pub fn verify_engine_manifest(
+    manifest_bytes: &[u8],
+    sig_bytes: &[u8],
+    pubkey_b64: &str,
+    platform: &str,
+) -> Result<ManifestOffer, String> {
+    let (version, expected_tag, notes) =
+        match verify_signed_manifest_header(manifest_bytes, sig_bytes, pubkey_b64)? {
+            VerifiedHeader::NewKey { version, tag } => {
+                return Ok(ManifestOffer::NewKey { version, tag })
+            }
+            VerifiedHeader::Manual {
+                version,
+                tag,
+                notes,
+            } => {
+                return Ok(ManifestOffer::Manual {
+                    version,
+                    tag,
+                    notes,
+                })
+            }
+            VerifiedHeader::Trusted {
+                version,
+                tag,
+                notes,
+            } => (version, tag, notes),
+        };
+
+    let Some(suffix) = installer_suffix(platform) else {
+        return Ok(ManifestOffer::Manual {
+            version,
+            tag: expected_tag,
+            notes,
+        });
+    };
+
+    let files_doc: ManifestFiles = serde_json::from_slice(manifest_bytes)
+        .map_err(|e| format!("Invalid manifest files table: {e}"))?;
+    let Some(entry) = files_doc.files.get(platform) else {
+        return Ok(ManifestOffer::Manual {
+            version,
+            tag: expected_tag,
+            notes,
+        });
+    };
+
+    let expected_name = format!("vera20k-{version}{suffix}");
+    validate_manifest_file_entry(entry, version, expected_tag, &expected_name, notes)
+        .map(ManifestOffer::Verified)
+}
+
+/// Cryptographically verifies a VERA20k release manifest (`latest.json`) and its
+/// base64 Ed25519 signature (`manifest.json.sig`) for the desktop launcher's
+/// `launcher_files` table. Returns `Ok(None)` when the signed manifest predates
+/// `launcher_files` so callers can fall back to GitHub Releases.
+pub fn verify_launcher_manifest(
+    manifest_bytes: &[u8],
+    sig_bytes: &[u8],
+    pubkey_b64: &str,
+    platform: &str,
+) -> Result<Option<ManifestOffer>, String> {
+    let (version, expected_tag, notes) =
+        match verify_signed_manifest_header(manifest_bytes, sig_bytes, pubkey_b64)? {
+            VerifiedHeader::NewKey { version, tag } => {
+                return Ok(Some(ManifestOffer::NewKey { version, tag }))
+            }
+            VerifiedHeader::Manual {
+                version,
+                tag,
+                notes,
+            } => {
+                return Ok(Some(ManifestOffer::Manual {
+                    version,
+                    tag,
+                    notes,
+                }))
+            }
+            VerifiedHeader::Trusted {
+                version,
+                tag,
+                notes,
+            } => (version, tag, notes),
+        };
+
+    let files_doc: ManifestFiles = serde_json::from_slice(manifest_bytes)
+        .map_err(|e| format!("Invalid manifest files table: {e}"))?;
+    if files_doc.launcher_files.is_empty() {
+        return Ok(None);
+    }
+
+    let Some((manifest_key, suffix)) = launcher_manifest_target(platform) else {
+        return Ok(Some(ManifestOffer::Manual {
+            version,
+            tag: expected_tag,
+            notes,
+        }));
+    };
+
+    let Some(entry) = files_doc.launcher_files.get(manifest_key) else {
+        return Ok(Some(ManifestOffer::Manual {
+            version,
+            tag: expected_tag,
+            notes,
+        }));
+    };
+
+    let expected_name = format!("vera20k-launcher-{version}{suffix}");
+    validate_manifest_file_entry(entry, version, expected_tag, &expected_name, notes)
+        .map(|r| Some(ManifestOffer::Verified(r)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -427,6 +586,24 @@ struct GitHubReleaseDoc {
 struct GitHubAssetDoc {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+fn parse_github_asset_sha256(digest: Option<&str>) -> Option<String> {
+    let raw = digest?.trim();
+    let hex_part = raw.strip_prefix("sha256:").unwrap_or(raw).to_ascii_lowercase();
+    is_valid_sha256_hex(&hex_part).then_some(hex_part)
+}
+
+fn is_pure_markdown_link(text: &str) -> bool {
+    let Some((_, tail)) = text.strip_prefix('[').and_then(|s| s.split_once("](")) else {
+        return false;
+    };
+    tail.strip_suffix(')')
+        .is_some_and(|url| !url.is_empty() && !url.contains(')'))
 }
 
 fn parse_markdown_bullets(body: &str) -> Vec<String> {
@@ -439,7 +616,7 @@ fn parse_markdown_bullets(body: &str) -> Vec<String> {
             .or_else(|| trimmed.strip_prefix("• "))
         {
             let clean = rest.trim();
-            if !clean.is_empty() {
+            if !clean.is_empty() && !is_pure_markdown_link(clean) {
                 out.push(clean.to_string());
             }
         }
@@ -448,7 +625,11 @@ fn parse_markdown_bullets(body: &str) -> Vec<String> {
         }
     }
     if out.is_empty() {
-        for line in body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        for line in body
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
             out.push(line.to_string());
             if out.len() >= 5 {
                 break;
@@ -458,14 +639,17 @@ fn parse_markdown_bullets(body: &str) -> Vec<String> {
     out
 }
 
-fn pick_launcher_asset<'a>(
+fn pick_legacy_launcher_asset<'a>(
     assets: &'a [GitHubAssetDoc],
     platform: &str,
 ) -> Option<&'a GitHubAssetDoc> {
     if platform == "macos" {
         if let Some(exact) = assets.iter().find(|a| {
             let lower = a.name.to_ascii_lowercase();
-            lower.ends_with(".dmg") && (lower.contains("aarch64") || lower.contains("arm64"))
+            lower.ends_with(".dmg")
+                && (lower.contains("aarch64")
+                    || lower.contains("arm64")
+                    || lower.contains("universal"))
         }) {
             return Some(exact);
         }
@@ -480,8 +664,16 @@ fn pick_launcher_asset<'a>(
     let matches_platform = |name: &str| {
         let lower = name.to_ascii_lowercase();
         match platform {
-            "macos-x64" => lower.ends_with(".dmg") && (lower.contains("x64") || lower.contains("x86_64") || lower.contains("intel")),
-            "windows" => lower.ends_with(".msi") || lower.ends_with("-setup.exe") || lower.ends_with(".exe"),
+            "macos-x64" => {
+                lower.ends_with(".dmg")
+                    && (lower.contains("universal")
+                        || lower.contains("x64")
+                        || lower.contains("x86_64")
+                        || lower.contains("intel"))
+            }
+            "windows" => {
+                lower.ends_with(".msi") || lower.ends_with("-setup.exe") || lower.ends_with(".exe")
+            }
             "linux" => lower.ends_with(".appimage") || lower.ends_with(".deb"),
             _ => false,
         }
@@ -489,26 +681,77 @@ fn pick_launcher_asset<'a>(
     assets.iter().find(|a| matches_platform(&a.name))
 }
 
-fn parse_launcher_tag_semver(tag: &str) -> Option<SemVer> {
+fn parse_legacy_launcher_tag_semver(tag: &str) -> Option<SemVer> {
     let trimmed = tag.trim();
-    if trimmed.len() <= LAUNCHER_RELEASE_TAG_PREFIX.len()
-        || !trimmed[..LAUNCHER_RELEASE_TAG_PREFIX.len()]
-            .eq_ignore_ascii_case(LAUNCHER_RELEASE_TAG_PREFIX)
+    if trimmed.len() <= LEGACY_LAUNCHER_TAG_PREFIX.len()
+        || !trimmed[..LEGACY_LAUNCHER_TAG_PREFIX.len()]
+            .eq_ignore_ascii_case(LEGACY_LAUNCHER_TAG_PREFIX)
     {
         return None;
     }
-    SemVer::parse(&trimmed[LAUNCHER_RELEASE_TAG_PREFIX.len()..])
+    SemVer::parse_strict(&trimmed[LEGACY_LAUNCHER_TAG_PREFIX.len()..])
 }
 
-fn launcher_update_info_from_doc(
+fn match_github_launcher_release(
+    doc: &GitHubReleaseDoc,
+    platform: &str,
+) -> Option<(SemVer, Option<usize>)> {
+    if doc.draft || doc.prerelease {
+        return None;
+    }
+    let tag = doc.tag_name.trim();
+    if let Some(raw_ver) = tag.strip_prefix('v') {
+        let version = SemVer::parse_strict(raw_ver)?;
+        // Only unified releases that actually ship `vera20k-launcher-*` assets qualify,
+        // so engine-only releases (<= v0.4.8) are never mistaken for launcher releases.
+        let has_any_launcher = doc
+            .assets
+            .iter()
+            .any(|a| a.name.starts_with(&format!("vera20k-launcher-{version}-")));
+        if !has_any_launcher {
+            return None;
+        }
+        let picked_idx = launcher_manifest_target(platform).and_then(|(_, suffix)| {
+            let expected = format!("vera20k-launcher-{version}{suffix}");
+            doc.assets.iter().position(|a| a.name == expected)
+        });
+        return Some((version, picked_idx));
+    }
+
+    let version = parse_legacy_launcher_tag_semver(tag)?;
+    let picked_idx = pick_legacy_launcher_asset(&doc.assets, platform)
+        .and_then(|picked| doc.assets.iter().position(|a| std::ptr::eq(a, picked)));
+    Some((version, picked_idx))
+}
+
+fn empty_launcher_update_info(current_version_str: &str) -> LauncherUpdateInfo {
+    LauncherUpdateInfo {
+        current_version: current_version_str.to_string(),
+        latest_version: None,
+        latest_tag: None,
+        update_available: false,
+        verified: false,
+        verification_status: "none".to_string(),
+        notes: Vec::new(),
+        asset_name: None,
+        asset_url: None,
+        installer_sha256: None,
+        installer_size: None,
+        release_page_url: LAUNCHER_GITHUB_RELEASES_URL.to_string(),
+        published_at: None,
+        error: None,
+    }
+}
+
+fn launcher_update_info_from_github_doc(
     doc: GitHubReleaseDoc,
     latest_ver: SemVer,
+    picked_idx: Option<usize>,
     current_version_str: &str,
-    platform: &str,
 ) -> LauncherUpdateInfo {
     let current_ver = SemVer::parse(current_version_str);
     let update_available = current_ver.is_some_and(|cur| latest_ver > cur);
-    let picked = pick_launcher_asset(&doc.assets, platform);
+    let picked = picked_idx.and_then(|idx| doc.assets.get(idx));
     let notes = doc
         .body
         .as_deref()
@@ -518,17 +761,23 @@ fn launcher_update_info_from_doc(
         .html_url
         .filter(|u| validate_updater_url(u).is_ok())
         .unwrap_or_else(|| LAUNCHER_GITHUB_RELEASES_URL.to_string());
+    let sha = picked.and_then(|a| parse_github_asset_sha256(a.digest.as_deref()));
+    let size = picked.and_then(|a| a.size).filter(|&s| (1..=MAX_INSTALLER_BYTES).contains(&s));
 
     LauncherUpdateInfo {
         current_version: current_version_str.to_string(),
         latest_version: Some(latest_ver.to_string()),
         latest_tag: Some(doc.tag_name),
         update_available,
+        verified: sha.is_some(),
+        verification_status: "github".to_string(),
         notes,
         asset_name: picked.map(|a| a.name.clone()),
         asset_url: picked
             .map(|a| a.browser_download_url.clone())
             .filter(|u| validate_updater_url(u).is_ok()),
+        installer_sha256: sha,
+        installer_size: size,
         release_page_url,
         published_at: doc.published_at,
         error: None,
@@ -540,55 +789,34 @@ pub fn parse_github_launcher_release(
     current_version_str: &str,
     platform: &str,
 ) -> Result<LauncherUpdateInfo, String> {
-    // `/repos/YuriPlanet/vera20k/releases?per_page=20` returns an array mixing
-    // engine releases (`v0.4.x`) and launcher releases (`launcher-v*`). Only
-    // stable `launcher-v*` releases qualify so engine tags are never offered as
-    // launcher updates.
     if let Ok(docs) = serde_json::from_slice::<Vec<GitHubReleaseDoc>>(body_bytes) {
-        let mut best: Option<(SemVer, GitHubReleaseDoc)> = None;
+        let mut best: Option<(SemVer, Option<usize>, GitHubReleaseDoc)> = None;
         for doc in docs {
-            if doc.draft || doc.prerelease {
-                continue;
-            }
-            let Some(ver) = parse_launcher_tag_semver(&doc.tag_name) else {
+            let Some((ver, picked_idx)) = match_github_launcher_release(&doc, platform) else {
                 continue;
             };
-            if best.as_ref().is_none_or(|(best_ver, _)| ver > *best_ver) {
-                best = Some((ver, doc));
+            if best.as_ref().is_none_or(|(best_ver, _, _)| ver > *best_ver) {
+                best = Some((ver, picked_idx, doc));
             }
         }
-        return match best {
-            Some((ver, doc)) => Ok(launcher_update_info_from_doc(
-                doc,
-                ver,
-                current_version_str,
-                platform,
-            )),
-            None => Ok(LauncherUpdateInfo {
-                current_version: current_version_str.to_string(),
-                latest_version: None,
-                latest_tag: None,
-                update_available: false,
-                notes: Vec::new(),
-                asset_name: None,
-                asset_url: None,
-                release_page_url: LAUNCHER_GITHUB_RELEASES_URL.to_string(),
-                published_at: None,
-                error: None,
-            }),
-        };
+        return Ok(match best {
+            Some((ver, picked_idx, doc)) => {
+                launcher_update_info_from_github_doc(doc, ver, picked_idx, current_version_str)
+            }
+            None => empty_launcher_update_info(current_version_str),
+        });
     }
 
-    let doc: GitHubReleaseDoc =
-        serde_json::from_slice(body_bytes).map_err(|e| format!("Invalid GitHub release JSON: {e}"))?;
-    let latest_ver = parse_launcher_tag_semver(&doc.tag_name)
-        .or_else(|| SemVer::parse(&doc.tag_name))
-        .ok_or_else(|| format!("GitHub release tag is not valid SemVer: {}", doc.tag_name))?;
-    Ok(launcher_update_info_from_doc(
+    let doc: GitHubReleaseDoc = serde_json::from_slice(body_bytes)
+        .map_err(|e| format!("Invalid GitHub release JSON: {e}"))?;
+    let Some((latest_ver, picked_idx)) = match_github_launcher_release(&doc, platform) else {
+        return Ok(empty_launcher_update_info(current_version_str));
+    };
+    Ok(launcher_update_info_from_github_doc(
         doc,
         latest_ver,
+        picked_idx,
         current_version_str,
-        platform,
     ))
 }
 
@@ -634,35 +862,44 @@ async fn fetch_bounded_bytes(
     Ok(buf)
 }
 
-async fn fetch_verified_engine_offer(
+async fn fetch_raw_r2_manifest_and_sig(
     client: &reqwest::Client,
-    platform: &str,
-) -> Result<ManifestOffer, String> {
+) -> Result<(Vec<u8>, Vec<u8>), String> {
     let latest_url = format!("{ENGINE_DOWNLOAD_BASE}latest.json");
     let manifest_bytes = fetch_bounded_bytes(client, &latest_url, MAX_MANIFEST_BYTES).await?;
 
     // Extract version before verification solely to locate the matching signature path.
     let header: ManifestHeader = serde_json::from_slice(&manifest_bytes)
         .map_err(|e| format!("Invalid latest.json manifest: {e}"))?;
-    let ver = SemVer::parse(&header.version)
+    let ver = SemVer::parse_strict(&header.version)
         .ok_or_else(|| format!("Invalid version in latest.json: {}", header.version))?;
     let sig_url = format!("{ENGINE_DOWNLOAD_BASE}releases/v{ver}/manifest.json.sig");
     let sig_bytes = fetch_bounded_bytes(client, &sig_url, MAX_SIGNATURE_BYTES).await?;
+    Ok((manifest_bytes, sig_bytes))
+}
 
+async fn fetch_verified_engine_offer(
+    client: &reqwest::Client,
+    platform: &str,
+) -> Result<ManifestOffer, String> {
+    let (manifest_bytes, sig_bytes) = fetch_raw_r2_manifest_and_sig(client).await?;
     verify_engine_manifest(&manifest_bytes, &sig_bytes, ENGINE_UPDATE_PUBKEY_B64, platform)
 }
 
-async fn check_engine_update(
-    client: &reqwest::Client,
+fn engine_info_from_offer(
+    offer: Result<ManifestOffer, String>,
     current_engine_version: Option<&str>,
-    platform: &str,
 ) -> EngineUpdateInfo {
     let current_parsed = current_engine_version.and_then(SemVer::parse);
     let current_display = current_parsed
         .map(|v| v.to_string())
-        .or_else(|| current_engine_version.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+        .or_else(|| {
+            current_engine_version
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
 
-    match fetch_verified_engine_offer(client, platform).await {
+    match offer {
         Ok(ManifestOffer::Verified(rel)) => {
             let update_available = current_parsed.is_some_and(|cur| rel.version > cur);
             EngineUpdateInfo {
@@ -739,8 +976,78 @@ async fn check_engine_update(
     }
 }
 
-async fn check_launcher_update(client: &reqwest::Client, platform: &str) -> LauncherUpdateInfo {
-    let current_ver = env!("CARGO_PKG_VERSION").to_string();
+fn launcher_info_from_r2_offer(offer: ManifestOffer, current_ver_str: &str) -> LauncherUpdateInfo {
+    let current_parsed = SemVer::parse(current_ver_str);
+    match offer {
+        ManifestOffer::Verified(rel) => {
+            let update_available = current_parsed.is_some_and(|cur| rel.version > cur);
+            LauncherUpdateInfo {
+                current_version: current_ver_str.to_string(),
+                latest_version: Some(rel.version.to_string()),
+                latest_tag: Some(rel.tag),
+                update_available,
+                verified: true,
+                verification_status: "verified".to_string(),
+                notes: rel.notes,
+                asset_name: Some(rel.name),
+                asset_url: Some(format!("{ENGINE_DOWNLOAD_BASE}{}", rel.key)),
+                installer_sha256: Some(rel.sha256),
+                installer_size: Some(rel.size),
+                release_page_url: ENGINE_GITHUB_RELEASES_URL.to_string(),
+                published_at: None,
+                error: None,
+            }
+        }
+        ManifestOffer::Manual {
+            version,
+            tag,
+            notes,
+        } => {
+            let update_available = current_parsed.is_some_and(|cur| version > cur);
+            LauncherUpdateInfo {
+                current_version: current_ver_str.to_string(),
+                latest_version: Some(version.to_string()),
+                latest_tag: Some(tag),
+                update_available,
+                verified: true,
+                verification_status: "manual".to_string(),
+                notes,
+                asset_name: None,
+                asset_url: None,
+                installer_sha256: None,
+                installer_size: None,
+                release_page_url: ENGINE_GITHUB_RELEASES_URL.to_string(),
+                published_at: None,
+                error: None,
+            }
+        }
+        ManifestOffer::NewKey { version, tag } => {
+            let update_available = current_parsed.is_some_and(|cur| version > cur);
+            LauncherUpdateInfo {
+                current_version: current_ver_str.to_string(),
+                latest_version: Some(version.to_string()),
+                latest_tag: Some(tag),
+                update_available,
+                verified: false,
+                verification_status: "new_key".to_string(),
+                notes: Vec::new(),
+                asset_name: None,
+                asset_url: None,
+                installer_sha256: None,
+                installer_size: None,
+                release_page_url: ENGINE_GITHUB_RELEASES_URL.to_string(),
+                published_at: None,
+                error: None,
+            }
+        }
+    }
+}
+
+async fn check_launcher_update_github(
+    client: &reqwest::Client,
+    current_ver: &str,
+    platform: &str,
+) -> LauncherUpdateInfo {
     let resp = match client
         .get(LAUNCHER_GITHUB_LATEST_API)
         .header("Accept", "application/vnd.github+json")
@@ -749,53 +1056,22 @@ async fn check_launcher_update(client: &reqwest::Client, platform: &str) -> Laun
     {
         Ok(r) => r,
         Err(e) => {
-            return LauncherUpdateInfo {
-                current_version: current_ver,
-                latest_version: None,
-                latest_tag: None,
-                update_available: false,
-                notes: Vec::new(),
-                asset_name: None,
-                asset_url: None,
-                release_page_url: LAUNCHER_GITHUB_RELEASES_URL.to_string(),
-                published_at: None,
-                error: Some(format!("Network error checking launcher releases: {e}")),
-            };
+            let mut info = empty_launcher_update_info(current_ver);
+            info.verification_status = "unavailable".to_string();
+            info.error = Some(format!("Network error checking launcher releases: {e}"));
+            return info;
         }
     };
 
-    // 404 is expected before the first GitHub release of the launcher is published.
     if resp.status().as_u16() == 404 {
-        return LauncherUpdateInfo {
-            current_version: current_ver,
-            latest_version: None,
-            latest_tag: None,
-            update_available: false,
-            notes: Vec::new(),
-            asset_name: None,
-            asset_url: None,
-            release_page_url: LAUNCHER_GITHUB_RELEASES_URL.to_string(),
-            published_at: None,
-            error: None,
-        };
+        return empty_launcher_update_info(current_ver);
     }
 
     if !resp.status().is_success() {
-        return LauncherUpdateInfo {
-            current_version: current_ver,
-            latest_version: None,
-            latest_tag: None,
-            update_available: false,
-            notes: Vec::new(),
-            asset_name: None,
-            asset_url: None,
-            release_page_url: LAUNCHER_GITHUB_RELEASES_URL.to_string(),
-            published_at: None,
-            error: Some(format!(
-                "GitHub releases returned HTTP {}",
-                resp.status()
-            )),
-        };
+        let mut info = empty_launcher_update_info(current_ver);
+        info.verification_status = "unavailable".to_string();
+        info.error = Some(format!("GitHub releases returned HTTP {}", resp.status()));
+        return info;
     }
 
     let mut bytes = Vec::new();
@@ -803,51 +1079,29 @@ async fn check_launcher_update(client: &reqwest::Client, platform: &str) -> Laun
     while let Some(chunk) = match resp.chunk().await {
         Ok(c) => c,
         Err(e) => {
-            return LauncherUpdateInfo {
-                current_version: current_ver,
-                latest_version: None,
-                latest_tag: None,
-                update_available: false,
-                notes: Vec::new(),
-                asset_name: None,
-                asset_url: None,
-                release_page_url: LAUNCHER_GITHUB_RELEASES_URL.to_string(),
-                published_at: None,
-                error: Some(format!("Failed reading GitHub release response: {e}")),
-            };
+            let mut info = empty_launcher_update_info(current_ver);
+            info.verification_status = "unavailable".to_string();
+            info.error = Some(format!("Failed reading GitHub release response: {e}"));
+            return info;
         }
     } {
         if bytes.len().saturating_add(chunk.len()) > 512 * 1024 {
-            return LauncherUpdateInfo {
-                current_version: current_ver,
-                latest_version: None,
-                latest_tag: None,
-                update_available: false,
-                notes: Vec::new(),
-                asset_name: None,
-                asset_url: None,
-                release_page_url: LAUNCHER_GITHUB_RELEASES_URL.to_string(),
-                published_at: None,
-                error: Some("GitHub release metadata exceeded size limit.".to_string()),
-            };
+            let mut info = empty_launcher_update_info(current_ver);
+            info.verification_status = "unavailable".to_string();
+            info.error = Some("GitHub release metadata exceeded size limit.".to_string());
+            return info;
         }
         bytes.extend_from_slice(&chunk);
     }
 
-    match parse_github_launcher_release(&bytes, &current_ver, platform) {
+    match parse_github_launcher_release(&bytes, current_ver, platform) {
         Ok(info) => info,
-        Err(err) => LauncherUpdateInfo {
-            current_version: current_ver,
-            latest_version: None,
-            latest_tag: None,
-            update_available: false,
-            notes: Vec::new(),
-            asset_name: None,
-            asset_url: None,
-            release_page_url: LAUNCHER_GITHUB_RELEASES_URL.to_string(),
-            published_at: None,
-            error: Some(err),
-        },
+        Err(err) => {
+            let mut info = empty_launcher_update_info(current_ver);
+            info.verification_status = "unavailable".to_string();
+            info.error = Some(err);
+            info
+        }
     }
 }
 
@@ -855,12 +1109,48 @@ pub async fn check_all_updates(
     current_engine_version: Option<String>,
 ) -> Result<UpdateCheckResult, String> {
     let r2_client = build_http_client(15, false)?;
-    let gh_client = build_http_client(15, true)?;
     let platform = current_platform_key();
-    let (engine, launcher) = tokio::join!(
-        check_engine_update(&r2_client, current_engine_version.as_deref(), platform),
-        check_launcher_update(&gh_client, platform),
-    );
+    let current_launcher_ver = env!("CARGO_PKG_VERSION");
+
+    let (engine, launcher) = match fetch_raw_r2_manifest_and_sig(&r2_client).await {
+        Ok((manifest_bytes, sig_bytes)) => {
+            let eng_offer = verify_engine_manifest(
+                &manifest_bytes,
+                &sig_bytes,
+                ENGINE_UPDATE_PUBKEY_B64,
+                platform,
+            );
+            let engine = engine_info_from_offer(eng_offer, current_engine_version.as_deref());
+            let launcher = match verify_launcher_manifest(
+                &manifest_bytes,
+                &sig_bytes,
+                ENGINE_UPDATE_PUBKEY_B64,
+                platform,
+            ) {
+                Ok(Some(offer)) => launcher_info_from_r2_offer(offer, current_launcher_ver),
+                Ok(None) => {
+                    // Manifest predates `launcher_files` (e.g. v0.4.8): check GitHub Releases.
+                    let gh_client = build_http_client(15, true)?;
+                    check_launcher_update_github(&gh_client, current_launcher_ver, platform).await
+                }
+                Err(err) => {
+                    let mut info = empty_launcher_update_info(current_launcher_ver);
+                    info.verification_status = "unavailable".to_string();
+                    info.error = Some(err);
+                    info
+                }
+            };
+            (engine, launcher)
+        }
+        Err(r2_err) => {
+            let engine = engine_info_from_offer(Err(r2_err), current_engine_version.as_deref());
+            let gh_client = build_http_client(15, true)?;
+            let launcher =
+                check_launcher_update_github(&gh_client, current_launcher_ver, platform).await;
+            (engine, launcher)
+        }
+    };
+
     let checked_epoch_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -896,8 +1186,219 @@ fn downloads_dir() -> PathBuf {
     app_data_dir().join("downloads")
 }
 
+struct VerifiedAssetSpec<'a> {
+    target: &'a str,
+    filename: &'a str,
+    download_url: &'a str,
+    allow_redirects: bool,
+    expected_size: u64,
+    expected_sha256: &'a str,
+}
+
+async fn download_verified_asset(
+    app: &AppHandle,
+    guard: &DownloadGuard,
+    spec: VerifiedAssetSpec<'_>,
+) -> Result<InstallerDownloadResult, String> {
+    let VerifiedAssetSpec {
+        target,
+        filename,
+        download_url,
+        allow_redirects,
+        expected_size,
+        expected_sha256,
+    } = spec;
+    let safe_name = !filename.is_empty()
+        && !filename.starts_with('.')
+        && filename
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if !safe_name {
+        return Err(format!("Refusing unsafe installer filename: {filename}"));
+    }
+    if !(1..=MAX_INSTALLER_BYTES).contains(&expected_size) {
+        return Err(format!(
+            "Installer size {expected_size} is out of allowed bounds"
+        ));
+    }
+    let sha_lower = expected_sha256.trim().to_ascii_lowercase();
+    if !is_valid_sha256_hex(&sha_lower) {
+        return Err("Expected installer SHA-256 is malformed.".to_string());
+    }
+
+    let dl_dir = downloads_dir();
+    fs::create_dir_all(&dl_dir)
+        .map_err(|e| format!("Failed to create downloads directory: {e}"))?;
+    let final_path = dl_dir.join(filename);
+
+    // Instant reuse if the exact verified installer is already cached on disk.
+    if final_path.is_file() {
+        let fp = final_path.clone();
+        let hash_res = tokio::task::spawn_blocking(move || hash_file_sha256(&fp))
+            .await
+            .ok()
+            .and_then(Result::ok);
+        if let Some((existing_sha, existing_size)) = hash_res {
+            if existing_sha == sha_lower && existing_size == expected_size {
+                let _ = app.emit(
+                    "installer-download-progress",
+                    InstallerDownloadProgress {
+                        target: target.to_string(),
+                        downloaded_bytes: expected_size,
+                        total_bytes: expected_size,
+                        percent: 100,
+                        filename: filename.to_string(),
+                        phase: "done".to_string(),
+                    },
+                );
+                return Ok(InstallerDownloadResult {
+                    path: final_path.to_string_lossy().to_string(),
+                    filename: filename.to_string(),
+                    sha256: sha_lower,
+                    size_bytes: expected_size,
+                    reused_cached: true,
+                });
+            }
+        }
+    }
+
+    let mut builder = reqwest::Client::builder()
+        .user_agent(LAUNCHER_USER_AGENT)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .https_only(true);
+    if !allow_redirects {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    let dl_client = builder
+        .build()
+        .map_err(|e| format!("Failed to build download client: {e}"))?;
+
+    let mut resp = tokio::select! {
+        res = dl_client.get(download_url).send() => {
+            res.map_err(|e| format!("Failed to start download: {e}"))?
+        }
+        _ = guard.cancelled() => return Err("Download cancelled.".to_string()),
+    };
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Download server returned HTTP {} for {filename}",
+            resp.status()
+        ));
+    }
+
+    let part_path = dl_dir.join(format!("{filename}.part"));
+    let mut out_file = File::create(&part_path)
+        .map_err(|e| format!("Failed to create partial installer file: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut downloaded: u64 = 0;
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    let stream_res: Result<(), String> = async {
+        loop {
+            let maybe_chunk = tokio::select! {
+                res = resp.chunk() => res.map_err(|e| format!("Download interrupted: {e}"))?,
+                _ = guard.cancelled() => return Err("Download cancelled.".to_string()),
+            };
+            let Some(chunk) = maybe_chunk else {
+                break;
+            };
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            if downloaded > expected_size {
+                return Err("Downloaded file exceeded verified size.".to_string());
+            }
+            out_file
+                .write_all(&chunk)
+                .map_err(|e| format!("Failed writing installer to disk: {e}"))?;
+            hasher.update(&chunk);
+
+            if last_emit.elapsed() >= Duration::from_millis(100) || downloaded == expected_size {
+                last_emit = Instant::now();
+                let pct = ((downloaded.saturating_mul(100)) / expected_size.max(1)).min(100) as u8;
+                let _ = app.emit(
+                    "installer-download-progress",
+                    InstallerDownloadProgress {
+                        target: target.to_string(),
+                        downloaded_bytes: downloaded,
+                        total_bytes: expected_size,
+                        percent: pct,
+                        filename: filename.to_string(),
+                        phase: "downloading".to_string(),
+                    },
+                );
+            }
+        }
+        out_file
+            .flush()
+            .map_err(|e| format!("Failed flushing installer file: {e}"))?;
+        let _ = out_file.sync_all();
+        Ok(())
+    }
+    .await;
+
+    drop(out_file);
+
+    if let Err(err) = stream_res {
+        let _ = fs::remove_file(&part_path);
+        return Err(err);
+    }
+
+    let _ = app.emit(
+        "installer-download-progress",
+        InstallerDownloadProgress {
+            target: target.to_string(),
+            downloaded_bytes: downloaded,
+            total_bytes: expected_size,
+            percent: 100,
+            filename: filename.to_string(),
+            phase: "verifying".to_string(),
+        },
+    );
+
+    if downloaded != expected_size {
+        let _ = fs::remove_file(&part_path);
+        return Err(format!(
+            "Installer size mismatch: expected {expected_size} bytes, got {downloaded} bytes."
+        ));
+    }
+
+    let actual_sha = hex::encode(hasher.finalize());
+    if actual_sha != sha_lower {
+        let _ = fs::remove_file(&part_path);
+        return Err("Installer SHA-256 verification failed; corrupted file removed.".to_string());
+    }
+
+    if final_path.exists() {
+        let _ = fs::remove_file(&final_path);
+    }
+    if let Err(e) = fs::rename(&part_path, &final_path) {
+        let _ = fs::remove_file(&part_path);
+        return Err(format!("Failed to finalize verified installer: {e}"));
+    }
+
+    let _ = app.emit(
+        "installer-download-progress",
+        InstallerDownloadProgress {
+            target: target.to_string(),
+            downloaded_bytes: expected_size,
+            total_bytes: expected_size,
+            percent: 100,
+            filename: filename.to_string(),
+            phase: "done".to_string(),
+        },
+    );
+
+    Ok(InstallerDownloadResult {
+        path: final_path.to_string_lossy().to_string(),
+        filename: filename.to_string(),
+        sha256: sha_lower,
+        size_bytes: expected_size,
+        reused_cached: false,
+    })
+}
+
 /// Re-verifies the official Ed25519 manifest on the Rust side and downloads the
-/// verified VERA20k installer for the current platform into `app_data_dir()/downloads/`,
+/// verified VERA20k engine installer for the current platform into `app_data_dir()/downloads/`,
 /// verifying exact byte length and SHA-256 before finalizing.
 pub async fn download_verified_engine_installer(
     app: &AppHandle,
@@ -925,181 +1426,139 @@ pub async fn download_verified_engine_installer(
         }
     };
 
-    let dl_dir = downloads_dir();
-    fs::create_dir_all(&dl_dir)
-        .map_err(|e| format!("Failed to create downloads directory: {e}"))?;
-    let final_path = dl_dir.join(&release.name);
-
-    // Instant reuse if the exact verified installer is already cached on disk.
-    if final_path.is_file() {
-        let fp = final_path.clone();
-        let hash_res = tokio::task::spawn_blocking(move || hash_file_sha256(&fp))
-            .await
-            .ok()
-            .and_then(Result::ok);
-        if let Some((existing_sha, existing_size)) = hash_res {
-            if existing_sha == release.sha256 && existing_size == release.size {
-                let _ = app.emit(
-                    "installer-download-progress",
-                    InstallerDownloadProgress {
-                        downloaded_bytes: release.size,
-                        total_bytes: release.size,
-                        percent: 100,
-                        filename: release.name.clone(),
-                        phase: "done".to_string(),
-                    },
-                );
-                return Ok(InstallerDownloadResult {
-                    path: final_path.to_string_lossy().to_string(),
-                    filename: release.name,
-                    sha256: release.sha256,
-                    size_bytes: release.size,
-                    reused_cached: true,
-                });
-            }
-        }
-    }
-
-    let dl_client = reqwest::Client::builder()
-        .user_agent(LAUNCHER_USER_AGENT)
-        .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .https_only(true)
-        .build()
-        .map_err(|e| format!("Failed to build download client: {e}"))?;
-
     let download_url = format!("{ENGINE_DOWNLOAD_BASE}{}", release.key);
-    let mut resp = tokio::select! {
-        res = dl_client.get(&download_url).send() => {
-            res.map_err(|e| format!("Failed to start download: {e}"))?
-        }
+    download_verified_asset(
+        app,
+        &guard,
+        VerifiedAssetSpec {
+            target: "engine",
+            filename: &release.name,
+            download_url: &download_url,
+            allow_redirects: false,
+            expected_size: release.size,
+            expected_sha256: &release.sha256,
+        },
+    )
+    .await
+}
+
+/// Re-verifies the official Ed25519 manifest on R2 (or falls back to SHA-256 verified
+/// GitHub Releases when R2 has not mirrored `launcher_files` yet) and downloads the
+/// verified desktop launcher installer for this platform into `app_data_dir()/downloads/`.
+pub async fn download_verified_launcher_installer(
+    app: &AppHandle,
+    state: &DownloadState,
+) -> Result<InstallerDownloadResult, String> {
+    let guard = state.try_begin()?;
+    let platform = current_platform_key();
+
+    let r2_client = build_http_client(20, false)?;
+    let r2_fetched = tokio::select! {
+        res = fetch_raw_r2_manifest_and_sig(&r2_client) => res,
         _ = guard.cancelled() => return Err("Download cancelled.".to_string()),
     };
-    if !resp.status().is_success() {
-        return Err(format!(
-            "Download server returned HTTP {} for {}",
-            resp.status(),
-            release.name
-        ));
-    }
 
-    let part_path = dl_dir.join(format!("{}.part", release.name));
-    let mut out_file = File::create(&part_path)
-        .map_err(|e| format!("Failed to create partial installer file: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut downloaded: u64 = 0;
-    let mut last_emit = Instant::now() - Duration::from_secs(1);
-
-    let stream_res: Result<(), String> = async {
-        loop {
-            let maybe_chunk = tokio::select! {
-                res = resp.chunk() => res.map_err(|e| format!("Download interrupted: {e}"))?,
-                _ = guard.cancelled() => return Err("Download cancelled.".to_string()),
-            };
-            let Some(chunk) = maybe_chunk else {
-                break;
-            };
-            downloaded = downloaded.saturating_add(chunk.len() as u64);
-            if downloaded > release.size {
-                return Err("Downloaded file exceeded verified manifest size.".to_string());
-            }
-            out_file
-                .write_all(&chunk)
-                .map_err(|e| format!("Failed writing installer to disk: {e}"))?;
-            hasher.update(&chunk);
-
-            if last_emit.elapsed() >= Duration::from_millis(100) || downloaded == release.size {
-                last_emit = Instant::now();
-                let pct = ((downloaded.saturating_mul(100)) / release.size.max(1)).min(100) as u8;
-                let _ = app.emit(
-                    "installer-download-progress",
-                    InstallerDownloadProgress {
-                        downloaded_bytes: downloaded,
-                        total_bytes: release.size,
-                        percent: pct,
-                        filename: release.name.clone(),
-                        phase: "downloading".to_string(),
+    if let Ok((manifest_bytes, sig_bytes)) = r2_fetched {
+        // Fail closed on any Ed25519 verification or schema error from R2; only
+        // fall back to GitHub when the signed manifest genuinely predates `launcher_files`.
+        match verify_launcher_manifest(
+            &manifest_bytes,
+            &sig_bytes,
+            ENGINE_UPDATE_PUBKEY_B64,
+            platform,
+        )? {
+            Some(ManifestOffer::Verified(release)) => {
+                let download_url = format!("{ENGINE_DOWNLOAD_BASE}{}", release.key);
+                return download_verified_asset(
+                    app,
+                    &guard,
+                    VerifiedAssetSpec {
+                        target: "launcher",
+                        filename: &release.name,
+                        download_url: &download_url,
+                        allow_redirects: false,
+                        expected_size: release.size,
+                        expected_sha256: &release.sha256,
                     },
-                );
+                )
+                .await;
             }
+            Some(ManifestOffer::Manual { version, .. }) => {
+                return Err(format!(
+                    "Launcher v{version} requires manual download from GitHub Releases for this platform."
+                ));
+            }
+            Some(ManifestOffer::NewKey { version, .. }) => {
+                return Err(format!(
+                    "Launcher v{version} uses a rotated signing key; please download it directly from GitHub Releases."
+                ));
+            }
+            None => {}
         }
-        out_file
-            .flush()
-            .map_err(|e| format!("Failed flushing installer file: {e}"))?;
-        let _ = out_file.sync_all();
-        Ok(())
     }
-    .await;
 
-    drop(out_file);
-
-    if let Err(err) = stream_res {
-        let _ = fs::remove_file(&part_path);
+    // Fallback: GitHub Releases API with verified SHA-256 asset digest.
+    let gh_client = build_http_client(20, true)?;
+    let current_ver_str = env!("CARGO_PKG_VERSION");
+    let info = tokio::select! {
+        res = check_launcher_update_github(&gh_client, current_ver_str, platform) => res,
+        _ = guard.cancelled() => return Err("Download cancelled.".to_string()),
+    };
+    if let Some(err) = info.error {
         return Err(err);
     }
+    if let (Some(cur), Some(latest)) = (
+        SemVer::parse(current_ver_str),
+        info.latest_version.as_deref().and_then(SemVer::parse),
+    ) {
+        if latest < cur {
+            return Err(format!(
+                "Refusing to download older launcher release v{latest} over installed v{cur}."
+            ));
+        }
+    }
+    let name = info
+        .asset_name
+        .ok_or_else(|| "No launcher installer is published for this platform yet.".to_string())?;
+    let url = validate_updater_url(
+        info.asset_url
+            .as_deref()
+            .ok_or_else(|| "Launcher release asset URL is missing.".to_string())?,
+    )?;
+    if !url
+        .to_ascii_lowercase()
+        .starts_with("https://github.com/yuriplanet/vera20k/releases/download/")
+    {
+        return Err("Refusing unexpected GitHub release asset path.".to_string());
+    }
+    let sha = info
+        .installer_sha256
+        .ok_or_else(|| "GitHub release asset lacks a SHA-256 digest; open GitHub Releases manually.".to_string())?;
+    let size = info
+        .installer_size
+        .ok_or_else(|| "GitHub release asset lacks a verified byte size.".to_string())?;
 
-    let _ = app.emit(
-        "installer-download-progress",
-        InstallerDownloadProgress {
-            downloaded_bytes: downloaded,
-            total_bytes: release.size,
-            percent: 100,
-            filename: release.name.clone(),
-            phase: "verifying".to_string(),
+    download_verified_asset(
+        app,
+        &guard,
+        VerifiedAssetSpec {
+            target: "launcher",
+            filename: &name,
+            download_url: &url,
+            allow_redirects: true,
+            expected_size: size,
+            expected_sha256: &sha,
         },
-    );
-
-    if downloaded != release.size {
-        let _ = fs::remove_file(&part_path);
-        return Err(format!(
-            "Installer size mismatch: expected {} bytes, got {} bytes.",
-            release.size, downloaded
-        ));
-    }
-
-    let actual_sha = hex::encode(hasher.finalize());
-    if actual_sha != release.sha256 {
-        let _ = fs::remove_file(&part_path);
-        return Err(
-            "Installer SHA-256 verification failed; corrupted file removed.".to_string(),
-        );
-    }
-
-    if final_path.exists() {
-        let _ = fs::remove_file(&final_path);
-    }
-    if let Err(e) = fs::rename(&part_path, &final_path) {
-        let _ = fs::remove_file(&part_path);
-        return Err(format!("Failed to finalize verified installer: {e}"));
-    }
-
-    let _ = app.emit(
-        "installer-download-progress",
-        InstallerDownloadProgress {
-            downloaded_bytes: release.size,
-            total_bytes: release.size,
-            percent: 100,
-            filename: release.name.clone(),
-            phase: "done".to_string(),
-        },
-    );
-
-    Ok(InstallerDownloadResult {
-        path: final_path.to_string_lossy().to_string(),
-        filename: release.name,
-        sha256: release.sha256,
-        size_bytes: release.size,
-        reused_cached: false,
-    })
+    )
+    .await
 }
 
 fn parse_validated_https_url(raw: &str) -> Result<reqwest::Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
-        || trimmed
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | '<' | '>'))
+        || trimmed.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | '<' | '>')
+        })
     {
         return Err("Invalid URL.".to_string());
     }
@@ -1252,12 +1711,553 @@ fn validate_downloaded_installer_in_dir(
     } else if cfg!(windows) {
         lower_name.ends_with(".exe") || lower_name.ends_with(".msi")
     } else {
-        lower_name.ends_with(".appimage")
+        lower_name.ends_with(".appimage") || lower_name.ends_with(".deb")
     };
     if !allowed_ext {
         return Err("Unsupported installer file type for this operating system.".to_string());
     }
     Ok((canon_file, lower_name))
+}
+
+fn writable_folder(folder: &Path) -> bool {
+    let probe = folder.join(format!(".vera20k-write-probe-{}", std::process::id()));
+    let ok = File::create(&probe).is_ok();
+    let _ = fs::remove_file(&probe);
+    ok
+}
+
+fn persist_installed_vera_bin(bin_path: &Path) {
+    let mut cfg = config::load_config();
+    cfg.vera_bin = Some(bin_path.to_string_lossy().to_string());
+    let _ = config::save_config(&cfg);
+}
+
+#[cfg(target_os = "macos")]
+fn enclosing_app_bundle(path: &Path) -> Option<PathBuf> {
+    if path
+        .components()
+        .any(|c| c.as_os_str() == "AppTranslocation")
+        || path.starts_with("/Volumes/")
+    {
+        return None;
+    }
+    path.ancestors()
+        .find(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        })
+        .map(Path::to_path_buf)
+}
+
+#[cfg(target_os = "macos")]
+fn run_checked(cmd: &mut Command) -> Result<(), String> {
+    let prog = cmd.get_program().to_string_lossy().to_string();
+    let out = cmd
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("Failed to run {prog}: {e}"))?;
+    if !out.status.success() {
+        let detail = String::from_utf8_lossy(&out.stderr);
+        let detail = detail.trim();
+        return Err(if detail.is_empty() {
+            format!("{prog} exited with {}", out.status)
+        } else {
+            format!("{prog} failed: {detail}")
+        });
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn spawn_unix_relaunch_and_exit(
+    app: &AppHandle,
+    cleanup: Option<&Path>,
+    program: &Path,
+    extra_args: &[&Path],
+) -> bool {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let mut restart = Command::new("/bin/sh");
+    restart
+        .arg("-c")
+        .arg(
+            "cleanup=$1; shift\n\
+             while read -r _line; do :; done\n\
+             [ -z \"$cleanup\" ] || rm -rf -- \"$cleanup\"\n\
+             exec \"$@\" </dev/null",
+        )
+        .arg("vera20k-launcher-restart")
+        .arg(cleanup.map_or_else(Default::default, Path::as_os_str))
+        .arg(program);
+    for arg in extra_args {
+        restart.arg(arg);
+    }
+    restart
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+
+    let Ok(mut child) = restart.spawn() else {
+        return false;
+    };
+    // Keep the write end of stdin open until the kernel closes all descriptors
+    // on process exit, so relaunch happens only after single-instance releases.
+    std::mem::forget(child.stdin.take());
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        handle.exit(0);
+    });
+    true
+}
+
+#[cfg(target_os = "macos")]
+enum DmgInstallError {
+    SignatureInvalid(String),
+    Other(String),
+}
+
+#[cfg(target_os = "macos")]
+fn install_app_from_dmg(
+    dmg_path: &Path,
+    source_app_name: &str,
+    dest_bundle: &Path,
+    keep_staging_for_restart: bool,
+) -> Result<PathBuf, DmgInstallError> {
+    let parent = dest_bundle.parent().ok_or_else(|| {
+        DmgInstallError::Other("Destination app bundle has no parent directory.".to_string())
+    })?;
+    fs::create_dir_all(parent)
+        .map_err(|e| DmgInstallError::Other(format!("Cannot create {}: {e}", parent.display())))?;
+    if !writable_folder(parent) {
+        return Err(DmgInstallError::Other(format!(
+            "{} is not writable.",
+            parent.display()
+        )));
+    }
+
+    let staging = parent.join(format!(
+        ".{}-update-{}",
+        source_app_name.replace(' ', ""),
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging).map_err(|e| {
+        DmgInstallError::Other(format!(
+            "Cannot create staging directory {}: {e}",
+            staging.display()
+        ))
+    })?;
+
+    let mount = staging.join("mount");
+    fs::create_dir_all(&mount).map_err(|e| {
+        DmgInstallError::Other(format!(
+            "Cannot create mount point {}: {e}",
+            mount.display()
+        ))
+    })?;
+
+    if let Err(e) = run_checked(
+        Command::new("/usr/bin/hdiutil")
+            .args([
+                "attach",
+                "-nobrowse",
+                "-readonly",
+                "-noautoopen",
+                "-mountpoint",
+            ])
+            .arg(&mount)
+            .arg(dmg_path),
+    ) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(DmgInstallError::Other(e));
+    }
+
+    let staged_bundle = staging.join(source_app_name);
+    let copy_res = run_checked(
+        Command::new("/usr/bin/ditto")
+            .arg(mount.join(source_app_name))
+            .arg(&staged_bundle),
+    );
+    let _ = run_checked(
+        Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-force"])
+            .arg(&mount),
+    );
+    if let Err(e) = copy_res {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(DmgInstallError::Other(e));
+    }
+
+    if let Err(e) = run_checked(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict"])
+            .arg(&staged_bundle),
+    ) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(DmgInstallError::SignatureInvalid(format!(
+            "Downloaded app signature check failed: {e}"
+        )));
+    }
+
+    let backup = staging.join("previous.app");
+    let had_existing = dest_bundle.exists();
+    if had_existing {
+        if let Err(e) = fs::rename(dest_bundle, &backup) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(DmgInstallError::Other(format!(
+                "Cannot move existing {}: {e}",
+                dest_bundle.display()
+            )));
+        }
+    }
+    if let Err(e) = fs::rename(&staged_bundle, dest_bundle) {
+        if had_existing {
+            let _ = fs::rename(&backup, dest_bundle);
+        }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(DmgInstallError::Other(format!(
+            "Cannot install {}: {e}",
+            dest_bundle.display()
+        )));
+    }
+
+    if !keep_staging_for_restart {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    Ok(staging)
+}
+
+#[cfg(windows)]
+fn is_vera_inno_install_folder(folder: &Path) -> bool {
+    let mut header = [0u8; 64 + 128];
+    let read =
+        File::open(folder.join("unins000.dat")).and_then(|mut f| f.read_exact(&mut header));
+    read.is_ok()
+        && header.starts_with(b"Inno Setup Uninstall Log (b)")
+        && header[64..].split(|&b| b == 0).next() == Some(VERA_INNO_APP_ID)
+}
+
+/// Installs or updates the VERA20k game engine from a previously verified installer
+/// inside `app_data_dir()/downloads/` with minimal or zero manual wizard steps.
+pub fn install_downloaded_engine(
+    raw_path: &str,
+    current_vera_bin: Option<&str>,
+    current_ra2_dir: Option<&str>,
+) -> Result<InstallApplyResult, String> {
+    let dl_dir = downloads_dir();
+    let (canon_file, lower_name) = validate_downloaded_installer_in_dir(raw_path, &dl_dir)?;
+    if !lower_name.starts_with("vera20k-") || lower_name.starts_with("vera20k-launcher-") {
+        return Err("Selected file is not a VERA20k engine installer.".to_string());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = current_ra2_dir;
+        let existing_bundle = current_vera_bin
+            .filter(|s| !s.trim().is_empty())
+            .and_then(|s| fs::canonicalize(Path::new(s)).ok())
+            .and_then(|p| enclosing_app_bundle(&p))
+            .filter(|b| b.parent().is_some_and(writable_folder));
+
+        let dest_bundle = if let Some(bundle) = existing_bundle {
+            bundle
+        } else if writable_folder(Path::new("/Applications")) {
+            PathBuf::from("/Applications/VERA20K.app")
+        } else if let Some(home) = dirs::home_dir() {
+            home.join("Applications/VERA20K.app")
+        } else {
+            open_downloaded_installer(raw_path)?;
+            return Ok(InstallApplyResult {
+                mode: "launched_installer".to_string(),
+                installed_bin: None,
+            });
+        };
+
+        match install_app_from_dmg(&canon_file, "VERA20K.app", &dest_bundle, false) {
+            Ok(_) => {
+                let bin = dest_bundle.join("Contents/MacOS/VERA20K");
+                persist_installed_vera_bin(&bin);
+                Ok(InstallApplyResult {
+                    mode: "installed".to_string(),
+                    installed_bin: Some(bin.to_string_lossy().to_string()),
+                })
+            }
+            Err(DmgInstallError::SignatureInvalid(err)) => Err(err),
+            Err(DmgInstallError::Other(reason)) => {
+                open_downloaded_installer(raw_path)
+                    .map_err(|open_err| format!("{reason} ({open_err})"))?;
+                Ok(InstallApplyResult {
+                    mode: "launched_installer".to_string(),
+                    installed_bin: None,
+                })
+            }
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = current_ra2_dir;
+        if !lower_name.ends_with(".appimage") {
+            return Err("Expected a Linux .AppImage for the VERA20k engine.".to_string());
+        }
+        let existing_appimage = current_vera_bin
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("AppImage"))
+                    && p.parent().is_some_and(writable_folder)
+            });
+
+        let dest = if let Some(existing) = existing_appimage {
+            existing
+        } else {
+            let home = dirs::home_dir()
+                .ok_or_else(|| "Cannot locate home directory for ~/Applications.".to_string())?;
+            let apps = home.join("Applications");
+            fs::create_dir_all(&apps)
+                .map_err(|e| format!("Failed to create {}: {e}", apps.display()))?;
+            apps.join("VERA20K.AppImage")
+        };
+
+        let file_name = dest
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("VERA20K.AppImage");
+        let staged = dest.with_file_name(format!(".{file_name}.update-{}", std::process::id()));
+        fs::copy(&canon_file, &staged)
+            .map_err(|e| format!("Failed staging AppImage {}: {e}", staged.display()))?;
+        let finalize = (|| -> Result<(), String> {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("Failed setting executable permission: {e}"))?;
+            File::open(&staged)
+                .and_then(|f| f.sync_all())
+                .map_err(|e| format!("Failed syncing AppImage to disk: {e}"))?;
+            fs::rename(&staged, &dest)
+                .map_err(|e| format!("Failed moving AppImage to {}: {e}", dest.display()))?;
+            Ok(())
+        })();
+        if let Err(e) = finalize {
+            let _ = fs::remove_file(&staged);
+            return Err(e);
+        }
+
+        persist_installed_vera_bin(&dest);
+        Ok(InstallApplyResult {
+            mode: "installed".to_string(),
+            installed_bin: Some(dest.to_string_lossy().to_string()),
+        })
+    }
+
+    #[cfg(windows)]
+    {
+        let s = canon_file.to_string_lossy();
+        let setup = s.strip_prefix(r"\\?\").unwrap_or(&s).replace('/', "\\");
+        let existing_folder = current_vera_bin
+            .filter(|p| !p.trim().is_empty())
+            .and_then(|p| Path::new(p).parent())
+            .filter(|dir| is_vera_inno_install_folder(dir) && writable_folder(dir))
+            .map(Path::to_path_buf);
+        let valid_ra2 = current_ra2_dir
+            .filter(|p| !p.trim().is_empty() && config::is_valid_ra2_dir(Path::new(p)));
+
+        if existing_folder.is_some() || valid_ra2.is_some() {
+            let target_dir = existing_folder.unwrap_or_else(|| {
+                dirs::data_local_dir()
+                    .unwrap_or_else(app_data_dir)
+                    .join("Programs")
+                    .join("VERA20K")
+            });
+            let mut cmd = Command::new(&setup);
+            cmd.args([
+                "/VERYSILENT",
+                "/SUPPRESSMSGBOXES",
+                "/NORESTART",
+                "/SP-",
+            ]);
+            cmd.arg(format!("/DIR={}", target_dir.display()));
+            if let Some(ra2) = valid_ra2 {
+                cmd.arg(format!("/GAMEDIR={ra2}"));
+            }
+            if cmd.status().is_ok_and(|s| s.success()) {
+                let exe = target_dir.join("vera20k.exe");
+                if exe.is_file() {
+                    persist_installed_vera_bin(&exe);
+                    return Ok(InstallApplyResult {
+                        mode: "installed".to_string(),
+                        installed_bin: Some(exe.to_string_lossy().to_string()),
+                    });
+                }
+            }
+        }
+
+        open_downloaded_installer(raw_path)?;
+        Ok(InstallApplyResult {
+            mode: "launched_installer".to_string(),
+            installed_bin: None,
+        })
+    }
+}
+
+/// Applies a verified desktop launcher update from `app_data_dir()/downloads/` and
+/// restarts into the new launcher where supported (Windows passive NSIS `/P /UPDATE /R`,
+/// macOS atomic `.app` bundle swap + relaunch, Linux PolicyKit/GUI `.deb` install).
+pub fn install_downloaded_launcher(
+    app: &AppHandle,
+    raw_path: &str,
+) -> Result<InstallApplyResult, String> {
+    let dl_dir = downloads_dir();
+    let (canon_file, lower_name) = validate_downloaded_installer_in_dir(raw_path, &dl_dir)?;
+    if !lower_name.starts_with("vera20k-launcher-") {
+        return Err("Selected file is not a VERA 20000 LAUNCHER installer.".to_string());
+    }
+
+    #[cfg(windows)]
+    {
+        let s = canon_file.to_string_lossy();
+        let setup = s.strip_prefix(r"\\?\").unwrap_or(&s).replace('/', "\\");
+        Command::new(&setup)
+            .args(["/P", "/UPDATE", "/R"])
+            .spawn()
+            .map_err(|e| format!("Failed to start launcher updater: {e}"))?;
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            handle.exit(0);
+        });
+        Ok(InstallApplyResult {
+            mode: "restarting".to_string(),
+            installed_bin: None,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let running_bundle = std::env::current_exe()
+            .ok()
+            .and_then(|p| fs::canonicalize(p).ok())
+            .and_then(|p| enclosing_app_bundle(&p))
+            .filter(|b| b.parent().is_some_and(writable_folder));
+
+        if let Some(bundle) = running_bundle {
+            match install_app_from_dmg(&canon_file, "VERA 20000 LAUNCHER.app", &bundle, true) {
+                Ok(staging) => {
+                    let open_bin = Path::new("/usr/bin/open");
+                    let dash_dash = Path::new("--");
+                    if spawn_unix_relaunch_and_exit(
+                        app,
+                        Some(&staging),
+                        open_bin,
+                        &[dash_dash, bundle.as_path()],
+                    ) {
+                        return Ok(InstallApplyResult {
+                            mode: "restarting".to_string(),
+                            installed_bin: None,
+                        });
+                    }
+                    let _ = fs::remove_dir_all(&staging);
+                    return Ok(InstallApplyResult {
+                        mode: "installed".to_string(),
+                        installed_bin: None,
+                    });
+                }
+                Err(DmgInstallError::SignatureInvalid(err)) => return Err(err),
+                Err(DmgInstallError::Other(reason)) => {
+                    open_downloaded_installer(raw_path)
+                        .map_err(|open_err| format!("{reason} ({open_err})"))?;
+                    return Ok(InstallApplyResult {
+                        mode: "launched_installer".to_string(),
+                        installed_bin: None,
+                    });
+                }
+            }
+        }
+
+        open_downloaded_installer(raw_path)?;
+        Ok(InstallApplyResult {
+            mode: "launched_installer".to_string(),
+            installed_bin: None,
+        })
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if lower_name.ends_with(".deb") {
+            let has_tool = |bin: &str| {
+                std::env::var_os("PATH").is_some_and(|paths| {
+                    std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file())
+                })
+            };
+            if has_tool("pkexec") && has_tool("apt-get") {
+                match Command::new("pkexec")
+                    .args([
+                        "/usr/bin/env",
+                        "DEBIAN_FRONTEND=noninteractive",
+                        "apt-get",
+                        "install",
+                        "-y",
+                        "--allow-downgrades",
+                    ])
+                    .arg(&canon_file)
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                {
+                    Ok(out) if out.status.success() => {
+                        let installed_exe = Path::new("/usr/bin/vera20k-desktop-launcher");
+                        if installed_exe.is_file()
+                            && spawn_unix_relaunch_and_exit(app, None, installed_exe, &[])
+                        {
+                            return Ok(InstallApplyResult {
+                                mode: "restarting".to_string(),
+                                installed_bin: None,
+                            });
+                        }
+                        return Ok(InstallApplyResult {
+                            mode: "installed".to_string(),
+                            installed_bin: None,
+                        });
+                    }
+                    Ok(out) if matches!(out.status.code(), Some(126 | 127)) => {
+                        return Err("Administrator authorization was cancelled.".to_string());
+                    }
+                    Ok(out) => {
+                        let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        if Command::new("xdg-open").arg(&canon_file).spawn().is_ok() {
+                            return Ok(InstallApplyResult {
+                                mode: "launched_installer".to_string(),
+                                installed_bin: None,
+                            });
+                        }
+                        return Err(if detail.is_empty() {
+                            format!("Package installation failed ({}).", out.status)
+                        } else {
+                            format!("Package installation failed: {detail}")
+                        });
+                    }
+                    Err(_) => {}
+                }
+            }
+            if Command::new("xdg-open").arg(&canon_file).spawn().is_ok() {
+                return Ok(InstallApplyResult {
+                    mode: "launched_installer".to_string(),
+                    installed_bin: None,
+                });
+            }
+        }
+
+        open_downloaded_installer(raw_path)?;
+        Ok(InstallApplyResult {
+            mode: "launched_installer".to_string(),
+            installed_bin: None,
+        })
+    }
 }
 
 /// Opens a previously downloaded installer confined strictly to `app_data_dir()/downloads/`.
@@ -1304,6 +2304,8 @@ pub fn open_downloaded_installer(raw_path: &str) -> Result<(), String> {
                 perms.set_mode(perms.mode() | 0o100);
                 let _ = fs::set_permissions(&canon_file, perms);
             }
+        } else if lower_name.ends_with(".deb") && Command::new("xdg-open").arg(&canon_file).spawn().is_ok() {
+            return Ok(());
         }
         let parent = canon_file.parent().unwrap_or(canon_dir.as_path());
         Command::new("xdg-open")
@@ -1350,6 +2352,16 @@ mod tests {
             SemVer::parse("0.4.6")
         );
         assert_eq!(SemVer::parse("v1.2.3-20261205"), SemVer::parse("1.2.3"));
+        assert_eq!(SemVer::parse_strict("v1.2.3"), None);
+        assert_eq!(SemVer::parse_strict("1.2.3-20261205"), None);
+        assert_eq!(
+            SemVer::parse_strict("1.2.3"),
+            Some(SemVer {
+                major: 1,
+                minor: 2,
+                patch: 3
+            })
+        );
         assert!(SemVer::parse("0.4.7").unwrap() > SemVer::parse("0.4.6").unwrap());
         assert!(SemVer::parse("0.10.0").unwrap() > SemVer::parse("0.4.9").unwrap());
         assert_eq!(SemVer::parse("01.2.3"), None);
@@ -1357,47 +2369,105 @@ mod tests {
     }
 
     #[test]
-    fn verify_engine_manifest_accepts_valid_ed25519_and_rejects_tampering_or_traversal() {
+    fn verify_engine_and_launcher_manifest_accepts_ed25519_and_rejects_tampering() {
         let (kp, pub_b64) = make_keypair();
         let sha = "a".repeat(64);
+        let lsha = "b".repeat(64);
         let manifest = format!(
             r#"{{
-              "version": "0.4.7",
-              "tag": "v0.4.7",
+              "version": "0.4.9",
+              "tag": "v0.4.9",
               "updater": 1,
               "update_key": "{pub_b64}",
               "notes": ["Improved AI harvesting.", "Fixed replay desync."],
               "files": {{
                 "macos": {{
-                  "key": "releases/v0.4.7/vera20k-0.4.7-macos-arm64.dmg",
-                  "name": "vera20k-0.4.7-macos-arm64.dmg",
+                  "key": "releases/v0.4.9/vera20k-0.4.9-macos-arm64.dmg",
+                  "name": "vera20k-0.4.9-macos-arm64.dmg",
                   "sha256": "{sha}",
                   "size": 52000000
+                }},
+                "linux-arm64": {{
+                  "key": "releases/v0.4.9/vera20k-0.4.9-linux-arm64.AppImage",
+                  "name": "vera20k-0.4.9-linux-arm64.AppImage",
+                  "sha256": "{sha}",
+                  "size": 49000000
+                }}
+              }},
+              "launcher_files": {{
+                "windows": {{
+                  "key": "releases/v0.4.9/vera20k-launcher-0.4.9-windows-x64-setup.exe",
+                  "name": "vera20k-launcher-0.4.9-windows-x64-setup.exe",
+                  "sha256": "{lsha}",
+                  "size": 14000000
+                }},
+                "macos": {{
+                  "key": "releases/v0.4.9/vera20k-launcher-0.4.9-macos-universal.dmg",
+                  "name": "vera20k-launcher-0.4.9-macos-universal.dmg",
+                  "sha256": "{lsha}",
+                  "size": 24000000
+                }},
+                "linux": {{
+                  "key": "releases/v0.4.9/vera20k-launcher-0.4.9-linux-x64.deb",
+                  "name": "vera20k-launcher-0.4.9-linux-x64.deb",
+                  "sha256": "{lsha}",
+                  "size": 12000000
                 }}
               }}
             }}"#
         );
         let sig = sign_b64(&kp, manifest.as_bytes());
-        let offer = verify_engine_manifest(manifest.as_bytes(), &sig, &pub_b64, "macos")
-            .expect("valid signed manifest should verify");
-        match offer {
-            ManifestOffer::Verified(rel) => {
-                assert_eq!(rel.version, SemVer::parse("0.4.7").unwrap());
-                assert_eq!(rel.name, "vera20k-0.4.7-macos-arm64.dmg");
-                assert_eq!(rel.notes.len(), 2);
-                assert_eq!(rel.sha256, sha);
-            }
-            other => panic!("expected Verified offer, got {other:?}"),
+        for platform in ["macos", "linux-arm64"] {
+            let offer = verify_engine_manifest(manifest.as_bytes(), &sig, &pub_b64, platform)
+                .expect("valid signed manifest should verify");
+            assert!(matches!(offer, ManifestOffer::Verified(_)));
         }
 
+        // Both Apple Silicon (`macos`) and Intel (`macos-x64`) resolve the universal launcher DMG.
+        for (platform, expected_name) in [
+            ("windows", "vera20k-launcher-0.4.9-windows-x64-setup.exe"),
+            ("macos", "vera20k-launcher-0.4.9-macos-universal.dmg"),
+            ("macos-x64", "vera20k-launcher-0.4.9-macos-universal.dmg"),
+            ("linux", "vera20k-launcher-0.4.9-linux-x64.deb"),
+        ] {
+            let offer = verify_launcher_manifest(manifest.as_bytes(), &sig, &pub_b64, platform)
+                .expect("valid launcher manifest")
+                .expect("launcher_files present");
+            match offer {
+                ManifestOffer::Verified(rel) => {
+                    assert_eq!(rel.version, SemVer::parse("0.4.9").unwrap());
+                    assert_eq!(rel.name, expected_name);
+                    assert_eq!(rel.sha256, lsha);
+                }
+                other => panic!("expected Verified launcher offer, got {other:?}"),
+            }
+        }
+
+        // ARM64 Linux has no `.deb` yet, so it degrades cleanly to Manual with notes.
+        assert!(matches!(
+            verify_launcher_manifest(manifest.as_bytes(), &sig, &pub_b64, "linux-arm64"),
+            Ok(Some(ManifestOffer::Manual { .. }))
+        ));
+
+        // Manifests before v0.4.9 lack `launcher_files` and return Ok(None) for GitHub fallback.
+        let legacy_manifest = format!(
+            r#"{{"version":"0.4.8","tag":"v0.4.8","updater":1,"update_key":"{pub_b64}","files":{{}}}}"#
+        );
+        let legacy_sig = sign_b64(&kp, legacy_manifest.as_bytes());
+        assert_eq!(
+            verify_launcher_manifest(legacy_manifest.as_bytes(), &legacy_sig, &pub_b64, "macos")
+                .unwrap(),
+            None
+        );
+
         // Tampered manifest fails signature check
-        let tampered = manifest.replace("52000000", "52000001");
-        assert!(verify_engine_manifest(tampered.as_bytes(), &sig, &pub_b64, "macos").is_err());
+        let tampered = manifest.replace("24000000", "24000001");
+        assert!(verify_launcher_manifest(tampered.as_bytes(), &sig, &pub_b64, "macos").is_err());
 
         // Path traversal key signed even by valid key is rejected
         let bad_key_manifest = manifest.replace(
-            "releases/v0.4.7/vera20k-0.4.7-macos-arm64.dmg",
-            "releases/v0.4.7/../evil.dmg",
+            "releases/v0.4.9/vera20k-0.4.9-macos-arm64.dmg",
+            "releases/v0.4.9/../evil.dmg",
         );
         let bad_sig = sign_b64(&kp, bad_key_manifest.as_bytes());
         assert!(
@@ -1433,83 +2503,88 @@ mod tests {
     }
 
     #[test]
-    fn parse_github_release_picks_platform_asset_and_markdown_bullets() {
-        let json = r###"[
-          {
-            "tag_name": "v0.4.8",
-            "html_url": "https://github.com/YuriPlanet/vera20k/releases/tag/v0.4.8",
-            "published_at": "2026-12-08T12:00:00Z",
-            "body": "- Engine release should be ignored by launcher updater",
-            "assets": [
-              {"name": "vera20k-0.4.8-macos-arm64.dmg", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.8/vera20k-0.4.8-macos-arm64.dmg"}
-            ]
-          },
-          {
-            "tag_name": "launcher-v0.3.0",
-            "prerelease": true,
-            "html_url": "https://github.com/YuriPlanet/vera20k/releases/tag/launcher-v0.3.0",
-            "assets": []
-          },
-          {
-            "tag_name": "launcher-v0.2.0",
-            "html_url": "https://github.com/YuriPlanet/vera20k/releases/tag/launcher-v0.2.0",
-            "published_at": "2026-12-05T12:00:00Z",
-            "body": "## Changes\n- Added Ed25519 verified engine updater\n- Added GitHub launcher release checker\n",
-            "assets": [
-              {"name": "VERA.20.000.LAUNCHER_0.2.0_aarch64.dmg", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/VERA.20.000.LAUNCHER_0.2.0_aarch64.dmg"},
-              {"name": "VERA 20 000 LAUNCHER_0.2.0_x64-setup.exe", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/VERA%2020%20000%20LAUNCHER_0.2.0_x64-setup.exe"},
-              {"name": "vera-20-000-launcher_0.2.0_amd64.deb", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/vera-20-000-launcher_0.2.0_amd64.deb"}
-            ]
-          }
-        ]"###;
-        let mac = parse_github_launcher_release(json.as_bytes(), "0.1.0", "macos").unwrap();
-        assert!(mac.update_available);
-        assert_eq!(mac.latest_version.as_deref(), Some("0.2.0"));
-        assert_eq!(mac.latest_tag.as_deref(), Some("launcher-v0.2.0"));
-        assert_eq!(
-            mac.asset_name.as_deref(),
-            Some("VERA.20.000.LAUNCHER_0.2.0_aarch64.dmg")
-        );
-        assert_eq!(
-            mac.notes,
-            vec![
-                "Added Ed25519 verified engine updater",
-                "Added GitHub launcher release checker"
-            ]
-        );
+    fn parse_github_release_matches_unified_v_tags_and_ignores_engine_only_releases() {
+        let sha = "c".repeat(64);
+        let payload = serde_json::json!([
+            {
+                "tag_name": "v0.4.10-20261211-120000",
+                "prerelease": true,
+                "assets": [
+                    {
+                        "name": "vera20k-launcher-0.4.10-macos-universal-20261211-120000-abcdef0.dmg",
+                        "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.10-20261211-120000/x.dmg"
+                    }
+                ]
+            },
+            {
+                "tag_name": "v0.4.9",
+                "html_url": "https://github.com/YuriPlanet/vera20k/releases/tag/v0.4.9",
+                "published_at": "2026-12-11T12:00:00Z",
+                "body": "### Changes since v0.4.8\n\n- Unified desktop launcher release.\n- [All changes](https://github.com/YuriPlanet/vera20k/compare/v0.4.8...v0.4.9)\n",
+                "assets": [
+                    {"name": "vera20k-0.4.9-windows-x64-setup.exe", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.9/vera20k-0.4.9-windows-x64-setup.exe"},
+                    {"name": "vera20k-0.4.9-macos-arm64.dmg", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.9/vera20k-0.4.9-macos-arm64.dmg"},
+                    {"name": "vera20k-0.4.9-macos-x64.dmg", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.9/vera20k-0.4.9-macos-x64.dmg"},
+                    {"name": "vera20k-0.4.9-linux-x64.AppImage", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.9/vera20k-0.4.9-linux-x64.AppImage"},
+                    {"name": "vera20k-launcher-0.4.9-windows-x64-setup.exe", "size": 14123456, "digest": format!("sha256:{sha}"), "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.9/vera20k-launcher-0.4.9-windows-x64-setup.exe"},
+                    {"name": "vera20k-launcher-0.4.9-macos-universal.dmg", "size": 24123456, "digest": format!("sha256:{sha}"), "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.9/vera20k-launcher-0.4.9-macos-universal.dmg"},
+                    {"name": "vera20k-launcher-0.4.9-linux-x64.deb", "size": 12123456, "digest": format!("sha256:{sha}"), "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.9/vera20k-launcher-0.4.9-linux-x64.deb"}
+                ]
+            },
+            {
+                "tag_name": "v0.4.8",
+                "html_url": "https://github.com/YuriPlanet/vera20k/releases/tag/v0.4.8",
+                "assets": [
+                    {"name": "vera20k-0.4.8-macos-arm64.dmg", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.8/vera20k-0.4.8-macos-arm64.dmg"}
+                ]
+            }
+        ]);
+        let json_bytes = serde_json::to_vec(&payload).unwrap();
 
-        let up_to_date = parse_github_launcher_release(json.as_bytes(), "0.2.0", "windows").unwrap();
-        assert!(!up_to_date.update_available);
-        assert_eq!(
-            up_to_date.asset_name.as_deref(),
-            Some("VERA 20 000 LAUNCHER_0.2.0_x64-setup.exe")
-        );
-
-        let linux = parse_github_launcher_release(json.as_bytes(), "0.1.0", "linux").unwrap();
-        assert!(linux.update_available);
-        assert_eq!(
-            linux.asset_name.as_deref(),
-            Some("vera-20-000-launcher_0.2.0_amd64.deb")
-        );
+        for (platform, expected) in [
+            ("windows", "vera20k-launcher-0.4.9-windows-x64-setup.exe"),
+            ("macos", "vera20k-launcher-0.4.9-macos-universal.dmg"),
+            ("macos-x64", "vera20k-launcher-0.4.9-macos-universal.dmg"),
+            ("linux", "vera20k-launcher-0.4.9-linux-x64.deb"),
+        ] {
+            let info = parse_github_launcher_release(&json_bytes, "0.4.8", platform).unwrap();
+            assert!(info.update_available);
+            assert_eq!(info.latest_version.as_deref(), Some("0.4.9"));
+            assert_eq!(info.latest_tag.as_deref(), Some("v0.4.9"));
+            assert_eq!(info.asset_name.as_deref(), Some(expected));
+            assert_eq!(info.installer_sha256.as_deref(), Some(sha.as_str()));
+            assert!(info.verified);
+            assert_eq!(info.notes, vec!["Unified desktop launcher release."]);
+        }
 
         // An engine-only releases array must never offer an engine release as a launcher update.
-        let engine_only = r###"[{"tag_name":"v0.4.8","html_url":"https://github.com/YuriPlanet/vera20k/releases/tag/v0.4.8","assets":[{"name":"vera20k-0.4.8-macos-arm64.dmg","browser_download_url":"https://github.com/YuriPlanet/vera20k/releases/download/v0.4.8/vera20k-0.4.8-macos-arm64.dmg"}]}]"###;
-        let none_yet = parse_github_launcher_release(engine_only.as_bytes(), "0.1.0", "macos").unwrap();
+        let engine_only = serde_json::to_vec(&serde_json::json!([{
+            "tag_name": "v0.4.8",
+            "html_url": "https://github.com/YuriPlanet/vera20k/releases/tag/v0.4.8",
+            "assets": [{
+                "name": "vera20k-0.4.8-macos-arm64.dmg",
+                "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.8/vera20k-0.4.8-macos-arm64.dmg"
+            }]
+        }])).unwrap();
+        let none_yet =
+            parse_github_launcher_release(&engine_only, "0.1.0", "macos").unwrap();
         assert!(!none_yet.update_available);
         assert!(none_yet.latest_version.is_none());
+        assert_eq!(none_yet.verification_status, "none");
         assert!(none_yet.error.is_none());
     }
 
     #[test]
     fn validate_external_url_allows_only_official_https_hosts() {
-        assert!(validate_external_url("https://github.com/YuriPlanet/vera20k/releases/latest").is_ok());
+        assert!(
+            validate_external_url("https://github.com/YuriPlanet/vera20k/releases/latest").is_ok()
+        );
         assert!(validate_external_url("https://vera20k.org/download/macos").is_ok());
         assert!(validate_external_url("https://downloads.vera20k.org/latest.json").is_ok());
         assert!(validate_external_url("https://discord.gg/kmjRUn5m5F").is_ok());
         assert!(validate_external_url("https://discord.gg/kmjRUn5m5F?x=1").is_err());
         assert!(validate_external_url("https://discord.gg/random-server").is_err());
 
-        // Exact-path-pinned music attribution & CC license URLs open in the browser...
         for allowed in [
             "https://opengameart.org/content/claimed-by-the-void",
             "https://opengameart.org/content/target-position",
@@ -1520,13 +2595,16 @@ mod tests {
             "https://creativecommons.org/licenses/by/4.0/",
         ] {
             assert!(validate_external_url(allowed).is_ok(), "should allow {allowed}");
-            // ...but updater release/asset URLs never permit third-party hosts.
             assert!(validate_updater_url(allowed).is_err(), "updater must reject {allowed}");
         }
         assert!(validate_updater_url("https://discord.gg/kmjRUn5m5F").is_err());
-        assert!(validate_updater_url("https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.1.0/app.dmg").is_ok());
+        assert!(
+            validate_updater_url(
+                "https://github.com/YuriPlanet/vera20k/releases/download/v0.4.9/vera20k-launcher-0.4.9-macos-universal.dmg"
+            )
+            .is_ok()
+        );
 
-        // Arbitrary paths, queries, or fragments on attribution hosts are rejected.
         for disallowed in [
             "https://opengameart.org/content/other-track",
             "https://opengameart.org/content/claimed-by-the-void?ref=evil",
@@ -1536,7 +2614,10 @@ mod tests {
             "https://creativecommons.org/licenses/by-nc/4.0/",
             "https://creativecommons.org/licenses/by/4.0/?x=1",
         ] {
-            assert!(validate_external_url(disallowed).is_err(), "should reject {disallowed}");
+            assert!(
+                validate_external_url(disallowed).is_err(),
+                "should reject {disallowed}"
+            );
         }
 
         assert!(validate_external_url("https://github.com/someone-else/evil").is_err());
@@ -1591,24 +2672,28 @@ mod tests {
     }
 
     #[test]
-    fn pick_launcher_asset_prefers_arm64_over_x86_64_on_macos() {
+    fn pick_legacy_launcher_asset_prefers_arm64_and_universal_on_macos() {
         let assets = vec![
             GitHubAssetDoc {
-                name: "VERA 20 000 LAUNCHER_0.2.0_x86_64.dmg".to_string(),
+                name: "VERA 20000 LAUNCHER_0.2.0_x86_64.dmg".to_string(),
                 browser_download_url: "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/x86_64.dmg".to_string(),
+                size: None,
+                digest: None,
             },
             GitHubAssetDoc {
-                name: "VERA 20 000 LAUNCHER_0.2.0_aarch64.dmg".to_string(),
+                name: "VERA 20000 LAUNCHER_0.2.0_aarch64.dmg".to_string(),
                 browser_download_url: "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/aarch64.dmg".to_string(),
+                size: None,
+                digest: None,
             },
         ];
         assert_eq!(
-            pick_launcher_asset(&assets, "macos").map(|a| a.name.as_str()),
-            Some("VERA 20 000 LAUNCHER_0.2.0_aarch64.dmg")
+            pick_legacy_launcher_asset(&assets, "macos").map(|a| a.name.as_str()),
+            Some("VERA 20000 LAUNCHER_0.2.0_aarch64.dmg")
         );
         assert_eq!(
-            pick_launcher_asset(&assets, "macos-x64").map(|a| a.name.as_str()),
-            Some("VERA 20 000 LAUNCHER_0.2.0_x86_64.dmg")
+            pick_legacy_launcher_asset(&assets, "macos-x64").map(|a| a.name.as_str()),
+            Some("VERA 20000 LAUNCHER_0.2.0_x86_64.dmg")
         );
     }
 
@@ -1636,21 +2721,26 @@ mod tests {
         fs::create_dir_all(&dl_dir).unwrap();
         fs::create_dir_all(&outside).unwrap();
 
-        let valid_ext = if cfg!(target_os = "macos") {
-            "vera20k-0.4.7.dmg"
+        let valid_names: &[&str] = if cfg!(target_os = "macos") {
+            &["vera20k-0.4.9-macos-arm64.dmg"]
         } else if cfg!(windows) {
-            "vera20k-0.4.7.exe"
+            &["vera20k-0.4.9-windows-x64-setup.exe"]
         } else {
-            "vera20k-0.4.7.AppImage"
+            &[
+                "vera20k-0.4.9-linux-x64.AppImage",
+                "vera20k-launcher-0.4.9-linux-x64.deb",
+            ]
         };
-        let ok_file = dl_dir.join(valid_ext);
+        for name in valid_names {
+            let ok_file = dl_dir.join(name);
+            fs::write(&ok_file, b"ok").unwrap();
+            assert!(validate_downloaded_installer_in_dir(ok_file.to_str().unwrap(), &dl_dir).is_ok());
+        }
         let bad_ext = dl_dir.join("script.sh");
-        let escaped = outside.join(valid_ext);
-        fs::write(&ok_file, b"ok").unwrap();
+        let escaped = outside.join(valid_names[0]);
         fs::write(&bad_ext, b"no").unwrap();
         fs::write(&escaped, b"no").unwrap();
 
-        assert!(validate_downloaded_installer_in_dir(ok_file.to_str().unwrap(), &dl_dir).is_ok());
         assert!(validate_downloaded_installer_in_dir(bad_ext.to_str().unwrap(), &dl_dir).is_err());
         assert!(validate_downloaded_installer_in_dir(escaped.to_str().unwrap(), &dl_dir).is_err());
 

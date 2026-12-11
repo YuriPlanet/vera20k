@@ -10,7 +10,7 @@ use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey};
 
 use crate::rules::ini_parser::IniFile;
 
-pub(crate) mod catalog;
+pub mod catalog;
 
 const SHIFT_BIT: u16 = 0x100;
 const CTRL_BIT: u16 = 0x200;
@@ -28,7 +28,7 @@ const VK_DELETE: u16 = 0x2e;
 /// Alt+T.
 /// Retail `KEYBOARDMD.INI` binds none of these keys but F, which is its
 /// Follow; [`HotkeyBindings::move_follow_off_formation_key`] moves that.
-const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 17] = [
+const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 18] = [
     (HotkeyCommand::PerformanceStats, CTRL_BIT | ALT_BIT | 0x46),
     (HotkeyCommand::ThreadStats, CTRL_BIT | ALT_BIT | 0x47),
     (HotkeyCommand::LockCursor, CTRL_BIT | ALT_BIT | 0x4c),
@@ -37,6 +37,7 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 17] = [
     (HotkeyCommand::LayoutEdit, CTRL_BIT | ALT_BIT | 0x45),
     (HotkeyCommand::SuperweaponTimers, CTRL_BIT | ALT_BIT | 0x54),
     (HotkeyCommand::ConvenienceHelp, CTRL_BIT | ALT_BIT | 0x48),
+    (HotkeyCommand::CheatPanel, CTRL_BIT | ALT_BIT | 0x43),
     (HotkeyCommand::FormationLine, FORMATION_LINE_KEY),
     (HotkeyCommand::FormationLock, 0x4f),
     (HotkeyCommand::Ferry, 0x4a),
@@ -67,7 +68,7 @@ fn has_vera_default(command: HotkeyCommand) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HotkeyCommand {
+pub enum HotkeyCommand {
     CameraUp,
     CameraDown,
     CameraLeft,
@@ -158,6 +159,9 @@ pub(crate) enum HotkeyCommand {
     /// more) above friendly buildings and units. Ctrl+Alt+H by default. Saved
     /// in `[VERA] ConvenienceHelp=`. Pure presentation; match only.
     ConvenienceHelp,
+    /// VERA: open or close the floating offline Cheat Panel (requires Allow
+    /// cheat codes in offline Skirmish or Campaign). Ctrl+Alt+C by default.
+    CheatPanel,
     /// VERA: toggle "relation colours" — recolour every house by its diplomatic
     /// relation to the local observer (self = blue, ally = green, enemy = red,
     /// neutral unchanged) to tell players apart in large melee matches. Pure
@@ -193,18 +197,18 @@ pub(crate) enum HotkeyCommand {
 /// ProcessCommand55DF80. Track the physical source so releasing one alias
 /// cannot cancel another held key, and rebinding cannot strand a direction.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CameraScrollKeys(std::collections::HashMap<KeyCode, KeyCode>);
+pub struct CameraScrollKeys(std::collections::HashMap<KeyCode, KeyCode>);
 
 impl CameraScrollKeys {
-    pub(crate) fn press(&mut self, physical: KeyCode, direction: KeyCode) {
+    pub fn press(&mut self, physical: KeyCode, direction: KeyCode) {
         self.0.insert(physical, direction);
     }
 
-    pub(crate) fn release(&mut self, physical: KeyCode) -> bool {
+    pub fn release(&mut self, physical: KeyCode) -> bool {
         self.0.remove(&physical).is_some()
     }
 
-    pub(crate) fn held(
+    pub fn held(
         &self,
         keys: &std::collections::HashSet<KeyCode>,
         direction: KeyCode,
@@ -217,7 +221,7 @@ impl CameraScrollKeys {
     }
 }
 
-pub(crate) fn camera_command_key(resolution: HotkeyResolution) -> Option<KeyCode> {
+pub fn camera_command_key(resolution: HotkeyResolution) -> Option<KeyCode> {
     match resolution {
         HotkeyResolution::Command(HotkeyCommand::CameraUp) => Some(KeyCode::ArrowUp),
         HotkeyResolution::Command(HotkeyCommand::CameraDown) => Some(KeyCode::ArrowDown),
@@ -228,7 +232,7 @@ pub(crate) fn camera_command_key(resolution: HotkeyResolution) -> Option<KeyCode
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HotkeyFallback {
+pub enum HotkeyFallback {
     DiplomacyDialog,
     ArrowLeft,
     ArrowUp,
@@ -238,7 +242,7 @@ pub(crate) enum HotkeyFallback {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HotkeyResolution {
+pub enum HotkeyResolution {
     Command(HotkeyCommand),
     Fallback(HotkeyFallback),
     Unhandled,
@@ -302,7 +306,7 @@ impl HotkeyCommand {
 }
 
 impl HotkeyFallback {
-    pub(crate) fn arrow_key_code(self) -> Option<winit::keyboard::KeyCode> {
+    pub fn arrow_key_code(self) -> Option<winit::keyboard::KeyCode> {
         use winit::keyboard::KeyCode;
         match self {
             Self::ArrowLeft => Some(KeyCode::ArrowLeft),
@@ -314,7 +318,7 @@ impl HotkeyFallback {
     }
 }
 
-pub(crate) fn fallback_scroll_key(
+pub fn fallback_scroll_key(
     resolution: HotkeyResolution,
 ) -> Option<winit::keyboard::KeyCode> {
     match resolution {
@@ -323,7 +327,7 @@ pub(crate) fn fallback_scroll_key(
     }
 }
 
-pub(crate) fn physical_scroll_key(
+pub fn physical_scroll_key(
     physical: winit::keyboard::KeyCode,
 ) -> Option<winit::keyboard::KeyCode> {
     use winit::keyboard::KeyCode;
@@ -337,7 +341,7 @@ pub(crate) fn physical_scroll_key(
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct HotkeyBindings {
+pub struct HotkeyBindings {
     by_key: BTreeMap<u16, HotkeyCommand>,
     /// VERA commands explicitly unbound (`Name=0`): reloads and startups keep
     /// them unbound instead of restoring their default key.
@@ -345,13 +349,13 @@ pub(crate) struct HotkeyBindings {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BindingAssignmentError {
+pub enum BindingAssignmentError {
     CannotMap,
     CannotRemap,
 }
 
 impl HotkeyBindings {
-    pub(crate) fn from_ini_bytes(bytes: Option<&[u8]>) -> Self {
+    pub fn from_ini_bytes(bytes: Option<&[u8]>) -> Self {
         let mut bindings = Self::reload_from_ini_bytes(bytes);
         // Startup 532150 calls reload 533D20, then installs these three keys.
         // Cancel/reset use reload alone and must not silently reinstall them.
@@ -363,7 +367,7 @@ impl HotkeyBindings {
         bindings
     }
 
-    pub(crate) fn reload_from_ini_bytes(bytes: Option<&[u8]>) -> Self {
+    pub fn reload_from_ini_bytes(bytes: Option<&[u8]>) -> Self {
         let mut bindings = Self::default();
         if let Some(section) = bytes
             .and_then(|bytes| IniFile::from_bytes(bytes).ok())
@@ -433,17 +437,17 @@ impl HotkeyBindings {
 
     /// Every encoded key some command is bound to (client module hotkeys
     /// yield to these: RFC 0001 section 10).
-    pub(crate) fn bound_keys(&self) -> impl Iterator<Item = u16> + '_ {
+    pub fn bound_keys(&self) -> impl Iterator<Item = u16> + '_ {
         self.by_key.keys().copied()
     }
 
-    pub(crate) fn command_at(&self, encoded: u16) -> Option<HotkeyCommand> {
+    pub fn command_at(&self, encoded: u16) -> Option<HotkeyCommand> {
         self.by_key.get(&encoded).copied()
     }
 
     /// The current-shortcut label and replacement both scan ascending keys and
     /// stop at the first match (5FB408..5FB44A and 5FBBAC). Additional bindings survive.
-    pub(crate) fn first_key(&self, command: HotkeyCommand) -> Option<u16> {
+    pub fn first_key(&self, command: HotkeyCommand) -> Option<u16> {
         self.by_key
             .iter()
             .find_map(|(&key, &owner)| (owner == command).then_some(key))
@@ -469,7 +473,7 @@ impl HotkeyBindings {
 
     /// Original 5FBB38..5FBDF1; executable comparisons in keyboard_bindings.json.
     /// Zero unassigns the first existing shortcut. Rejections leave all bindings intact.
-    pub(crate) fn assign(
+    pub fn assign(
         &mut self,
         command: HotkeyCommand,
         encoded: u16,
@@ -504,7 +508,7 @@ impl HotkeyBindings {
     /// Back's fresh INI writer (5FB900..5FB9D8) visits ascending encoded keys.
     /// Repeated command names overwrite their earlier value, retaining the
     /// first insertion position. Thus the highest key survives disk round-trip.
-    pub(crate) fn to_ini_string(&self) -> String {
+    pub fn to_ini_string(&self) -> String {
         use std::fmt::Write;
         let mut entries: Vec<(&str, u16)> = Vec::new();
         for (&key, &command) in &self.by_key {
@@ -540,7 +544,7 @@ impl HotkeyBindings {
         output
     }
 
-    pub(crate) fn resolve_event(
+    pub fn resolve_event(
         &self,
         logical_key: &Key,
         location: KeyLocation,
@@ -589,7 +593,7 @@ impl HotkeyBindings {
     /// screen's own keys. A binding on a key that types text, held without Ctrl
     /// or Alt, is left to the battle's hotkey dispatch, which serves the chat
     /// edit first, so text boxes keep their letters.
-    pub(crate) fn window_command(
+    pub fn window_command(
         &self,
         logical_key: &Key,
         location: KeyLocation,
@@ -689,7 +693,7 @@ struct RemappedModifier {
 /// Remapped keys are tracked per physical code rather than as one bit, so two
 /// layout keys mapped to the same modifier release independently.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HeldModifierKeys {
+pub struct HeldModifierKeys {
     bits: u16,
     remapped: Vec<RemappedModifier>,
 }
@@ -766,14 +770,14 @@ impl HeldModifierKeys {
         pressed
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.bits = 0;
         self.remapped.clear();
     }
 
     /// The modifier set the held keys produce: physical sides plus the layout
     /// keys that name a modifier.
-    pub(crate) fn state(&self) -> ModifiersState {
+    pub fn state(&self) -> ModifiersState {
         let remapped = |kind| self.remapped.iter().any(|entry| entry.kind == kind);
         let mut state = ModifiersState::empty();
         state.set(
@@ -803,7 +807,7 @@ impl HeldModifierKeys {
 /// `logical` is the edge's logical key, which is how a key the layout remaps to
 /// a modifier is seen (see [`HeldModifierKeys`]); a synthetic edge passes
 /// `None`.
-pub(crate) fn record_modifier_key(
+pub fn record_modifier_key(
     held: &mut HeldModifierKeys,
     live: &mut ModifiersState,
     gameplay: &mut ModifiersState,
@@ -822,20 +826,20 @@ pub(crate) fn record_modifier_key(
     true
 }
 
-pub(crate) fn modifier_bits(modifiers: ModifiersState) -> u16 {
+pub fn modifier_bits(modifiers: ModifiersState) -> u16 {
     (if modifiers.shift_key() { SHIFT_BIT } else { 0 })
         | (if modifiers.control_key() { CTRL_BIT } else { 0 })
         | (if modifiers.alt_key() { ALT_BIT } else { 0 })
 }
 
-pub(crate) fn input_admitted_while_paused(paused: bool, key: &Key) -> bool {
+pub fn input_admitted_while_paused(paused: bool, key: &Key) -> bool {
     !paused || matches!(key, Key::Named(NamedKey::Escape))
 }
 
 /// Windows derives `key_without_modifiers` with NumLock forced off. Preserve
 /// the raw logical keypad identity, while standard keys use the modifier-free
 /// value needed for bindings such as Shift+1.
-pub(crate) fn binding_logical_key<'a>(
+pub fn binding_logical_key<'a>(
     raw: &'a Key,
     without_modifiers: &'a Key,
     location: KeyLocation,
@@ -847,7 +851,7 @@ pub(crate) fn binding_logical_key<'a>(
     }
 }
 
-pub(crate) fn logical_virtual_key(key: &Key, location: KeyLocation) -> Option<u16> {
+pub fn logical_virtual_key(key: &Key, location: KeyLocation) -> Option<u16> {
     match key {
         Key::Character(text) if text.chars().count() == 1 => {
             let character = text.chars().next()?.to_ascii_uppercase();
@@ -920,10 +924,67 @@ fn printable_virtual_key(character: char) -> Option<u16> {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn portable_oem_key_name(vk: u16) -> Option<char> {
+pub fn portable_oem_key_name(vk: u16) -> Option<char> {
     PORTABLE_OEM_KEYS
         .iter()
         .find_map(|&(text, key)| (key == vk).then_some(text))
+}
+
+#[cfg(windows)]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
+    fn GetKeyNameTextW(parameter: i32, buffer: *mut u16, size: i32) -> i32;
+}
+
+fn virtual_key_name(vk: u16) -> String {
+    #[cfg(windows)]
+    {
+        let mut buffer = [0u16; 32];
+        // SAFETY: read-only platform lookup, valid fixed UTF16 buffer and size.
+        let length = unsafe {
+            let scan = MapVirtualKeyW(u32::from(vk), 0);
+            GetKeyNameTextW(((scan << 16) | 0x02000001) as i32, buffer.as_mut_ptr(), 32)
+        };
+        String::from_utf16_lossy(&buffer[..length.max(0) as usize])
+    }
+    // VERA: Windows names its keys in its own language; elsewhere VERA's
+    // language files name them.
+    #[cfg(not(windows))]
+    {
+        use crate::i18n::tr;
+        match vk {
+            0 => String::new(),
+            0x0d => tr("VERA:KeyEnter"),
+            16 => tr("VERA:KeyShift"),
+            17 => tr("VERA:KeyCtrl"),
+            18 => tr("VERA:KeyAlt"),
+            0x13 => tr("VERA:KeyPause"),
+            0x14 => tr("VERA:KeyCapsLock"),
+            0x1b => tr("VERA:KeyEsc"),
+            0x20 => tr("VERA:KeySpace"),
+            0x2c => tr("VERA:KeyPrintScreen"),
+            0x90 => tr("VERA:KeyNumLock"),
+            0x30..=0x5a => char::from_u32(u32::from(vk)).unwrap().to_string(),
+            0x70..=0x87 => format!("F{}", vk - 0x6f),
+            _ => portable_oem_key_name(vk)
+                .map_or_else(|| format!("{vk}"), |text| text.to_string()),
+        }
+    }
+}
+
+/// Original61EF70: Alt,Ctrl,Shift names joined by literal '+', then low-byteVK.
+/// No CSF 'None' placeholder; an empty native key name produces an empty caption.
+pub fn key_name(encoded: u16) -> String {
+    let mut output = String::new();
+    for (mask, vk) in [(0x400, 18), (0x200, 17), (0x100, 16)] {
+        if encoded & mask != 0 {
+            output.push_str(&virtual_key_name(vk));
+            output.push('+');
+        }
+    }
+    output.push_str(&virtual_key_name(encoded & 0xff));
+    output
 }
 
 fn named_virtual_key(key: NamedKey) -> Option<u16> {
@@ -982,7 +1043,7 @@ fn named_virtual_key(key: NamedKey) -> Option<u16> {
 /// A registered command by its keyboard-file name, without regard to
 /// capitals: what a layout file's `Command=` names. The keyboard file itself
 /// compares exact bytes ([`command_from_name`]).
-pub(crate) fn command_named(name: &str) -> Option<HotkeyCommand> {
+pub fn command_named(name: &str) -> Option<HotkeyCommand> {
     catalog::registered_commands()
         .iter()
         .find(|row| row.ini_name.eq_ignore_ascii_case(name))
@@ -998,7 +1059,7 @@ fn command_from_name(name: &str) -> Option<HotkeyCommand> {
         .map(|row| row.command)
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 
@@ -1253,7 +1314,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_leaf))]
 mod modifier_owner_tests {
     use super::*;
 

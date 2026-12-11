@@ -38,7 +38,7 @@ pub(super) fn manage_superweapons(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     main: &[&Own],
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
@@ -140,7 +140,7 @@ fn try_iron_curtain(
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     main: &[&Own],
     log: &mut Vec<String>,
 ) {
@@ -273,7 +273,7 @@ fn try_chronosphere(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     main: &[&Own],
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
@@ -730,7 +730,7 @@ pub(super) fn try_iron_curtain_for_test(
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     main: &[&Own],
 ) {
     try_iron_curtain(sim, rules, view, profiles, state, orders, main, &mut Vec::new());

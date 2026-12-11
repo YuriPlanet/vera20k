@@ -13,10 +13,9 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::dialog_page::InGameDialog;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
@@ -30,68 +29,13 @@ use crate::render::sidebar_chrome::{SidebarChromeAtlas, SidebarChromeEntry};
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::RectPx;
-use crate::ui::shell::in_game_shell::{InGameShellLayout, InGameShellSizes};
+use crate::ui::shell::in_game_shell::InGameShellLayout;
 use crate::ui::sidebar::command_bar::spacer_pieces;
 use crate::ui::sidebar::{ArtKey, SidebarPart};
 
-pub(super) fn shell_layout(
-    atlas: &SidebarChromeAtlas,
-    width: i32,
-    height: i32,
-    center_background: bool,
-) -> Option<InGameShellLayout> {
-    let size = |entry: SidebarChromeEntry| entry.pixel_size.map(|v| v as i32);
-    let layout = InGameShellLayout::new(
-        width,
-        height,
-        InGameShellSizes {
-            background_small: size(atlas.background_small?),
-            background_medium: size(atlas.background_medium?),
-            background_large: size(atlas.background_large?),
-            credits: size(atlas.art(SidebarPart::Credits, ArtKey::Art, 0)?),
-            top: size(atlas.art(SidebarPart::Top, ArtKey::Art, 0)?),
-            radar: size(atlas.art(SidebarPart::Radar, ArtKey::Art, 0)?),
-            side1: size(atlas.art(SidebarPart::Middle, ArtKey::Art, 0)?),
-            side2: size(atlas.art(SidebarPart::Cameos, ArtKey::RowArt, 0)?),
-            side3: size(atlas.art(SidebarPart::Cameos, ArtKey::EndArt, 0)?),
-            addon: size(atlas.art(SidebarPart::Cameos, ArtKey::FootArt, 0)?),
-            bottom_spacer: size(atlas.command_bar.spacer?),
-            left_cap: size(atlas.command_bar.left_cap[2]?),
-            button_background: size(atlas.command_bar.background?),
-            right_cap: size(atlas.command_bar.right_cap?),
-        },
-    )?;
-    // Phobos `[Sidebar] CenterPauseMenuBackground`; the hook rewrites the same
-    // rectangle every active-game modal paints first. Without the switch the
-    // art is stretched over the battlefield, VERA's frames being any size.
-    Some(if center_background {
-        layout.with_centered_background(width, height)
-    } else {
-        layout.with_battlefield_background()
-    })
-}
-
-/// The pixels every active-game shell lays out, paints and hit-tests in: the
-/// window chrome size in sidebar pixels (`SidebarFrame::layout_size`), which is
-/// the match frame while a zoom pass shows it there.
-pub(crate) fn in_game_shell_size(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    presentation: &MatchPresentationState,
-    settings: &RetailOptionsProfile,
-) -> (i32, i32) {
-    let (width, height) = crate::app::state::sidebar_frame_in(
-        platform,
-        settings,
-        renderer,
-        screen,
-        &presentation.sidebar_layout_spec,
-        renderer.window_chrome_size(screen),
-    )
-    .layout_size();
-    (width as i32, height as i32)
-}
+pub(crate) use crate::app::input::in_game_shell_layout::{
+    InGameShellGeometry, in_game_shell_size,
+};
 
 /// The pointer in [`in_game_shell_size`]'s pixels: the shell pixel shown at
 /// the frame pixel under it.
@@ -102,37 +46,14 @@ pub(crate) fn in_game_shell_cursor(
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
-    let (x, y) = match_state.input.cursor_position();
-    crate::app::state::sidebar_frame_in(
+    crate::app::input::in_game_shell_layout::in_game_shell_cursor(
         platform,
-        settings,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
-        renderer.window_chrome_size(screen),
+        &match_state.input,
+        &match_state.match_presentation,
+        settings,
     )
-    .pixel_to_layout(x.round() as i32, y.round() as i32)
-}
-
-/// An active-game shell's pixel space and its native layout there.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct InGameShellGeometry {
-    pub(crate) width: i32,
-    pub(crate) height: i32,
-    pub(crate) layout: InGameShellLayout,
-    /// The shell button art's canvas.
-    pub(crate) button_size: [i32; 2],
-}
-
-impl InGameShellGeometry {
-    /// A dialog's `layout` on this shell, from its pixel size, native layout
-    /// and button canvas.
-    pub(crate) fn place<L>(
-        self,
-        layout: impl FnOnce(i32, i32, InGameShellLayout, [i32; 2]) -> L,
-    ) -> L {
-        layout(self.width, self.height, self.layout, self.button_size)
-    }
 }
 
 /// Shared active-game art gate for the implemented full-screen modals.
@@ -147,7 +68,7 @@ pub(crate) fn native_in_game_shell_active(
 ) -> bool {
     frontend.screen == crate::app::GameScreen::InGame
         && matches!(
-            match_state.match_presentation.in_game_menu,
+            match_state.menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
                 | crate::ui::pause_menu::InGameMenuState::Sound
@@ -157,11 +78,14 @@ pub(crate) fn native_in_game_shell_active(
                 | crate::ui::pause_menu::InGameMenuState::MissionBriefing
         )
         && (matches!(
-            match_state.match_presentation.in_game_menu,
+            match_state.menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
         ) || shell_art.skirmish_chrome().is_some())
-        && crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
+        && crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state.presentation_view(),
+            rules,
+        )
             .is_some_and(|atlas| atlas.in_game_shell.panel_tile.is_some())
         && current_in_game_shell_layout(platform, renderer, frontend, match_state, rules, settings)
             .is_some()
@@ -175,26 +99,16 @@ pub(crate) fn current_in_game_shell_layout(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<InGameShellGeometry> {
-    let atlas =
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)?;
-    let (width, height) = in_game_shell_size(
+    crate::app::input::in_game_shell_layout::current_in_game_shell_layout(
         platform,
         renderer,
         &frontend.screen,
+        &match_state.sim_runtime,
         &match_state.match_presentation,
+        &match_state.menus,
+        rules,
         settings,
-    );
-    // Phobos `[Sidebar] CenterPauseMenuBackground`; its default leaves the
-    // native top-left placement.
-    let center_background = match_state.match_presentation.center_pause_menu_background;
-    Some(InGameShellGeometry {
-        width,
-        height,
-        layout: shell_layout(atlas, width, height, center_background)?,
-        button_size: atlas.in_game_shell.buttons[0]?
-            .pixel_size
-            .map(|value| value as i32),
-    })
+    )
 }
 
 /// Native blit at canvas size, with an optional source-preserving clip. Only
@@ -241,14 +155,16 @@ impl<'a> InGamePaint<'a> {
             settings,
         )
         .expect("active-game shell geometry");
-        let atlas =
-            crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
-                .expect("active-game shell art");
+        let atlas = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state.presentation_view(),
+            rules,
+        )
+        .expect("active-game shell art");
         InGamePaint {
             atlas,
             shell,
             theme: crate::app::presentation::sidebar_render::current_sidebar_theme(
-                match_state,
+                match_state.presentation_view(),
                 rules,
             ),
             art: background_instances(
@@ -399,7 +315,9 @@ pub(super) fn paint_dialog(
     extras: impl FnOnce(&mut InGamePaint<'_>, &DialogController),
 ) -> InGameShellFrame {
     use crate::ui::shell::in_game_shell::{FOOTER, TITLE};
-    let ui = (dialog.ui)(&match_state.match_presentation).expect("the open dialog's controls");
+    let ui = dialog
+        .ui(&match_state.match_presentation, &match_state.menus)
+        .expect("the open dialog's controls");
     let mut paint = InGamePaint::new(
         platform,
         renderer,
@@ -503,7 +421,10 @@ fn wide_picture<'a>(
     if !shell_layout.wide() || shell.width * 3 <= shell.height * 4 {
         return None;
     }
-    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules);
+    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
+        match_state.presentation_view(),
+        rules,
+    );
     let pictures = shell_art.in_game_pictures();
     let page = WidePage::in_game(theme);
     let picture = pictures.own(&renderer.gpu, &renderer.batch_renderer, page)?;
@@ -525,7 +446,10 @@ pub(crate) fn prepare_in_game_pictures(
     let folder = shell_layout
         .wide()
         .then(|| crate::render::movie_backdrop::picture_folder(settings_dir));
-    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules);
+    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
+        match_state.presentation_view(),
+        rules,
+    );
     shell_art.prepare_in_game_pictures(renderer, folder.flatten(), WidePage::in_game(theme));
 }
 
@@ -750,12 +674,12 @@ pub(super) fn render_shell_frame<R>(
     let window_raster = Some(renderer.bit_font.raster())
         .filter(|raster| *raster != crate::render::bit_font::TextRaster::NATIVE);
     let sidebar_frame = matches!(art, ShellFrameArt::Sidebar).then(|| {
-        crate::app::state::sidebar_frame_in(
+        crate::app::presentation::sidebar_surface::sidebar_frame_in(
             platform,
             settings,
             renderer,
             &frontend.screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             (width, height),
         )
     });
@@ -793,7 +717,7 @@ pub(super) fn render_shell_frame<R>(
         .unwrap_or(crate::render::bit_font::TextRaster::NATIVE)
     });
     let cursor: Vec<_> = match cursor_policy {
-        ShellFrameCursor::Visible => crate::app::frontend::shell_pass::software_cursor(
+        ShellFrameCursor::Visible => crate::app::frontend::shell_cursor::software_cursor(
             platform,
             renderer,
             shell_art,
@@ -816,11 +740,11 @@ pub(super) fn render_shell_frame<R>(
     let background_texture = match art {
         ShellFrameArt::Sidebar => Some(
             &crate::app::presentation::sidebar_render::current_sidebar_chrome(
-                match_state,
+                match_state.presentation_view(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
             )
             .expect("active side art")
@@ -899,7 +823,7 @@ pub(super) fn render_shell_frame<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 settings,
             )
@@ -913,7 +837,7 @@ pub(super) fn render_shell_frame<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 &shell,
             )?;

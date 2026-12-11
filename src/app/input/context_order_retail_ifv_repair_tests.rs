@@ -3,15 +3,18 @@
 
 use super::*;
 use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedback};
-use crate::app::types::{CursorFeedbackKind, CursorId};
+use crate::app::input::entity_pick::HoverTargetKindWithId;
+use crate::app::types::{CursorFeedbackKind, CursorId, HoverTargetKind, OrderMode};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::TargetKind;
+use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::Simulation;
 use crate::sim::world::UnitRepairAction;
 
 const OWNER: &str = "Americans";
 
-pub(in crate::app) fn boarded_ifv(rules: &RuleSet, passenger_type: &str) -> (Simulation, u64, u64) {
+pub fn boarded_ifv(rules: &RuleSet, passenger_type: &str) -> (Simulation, u64, u64) {
     let mut sim = Simulation::new();
     for (name, side) in [(OWNER, 0), ("Russians", 1)] {
         let owner = sim.intern(name);
@@ -71,7 +74,7 @@ pub(in crate::app) fn boarded_ifv(rules: &RuleSet, passenger_type: &str) -> (Sim
     (sim, ifv, tank)
 }
 
-pub(in crate::app) fn repair_ifv(rules: &RuleSet) -> (Simulation, u64, u64) {
+pub fn repair_ifv(rules: &RuleSet) -> (Simulation, u64, u64) {
     let (sim, ifv, tank) = boarded_ifv(rules, "ENGINEER");
     assert_eq!(sim.entities().get(ifv).unwrap().current_weapon_number(), 1);
     assert_eq!(
@@ -122,6 +125,7 @@ fn repair_click(sim: &Simulation, rules: &RuleSet, ifv: u64, tank: u64) -> Comma
 /// Under the attack-move chord, ClickedMission promotes the repair click's
 /// Attack too (`0x006FFC09..0x006FFC1E`) and keeps the friend as the event
 /// target, which `Assign_Target_Command` stores as MegaTarget.
+#[cfg(test)]
 #[test]
 fn retail_repair_click_under_the_attack_move_chord_keeps_the_friend_as_target() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -154,6 +158,7 @@ fn retail_repair_click_under_the_attack_move_chord_keeps_the_friend_as_target() 
     );
 }
 
+#[cfg(test)]
 #[test]
 fn retail_engineer_ifv_offers_normal_repair_cursor_on_damaged_friend() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -186,6 +191,7 @@ fn retail_engineer_ifv_offers_normal_repair_cursor_on_damaged_friend() {
     );
 }
 
+#[cfg(test)]
 #[test]
 #[ignore = "slow; CI runs it"]
 fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
@@ -269,7 +275,7 @@ fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
 /// Shared ordinary input fixture: real boarding, normal repair dispatch and
 /// committed Logic create the first live Welding children. No particle, timer,
 /// Display or effect field is installed by this fixture.
-pub(in crate::app) struct OrdinaryWeldingScene {
+pub struct OrdinaryWeldingScene {
     pub sim: Simulation,
     pub ifv: u64,
     pub target: u64,
@@ -289,7 +295,7 @@ fn welding_has_children(system: &crate::sim::particles::ParticleSystem) -> bool 
     !system.particles().is_empty()
 }
 
-pub(in crate::app) fn ordinary_welding_children(rules: &RuleSet) -> OrdinaryWeldingScene {
+pub fn ordinary_welding_children(rules: &RuleSet) -> OrdinaryWeldingScene {
     let (mut sim, ifv, tank) = repair_ifv(rules);
     // No Ctrl: the actual normal-click producer uses the existing friendly
     // Attack-event alias. It is one native Attack mission, not force-fire state.
@@ -369,6 +375,7 @@ pub(in crate::app) fn ordinary_welding_children(rules: &RuleSet) -> OrdinaryWeld
     }
 }
 
+#[cfg(test)]
 #[test]
 fn retail_engineer_ifv_plain_repair_click_reaches_attack_mission_and_heals() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -414,6 +421,7 @@ fn retail_engineer_ifv_plain_repair_click_reaches_attack_mission_and_heals() {
     }));
 }
 
+#[cfg(test)]
 #[test]
 fn retail_far_repair_click_drives_into_range_and_heals_without_ctrl() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -448,6 +456,7 @@ fn retail_far_repair_click_drives_into_range_and_heals_without_ctrl() {
     );
 }
 
+#[cfg(test)]
 #[test]
 fn retail_repair_click_preserves_native_modifier_and_target_controls() {
     for ares_way in [false, true] {
@@ -643,6 +652,7 @@ fn retail_repair_click_preserves_native_modifier_and_target_controls() {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn issued_repair_attack_is_not_readmitted_when_health_or_cargo_changes() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {

@@ -1617,7 +1617,7 @@ fn fireat_launch_aim(
             .map(|projectile| LaunchSpeedProjectile {
                 rot: projectile.rot,
                 floater: projectile.floater,
-                gravity: projectile.gravity(),
+                gravity: projectile.gravity(rules.phobos()),
             })
     };
     let speed = weapon_launch_speed(
@@ -1762,7 +1762,6 @@ fn fireat_damage(
 /// Phobos `BulletExt`'s construction-time `TechnoExt::GetCurrentFirepowerMultiplier`:
 /// unit (Techno+160, including Ares attachment), House, veteran FIREPOWER,
 /// then the occupied/bunker/open-topped stages, in the hook's order.
-#[cfg(feature = "phobos")]
 pub(crate) fn phobos_firepower_multiplier(
     stages: &damage::attacker::FireDamageStages,
 ) -> crate::util::native_x87::NativeF64Bits {
@@ -1791,7 +1790,6 @@ pub(crate) fn phobos_firepower_multiplier(
 /// `TechnoExt::GetCurrentFirepowerMultiplier`: the multiplier a newly
 /// constructed Bullet captures from its Owner Techno. FireAt overwrites the
 /// payload at launch, so its already-set value wins.
-#[cfg(feature = "phobos")]
 pub(crate) fn bullet_init_firepower_multiplier(
     interner: &crate::sim::intern::StringInterner,
     substrate: &crate::sim::world::ObjectSubstrate,
@@ -3872,6 +3870,21 @@ fn fireat_tail(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
+    /// [`fireat_tail`]: the FireOnce release after a launch.
+    pub fn fireat_tail_for_test(
+        &mut self,
+        rules: &RuleSet,
+        snap: &AttackerSnapshot,
+        weapon: &WeaponType,
+        bullet: Option<u64>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        fireat_tail(self, rules, snap, weapon, bullet, effects);
+    }
+}
+
 /// What a firer shoots this frame, and its infantry fire latch: a building's
 /// request carries the target its visit fired at ([`super::BuildingShot`]);
 /// any other firer fires at its live target, the Target (`+0x2B4`) that
@@ -4685,10 +4698,6 @@ mod house_firepower_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "reveal_on_fire_tests.rs"]
 mod reveal_on_fire_tests;
-
-#[cfg(all(test, tests_sim_combat_d_z))]
-#[path = "fire_once_tests.rs"]
-mod fire_once_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "latched_choice_tests.rs"]

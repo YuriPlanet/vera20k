@@ -126,7 +126,7 @@ pub(crate) struct FrontendState {
     /// server-side one for the process.
     pub(crate) wol_test_buddies: Vec<String>,
     /// The offline WOL test service's stand-in guest of a created game.
-    pub(crate) wol_test_guest: crate::app::shell_wol::WolTestGuest,
+    pub(crate) wol_test_guest: crate::app::shell_wol_driver::WolTestGuest,
     /// The custom lobby's process globals (sorts, lobby number, filters).
     pub(crate) wol_lobby_globals: crate::app::shell_wol::lobby::WolLobbyGlobals,
     /// The live `[WOnline]` globals (`[0xB76234]`..`[0xB73AD0]`): each WOL
@@ -177,6 +177,20 @@ impl FrontendState {
         self.shell_message_box.is_some()
             || self.options_dialog.is_some()
             || self.keyboard_dialog.is_some()
+    }
+
+    /// Narrow read-only shell/frontend facts for `Layer::Presentation`.
+    pub(crate) fn presentation_view(
+        &self,
+        mode: crate::app::match_runtime::session::SessionMode,
+    ) -> crate::app::presentation::world::PresentationFrontend<'_> {
+        crate::app::presentation::world::PresentationFrontend {
+            screen: &self.screen,
+            rules_source: crate::app::shell_rules::RulesSource::of(self.shell_route, &self.screen),
+            scroll_text: self.multiplayer_shell_runtime.scroll_text(mode),
+            replays_playing: self.replays.playing(),
+            keyboard_dialog_open: self.keyboard_dialog.is_some(),
+        }
     }
 }
 

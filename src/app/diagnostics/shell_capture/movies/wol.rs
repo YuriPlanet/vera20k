@@ -1188,8 +1188,8 @@ impl WolCapture {
         } {
             // The connection-lost row types itself out on the wall clock.
             let revealed = match_state
-                .match_presentation
-                .message_list
+                .messages
+                .list()
                 .messages()
                 .iter()
                 .all(|message| {
@@ -1206,7 +1206,7 @@ impl WolCapture {
             });
             return Ok(self.phase == WolPhase::Settle(0)
                 && frontend.screen == GameScreen::InGame
-                && match_state.match_presentation.in_game_menu == menu
+                && match_state.menus.in_game_menu() == menu
                 && ran_on
                 && (!matches!(
                     self.target,
@@ -1729,7 +1729,7 @@ fn press_header(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let view = setup_view(
         &state.renderer,
@@ -1753,7 +1753,7 @@ fn press_header(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
@@ -1779,7 +1779,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,

@@ -30,7 +30,7 @@ pub fn touch_hud_state() -> String {
 #[wasm_bindgen]
 pub fn touch_hud_command(json: String) {
     if touch_hud::queue(json) {
-        super::wake();
+        super::host::wake();
     }
 }
 

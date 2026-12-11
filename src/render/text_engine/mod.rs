@@ -395,6 +395,10 @@ impl TextEngine {
         self.atlas.texture()
     }
 
+    pub fn atlas_epoch(&self) -> std::sync::Weak<()> {
+        self.atlas.epoch()
+    }
+
     pub fn begin_frame(&mut self, gpu: Option<(&wgpu::Device, &BatchRenderer)>) {
         self.atlas.begin_frame(gpu);
     }

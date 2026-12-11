@@ -320,19 +320,16 @@ pub(super) fn current_window_line(
     };
     if in_game {
         let text = String::from_utf16_lossy(&line.text);
-        crate::app::input::messages::post_wol_row(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            &text,
         );
+        crate::app::input::messages::post_wol_row(&mut ctx, sounds, &text);
         return true;
     }
     if frontend.shell_route == ShellRoute::NetworkSetup
@@ -348,7 +345,7 @@ pub(super) fn current_window_line(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,

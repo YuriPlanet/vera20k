@@ -92,11 +92,11 @@ pub(crate) fn refresh_string_key_labels(
             dialog.set_languages(choices.clone(), selected.clone());
         }
     }
-    if let Some(page) = match_state.match_presentation.options_page.as_mut() {
+    if let Some(page) = match_state.menus.options_page_mut() {
         page.dialog.set_labels(option_labels);
         page.dialog.set_languages(choices, selected);
         crate::app::input::pause_menu::refresh_in_game_options_labels(
-            &match_state.match_presentation.in_game_options,
+            match_state.match_presentation.in_game_options(),
             &mut page.dialog,
             strings,
         );
@@ -107,7 +107,7 @@ pub(crate) fn refresh_string_key_labels(
         shell_rules,
         strings,
     );
-    crate::app::input::keyboard::refresh_title(frontend, strings);
+    crate::app::input::keyboard::refresh_title(&mut frontend.keyboard_dialog, strings);
     // The login form keeps its status line as resolved text; the rest of
     // that page resolves every frame.
     if let Some(visit) = frontend.wol.as_mut()
@@ -163,16 +163,17 @@ pub(crate) fn clear_typed_codes_for_network_session(
 /// `menu_assets` says the game archives loaded; `details` is the failure.
 /// A `windows` player starts vera20k.exe from a folder of their choosing; the
 /// macOS app and the Linux AppImage keep config.toml in their data folder and
-/// set up the game folder on first launch (`app_bundle`).
+/// set up the game folder on first launch (`app_bundle`), or else ask for the
+/// game in their own game folder (`StartupFiles::copy_game_to`).
 fn shell_error_card(
     windows: bool,
-    files: &crate::app::initialize::StartupFiles,
+    files: &crate::app::startup::StartupFiles,
     menu_assets: bool,
     game_files: Option<&std::path::Path>,
     log_file: Option<&std::path::Path>,
     details: &str,
 ) -> (String, String) {
-    use crate::app::initialize::StartupProblem;
+    use crate::app::startup::StartupProblem;
     use crate::i18n::{tr, tr_fill};
 
     let config = files.config_file.as_deref().map_or_else(
@@ -214,13 +215,21 @@ fn shell_error_card(
             } else {
                 "VERA:GameFilesNotFound"
             });
-            let advice = tr_fill(
-                match windows {
-                    true => "VERA:GameFilesAdviceWindows",
-                    false => "VERA:GameFilesAdviceUnix",
-                },
-                &[("config", &config)],
-            );
+            // The app bundle and the AppImage play a game copied into their
+            // own game folder; the card's buttons open it and start again.
+            let advice = match files.copy_game_to() {
+                Some(folder) => tr_fill(
+                    "VERA:GameFilesAdviceCopy",
+                    &[("own_folder", &folder.display()), ("config", &config)],
+                ),
+                None => tr_fill(
+                    match windows {
+                        true => "VERA:GameFilesAdviceWindows",
+                        false => "VERA:GameFilesAdviceUnix",
+                    },
+                    &[("config", &config)],
+                ),
+            };
             let game_files = game_installation_label(game_files);
             (
                 title,
@@ -634,7 +643,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -698,7 +707,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -765,7 +774,7 @@ impl App {
     /// The teardown every finished scenario shares, the co-op continuation
     /// included, which never reaches Main_Game's shell return.
     pub(crate) fn retire_finished_scenario(state: &mut AppState) {
-        crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+        crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
         // Main_Game48CEBF also retires ScenarioStarted after score Continue;
         // source: original gamemd.exe Main_Game48CCC0 (EBX=0 at48CCD4).
         if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
@@ -773,16 +782,23 @@ impl App {
         }
         // The accepted match owns the socket until either exit path returns
         // it to the visit's shared transport owner, including score Continue.
-        crate::app::lan_service::return_transport(&mut state.frontend, &mut state.match_state);
-        let _ = crate::app::match_runtime::sim_tick::flush_replay_log(state);
+        if let Some(report) = crate::app::lan_service::return_transport(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.live_network,
+            &mut state.match_state.network_quality,
+            &mut state.match_state.session,
+            &mut state.match_state.lan_service,
+        ) {
+            crate::app::shell_wol::keep_network_report(state.frontend.wol.as_mut(), &report);
+        }
+        let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);
         Self::capture_returned_multiplayer_scenario(
             &mut state.frontend,
             &state.match_state.sim_runtime,
         );
         state.match_state.startup.clear();
         state.match_state.scenario_elapsed_clock.reset();
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         // VERA: the match's menus' picture (`prepare_in_game_pictures`).
         state.shell_art.release_in_game_pictures();
     }
@@ -1016,12 +1032,18 @@ impl App {
                     text.push_str("\n\n");
                     text.push_str(&crate::app::mods::start_failed_text(&active.title));
                 }
+                // Open Folder started no file manager (`status_screen`).
+                if let Some(folder) = startup.unopened_folder() {
+                    text.push_str("\n\n");
+                    text.push_str(&crate::i18n::tr_fill(
+                        "VERA:ModsFolderIsHere",
+                        &[("folder", &folder.display())],
+                    ));
+                }
                 (title, text)
             };
-        let buttons = crate::app::frontend::status_screen::shell_error_buttons(
-            startup.asset_import(),
-            process_assets,
-        );
+        let buttons =
+            crate::app::frontend::status_screen::shell_error_buttons(startup, process_assets);
         crate::app::frontend::status_screen::render(
             renderer,
             &frontend.screen,
@@ -1121,30 +1143,14 @@ impl App {
         launcher_audio_available: bool,
         options_profile: &RetailOptionsProfile,
     ) -> crate::ui::main_menu_dialogs::OptionsDialogState {
-        use crate::app::persistence::options::launcher::launcher_dialog_from_profile;
-
-        let labels = Self::launcher_options_labels(shell_route, strings);
-        // The Display list is VERA's own: it reads the screens attached now, so
-        // a screen plugged in or removed since the last launch shows correctly.
-        let displays = crate::app::display_target::current_displays(&platform.window)
-            .iter()
-            .map(|display| display.choice().clone())
-            .collect();
-        let mut dialog = launcher_dialog_from_profile(
-            options_profile,
-            labels,
-            platform.window.fullscreen().is_some(),
-            performance_overlay.is_visible(),
+        crate::app::persistence::options::launcher::launcher_options_from_state(
+            platform,
+            performance_overlay,
+            shell_route,
+            strings,
             launcher_audio_available,
-            displays,
-        );
-        dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
-        // VERA's Output Device list reads the devices plugged in now.
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        read_audio_outputs(&mut dialog, options_profile.audio_output().to_owned());
-        let launch = platform.launch_window.size();
-        dialog.set_launch_window_size((launch.width, launch.height));
-        dialog
+            options_profile,
+        )
     }
 
     /// The Options captions the string table names, in the language in use.
@@ -1152,16 +1158,7 @@ impl App {
         shell_route: ShellRoute,
         strings: &Strings,
     ) -> crate::ui::main_menu_dialogs::options::LauncherOptionsLabels {
-        let mut labels =
-            crate::ui::main_menu_dialogs::options::LauncherOptionsLabels::resolve(&|key| {
-                // The labels' own fallbacks stand in while no table is loaded.
-                strings.table().is_some().then(|| strings.text(key))
-            });
-        // VERA's Esc menu opens Options over a page: the button returns there.
-        if shell_route != ShellRoute::MainMenu {
-            labels.set("GUI:MainMenu", strings.label("GUI:Back", "Back"));
-        }
-        labels
+        crate::app::persistence::options::launcher::launcher_options_labels(shell_route, strings)
     }
 
     pub(crate) fn native_launcher_options_active(
@@ -1200,7 +1197,7 @@ impl App {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -1214,7 +1211,7 @@ impl App {
             )
         });
         for event in events {
-            crate::app::persistence::options::launcher::dispatch_launcher_preview_event(
+            crate::app::persistence::launcher_apply::dispatch_launcher_preview_event(
                 platform,
                 config,
                 renderer,
@@ -1357,7 +1354,7 @@ impl App {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
+                crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
@@ -1458,7 +1455,7 @@ impl App {
         let Some(dialog) = frontend.options_dialog.take() else {
             return;
         };
-        crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
+        crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
             platform,
             config,
             renderer,
@@ -1501,7 +1498,7 @@ impl App {
         dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
         opened: crate::ui::main_menu_dialogs::options::LauncherOptionsPacked,
     ) {
-        crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
+        crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
             platform,
             config,
             renderer,
@@ -1532,8 +1529,8 @@ impl App {
             return;
         };
         let (x, y) = (
-            state.match_state.input.cursor_x as i32,
-            state.match_state.input.cursor_y as i32,
+            state.match_state.input.cursor_x() as i32,
+            state.match_state.input.cursor_y() as i32,
         );
         let layout = shell_layout::launcher_options_layout(
             &state.platform,
@@ -1589,7 +1586,7 @@ impl App {
         let Some(dialog) = frontend.options_dialog.take() else {
             return;
         };
-        crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
+        crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
             platform,
             config,
             renderer,
@@ -1756,16 +1753,7 @@ impl App {
         events: Vec<crate::ui::shell::page::PageEvent>,
         list_click: bool,
     ) -> Vec<crate::ui::shell::page::PageEvent> {
-        use crate::ui::shell::page::PageEvent;
-        let mut rest = Vec::with_capacity(events.len());
-        for event in events {
-            match event {
-                PageEvent::Cue(PageCue::ListClick) if !list_click => {}
-                PageEvent::Cue(cue) => sounds.push(cue.into()),
-                event => rest.push(event),
-            }
-        }
-        rest
+        crate::app::ui_sound::take_page_cues(sounds, events, list_click)
     }
 
     /// A pointer message on the main menu or a menu page, and the dialog
@@ -1793,7 +1781,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -1926,7 +1914,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -2247,7 +2235,28 @@ impl App {
         // Active YR treats a terminated launcher Options pump as an
         // always-apply final result: Apply -> destroy -> one write.
         // Complete that transaction before unrelated shell teardown.
-        crate::app::input::keyboard::prepare_terminal_exit(state);
+        if crate::app::input::keyboard::commit_close(
+            &state.platform.window,
+            &state.config,
+            &mut state.frontend.keyboard_dialog,
+            &mut state.match_state.input,
+            &mut state.match_state.ui_modules,
+            &state.process_assets,
+            crate::app::input::keyboard::KeyboardExit::PumpTerminated,
+        ) == Some(crate::ui::shell::keyboard::KeyboardParent::Launcher)
+        {
+            Self::open_launcher_options_dialog(
+                &mut state.platform,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &mut state.settings,
+            );
+        }
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
             &state.frontend.screen,
@@ -2273,23 +2282,34 @@ impl App {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::pause_menu::on_match_end(
-            &mut state.platform,
-            &state.config,
-            &state.renderer,
-            &mut state.shell_art,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.persistence,
+        if let Some((dialog, opened)) = crate::app::input::pause_menu::on_match_end(
+            &mut state.match_state.sim_runtime,
+            &state.match_state.match_diagnostics,
+            &mut state.match_state.live_network,
+            &mut state.match_state.match_presentation,
+            &mut state.match_state.menus,
             &mut state.settings,
-        );
+        ) {
+            Self::commit_in_game_options_page(
+                &mut state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.persistence,
+                &mut state.settings,
+                dialog,
+                opened,
+            );
+        }
         if crate::app::input::precedence::route_page(
             &state.frontend,
             &state.saved_games,
@@ -2536,7 +2556,7 @@ impl App {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -2730,7 +2750,7 @@ impl App {
                     .single_player_shell_state
                     .load_saved_game_enabled =>
             {
-                let results = Self::open_load_saved_game_page(
+                let sounds = Self::open_load_saved_game_page(
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend,
@@ -2743,7 +2763,19 @@ impl App {
                     &state.persistence.repository,
                     &mut state.saved_games,
                 );
-                Self::apply_saved_game_input(state, results);
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
             }
             Action::LoadSavedGame => {}
             Action::NewCampaign => Self::open_campaign_page(
@@ -3120,7 +3152,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -3149,7 +3181,7 @@ impl App {
 #[cfg(all(test, tests_app))]
 mod status_error_tests {
     use super::shell_error_card;
-    use crate::app::initialize::{StartupFiles, StartupProblem};
+    use crate::app::startup::{StartupFiles, StartupProblem};
     use std::path::Path;
 
     #[test]
@@ -3165,6 +3197,7 @@ mod status_error_tests {
         let files = StartupFiles {
             config_file: crate::util::config::GameConfig::path_for(&launch, &executable).ok(),
             problem: Some(StartupProblem::of_config_load(&error)),
+            own_game_folder: None,
         };
         let _ = std::fs::remove_dir_all(&root);
         let details = format!("{error:#}");
@@ -3176,6 +3209,8 @@ mod status_error_tests {
         let files = StartupFiles {
             config_file: None,
             problem: Some(StartupProblem::Settings(Some("/locked/VERA20k".into()))),
+            // Not asked for while the settings folder stops the launch.
+            own_game_folder: Some("/locked/VERA20k/ra2".into()),
         };
         let (title, text) = shell_error_card(
             true,
@@ -3191,19 +3226,31 @@ mod status_error_tests {
 
     #[test]
     fn the_game_files_card_gives_this_platforms_advice_and_real_paths() {
-        let files = StartupFiles {
+        let mut files = StartupFiles {
             config_file: Some("~/.local/share/VERA20k/config.toml".into()),
             problem: None,
+            own_game_folder: None,
         };
         let log = Path::new("~/.local/share/VERA20k/logs/ra2.log");
         let (title, text) = shell_error_card(false, &files, false, None, Some(log), "missing");
         assert_eq!(title, "Game files not found");
         assert!(!text.contains("vera20k.exe"), "{text}");
+        assert!(!text.contains("Try Again"), "{text}");
         assert!(text.contains("VERA20k/config.toml"), "{text}");
         assert!(text.contains("VERA20k/logs/ra2.log"), "{text}");
 
         let (_, text) = shell_error_card(true, &files, false, None, Some(log), "missing");
         assert!(text.contains("Copy vera20k.exe"), "{text}");
+
+        // The app bundle and the AppImage ask for a copy in their own folder.
+        files.own_game_folder = Some("~/.local/share/VERA20k/ra2".into());
+        let (title, text) = shell_error_card(false, &files, false, None, Some(log), "missing");
+        assert_eq!(title, "Game files not found");
+        assert!(
+            text.contains("press Try Again:\n~/.local/share/VERA20k/ra2"),
+            "{text}"
+        );
+        assert!(text.contains("VERA20k/config.toml"), "{text}");
     }
 
     #[test]
@@ -3214,6 +3261,7 @@ mod status_error_tests {
         let files = StartupFiles {
             config_file: Some("C:/\u{6e38}\u{620f}/config.toml".into()),
             problem: None,
+            own_game_folder: None,
         };
         let details = "Could not load the game archives: IO error reading asset file: \
 \u{7cfb}\u{7edf}\u{627e}\u{4e0d}\u{5230}\u{6307}\u{5b9a}\u{7684}\u{8def}\u{5f84}\u{3002} (os error 3)";
@@ -3227,23 +3275,7 @@ mod status_error_tests {
 /// Fill `dialog`'s Output Device list with the playback devices the system has
 /// now, `saved` being the pick it shows.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn read_audio_outputs(
-    dialog: &mut crate::ui::main_menu_dialogs::OptionsDialogState,
-    saved: String,
-) {
-    use crate::ui::main_menu_dialogs::options::AudioOutputChoice;
-    let (outputs, default) = crate::audio::output_health::list_outputs();
-    let choice = |output: crate::audio::output_health::OutputDevice| AudioOutputChoice {
-        id: output.id,
-        name: output.name,
-        short: output.short,
-    };
-    dialog.set_audio_outputs(
-        outputs.into_iter().map(choice).collect(),
-        default.map(choice),
-        saved,
-    );
-}
+use crate::app::persistence::options::launcher::read_audio_outputs;
 
 /// Every open Options page (the main menu's and the in-game menu's) reads the
 /// playback devices again once a second, so its Output Device list follows a
@@ -3252,15 +3284,12 @@ fn read_audio_outputs(
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn follow_audio_outputs(
     frontend: &mut crate::app::frontend::state::FrontendState,
-    presentation: &mut crate::app::presentation::state::MatchPresentationState,
+    menus: &mut crate::app::input::menus_state::MatchMenusState,
     now_ms: u64,
 ) {
     let dialogs = [
         frontend.options_dialog.as_mut(),
-        presentation
-            .options_page
-            .as_mut()
-            .map(|page| &mut page.dialog),
+        menus.options_page_mut().map(|page| &mut page.dialog),
     ];
     for dialog in dialogs.into_iter().flatten() {
         if dialog.audio_outputs_due(now_ms) {

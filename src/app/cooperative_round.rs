@@ -93,12 +93,12 @@ pub(crate) fn mission_ended(
         .cooperative_score_rows()
         .into_iter()
         .map(|row| CooperativeMissionRow {
-            name: crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            name: crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 row.owner,
@@ -129,17 +129,19 @@ pub(crate) fn mission_ended(
                 .multiplayer_shell_runtime
                 .record_cooperative_win(rows, elapsed_ticks, house)
         {
-            crate::app::input::messages::post_cooperative_save_result(
+            let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_cooperative_save_result(
+                &mut ctx,
                 strings,
                 sounds,
-                settings,
                 saved,
             );
         }
@@ -229,7 +231,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let Some(model) = build_model(
         &state.frontend,
@@ -269,7 +271,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             build_campaign_end(
                 &state.frontend,
@@ -282,7 +284,12 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         .flatten();
     // BC6 keeps the match's route; the shared teardown then finds no match
     // transport to return.
-    crate::app::lan_service::hold_transport_for_continuation(&mut state.match_state);
+    let mode = state.match_state.session_mode();
+    crate::app::lan_service::hold_transport_for_continuation(
+        state.match_state.lan_service.as_mut(),
+        &mut state.match_state.live_network,
+        mode,
+    );
     App::retire_finished_scenario(state);
     if let Err(error) = state.match_state.session.enter_cooperative_round(
         next_map,
@@ -344,8 +351,8 @@ fn build_model(
 ) -> Option<CoopScoreModel> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        match_state.match_presentation.house_color_map(),
         rules,
         strings.table(),
         &computer,
@@ -354,8 +361,8 @@ fn build_model(
         .cooperative_score_rows()
         .into_iter()
         .map(|row| crate::ui::score_shell::ScoreRow {
-            name: crate::app::presentation::house_ui::house_ui_name(
-                match_state,
+            name: crate::app::match_protocol::house_ui::house_ui_name(
+                &match_state.sim_runtime,
                 rules,
                 strings,
                 row.owner,
@@ -376,7 +383,7 @@ fn build_model(
     };
     let time =
         crate::ui::score_shell::format_elapsed(&time_model, &strings.text("TXT_TIME_FORMAT_HOURS"));
-    let side = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let side = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner))
         .and_then(|owner| sim.houses().get(&owner))
@@ -442,8 +449,8 @@ fn build_campaign_end(
     use crate::assets::csf_file::{CsfArg, format_csf};
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        match_state,
+    let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+        match_state.match_presentation.house_color_map(),
         rules,
         strings.table(),
         &computer,
@@ -454,8 +461,8 @@ fn build_campaign_end(
         .take(2)
         .map(|row| {
             (
-                crate::app::presentation::house_ui::house_ui_name(
-                    match_state,
+                crate::app::match_protocol::house_ui::house_ui_name(
+                    &match_state.sim_runtime,
                     rules,
                     strings,
                     row.owner,
@@ -776,7 +783,7 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::shell_lan::append_chat(
                 &state.renderer,
@@ -837,7 +844,7 @@ fn assign(
         .clone();
     let banned = crate::app::shell_network_setup::bans::banned_countries(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         launch.options.bans,
     );
     let resolved = frontend
@@ -901,7 +908,19 @@ fn finish(state: &mut AppState) {
         .and_then(|page| page.campaign_end);
     match campaign_end {
         Some(model) => {
-            crate::app::lan_service::cooperative::release_transport(state);
+            let fallback_name = state
+                .frontend
+                .multiplayer_shell_runtime
+                .local_participant()
+                .name;
+            crate::app::lan_service::cooperative::release_transport(
+                state.platform.focus.window_hidden(),
+                state.match_state.lan_service.as_mut(),
+                state.match_state.live_network.as_mut(),
+                &mut state.match_state.session,
+                &mut state.match_state.sim_runtime,
+                &fallback_name,
+            );
             App::open_campaign_end_page(
                 &state.renderer,
                 &mut state.frontend,
@@ -919,7 +938,19 @@ fn finish(state: &mut AppState) {
 /// Main_Game's return after GameExit: the session toggles persist, then
 /// the mode's shell (LAN: a new BB).
 fn return_to_shell(state: &mut AppState) {
-    crate::app::lan_service::cooperative::release_transport(state);
+    let fallback_name = state
+        .frontend
+        .multiplayer_shell_runtime
+        .local_participant()
+        .name;
+    crate::app::lan_service::cooperative::release_transport(
+        state.platform.focus.window_hidden(),
+        state.match_state.lan_service.as_mut(),
+        state.match_state.live_network.as_mut(),
+        &mut state.match_state.session,
+        &mut state.match_state.sim_runtime,
+        &fallback_name,
+    );
     leave_result(state);
 }
 

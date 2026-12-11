@@ -1,4 +1,3 @@
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
@@ -338,7 +337,9 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
             let mut sim = sim_with(man);
             let rng = sim.scenario_rng.state();
             let flags = ScatterFlags::new(flag("first_bool"), flag("second_bool"));
-            let admitted = sim.infantry_scatter_admitted(1, flags, &rules).unwrap();
+            let admitted = sim
+                .infantry_scatter_admitted_for_test(1, flags, &rules)
+                .unwrap();
             assert_eq!(admitted, flag("gate_admitted"), "{row}");
             assert_eq!(sim.scenario_rng.state(), rng, "{row}");
             assert_eq!(
@@ -350,98 +351,6 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
         }
     }
     assert_eq!(checked, 128);
-}
-
-/// The gates of ReceiveDamage's two Scatter calls against their original
-/// execution (tools/spatial_oracle/infantry_damage_scatter.py): the Infantry
-/// receiver's `Scatter(attacker, 0, 0)` and the Techno tail's
-/// `Scatter(null, 1, 0)`. The human deploy-Doing refusal, a moving Walk
-/// dropping `forced`, mission, Doing table, Fraidycat and the owner/Team gate,
-/// through the production fact reads.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn damage_gates_match_original_execution() {
-    use crate::sim::animation::{Animation, SequenceKind};
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/infantry_damage_scatter.json",
-    ))
-    .unwrap();
-    let mut checked = 0;
-    for row in corpus.as_array().unwrap() {
-        let input = &row["input"];
-        let flag = |name: &str, default: bool| input[name].as_bool().unwrap_or(default);
-        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[General]\nFixture=1\n[InfantryTypes]\n0=E1\n[E1]\nSpeed=4\nFraidycat={}\n\
-             VeteranAbilities={}\nEliteAbilities={}\n[Guard]\nScatter={}\n\
-             [CombatDamage]\nPlayerScatter={}\n",
-            flag("fraidycat", true),
-            if flag("veteran_scatter", false) {
-                "SCATTER"
-            } else {
-                ""
-            },
-            if flag("elite_scatter", false) {
-                "SCATTER"
-            } else {
-                ""
-            },
-            flag("mission_scatter", true),
-            flag("player_scatter", false),
-        )))
-        .unwrap();
-        let mut victim = infantry();
-        victim
-            .mission_leaf
-            .set_infantry_doing_verified(input["doing"].as_i64().unwrap_or(-1) as i32)
-            .unwrap();
-        // Presentation cannot admit or refuse simulation work.
-        victim.animation = Some(Animation::new(SequenceKind::Die1));
-        victim
-            .veterancy
-            .set_rank_for_test(input["rank"].as_u64().unwrap_or(0) as u16 * 100);
-        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Walk);
-        loco.set_walk_destination(flag("moving", false).then(|| DriveCoord::cell(6, 5, 0)));
-        victim.locomotor = Some(loco);
-        set_mission(&mut victim, MissionType::Guard);
-        if flag("target", false) {
-            victim
-                .attack_target
-                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(9)));
-        }
-        if flag("nav", false) {
-            victim
-                .navigation
-                .set_nav_com_for_test(Some(NavTargetRef::cell(9, 9)));
-        }
-        let owner = victim.owner();
-        let type_ref = victim.type_ref();
-        let mut sim = sim_with(victim);
-        crate::sim::team_script_vm::attach(&mut sim);
-        let mut house = HouseState::new(owner, 0, None, flag("human", false), 0, 10);
-        house.set_player_control_for_test(flag("player_control", false));
-        sim.houses.register(house);
-        sim.session.set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(flag(
-                "game_mode_nonzero",
-                true,
-            )),
-        );
-        if flag("team", false) {
-            sim.team_script_vm
-                .vm_mut()
-                .create_team(owner, type_ref, vec![1], 0);
-        }
-        let admitted = sim
-            .infantry_scatter_admitted(
-                1,
-                ScatterFlags::new(flag("forced", false), flag("no_kidding", false)),
-                &rules,
-            )
-            .unwrap();
-        assert_eq!(admitted, row["admitted"].as_bool().unwrap(), "{input}");
-        checked += 1;
-    }
-    assert_eq!(checked, 554);
 }
 
 /// Without both flags, a deploy-family Doing refuses a human owner's man at
@@ -474,7 +383,9 @@ fn deploy_doing_head_refuses_a_human_owner_without_both_flags() {
             sim.session.set_game_mode(
                 crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
             );
-            let admitted = sim.infantry_scatter_admitted(1, flags, &rules).unwrap();
+            let admitted = sim
+                .infantry_scatter_admitted_for_test(1, flags, &rules)
+                .unwrap();
             assert_eq!(admitted, !human, "human={human} flags={flags:?}");
         }
     }

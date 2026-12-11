@@ -5,7 +5,9 @@
 //! destination.
 //! Live tactical Depth32Float remains the only Z authority. wgpu 27 requires
 //! full-size depth copies, so scissored MRT passes snapshot conservative rects
-//! into integer color and float depth scratch while live Z is not attached.
+//! into integer color and depth scratch while live Z is not attached. The depth
+//! scratch is R32Uint holding the float's bits: OpenGL compatibility mode
+//! offers no float colour target, and the bits round-trip exactly.
 //! Terrain edits use dependency waves, in which an edit replays the earlier
 //! edits it overlaps per pixel where it can do so exactly. Read-only Bullet
 //! edits, and read-write intervals that would need more waves, draw in command
@@ -288,7 +290,7 @@ impl TerrainDrawRenderer {
             label: Some("Terrain immutable piece snapshot"),
             entries: &[
                 entry(0, wgpu::TextureSampleType::Uint),
-                entry(1, wgpu::TextureSampleType::Float { filterable: false }),
+                entry(1, wgpu::TextureSampleType::Uint),
             ],
         });
         let webgl = super::gpu::webgl_fallback(device);
@@ -311,7 +313,7 @@ impl TerrainDrawRenderer {
         };
         let snapshot_targets = [
             target(wgpu::TextureFormat::R32Uint),
-            target(wgpu::TextureFormat::R32Float),
+            target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R8Unorm),
         ];
@@ -325,9 +327,9 @@ impl TerrainDrawRenderer {
         // The packed stencil words and candidates stay as its draws left them.
         let packed_snapshot_targets = [
             kept(wgpu::TextureFormat::R32Uint),
-            kept(wgpu::TextureFormat::R32Float),
+            kept(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R32Uint),
-            target(wgpu::TextureFormat::R32Float),
+            target(wgpu::TextureFormat::R32Uint),
         ];
         let snapshot_pipeline = |fragment, layout: &wgpu::PipelineLayout, targets| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -884,7 +886,7 @@ impl TerrainDrawRenderer {
                 .create_view(&Default::default())
         };
         let words = scratch(wgpu::TextureFormat::R32Uint);
-        let scratch_depth = scratch(wgpu::TextureFormat::R32Float);
+        let scratch_depth = scratch(wgpu::TextureFormat::R32Uint);
         let binding = |binding, view| wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::TextureView(view),
@@ -1844,8 +1846,8 @@ fn snapshot_source(webgl: bool) -> String {
                 "var live_depth: texture_2d<f32>;",
             ),
             (
-                "output.depth = textureLoad(live_depth, p, 0);",
-                "output.depth = textureLoad(live_depth, p, 0).r;",
+                "output.depth = bitcast<u32>(textureLoad(live_depth, p, 0));",
+                "output.depth = bitcast<u32>(textureLoad(live_depth, p, 0).r);",
             ),
         ],
     )
@@ -1854,7 +1856,7 @@ fn snapshot_source(webgl: bool) -> String {
 /// WebGL2 read-only reset: the covered pixels' last body and shadow count.
 const WEBGL_READ_ONLY_SNAPSHOT: &str = "struct FallbackReadOnlySnapshot {
     @location(0) word: u32,
-    @location(1) depth: f32,
+    @location(1) depth: u32,
     @location(2) body: u32,
     @location(3) shadows: vec4f,
 };

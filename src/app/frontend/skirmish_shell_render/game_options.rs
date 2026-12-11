@@ -10,7 +10,7 @@ use super::text::button_label_color_for_disabled;
 use super::wol_lobby::POPUP_DEPTHS;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;

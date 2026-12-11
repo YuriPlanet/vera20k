@@ -86,7 +86,8 @@ disabled (`gh workflow list --all` shows its state). By hand:
    ```
 
    Check that it passed and that `https://downloads.vera20k.org/latest.json` names the new
-   version: installed games offer their update from that file. The website's download links
+   version (including `launcher_files` for the desktop launcher's three installers): installed
+   games and desktop launchers offer their update from that signed manifest. The website's download links
    lead to R2 only when that version's signature verifies, and otherwise send players to
    GitHub without an error, so check that each line this prints starts with
    `https://downloads.vera20k.org/releases/vX.Y.Z/`:
@@ -110,11 +111,12 @@ disabled (`gh workflow list --all` shows its state). By hand:
    official build on an ARM64 device (fresh install, game-file import, a match, an update that
    keeps imported files and a save) before publishing it with
    `gh release edit <tag> -R YuriPlanet/vera20k-shell --draft=false --latest`.
-6. In a PR, raise the version in `Cargo.toml`, `src/Cargo.toml`, `android/lib_main/Cargo.toml`,
-   `android/lib_mappic/Cargo.toml` and their four `Cargo.lock` entries, and in the launcher's
-   `integrations/launcher/src-tauri/Cargo.toml` and its entry in that folder's `Cargo.lock`,
-   above the release, and check all ten versions agree. This allows the development build
-   workflow to start again; it refuses a launcher version other than the game's.
+6. In a PR, raise all ten tracked versions (`Cargo.toml`, `src/Cargo.toml`,
+   `android/lib_main/Cargo.toml`, `android/lib_mappic/Cargo.toml` and their four `Cargo.lock`
+   entries, plus `integrations/launcher/src-tauri/Cargo.toml` and its entry in that folder's
+   `Cargo.lock`) above the release with `python -m tools.version_sync --set X.Y.Z`, and verify
+   they agree with `python -m tools.version_sync --check`. This allows the development build
+   workflow to start again; both PR CI and `release.yml` refuse any mismatch.
 
 For example, after publishing `v0.2.0`, main can move to `0.2.1` for future development
 builds while `v0.2.0` remains Latest.

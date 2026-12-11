@@ -4,7 +4,7 @@
 use crate::sim::game_entity::GameEntity;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RenderPose {
+pub struct RenderPose {
     pub screen: [f32; 2],
     pub body: u16,
     pub turret: u16,
@@ -69,7 +69,7 @@ fn fly_bank_direction(
 impl RenderPose {
     /// `entity`'s pose at binary `frame`, its buildings on high terrain
     /// placed as `high_terrain` says.
-    pub(crate) fn read(
+    pub fn read(
         entity: &GameEntity,
         ion_blast_lift: i8,
         frame: u32,

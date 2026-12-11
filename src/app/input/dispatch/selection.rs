@@ -3,20 +3,25 @@
 //! with their voice and action-line policies.
 
 use super::{ORDINARY_SELECTION_VOICE_POLICY, SelectionActionLinePolicy, SelectionVoicePolicy};
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::input::commands::{preferred_local_owner, schedule_command};
+use crate::app::input::commands::CommandBus;
 use crate::app::input::entity_pick::SelectionMutation;
 use crate::app::input::state::MatchInputState;
-use crate::app::match_runtime::sim_host::SimWrite;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
+use crate::app::match_audio::MatchAudioState;
+use crate::app::match_runtime::beacons::BeaconManager;
+use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::ui_sound::UiSounds;
 use crate::sim::command::Command;
 use std::collections::{HashSet, VecDeque};
+
+/// Narrow borrowed owners needed to apply a local selection mutation and
+/// schedule its `Command::Select` (`Layer::Input`).
+pub struct SelectionCtx<'a> {
+    pub input: &'a mut MatchInputState,
+    pub bus: CommandBus<'a>,
+    pub match_audio: &'a mut MatchAudioState,
+    pub beacons: &'a mut BeaconManager,
+    pub show_flash_on_selecting: bool,
+}
 
 /// The modifier bits a hotkey press carries.
 ///
@@ -28,15 +33,15 @@ use std::collections::{HashSet, VecDeque};
 /// looks for a binding of the full chord instead. That is why holding Ctrl to
 /// force-fire and tapping a letter does nothing in retail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct KeyModifiers {
-    pub(crate) shift: bool,
-    pub(crate) ctrl: bool,
-    pub(crate) alt: bool,
+pub struct KeyModifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
 }
 
 impl KeyModifiers {
     #[cfg(feature = "dev-overlays")]
-    pub(super) fn from_modifiers_state(modifiers: winit::keyboard::ModifiersState) -> Self {
+    pub fn from_modifiers_state(modifiers: winit::keyboard::ModifiersState) -> Self {
         Self {
             shift: modifiers.shift_key(),
             ctrl: modifiers.control_key(),
@@ -45,81 +50,81 @@ impl KeyModifiers {
     }
 
     /// No modifier held — the only state in which a bare-key binding fires.
-    pub(crate) fn none(self) -> bool {
+    pub fn none(self) -> bool {
         !self.shift && !self.ctrl && !self.alt
     }
 
-    pub(crate) fn any(self) -> bool {
+    pub fn any(self) -> bool {
         !self.none()
     }
 
-    pub(crate) fn only_shift(self) -> bool {
+    pub fn only_shift(self) -> bool {
         self.shift && !self.ctrl && !self.alt
     }
 
-    pub(crate) fn only_ctrl(self) -> bool {
+    pub fn only_ctrl(self) -> bool {
         self.ctrl && !self.shift && !self.alt
     }
 
-    pub(crate) fn only_alt(self) -> bool {
+    pub fn only_alt(self) -> bool {
         self.alt && !self.shift && !self.ctrl
     }
 
     /// The VERA-internal dev chord. Stock binds nothing to Ctrl+Shift, so it
     /// collides with no retail hotkey.
     #[cfg(any(feature = "dev-overlays", test))]
-    pub(crate) fn dev_chord(self) -> bool {
+    pub fn dev_chord(self) -> bool {
         self.ctrl && self.shift && !self.alt
     }
 }
 
-pub(crate) fn is_shift_held(input: &MatchInputState) -> bool {
-    input.hotkey_modifiers.shift_key()
+pub fn is_shift_held(input: &MatchInputState) -> bool {
+    input.hotkey_modifiers().shift_key()
 }
 
-pub(crate) fn is_ctrl_held(input: &MatchInputState) -> bool {
+pub fn is_ctrl_held(input: &MatchInputState) -> bool {
     // The browser touch HUD's force-fire button holds it for one order.
-    input.hotkey_modifiers.control_key() || input.touch_force_fire
+    input.hotkey_modifiers().control_key() || input.touch_force_fire()
 }
 
 /// Return `true` if either Alt key is currently held.
 ///
 /// Used in order resolution to detect Alt+Ctrl = attack-move (NOT force-fire),
 /// matching gamemd's `What_Action_OnCell` Alt-overrides-Ctrl rule.
-pub(crate) fn is_alt_held(input: &MatchInputState) -> bool {
-    input.hotkey_modifiers.alt_key()
+pub fn is_alt_held(input: &MatchInputState) -> bool {
+    input.hotkey_modifiers().alt_key()
 }
 
 /// [`selected_stable_ids_in_order`] of the match's world and ledger. That walks
 /// every object, so a draw reads this once and hands it to its consumers, and
 /// while the ledger stands as the frame's reconciliation left it
 /// ([`CommittedSelection`]) the ledger is the answer and nothing is walked.
-pub(crate) fn selected_in_order(
-    match_state: &MatchState,
+pub fn selected_in_order(
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Vec<u64> {
-    let input = &match_state.input;
-    let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
+    let sim = sim_runtime.runtime().map(|rt| &rt.simulation);
     let read = || {
         selected_stable_ids_in_order(
             sim,
             rules,
-            &input.selection_order,
-            input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         )
     };
     if let Some(sim) = sim
-        && !input.selection_order_pending
+        && !input.selection_order_pending()
         && input
             .selection_committed
             .as_ref()
-            .is_some_and(|committed| committed.holds(sim, rules, &input.selection_order))
+            .is_some_and(|committed| committed.holds(sim, rules, input.selection_order()))
     {
         debug_assert!(
-            !crate::sim::live_read_check_enabled() || input.selection_order == read(),
+            !crate::sim::live_read_check_enabled() || input.selection_order() == read(),
             "the committed selection ledger differs from the selected objects"
         );
-        return input.selection_order.clone();
+        return input.selection_order().to_vec();
     }
     read()
 }
@@ -129,7 +134,7 @@ pub(crate) fn selected_in_order(
 /// change only inside a frame, which moves the revision, so while both hold
 /// and the ledger is still this one, it lists exactly the selected objects.
 #[derive(Debug)]
-pub(crate) struct CommittedSelection {
+pub struct CommittedSelection {
     rules: Option<u64>,
     revision: u64,
     order: Vec<u64>,
@@ -164,7 +169,7 @@ impl CommittedSelection {
 /// command is queued the ledger is already the newest local state; after the
 /// sim tick, reconciliation trusts the committed selected bits and admits any
 /// lifecycle-transferred selection that was not issued by input.
-pub(crate) fn selected_stable_ids_in_order(
+pub fn selected_stable_ids_in_order(
     sim: Option<&crate::sim::world::Simulation>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     selection_order: &[u64],
@@ -282,22 +287,24 @@ pub(super) fn selection_membership_committed(
 /// Synchronize the app ledger after the due selection commands and lifecycle
 /// removals have committed for this frame. `outputs` are the frame's
 /// lifecycle facts, whose logic Selects enter in call order.
-pub(crate) fn reconcile_selection_order_after_sim(
-    match_state: &mut MatchState,
+pub fn reconcile_selection_order_after_sim(
+    input: &mut MatchInputState,
+    sim_runtime: &mut SimHost,
+    show_flash_on_selecting: bool,
     outputs: &[crate::sim::world::LifecycleOutput],
 ) {
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
-        match_state.input.selection_order.clear();
-        match_state.input.selection_order_pending = false;
-        match_state.input.category_navigation = Default::default();
+    let _ = show_flash_on_selecting;
+    let Some(runtime) = sim_runtime.runtime() else {
+        input.clear_selection_order();
+        input.category_navigation = Default::default();
         // RESIDUAL: native keeps the scope byte B0FE64 from one scenario
         // into the next; a new VERA match starts with an on-screen scope.
-        match_state.input.type_select.reset_scope();
+        input.type_select.reset_scope();
         return;
     };
     let selected = logic_selects(outputs);
     reconcile_selection_order_for_sim(
-        &mut match_state.input,
+        input,
         &runtime.simulation,
         Some(&runtime.resources.rules),
         &selected,
@@ -305,9 +312,9 @@ pub(crate) fn reconcile_selection_order_after_sim(
     // Phobos "Flashing Technos on selecting" sits in ObjectClass::Select
     // (`0x005F46AE`/`0x005F4718`), so the frame's logic Selects flash too.
     #[cfg(feature = "phobos")]
-    if match_state.match_presentation.show_flash_on_selecting
+    if show_flash_on_selecting
         && !selected.is_empty()
-        && let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command)
+        && let Some(runtime) = sim_runtime.write_sim(SimWrite::Command)
     {
         runtime
             .simulation
@@ -329,13 +336,12 @@ pub(super) fn reconcile_selection_order_for_sim(
     let (order, pending) = selection_order_for_world(
         sim,
         rules,
-        &input.selection_order,
-        input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
         logic_selects,
     );
     input.selection_committed = (!pending).then(|| CommittedSelection::of(sim, rules, &order));
-    input.selection_order = order;
-    input.selection_order_pending = pending;
+    input.replace_selection_order(order, pending);
 }
 
 /// Shared reconciliation decision for the live input ledger and a saved
@@ -343,7 +349,7 @@ pub(super) fn reconcile_selection_order_for_sim(
 /// observing a save boundary neither drains nor applies queued commands.
 /// `logic_selects` are the just-finished frame's logic Selects; a save
 /// boundary, between frames, has none.
-pub(crate) fn selection_order_for_world(
+pub fn selection_order_for_world(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     order: &[u64],
@@ -397,32 +403,36 @@ pub(crate) fn selection_order_for_world(
     (reconciled, false)
 }
 
-pub(super) fn apply_selection_mutation(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+pub fn apply_selection_mutation(
+    ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     mutation: SelectionMutation,
     voice_policy: SelectionVoicePolicy,
 ) -> bool {
     if !mutation.clear && mutation.deselect.is_empty() && mutation.select.is_empty() {
         return false;
     }
-    let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
-        return false;
+    let effects = {
+        let Some(sim) = ctx.bus.sim_runtime.runtime().map(|rt| &rt.simulation) else {
+            return false;
+        };
+        let rules = ctx.bus.rules();
+        let current = selected_stable_ids_in_order(
+            Some(sim),
+            rules,
+            ctx.input.selection_order(),
+            ctx.input.selection_order_pending(),
+        );
+        resolve_selection_mutation(
+            sim,
+            rules,
+            current,
+            ctx.input.follow_target(),
+            ctx.input.armed_building_type().is_some(),
+            ctx.input.planning.active(),
+            &mutation,
+        )
     };
-    let current = selected_stable_ids_in_order(
-        Some(sim),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
-    );
     let SelectionMutationEffects {
         ordered,
         successful_adds,
@@ -431,25 +441,17 @@ pub(super) fn apply_selection_mutation(
         follow_target,
         native_selection_mode_reset,
         unselected_all,
-    } = resolve_selection_mutation(
-        sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        current,
-        match_state.input.follow_target,
-        match_state.input.armed_building_type().is_some(),
-        match_state.input.planning.active(),
-        &mutation,
-    );
-    match_state.input.follow_target = follow_target;
+    } = effects;
+    ctx.input.set_follow_target(follow_target);
     // Phobos "Flashing Technos on selecting": the client switch gates the
     // `[AudioVisual] SelectionFlashDuration` the sim's flash owner reads.
     // ObjectClass_Select flashes each newly selected Techno the current player
     // controls (0x005F46AE/0x005F4718); an already-selected object makes no
     // Select call and therefore no flash.
     #[cfg(feature = "phobos")]
-    if match_state.match_presentation.show_flash_on_selecting
+    if ctx.show_flash_on_selecting
         && !successful_adds.is_empty()
-        && let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command)
+        && let Some(runtime) = ctx.bus.sim_runtime.write_sim(SimWrite::Command)
     {
         runtime
             .simulation
@@ -457,43 +459,37 @@ pub(super) fn apply_selection_mutation(
     }
     if unselected_all {
         // Unselect_All's tail, BeaconManager ClearSelection (0x0048DCB8).
-        match_state.match_presentation.beacons.clear_selection();
+        ctx.beacons.clear_selection();
     }
 
     // Select and Unselect_All reset only the selection mode (0x00731D00);
     // nothing but the T and P keys writes the map-scope byte B0FE64.
     if native_selection_mode_reset {
-        match_state
-            .input
+        ctx.input
             .type_select
             .note_successful_selection_mutation(false);
     }
     for id in selection_voice_recipients(
         voice_policy,
-        match_state.input.selection_voice_enabled,
+        ctx.input.selection_voice_enabled(),
         &successful_adds,
         first_select_adds,
         first_attempt_added,
     ) {
-        emit_selection_voice(match_state, *id);
+        emit_selection_voice(
+            ctx.bus.sim_runtime,
+            ctx.match_audio,
+            ctx.input.selection_voice_enabled(),
+            *id,
+        );
     }
-    match_state.input.selection_order = ordered.clone();
-    match_state.input.selection_order_pending = true;
-    match_state.input.guard_zone.disarm();
-    let Some(owner) = preferred_local_owner(match_state) else {
+    ctx.input.replace_selection_order(ordered.clone(), true);
+    ctx.input.guard_zone.disarm();
+    let Some(owner) = ctx.bus.local_owner() else {
         return true;
     };
-    schedule_command(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
+    ctx.bus.schedule(
         sounds,
-        settings,
         &owner,
         Command::Select {
             entity_ids: ordered,
@@ -696,31 +692,15 @@ pub(super) fn selection_voice_recipients(
     }
 }
 
-pub(crate) fn queue_selection_snapshot_command(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+pub fn queue_selection_snapshot_command(
+    ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     selected_ids: Vec<u64>,
     additive: bool,
 ) {
     apply_selection_mutation(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        ctx,
         sounds,
-        settings,
         SelectionMutation {
             clear: !additive,
             select: selected_ids,
@@ -730,33 +710,32 @@ pub(crate) fn queue_selection_snapshot_command(
     );
 }
 
+pub fn unselect_all(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds) {
+    queue_selection_snapshot_command(ctx, sounds, Vec::new(), false);
+}
+
 /// Apply the selection caller's action-line policy.
 ///
 /// Band-box release, click-select and control-group recall all call the
 /// engine's start-timer helper unconditionally, so the freshly selected units
 /// flash their current orders for the 25-frame window. TypeSelect tap preserves
 /// the prior timer instead.
-pub(super) fn apply_selection_action_line_policy(
-    match_state: &mut MatchState,
+pub fn apply_selection_action_line_policy(
+    sim_runtime: &SimHost,
+    target_lines: &mut crate::app::match_runtime::tactical_queries::TargetLineState,
     policy: SelectionActionLinePolicy,
 ) {
-    let Some(frame) = match_state
-        .sim_runtime
+    let Some(frame) = sim_runtime
         .runtime()
-        .map(|rt| &rt.simulation)
-        .map(|sim| sim.session().binary_frame())
+        .map(|rt| rt.simulation.session().binary_frame())
     else {
         return;
     };
-    apply_selection_action_line_policy_at_frame(
-        &mut match_state.match_presentation.target_lines,
-        frame,
-        policy,
-    );
+    apply_selection_action_line_policy_at_frame(target_lines, frame, policy);
 }
 
 pub(super) fn apply_selection_action_line_policy_at_frame(
-    target_lines: &mut crate::app::presentation::target_lines::TargetLineState,
+    target_lines: &mut crate::app::match_runtime::tactical_queries::TargetLineState,
     frame: u32,
     policy: SelectionActionLinePolicy,
 ) {
@@ -766,16 +745,21 @@ pub(super) fn apply_selection_action_line_policy_at_frame(
 }
 
 /// Emit the modeled VoiceSelect side effect for one successful Select call.
-fn emit_selection_voice(match_state: &mut MatchState, entity_id: u64) {
-    let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command) else {
+fn emit_selection_voice(
+    sim_runtime: &mut SimHost,
+    match_audio: &mut MatchAudioState,
+    selection_voice_enabled: bool,
+    entity_id: u64,
+) {
+    let Some(runtime) = sim_runtime.write_sim(SimWrite::Command) else {
         return;
     };
     if let Some(event) = crate::app::match_runtime::sound_dispatch::selection_voice_event(
         &mut runtime.simulation,
         &runtime.resources.rules,
         entity_id,
-        match_state.input.selection_voice_enabled,
+        selection_voice_enabled,
     ) {
-        match_state.match_audio.sound_events.push(event);
+        match_audio.sound_events.push(event);
     }
 }

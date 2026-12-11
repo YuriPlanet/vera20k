@@ -21,7 +21,7 @@ use crate::ui::chat_translation::{ChatLanguage, ChatReply};
 use serde_json::Value;
 use serde_json::json;
 
-pub(super) enum MapIo {
+pub enum MapIo {
     OfficialRulesPack {
         pin: Box<crate::rules::room_inis::OfficialRuleset>,
         mode: String,
@@ -71,7 +71,7 @@ pub(super) enum MapIo {
     },
 }
 
-pub(super) enum Request {
+pub enum Request {
     Map {
         transfer: u64,
         active: std::sync::Weak<()>,
@@ -144,7 +144,7 @@ pub(super) enum Request {
 
 /// How a sign-in proves its name (docs/en/lobby-protocol.md "Accounts"). It
 /// holds a password or a remembered sign-in, so it has no Debug.
-pub(super) enum Credential {
+pub enum Credential {
     /// No password: a guest, or `name_claimed` for an account's name.
     Guest,
     /// A name assigned by Play as Guest, which may be replaced on a collision.
@@ -317,7 +317,7 @@ fn queue_arrivals(
     }
 }
 
-pub(super) enum Response {
+pub enum Response {
     OfficialRulesPack {
         transfer: u64,
         pin: Box<crate::rules::room_inis::OfficialRuleset>,
@@ -439,7 +439,7 @@ pub(super) enum Response {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TranslateFailure {
+pub enum TranslateFailure {
     /// No translator, model failure, budget or limit: try again later.
     Unavailable,
     /// The lobby refused this line or language (400).
@@ -447,8 +447,7 @@ pub(super) enum TranslateFailure {
 }
 
 const MAX_BODY_BYTES: u64 = 1024 * 1024;
-pub(super) const USER_AGENT: &str =
-    concat!("VERA20k/", env!("CARGO_PKG_VERSION"), " multiplayer-client");
+pub(super) use crate::app::lobby_http::USER_AGENT;
 // The server retains1024 events and returns at most256 at a time. Permit
 // concurrent arrivals too, but never release cleanup on a partial history.
 const MAX_CLEANUP_DRAIN_BATCHES: usize = 8;
@@ -466,13 +465,13 @@ const LOBBY_LOST_POLLS: u8 = 6;
 /// too, since a browser cannot set the User-Agent released games name it in.
 /// The browser's gateway forwards only the headers it lists
 /// (tools/wasm/gateway/server.mjs).
-fn sign_in_headers(changes: &str) -> [(&'static str, String); 7] {
+fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String); 7] {
     [
-        ("Vera-Version", env!("CARGO_PKG_VERSION").to_owned()),
         (
-            "Vera-Build",
-            crate::app::shell_network_setup::agreement::version(),
+            "Vera-Version",
+            crate::app::lobby_http::CLIENT_VERSION.to_owned(),
         ),
+        ("Vera-Build", build_version.to_owned()),
         ("Vera-Quick-Match", "1".to_owned()),
         ("Vera-Host-Handover", "1".to_owned()),
         ("Vera-Watch-AI", "1".to_owned()),
@@ -595,7 +594,7 @@ fn plain_message(value: Option<&Value>) -> Option<String> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CommandFailure {
+pub enum CommandFailure {
     Retryable,
     Rejected(u32),
     AlreadyFinished,
@@ -609,7 +608,7 @@ pub(super) enum CommandFailure {
 }
 
 impl CommandFailure {
-    pub(super) fn wol_code(self) -> u32 {
+    pub fn wol_code(self) -> u32 {
         match self {
             Self::Rejected(code) => code,
             _ => 0x8000_4005,
@@ -632,7 +631,7 @@ impl RequestFailure {
             // The host kicked this player from the room within five minutes.
             Some("room_kept_out") if status == 403 => Self::ChannelRejected {
                 status,
-                code: crate::app::shell_wol::lobby::KEPT_OUT_JOIN_ERROR,
+                code: crate::app::services_protocol::KEPT_OUT_JOIN_ERROR,
             },
             Some("room_full") if status == 409 => Self::ChannelRejected {
                 status,
@@ -640,7 +639,7 @@ impl RequestFailure {
             },
             Some("name_unavailable") if status == 409 => Self::ChannelRejected {
                 status,
-                code: crate::app::shell_wol::lobby::ROOM_NAME_TAKEN,
+                code: crate::app::services_protocol::ROOM_NAME_TAKEN,
             },
             Some("room_unavailable") if status == 409 => Self::ChannelRejected {
                 status,
@@ -652,7 +651,7 @@ impl RequestFailure {
             // (docs/en/lobby-protocol.md "Watching").
             Some("watchers_full") if status == 409 => Self::ChannelRejected {
                 status,
-                code: crate::app::shell_wol::lobby::WATCHERS_FULL,
+                code: crate::app::services_protocol::WATCHERS_FULL,
             },
             Some("invalid_options") if status == 400 => Self::InvalidOptions,
             Some("stale_revision") if status == 409 => Self::StaleRevision,
@@ -740,12 +739,12 @@ impl RequestFailure {
             Self::AlreadyFinished if operation == "finish" => CommandFailure::AlreadyFinished,
             // `watch` of a match that ended or that this player may not watch.
             Self::AlreadyFinished if operation == "watch" => {
-                CommandFailure::Rejected(crate::app::shell_wol::lobby::WATCH_UNKNOWN_MATCH)
+                CommandFailure::Rejected(crate::app::services_protocol::WATCH_UNKNOWN_MATCH)
             }
             // Only a refused `watch` says why; other commands get the plain
             // refusal below.
             Self::MatchActive if operation == "watch" => {
-                CommandFailure::Rejected(crate::app::shell_wol::lobby::WATCH_MATCH_ACTIVE)
+                CommandFailure::Rejected(crate::app::services_protocol::WATCH_MATCH_ACTIVE)
             }
             Self::ChannelRejected { code, .. } => CommandFailure::Rejected(*code),
             Self::InvalidOptions => CommandFailure::InvalidOptions,
@@ -774,6 +773,7 @@ impl RequestFailure {
 
 struct Client {
     stopping: Arc<AtomicBool>,
+    build_version: String,
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     agent: ureq::Agent,
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -866,6 +866,7 @@ impl Client {
     /// A client on its transport before any sign-in.
     fn new(
         stopping: Arc<AtomicBool>,
+        build_version: String,
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         agent: ureq::Agent,
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -875,6 +876,7 @@ impl Client {
     ) -> Self {
         Self {
             stopping,
+            build_version,
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             agent,
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -900,6 +902,7 @@ impl Client {
     fn sibling(&self) -> Self {
         Self::new(
             Arc::clone(&self.stopping),
+            self.build_version.clone(),
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             self.agent.clone(),
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1025,7 +1028,7 @@ impl Client {
                 // game does not say so, and its gateway would not forward it
                 // (FORWARDED_HEADERS), so its matches stay on one relay.
                 request = request.header("Vera-Relay-Federation", "1");
-                for (name, value) in sign_in_headers(&self.changes) {
+                for (name, value) in sign_in_headers(&self.build_version, &self.changes) {
                     request = request.header(name, value);
                 }
             }
@@ -1098,6 +1101,7 @@ fn spawn_translator(client: &Client, output: &Sender<Response>) -> Option<Sender
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(super) fn run(
     base: String,
+    build_version: String,
     input: Receiver<Request>,
     output: Sender<Response>,
     stopping: Arc<AtomicBool>,
@@ -1109,7 +1113,7 @@ pub(super) fn run(
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(12)))
         .build();
-    let client = Client::new(stopping, config.into(), base);
+    let client = Client::new(stopping, build_version, config.into(), base);
     let translator = spawn_translator(&client, &output);
     run_loop(client, input, output, translator);
 }
@@ -1130,7 +1134,7 @@ macro_rules! platform_await {
     };
 }
 
-mod map_io;
+pub mod map_io;
 
 macro_rules! serial_driver {
     ($($asynchronous:tt)?) => {
@@ -1682,9 +1686,9 @@ mod stream;
 pub(super) use browser::{RequestOwner, start as start_browser};
 
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-pub(in crate::app::shell_wol) use browser::browser_stats;
+pub use browser::browser_stats;
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
 
@@ -1710,6 +1714,7 @@ mod tests {
     fn test_client() -> Client {
         Client::new(
             Arc::new(AtomicBool::new(false)),
+            "test-build".into(),
             ureq::Agent::new_with_defaults(),
             String::new(),
         )
@@ -1745,12 +1750,12 @@ mod tests {
         let kept_out = RequestFailure::response(403, br#"{"error":{"code":"room_kept_out"}}"#);
         assert_eq!(
             kept_out.command_failure("join"),
-            CommandFailure::Rejected(crate::app::shell_wol::lobby::KEPT_OUT_JOIN_ERROR)
+            CommandFailure::Rejected(crate::app::services_protocol::KEPT_OUT_JOIN_ERROR)
         );
         let taken = RequestFailure::response(409, br#"{"error":{"code":"name_unavailable"}}"#);
         assert_eq!(
             taken.command_failure("create"),
-            CommandFailure::Rejected(crate::app::shell_wol::lobby::ROOM_NAME_TAKEN)
+            CommandFailure::Rejected(crate::app::services_protocol::ROOM_NAME_TAKEN)
         );
         let full = RequestFailure::response(409, br#"{"error":{"code":"room_full"}}"#);
         assert_eq!(
@@ -1908,7 +1913,7 @@ mod tests {
         let stopping = Arc::new(AtomicBool::new(false));
         let worker = {
             let stopping = Arc::clone(&stopping);
-            std::thread::spawn(move || run(base, input, output, stopping))
+            std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
         };
         let next = || responses.recv_timeout(Duration::from_secs(10)).unwrap();
         let sign_in = |attempt| Request::OpenSession {
@@ -2104,7 +2109,7 @@ mod tests {
         let worker = {
             let stopping = Arc::clone(&stopping);
             let base = format!("http://{address}");
-            std::thread::spawn(move || run(base, input, output, stopping))
+            std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
         };
         requests
             .send(Request::AdoptSession {
@@ -2160,6 +2165,7 @@ mod tests {
         let client = || {
             Client::new(
                 Arc::new(AtomicBool::new(false)),
+                "test-build".into(),
                 ureq::Agent::new_with_defaults(),
                 format!("http://{address}"),
             )
@@ -2245,7 +2251,7 @@ mod tests {
         let worker = {
             let stopping = Arc::clone(&stopping);
             let base = format!("http://{address}");
-            std::thread::spawn(move || run(base, input, output, stopping))
+            std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
         };
         let signed_in = |attempt| loop {
             match responses.recv_timeout(Duration::from_secs(10)).unwrap() {

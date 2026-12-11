@@ -85,7 +85,7 @@ fn original_cannon_launch_motion_and_live_bridge_draw_form_one_production_chain(
         Some(launch::LaunchSpeedProjectile {
             rot: kind.rot,
             floater: kind.floater,
-            gravity: kind.gravity(),
+            gravity: kind.gravity(rules.phobos()),
         }),
         rules.general.gravity,
         launch::fireat_launch_distance(origin, target, false),
@@ -108,7 +108,11 @@ fn original_cannon_launch_motion_and_live_bridge_draw_form_one_production_chain(
         vertical: kind.vertical,
         heading: None,
         arcing: kind.arcing,
-        gravity: projectile_gravity(rules.general.gravity, kind.gravity(), kind.floater),
+        gravity: projectile_gravity(
+            rules.general.gravity,
+            kind.gravity(rules.phobos()),
+            kind.floater,
+        ),
         high_root: launch::high_arc_root(weapon.lobber, origin, Some(target)),
         voxel_downward: None,
         building_pitch_height: None,

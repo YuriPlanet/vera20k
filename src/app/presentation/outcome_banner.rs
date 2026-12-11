@@ -11,31 +11,31 @@
 //! slots per game load (`Game_LoadUI_LoadSideData` 0x1002F4A0), each slot
 //! falling back to the literal file on its own.
 
-use crate::app::match_runtime::scenario_exit::ScenarioExitCascade;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
+use crate::app::outcome_banner_art::OutcomeBannerArt;
+use crate::app::outcome_banner_art::centered_origin;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
-use crate::assets::{asset_manager::AssetManager, pal_file::Palette, shp_file::ShpFile};
+use crate::assets::asset_manager::AssetManager;
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
-use crate::render::shell_ui_style_assets::{decode_ui_shp, ui_art_candidates};
 use crate::sim::house_state::HouseOutcomeKind;
 use crate::ui::game_screen::GameScreen;
 
 /// The verdict in the last battlefield picture handed off for presentation.
 #[derive(Default)]
-pub(crate) struct OutcomeBannerPresentation {
+pub struct OutcomeBannerPresentation {
     last_presented: Option<HouseOutcomeKind>,
 }
 
 impl OutcomeBannerPresentation {
-    pub(crate) fn record_presented(&mut self, verdict: Option<HouseOutcomeKind>) {
+    pub fn record_presented(&mut self, verdict: Option<HouseOutcomeKind>) {
         self.last_presented = verdict;
     }
 
-    pub(crate) fn hold_on_exit(
+    pub fn hold_on_exit(
         &self,
         verdict: HouseOutcomeKind,
         custom_banner: bool,
@@ -43,175 +43,6 @@ impl OutcomeBannerPresentation {
     ) -> bool {
         custom_banner || (visible_skirmish && self.last_presented != Some(verdict))
     }
-}
-
-struct Frame {
-    size: [u32; 2],
-    offset: [u16; 2],
-    atlas_x: u32,
-}
-
-/// Process-lifetime GRFXTXT art. The frames retain SHP header coordinates.
-pub(crate) struct OutcomeBannerArt {
-    texture: BatchTexture,
-    canvas: [i32; 2],
-    atlas: [u32; 2],
-    frames: Vec<Frame>,
-}
-
-/// InitGame52C1EF..52C302's literal overlay files.
-const STOCK_IMAGE: &str = "GRFXTXT.SHP";
-const STOCK_PALETTE: &str = "GRFXTXT.PAL";
-
-impl OutcomeBannerArt {
-    pub(crate) fn build(
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        assets: &AssetManager,
-    ) -> Option<Self> {
-        Self::build_slots(gpu, batch, assets, None, None)
-    }
-
-    /// `Game_LoadUI_LoadSideData` (`0x1002F4A0`) hands the local side's
-    /// `GraphicalText.Image=` / `.Palette=` to the slot writer at `0x1002ECC0`,
-    /// and the draw resolves each slot through `0x1002DF10` / `0x1002DF00`,
-    /// which answer InitGame's literal surface whenever that slot is unset or
-    /// never loaded. Each slot therefore falls back on its own.
-    pub(crate) fn build_for_side(
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        assets: &AssetManager,
-        image: Option<&str>,
-        palette: Option<&str>,
-    ) -> Option<Self> {
-        Self::build_slots(gpu, batch, assets, image, palette)
-    }
-
-    fn build_slots(
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        assets: &AssetManager,
-        image: Option<&str>,
-        palette: Option<&str>,
-    ) -> Option<Self> {
-        // A named image that will not parse falls back to InitGame's literal
-        // surface, which is what the native slot lookup does.
-        Self::build_exact(gpu, batch, assets, image.unwrap_or(STOCK_IMAGE), palette)
-            .or_else(|| Self::build_exact(gpu, batch, assets, STOCK_IMAGE, palette))
-    }
-
-    /// One named SHP/PAL pair, no fallback: the country cards
-    /// (`[EndGameScreens]`) must never quietly show the retail banner instead.
-    fn build_exact(
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        assets: &AssetManager,
-        image: &str,
-        palette: Option<&str>,
-    ) -> Option<Self> {
-        let texture_limit = gpu.device().limits().max_texture_dimension_2d;
-        let (shp, atlas_width, atlas_height) =
-            ui_art_candidates(assets, image).find_map(|asset| {
-                let shp = if assets.mod_selected() {
-                    decode_ui_shp(asset.bytes).ok()?
-                } else {
-                    ShpFile::from_bytes(asset.bytes).ok()?
-                };
-                // 6D4E8D sign-extends the SHP frame count. The invalid-count
-                // branch uses text.
-                if (shp.frames.len() as i16) <= 0 {
-                    return None;
-                }
-                let width = shp
-                    .frames
-                    .iter()
-                    .map(|frame| u32::from(frame.frame_width))
-                    .sum::<u32>();
-                let height = shp
-                    .frames
-                    .iter()
-                    .map(|frame| u32::from(frame.frame_height))
-                    .max()?;
-                if width == 0 || height == 0 || width.max(height) > texture_limit {
-                    return None;
-                }
-                log::debug!("Outcome banner {image} resolved from {}", asset.source);
-                Some((shp, width, height))
-            })?;
-        //6D4E20 draws the frame with CC_Draw_Shape SHAPE_NORMAL through the
-        //GRFXTXT ConvertClass: the shared palette conversion, index 0 skipped.
-        let palette_for = |name| {
-            ui_art_candidates(assets, name).find_map(|asset| Palette::from_bytes(asset.bytes).ok())
-        };
-        let palette = palette
-            .and_then(palette_for)
-            .or_else(|| palette_for(STOCK_PALETTE))?;
-        let mut rgba = vec![0; atlas_width.checked_mul(atlas_height)?.checked_mul(4)? as usize];
-        let mut x = 0;
-        let mut frames = Vec::with_capacity(shp.frames.len());
-        for (index, frame) in shp.frames.iter().enumerate() {
-            let pixels = shp.frame_to_rgba(index, &palette).ok()?;
-            let width = u32::from(frame.frame_width);
-            let height = u32::from(frame.frame_height);
-            for row in 0..height {
-                for col in 0..width {
-                    let from = ((row * width + col) * 4) as usize;
-                    let to = ((row * atlas_width + x + col) * 4) as usize;
-                    let pixel: [u8; 4] = pixels[from..from + 4].try_into().ok()?;
-                    //52C235..52C283 shifts raw PAL bytes then48E740 binds
-                    //the converter. Reuse the enrolled RGB565 presentation
-                    //boundary shared by native sidebar/loading surfaces.
-                    rgba[to..to + 4].copy_from_slice(
-                        &crate::render::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION
-                            .quantize_rgba8(pixel),
-                    );
-                }
-            }
-            frames.push(Frame {
-                size: [width, height],
-                offset: [frame.frame_x, frame.frame_y],
-                atlas_x: x,
-            });
-            x += width;
-        }
-        Some(Self {
-            texture: batch.create_texture(gpu, &rgba, atlas_width, atlas_height),
-            canvas: [i32::from(shp.width as i16), i32::from(shp.height as i16)],
-            atlas: [atlas_width, atlas_height],
-            frames,
-        })
-    }
-
-    pub(crate) fn texture(&self) -> &BatchTexture {
-        &self.texture
-    }
-
-    fn quad(&self, index: usize, view: [i32; 2], camera: [f32; 2]) -> Option<SpriteInstance> {
-        let frame = self.frames.get(index)?;
-        let origin = centered_origin(view, self.canvas);
-        Some(SpriteInstance {
-            position: [
-                origin[0] as f32 + f32::from(frame.offset[0]) + camera[0],
-                origin[1] as f32 + f32::from(frame.offset[1]) + camera[1],
-            ],
-            size: frame.size.map(|value| value as f32),
-            uv_origin: [frame.atlas_x as f32 / self.atlas[0] as f32, 0.0],
-            uv_size: [
-                frame.size[0] as f32 / self.atlas[0] as f32,
-                frame.size[1] as f32 / self.atlas[1] as f32,
-            ],
-            depth: 0.00022,
-            tint: [1.0; 3],
-            alpha: 1.0,
-            ..Default::default()
-        })
-    }
-}
-
-fn centered_origin(view: [i32; 2], canvas: [i32; 2]) -> [i32; 2] {
-    //6D4E99..6D4EB7 uses signed subtraction/division toward zero. Negative
-    //origins crop against the tactical rectangle, never fit/scale the shape.
-    std::array::from_fn(|axis| view[axis].wrapping_sub(canvas[axis]) / 2)
 }
 
 /// The local country's own win/lose card (`[EndGameScreens]`), drawn into the
@@ -223,13 +54,13 @@ fn centered_origin(view: [i32; 2], canvas: [i32; 2]) -> [i32; 2] {
 /// viewport instead of being cropped by it. One picture per outcome, built
 /// once per match; a country that names neither half answers `None` and the
 /// retail banner stays.
-pub(crate) struct EndGameBanner {
+pub struct EndGameBanner {
     victory: Option<OutcomeBannerArt>,
     defeat: Option<OutcomeBannerArt>,
 }
 
 impl EndGameBanner {
-    pub(crate) fn build(
+    pub fn build(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         assets: &AssetManager,
@@ -275,27 +106,9 @@ impl EndGameBanner {
     }
 }
 
-/// The verdict the exit router took. Only the country card reads it alone:
-/// the card goes up when the router takes the result.
-fn router_verdict(scenario_exit: &Option<ScenarioExitCascade>) -> Option<HouseOutcomeKind> {
-    scenario_exit.as_ref()?.verdict()
-}
-
-/// The result the banner shows, from the frame the House is flagged.
-///
-/// Native sets the text once, at Flag time (FlagWin4FC9E0 calls
-/// `Tactical SetScreenText 6D4DB0` at 4FCB5D/4FCB9A, FlagLose4FCBD0 at
-/// 4FCD46/4FCD83), and the text outlives the rest of the sequence. The House
-/// flag does not: House4F8657 clears Won when the whole-Vox wait ends
-/// (`complete_outcome`), before Main_Game routes the result, while
-/// 4F8780..4F87BB keeps Lost. So the banner reads the router's verdict, then
-/// [`sim_outcome`] — the result the simulation already published.
-///
-/// Nothing is withheld while the losing commander's clip plays: the card is
-/// the verdict from the kill frame on, exactly as the native text is, and it
-/// stays on screen through the clip until the score page takes the picture.
-fn local_outcome(match_state: &MatchState) -> Option<HouseOutcomeKind> {
-    router_verdict(&match_state.scenario_exit)
+fn local_outcome(match_state: PresentationMatch<'_>) -> Option<HouseOutcomeKind> {
+    match_state
+        .scenario_exit_verdict()
         .or_else(|| sim_outcome(&match_state.sim_runtime.presentation()?.simulation))
 }
 
@@ -316,7 +129,7 @@ fn sim_outcome(sim: &crate::sim::world::Simulation) -> Option<HouseOutcomeKind> 
 /// `GRFXTXT` atlas while they carried the card's size and offsets, which is a
 /// garbled picture rather than a missing one.
 pub(crate) fn active_art<'a>(
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     options_profile: &RetailOptionsProfile,
 ) -> Option<&'a OutcomeBannerArt> {
     if !options_profile.custom_end_game_banner() {
@@ -341,10 +154,10 @@ pub(crate) fn active_art<'a>(
     let kind = local_outcome(match_state)?;
     match_state
         .match_presentation
-        .end_game_banner
-        .as_ref()?
+        .atlases().end_game_banner()
+        ?
         .art(kind)
-        .filter(|art| art.frames.first().is_some() && art.canvas[0] > 0 && art.canvas[1] > 0)
+        .filter(|art| art.has_usable_art())
 }
 
 /// The atlas the outcome pass must bind: whichever picture [`instances`] is
@@ -352,52 +165,16 @@ pub(crate) fn active_art<'a>(
 /// `GRFXTXT` slot.
 pub(crate) fn texture<'a>(
     outcome_banner_art: &'a Option<OutcomeBannerArt>,
-    match_state: &'a MatchState,
+    match_state: PresentationMatch<'a>,
     options_profile: &RetailOptionsProfile,
 ) -> Option<&'a BatchTexture> {
     active_art(match_state, options_profile)
         .or(match_state
             .match_presentation
-            .outcome_banner_side_art
-            .as_ref())
+            .atlases().outcome_banner_side_art()
+            )
         .or(outcome_banner_art.as_ref())
         .map(OutcomeBannerArt::texture)
-}
-
-impl OutcomeBannerArt {
-    /// Fit the whole picture inside the tactical viewport and centre it.
-    /// Retail's frames are already the size of their slot and keep
-    /// [`Self::quad`]'s native crop; a country card is a full-screen
-    /// composition and must not lose its edges to the sidebar.
-    fn fit_quad(&self, view: [i32; 2], camera: [f32; 2]) -> Option<SpriteInstance> {
-        let frame = self.frames.first()?;
-        if self.canvas[0] <= 0 || self.canvas[1] <= 0 || view[0] <= 0 || view[1] <= 0 {
-            return None;
-        }
-        let scale = (view[0] as f32 / self.canvas[0] as f32)
-            .min(view[1] as f32 / self.canvas[1] as f32)
-            .min(1.0);
-        if scale <= 0.0 {
-            return None;
-        }
-        let size = [self.canvas[0] as f32 * scale, self.canvas[1] as f32 * scale];
-        Some(SpriteInstance {
-            position: [
-                (view[0] as f32 - size[0]) / 2.0 + f32::from(frame.offset[0]) * scale + camera[0],
-                (view[1] as f32 - size[1]) / 2.0 + f32::from(frame.offset[1]) * scale + camera[1],
-            ],
-            size,
-            uv_origin: [frame.atlas_x as f32 / self.atlas[0] as f32, 0.0],
-            uv_size: [
-                frame.size[0] as f32 / self.atlas[0] as f32,
-                frame.size[1] as f32 / self.atlas[1] as f32,
-            ],
-            depth: 0.00022,
-            tint: [1.0; 3],
-            alpha: 1.0,
-            ..Default::default()
-        })
-    }
 }
 
 fn result_view(kind: HouseOutcomeKind, campaign: bool) -> (usize, &'static str) {
@@ -409,7 +186,7 @@ fn result_view(kind: HouseOutcomeKind, campaign: bool) -> (usize, &'static str) 
     }
 }
 
-pub(crate) fn visible_verdict(match_state: &MatchState) -> Option<HouseOutcomeKind> {
+pub fn visible_verdict(match_state: PresentationMatch<'_>) -> Option<HouseOutcomeKind> {
     if match_state
         .sim_runtime
         .presentation()
@@ -461,7 +238,7 @@ pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     outcome_kind: HouseOutcomeKind,
@@ -523,7 +300,7 @@ fn banner_quad(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     outcome_kind: HouseOutcomeKind,
@@ -560,8 +337,7 @@ fn banner_quad(
     }
     if let Some(quad) = match_state
         .match_presentation
-        .outcome_banner_side_art
-        .as_ref()
+        .atlases().outcome_banner_side_art()
         .or(renderer.outcome_banner_art.as_ref())
         .and_then(|art| art.quad(frame, view, camera))
     {
@@ -659,6 +435,7 @@ mod tests {
 
     #[test]
     fn retail_result_art_is_bound_as_native_ui_shp_and_palette() {
+        use crate::assets::{pal_file::Palette, shp_file::ShpFile};
         let Some((_directory, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
         };

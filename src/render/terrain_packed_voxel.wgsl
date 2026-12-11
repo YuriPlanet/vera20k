@@ -5,7 +5,7 @@
 // Unit 0073B140 resolves the entire indexed cache once, after layer composition.
 // Translucent tinted slots forward to plain copies; keep the colour-word OR
 // with the ordinary resolver, as BlitPolicy::ors_colour_word requires (reading).
-struct PackedSource { @location(0) word: u32, @location(1) candidate: f32 };
+struct PackedSource { @location(0) word: u32, @location(1) candidate: u32 };
 @fragment
 fn fs_packed(input: VertexOutput) -> PackedSource {
     if ((input.fx_flags & 128u) != 0u && input.world_pos.y >= input.sinking_row) { discard; }
@@ -17,5 +17,5 @@ fn fs_packed(input: VertexOutput) -> PackedSource {
     if (u32(input.fx_params.y) & 6u) == 0u {
         word = native_colour_word(word, index, input.palette_light);
     }
-    return PackedSource(word | 0x10000u, f32(native_candidate(input)));
+    return PackedSource(word | 0x10000u, bitcast<u32>(f32(native_candidate(input))));
 }

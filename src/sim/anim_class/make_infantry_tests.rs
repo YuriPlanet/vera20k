@@ -362,7 +362,7 @@ fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
     // the anim at the centre marks slot 0.
     sim.substrate
         .raw_cell_occupation
-        .mark_ground_infantry(3, 3, 1 << 2, house);
+        .mark_ground_infantry_for_test(3, 3, 1 << 2, house);
     let on_map = AnimWorldCoord {
         x: 3 * 256 + 128,
         y: 3 * 256 + 128,

@@ -4,12 +4,9 @@
 //! that reads or writes it stays behind the same `cfg`, and a build without
 //! it carries an empty field.
 
-/// The opt-in trainer's state.
-#[cfg(feature = "debug-tools")]
+/// The opt-in offline trainer's state (always compiled, disabled by default;
+/// per-entity event logging inside it remains behind `debug-tools`).
 pub type DebugTools = crate::sim::cheats::DebugToolsState;
-/// Builds without the debug tools keep no trainer state.
-#[cfg(not(feature = "debug-tools"))]
-pub type DebugTools = ();
 
 /// The warhead Phobos is reflecting right now.
 pub(crate) type ReflectedWarhead = Option<crate::sim::intern::InternedId>;
@@ -39,10 +36,7 @@ pub(crate) type HouseAiActivationOrderTestTrace = Vec<super::HouseAiActivationOr
 pub(crate) type HouseAiActivationOrderTestTrace = ();
 
 /// Phobos's per-warhead animation counters.
-#[cfg(feature = "phobos")]
 pub(crate) type WarheadAnimRuntime = crate::sim::warhead_anim::WarheadAnimRuntime;
-#[cfg(not(feature = "phobos"))]
-pub(crate) type WarheadAnimRuntime = ();
 
 /// The refinery unload gates tests record.
 #[cfg(any(test, feature = "test-support"))]

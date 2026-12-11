@@ -78,11 +78,11 @@ const PINCH_DEADBAND: f64 = 0.06;
 const MAX_SYNTHETICS: usize = 3;
 
 /// Synthetic events for one touch, in dispatch order.
-pub(crate) type TouchSynthetics = [Option<WindowEvent>; MAX_SYNTHETICS];
+pub type TouchSynthetics = [Option<WindowEvent>; MAX_SYNTHETICS];
 
 /// One touch translated into what the app should do with it.
 #[derive(Debug, Default)]
-pub(crate) struct TouchOutput {
+pub struct TouchOutput {
     /// Mouse events to dispatch, in order.
     pub events: TouchSynthetics,
     /// One step of a two-finger pan and pinch. `None` outside one.
@@ -90,22 +90,8 @@ pub(crate) struct TouchOutput {
     /// The touch HUD's long press, the finger resting where it landed: the
     /// caller shows what is under it or starts the select box there
     /// ([`TouchMouseMapper::begin_held_box`]). Never without the HUD.
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD reads it")
-    )]
     pub held: bool,
     /// The touch HUD's tap: a lone finger's quick release that clicked.
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD reads it")
-    )]
     pub tapped: bool,
 }
 
@@ -114,7 +100,7 @@ pub(crate) struct TouchOutput {
 /// zooms by the change in their spread, so both fingers stay on the map
 /// points they started on (VERA; gamemd has no touch or world zoom).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Pinch {
+pub struct Pinch {
     /// The fingers' centroid when the second one landed: where the gesture
     /// started, which decides whether it moves the map at all.
     pub origin: PhysicalPosition<f64>,
@@ -169,7 +155,7 @@ enum Gesture {
 
 /// Translates winit touch events into the synthetic mouse events they mean.
 #[derive(Debug)]
-pub(crate) struct TouchMouseMapper {
+pub struct TouchMouseMapper {
     /// Tracked fingers, oldest first — the survivor of a broken multi-finger
     /// gesture re-anchors from the oldest.
     fingers: [Option<Finger>; MAX_FINGERS],
@@ -192,7 +178,7 @@ pub(crate) struct TouchMouseMapper {
 }
 
 impl TouchMouseMapper {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             fingers: [None, None],
             gesture: Gesture::Pending,
@@ -206,28 +192,14 @@ impl TouchMouseMapper {
 
     /// Whether the next touch plays the browser touch HUD's gestures; the
     /// caller sets it as that finger lands.
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD sets it")
-    )]
-    pub(crate) fn set_touch_hud(&mut self, hud: bool) {
+    pub fn set_touch_hud(&mut self, hud: bool) {
         self.hud = hud;
     }
 
     /// The touch HUD's long press on empty ground draws the select box from
     /// where the finger landed: press the left button there, as a drag does.
     /// Anything else ends the press ([`Self::end_held`]).
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD sets it")
-    )]
-    pub(crate) fn begin_held_box(&mut self, device_id: DeviceId) -> TouchSynthetics {
+    pub fn begin_held_box(&mut self, device_id: DeviceId) -> TouchSynthetics {
         if self.gesture != Gesture::Held {
             return none();
         }
@@ -247,14 +219,7 @@ impl TouchMouseMapper {
     /// touch event comes while it rests, so the caller asks each frame. Returns
     /// where the finger landed once the press is long enough, as
     /// [`TouchOutput::held`] does.
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD sets it")
-    )]
-    pub(crate) fn poll_held(&mut self, now: Instant) -> Option<PhysicalPosition<f64>> {
+    pub fn poll_held(&mut self, now: Instant) -> Option<PhysicalPosition<f64>> {
         let due = self.hud
             && self.gesture == Gesture::Pending
             && !self.suppress_tap
@@ -270,14 +235,7 @@ impl TouchMouseMapper {
 
     /// The touch HUD's long press was answered otherwise: the rest of the
     /// touch does nothing.
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD sets it")
-    )]
-    pub(crate) fn end_held(&mut self) {
+    pub fn end_held(&mut self) {
         if self.gesture == Gesture::Held {
             self.gesture = Gesture::Done;
         }
@@ -286,7 +244,7 @@ impl TouchMouseMapper {
     /// Drop every tracked touch. A stream can end without an `Ended` — the
     /// contact is cancelled, or the window loses focus with fingers down — and
     /// a phantom finger would turn every later tap into a second finger.
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.held_at_release = false;
         self.fingers = [None; MAX_FINGERS];
         self.gesture = Gesture::Pending;
@@ -296,55 +254,31 @@ impl TouchMouseMapper {
     }
 
     /// Whether `id` is currently tracked as a down finger.
-    #[cfg_attr(
-        not(any(
-            all(test, tests_app_input_d_z),
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD reads it")
-    )]
-    pub(crate) fn tracks_finger(&self, id: u64) -> bool {
+    pub fn tracks_finger(&self, id: u64) -> bool {
         self.finger_tracked(id)
     }
 
     /// Number of currently tracked fingers (0..=2).
-    #[cfg_attr(
-        not(any(
-            all(test, tests_app_input_d_z),
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD reads it")
-    )]
-    pub(crate) fn tracked_count(&self) -> usize {
+    pub fn tracked_count(&self) -> usize {
         self.tracked()
     }
 
     /// Whether a single-finger drag gesture is active (past the drag threshold).
-    #[cfg_attr(
-        not(any(
-            all(test, tests_app_input_d_z),
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD reads it")
-    )]
-    pub(crate) fn drag_active(&self) -> bool {
+    pub fn drag_active(&self) -> bool {
         matches!(self.gesture, Gesture::Drag)
     }
 
     /// Whether a two-finger pan owns the camera right now. The app inhibits
     /// edge auto-scroll while it does, standing in for the tactical capture
     /// native's right-drag pan holds.
-    pub(crate) fn pan_active(&self) -> bool {
+    pub fn pan_active(&self) -> bool {
         matches!(self.gesture, Gesture::Pan { .. })
     }
 
     /// Map one touch into the events and camera motion it means. `in_game`
     /// gates the two-finger pan; `scale` is the window's scale factor, which
     /// scales the drag threshold.
-    pub(crate) fn translate(
+    pub fn translate(
         &mut self,
         touch: &Touch,
         now: Instant,

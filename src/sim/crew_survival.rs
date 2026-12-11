@@ -963,6 +963,27 @@ impl Simulation {
         self.raise_module_event(rules, effects, ModuleEvent::birth(id, Some(unit_id)));
     }
 
+    /// The dying unit's passengers released, `attacker` its killer, the
+    /// kill `ignore_defenses`, the unit `selected_by_player` on entry.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn release_dying_unit_passengers_for_test(
+        &mut self,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        unit_id: u64,
+        attacker: Option<u64>,
+        ignore_defenses: bool,
+        selected_by_player: bool,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let dying = DyingTransport {
+            attacker,
+            ignore_defenses,
+            selected_by_player,
+        };
+        self.release_dying_unit_passengers(rules, registry, unit_id, dying, effects)
+    }
+
     /// The passenger block of `UnitClass::ReceiveDamage`
     /// (`0x00737F80..0x007381B6`), after the dying unit's Mark(UP) and
     /// before its crew roll. Above 0xD0 leptons (`0x00737F97..0x00737FAB`)

@@ -15,7 +15,8 @@ use std::hash::{Hash, Hasher};
 use crate::sim::intern::InternedId;
 
 /// Per-warhead-type counters for detonations whose Bullet has no live Techno
-/// owner. The owning Simulation serializes and hashes this record.
+/// owner. The owning Simulation hashes live counters and treats them as
+/// transient (`#[serde(skip)]`) across save/load.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct WarheadAnimRuntime {
     remaining: BTreeMap<InternedId, i32>,
@@ -34,23 +35,27 @@ impl WarheadAnimRuntime {
         interval_allows(self.remaining.entry(warhead).or_insert(0), interval)
     }
 
-    /// Hash only live counters, so an untouched world contributes no bytes.
+    /// Hash only live non-zero counters, so an untouched or reset world
+    /// contributes no bytes.
     pub fn hash_state(&self, hasher: &mut impl Hasher) {
-        if self.remaining.is_empty() {
+        let count = self.remaining.values().filter(|&&r| r != 0).count();
+        if count == 0 {
             return;
         }
         b"phobos-warhead-anim-intervals-v1".hash(hasher);
-        self.remaining.len().hash(hasher);
-        for (warhead, remaining) in &self.remaining {
-            warhead.hash(hasher);
-            remaining.hash(hasher);
+        count.hash(hasher);
+        for (warhead, &remaining) in &self.remaining {
+            if remaining != 0 {
+                warhead.hash(hasher);
+                remaining.hash(hasher);
+            }
         }
     }
 }
 
 /// One Techno's `TechnoExt::WHAnimRemainingCreationInterval`, shared by every
-/// interval-bearing warhead it fires. The owning GameEntity saves it as a bare
-/// `i32` and hashes it.
+/// interval-bearing warhead it fires. The owning GameEntity hashes live
+/// counters and treats them as transient (`#[serde(skip)]`) across save/load.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct TechnoWarheadAnimInterval {

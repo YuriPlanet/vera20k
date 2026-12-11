@@ -1,0 +1,141 @@
+//! Phobos global defaults introduced by this port.
+//!
+//! Source: Phobos b90ab4bc `src/Ext/Rules/Body.{h,cpp}` (constructor defaults
+//! and `RulesExt::LoadFromINIFile`). Only keys with a stock-safe default are
+//! here; the switch itself is `rules.phobos()`.
+
+use crate::rules::ini_parser::IniFile;
+
+/// Phobos globals consumed by shrapnel admission and targeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PhobosGlobals {
+    /// `Shrapnel.AffectsGround=`, default `no`: admit shrapnel when the impact
+    /// cell holds no ground object (`Ext/Bullet/Hooks.cpp:276`).
+    pub shrapnel_affects_ground: bool,
+    /// `Shrapnel.AffectsBuildings=`, default `no`: admit shrapnel when the
+    /// impact cell's first ground object is a building (`:270`).
+    pub shrapnel_affects_buildings: bool,
+    /// `Shrapnel.IgnoreHitBuildings=`, default `no`: a fragment does not target
+    /// the same multi-cell building twice (`:348`).
+    pub shrapnel_ignore_hit_buildings: bool,
+    /// `Shrapnel.UseWeaponTargeting=`, default `no`: replace the ally test with
+    /// the child weapon's own target eligibility (`:309`).
+    pub shrapnel_use_weapon_targeting: bool,
+    /// `Shrapnel.ObeyWarheadTriggerConditions=`, default **yes**
+    /// (`Ext/Rules/Body.cpp:557`): a fragment hit checks the warhead's trigger
+    /// conditions before detonating (`Ext/Bullet/Hooks.DetonateLogics.cpp`).
+    pub shrapnel_obey_warhead_trigger_conditions: bool,
+    /// `[CombatDamage] IgnoreInvokerState=`, constructor default **yes**
+    /// (`Ext/Rules/Body.h:923`): with no invoker, `AffectsInvokerOnly` lets the
+    /// target through unless the warhead overrides this to `no`.
+    pub ignore_invoker_state: bool,
+    /// `[AudioVisual] LaserPositionUpdate.StopOnFirerConvert=`, constructor
+    /// default **no**: a tracked laser stops following a firer whose type
+    /// changes while this is set (`Ext/Rules/Body.cpp:279`).
+    pub laser_position_update_stop_on_firer_convert: bool,
+}
+
+impl Default for PhobosGlobals {
+    fn default() -> Self {
+        Self {
+            shrapnel_affects_ground: false,
+            shrapnel_affects_buildings: false,
+            shrapnel_ignore_hit_buildings: false,
+            shrapnel_use_weapon_targeting: false,
+            shrapnel_obey_warhead_trigger_conditions: true,
+            ignore_invoker_state: true,
+            laser_position_update_stop_on_firer_convert: false,
+        }
+    }
+}
+
+impl PhobosGlobals {
+    /// `RulesExt::LoadFromINIFile` reads these from `[CombatDamage]` and
+    /// `[AudioVisual]`.
+    pub fn from_ini(ini: &IniFile) -> Self {
+        crate::rules::phobos_switch::phobos_read(|| Self::read_ini(ini))
+    }
+
+    fn read_ini(ini: &IniFile) -> Self {
+        let defaults = Self::default();
+        let combat = ini.section("CombatDamage");
+        let audio = ini.section("AudioVisual");
+        Self {
+            shrapnel_affects_ground: combat.map_or(defaults.shrapnel_affects_ground, |section| {
+                section.read_bool("Shrapnel.AffectsGround", defaults.shrapnel_affects_ground)
+            }),
+            shrapnel_affects_buildings: combat.map_or(
+                defaults.shrapnel_affects_buildings,
+                |section| {
+                    section.read_bool(
+                        "Shrapnel.AffectsBuildings",
+                        defaults.shrapnel_affects_buildings,
+                    )
+                },
+            ),
+            shrapnel_ignore_hit_buildings: combat.map_or(
+                defaults.shrapnel_ignore_hit_buildings,
+                |section| {
+                    section.read_bool(
+                        "Shrapnel.IgnoreHitBuildings",
+                        defaults.shrapnel_ignore_hit_buildings,
+                    )
+                },
+            ),
+            shrapnel_use_weapon_targeting: combat.map_or(
+                defaults.shrapnel_use_weapon_targeting,
+                |section| {
+                    section.read_bool(
+                        "Shrapnel.UseWeaponTargeting",
+                        defaults.shrapnel_use_weapon_targeting,
+                    )
+                },
+            ),
+            shrapnel_obey_warhead_trigger_conditions: combat.map_or(
+                defaults.shrapnel_obey_warhead_trigger_conditions,
+                |section| {
+                    section.read_bool(
+                        "Shrapnel.ObeyWarheadTriggerConditions",
+                        defaults.shrapnel_obey_warhead_trigger_conditions,
+                    )
+                },
+            ),
+            ignore_invoker_state: combat.map_or(defaults.ignore_invoker_state, |section| {
+                section.read_bool("IgnoreInvokerState", defaults.ignore_invoker_state)
+            }),
+            laser_position_update_stop_on_firer_convert: audio.map_or(
+                defaults.laser_position_update_stop_on_firer_convert,
+                |section| {
+                    section.read_bool(
+                        "LaserPositionUpdate.StopOnFirerConvert",
+                        defaults.laser_position_update_stop_on_firer_convert,
+                    )
+                },
+            ),
+        }
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod tests {
+    use super::PhobosGlobals;
+    use crate::rules::ini_parser::IniFile;
+
+    #[test]
+    fn audio_visual_stop_on_firer_convert_reads_independently() {
+        let audio_only =
+            IniFile::from_str("[AudioVisual]\nLaserPositionUpdate.StopOnFirerConvert=yes\n");
+        assert!(
+            PhobosGlobals::from_ini(&audio_only).laser_position_update_stop_on_firer_convert,
+            "the AudioVisual key does not require a CombatDamage section"
+        );
+
+        let both = IniFile::from_str(
+            "[CombatDamage]\nShrapnel.AffectsGround=yes\n\
+             [AudioVisual]\nLaserPositionUpdate.StopOnFirerConvert=yes\n",
+        );
+        let globals = PhobosGlobals::from_ini(&both);
+        assert!(globals.shrapnel_affects_ground);
+        assert!(globals.laser_position_update_stop_on_firer_convert);
+    }
+}

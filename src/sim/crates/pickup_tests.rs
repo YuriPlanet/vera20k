@@ -830,11 +830,15 @@ const ARENA_RULES: &str = "[Countries]\n0=Americans\n1=Russians\n[Sides]\nAllied
              [Powerups]\nMoney=20,MONEY,yes,2000\nUnit=20,<none>,no\nHealBase=10,HEALALL,yes\n";
 
 fn arena() -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
+    arena_from_rules(ARENA_RULES)
+}
+
+/// The same arena with `[CrateRules]` or a vehicle section edited.
+fn arena_from_rules(base: &str) -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
     // The match's OverlayType table comes with its rules and reads its land
     // rows from them, so the crate cell keeps `[Clear]`'s speed profile.
-    let rules_ini = format!(
-        "{ARENA_RULES}[OverlayTypes]\n0=WOOD\n[WOOD]\nCrate=yes\nCrateTrigger=yes\nLand=Clear\n"
-    );
+    let rules_ini =
+        format!("{base}[OverlayTypes]\n0=WOOD\n[WOOD]\nCrate=yes\nCrateTrigger=yes\nLand=Clear\n");
     let rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
         &IniFile::from_str(&rules_ini),
         &IniFile::from_str("[YARD]\nFoundation=4x3\n"),
@@ -979,6 +983,381 @@ fn mcv_preempt_grants_the_base_unit_with_bases_on() {
     assert_eq!(mcv.owner(), owner);
 }
 
+/// Phobos `CellClass_GoodieCheck_FreeMCV @ 0x481BB8`: a `FreeMCV=no` written
+/// under Phobos suppresses the pre-empt, while a stock game keeps ignoring
+/// the stock byte (its pickup never reads `Rules+0x40`).
+#[test]
+fn phobos_free_mcv_gates_the_preempt_and_stock_ignores_the_byte() {
+    let phobos_off = ARENA_RULES.replace(
+        "[CrateRules]\n",
+        "[CrateRules]\nCrateOnlyOnLand=no\nFreeMCV=no\n",
+    );
+    let (mut sim, rules, registry, owner, actor) = arena_from_rules(&phobos_off);
+    sim.session.game_options_mut_for_test().bases = true;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    let free = sim
+        .substrate
+        .entities
+        .values()
+        .find(|entity| {
+            entity.stable_id() != actor && sim.interner.resolve(entity.type_ref()) == "TNK"
+        })
+        .expect("the random goodie");
+    assert_eq!(free.owner(), owner);
+    assert!(
+        !sim.substrate
+            .entities
+            .values()
+            .any(|entity| sim.interner.resolve(entity.type_ref()) == "AMCV"),
+        "FreeMCV=no suppresses the forced MCV"
+    );
+
+    let stock_off = ARENA_RULES.replace("[CrateRules]\n", "[CrateRules]\nFreeMCV=no\n");
+    let (mut sim, rules, registry, owner, actor) = arena_from_rules(&stock_off);
+    sim.session.game_options_mut_for_test().bases = true;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let mcv = sim
+        .substrate
+        .entities
+        .values()
+        .find(|entity| sim.interner.resolve(entity.type_ref()) == "AMCV")
+        .expect("stock ignores FreeMCV=no");
+    assert_eq!(mcv.owner(), owner);
+}
+
+/// Phobos patches the constructor's `FreeMCV` to 1 (`0x6656B3`): under Phobos
+/// an absent key still forces the MCV.
+#[test]
+fn phobos_free_mcv_defaults_on_when_the_key_is_absent() {
+    let ini = ARENA_RULES.replace("[CrateRules]\n", "[CrateRules]\nCrateOnlyOnLand=no\n");
+    let (mut sim, rules, registry, owner, actor) = arena_from_rules(&ini);
+    assert!(rules.phobos());
+    sim.session.game_options_mut_for_test().bases = true;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let mcv = sim
+        .substrate
+        .entities
+        .values()
+        .find(|entity| sim.interner.resolve(entity.type_ref()) == "AMCV")
+        .expect("an absent FreeMCV plays as yes under Phobos");
+    assert_eq!(mcv.owner(), owner);
+    assert!(
+        !sim.substrate
+            .entities
+            .values()
+            .any(|entity| sim.interner.resolve(entity.type_ref()) == "TNK"
+                && entity.stable_id() != actor),
+        "the pre-empt skips the random goodie"
+    );
+}
+
+/// `[General] Phobos=no` keeps the `FreeMCV` byte ignored, as stock does.
+#[test]
+fn phobos_master_switch_off_ignores_free_mcv() {
+    let ini = ARENA_RULES
+        .replace("[General]\n", "[General]\nPhobos=no\n")
+        .replace(
+            "[CrateRules]\n",
+            "[CrateRules]\nCrateOnlyOnLand=no\nFreeMCV=no\n",
+        );
+    let (mut sim, rules, registry, owner, actor) = arena_from_rules(&ini);
+    assert!(!rules.phobos());
+    sim.session.game_options_mut_for_test().bases = true;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let mcv = sim
+        .substrate
+        .entities
+        .values()
+        .find(|entity| sim.interner.resolve(entity.type_ref()) == "AMCV")
+        .expect("Phobos=no keeps the stock pre-empt");
+    assert_eq!(mcv.owner(), owner);
+}
+
+/// `[General] Phobos=no` keeps `UnitCrateVehicleCap` and
+/// `CrateGoodie.RerollChance` from playing even when the keys are present.
+#[test]
+fn phobos_master_switch_off_ignores_the_cap_and_the_reroll() {
+    let ini = ARENA_RULES
+        .replace("[General]\n", "[General]\nPhobos=no\n")
+        .replace(
+            "[CrateRules]\n",
+            "[CrateRules]\nCrateOnlyOnLand=no\nUnitCrateVehicleCap=0\n",
+        )
+        .replace(
+            "[TNK]\nStrength=300\n",
+            "[TNK]\nStrength=300\nCrateGoodie.RerollChance=1.0\n",
+        );
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&ini);
+    assert!(!rules.phobos());
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        2,
+        "stock keeps the 50 cap and ignores the reroll"
+    );
+}
+
+/// Phobos' cap comparison is `OwnedUnits <= cap`: exactly at the cap still
+/// takes the Unit arm.
+#[test]
+fn phobos_unit_crate_vehicle_cap_at_the_count_still_gives_the_unit() {
+    let ini = ARENA_RULES.replace(
+        "[CrateRules]\n",
+        "[CrateRules]\nCrateOnlyOnLand=no\nUnitCrateVehicleCap=1\n",
+    );
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&ini);
+    let owner = sim.substrate.entities.get(actor).expect("actor").owner();
+    assert_eq!(sim.houses.get(&owner).unwrap().tracking().vehicles(), 1);
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        2,
+        "one vehicle at cap 1 is not over the cap"
+    );
+}
+
+/// Phobos `FreeMCV.CreditsThreshold`: the pre-empt needs more than the
+/// configured credits, not more than the stock 1500.
+#[test]
+fn phobos_free_mcv_credits_threshold_replaces_the_stock_floor() {
+    let exact = ARENA_RULES.replace(
+        "[CrateRules]\n",
+        "[CrateRules]\nCrateOnlyOnLand=no\nFreeMCV.CreditsThreshold=5000\n",
+    );
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&exact);
+    sim.session.game_options_mut_for_test().bases = true;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert!(
+        !sim.substrate
+            .entities
+            .values()
+            .any(|entity| sim.interner.resolve(entity.type_ref()) == "AMCV"),
+        "5000 is not more than the 5000 floor"
+    );
+    assert!(sim.substrate.entities.values().any(|entity| {
+        entity.stable_id() != actor && sim.interner.resolve(entity.type_ref()) == "TNK"
+    }));
+
+    let below = ARENA_RULES.replace(
+        "[CrateRules]\n",
+        "[CrateRules]\nCrateOnlyOnLand=no\nFreeMCV.CreditsThreshold=4999\n",
+    );
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&below);
+    sim.session.game_options_mut_for_test().bases = true;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert!(
+        sim.substrate
+            .entities
+            .values()
+            .any(|entity| sim.interner.resolve(entity.type_ref()) == "AMCV")
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        1,
+        "the pre-empt drew no resolve-ghost type"
+    );
+}
+
+/// Phobos `CellClass_GoodieCheck_UnitCrateVehicleCap @ 0x481C27`: a house at
+/// its cap takes the Money arm; a negative cap removes the ceiling.
+#[test]
+fn phobos_unit_crate_vehicle_cap_replaces_the_stock_ceiling() {
+    let capped = ARENA_RULES.replace("[CrateRules]\n", "[CrateRules]\nUnitCrateVehicleCap=0\n");
+    let (mut sim, rules, registry, owner, actor) = arena_from_rules(&capped);
+    assert_eq!(sim.houses.get(&owner).unwrap().tracking().vehicles(), 1);
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+    let credits = sim.houses.get(&owner).unwrap().economy().available_money();
+    let rng_before = sim.scenario_rng.state();
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        1,
+        "the Unit arm was replaced by Money"
+    );
+    assert!(
+        sim.houses.get(&owner).unwrap().economy().available_money() >= credits,
+        "the Money arm paid into the house"
+    );
+    assert_ne!(
+        sim.scenario_rng.state(),
+        rng_before,
+        "the Money arm drew its amount instead of a unit type"
+    );
+
+    let unlimited = ARENA_RULES.replace("[CrateRules]\n", "[CrateRules]\nUnitCrateVehicleCap=-1\n");
+    let (mut sim, rules, registry, _, actor) = arena_from_rules(&unlimited);
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        2,
+        "a negative cap keeps the Unit arm"
+    );
+}
+
+/// Phobos `CellClass_GoodieCheck_CrateGoodie @ 0x4821BD`:
+/// `CrateGoodie.RerollChance` rejects the drawn goodie and retries; at 1.0
+/// every goodie is rejected, so the bounded draw returns no type.
+#[test]
+fn phobos_crate_goodie_reroll_chance_rejects_the_drawn_type() {
+    let reroll = ARENA_RULES.replace(
+        "[TNK]\nStrength=300\n",
+        "[TNK]\nStrength=300\nCrateGoodie.RerollChance=1.0\n",
+    );
+    let (mut sim, rules, registry, _, actor) = arena_from_rules(&reroll);
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        1,
+        "every drawn goodie was rerolled away"
+    );
+
+    let keep = ARENA_RULES.replace(
+        "[TNK]\nStrength=300\n",
+        "[TNK]\nStrength=300\nCrateGoodie.RerollChance=0.0\n",
+    );
+    let (mut sim, rules, registry, _, actor) = arena_from_rules(&keep);
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        2,
+        "a zero chance keeps the drawn type"
+    );
+}
+
 /// `0x00482B8F..0x00482C9C`: the HealBase sound, then `Health - Strength`
 /// through `ReceiveDamage(.., C4Warhead=, .., 1, 1, ..)` on the actor
 /// house's Logic members, including buildings.
@@ -1068,6 +1447,55 @@ fn heal_base_crate_restores_the_owners_buildings() {
     assert_eq!(
         sounds(&rules, &sim),
         vec![("HealCrate".to_string(), Some([owner, owner]))]
+    );
+}
+
+/// Phobos `HealBaseNoScatter=false` (`0x00482C61`): a receiver already at full
+/// health takes zero damage, and stock `ReceiveDamage` scatters it. The default
+/// (`true`) makes that damage negative, which commits as a hit instead.
+#[test]
+fn heal_base_no_scatter_off_scatters_a_full_health_receiver() {
+    let scattered = ARENA_RULES
+        .replace("[CombatDamage]\n", "[CombatDamage]\nPlayerScatter=yes\n")
+        .replace("[CrateRules]\n", "[CrateRules]\nHealBaseNoScatter=no\n");
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&scattered);
+    assert!(rules.phobos());
+    sim.session.game_options_mut_for_test().bases = false;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let unit = sim.substrate.entities.get(actor).expect("actor");
+    assert_eq!(unit.health.current(), 300, "a full receiver stays full");
+    assert!(
+        unit.navigation.nav_com().is_some(),
+        "zero HealBase damage scatters the full-health unit"
+    );
+
+    let quiet = ARENA_RULES
+        .replace("[CombatDamage]\n", "[CombatDamage]\nPlayerScatter=yes\n")
+        .replace("[CrateRules]\n", "[CrateRules]\nHealBaseNoScatter=yes\n");
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&quiet);
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let unit = sim.substrate.entities.get(actor).expect("actor");
+    assert_eq!(unit.health.current(), 300);
+    assert!(
+        unit.navigation.nav_com().is_none(),
+        "the default negative damage does not scatter"
     );
 }
 

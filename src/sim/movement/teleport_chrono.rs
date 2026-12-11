@@ -358,6 +358,16 @@ fn chrono_owner_alive(entities: &EntityStore, id: u64) -> bool {
 }
 
 impl Simulation {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn process_chrono_warp_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        ctx: &mut ObjectAiCtx<'_>,
+    ) -> Result<bool, FrameAdvanceError> {
+        self.process_chrono_warp(id, rules, ctx)
+    }
+
     /// The Teleport Process of an owner whose Teleport holds a Chronosphere
     /// warp: the state it is in (module docs). Answers whether state 5's
     /// `Per_Cell_Process(2)` changed a bridge's state. Each state is

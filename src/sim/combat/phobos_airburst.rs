@@ -17,26 +17,29 @@
 //! order (`AbstractClass::operator<`).
 //!
 //! Determinism: Phobos' RNG call order is preserved for defined selections.
-//! Random-cluster selection uses `RandomRanged(0, Count - 1)`; Phobos' literal
-//! `0..Count` can draw `Count` and read one past the vector (the loop then
-//! terminates but may add a null or repeat a target). This port keeps the
-//! intended unique-random selection without the out-of-range read, so its
-//! draws and picks differ whenever Phobos would draw `Count`. Trigonometry uses the
-//! retail table and x87 wrappers; Phobos' CRT `sin`/`cos`/`atan2` are not
-//! available bit-for-bit across platforms.
+//! Random-cluster selection draws `RandomRanged(0, Count)` inclusive and maps
+//! the extra `Count` draw to `ProjectileTarget::None`, reproducing Phobos'
+//! out-of-range pick and its `count > targetCount` admission without reading
+//! past the cell vector. Trigonometry uses the retail table and x87 wrappers:
+//! Phobos' `Math::sin`/`cos`/`atan2` jump to gamemd `0x4CACB0`/`0x4CAD00`/
+//! `0x4CAE30`, which VERA already ports, not to platform CRT functions.
 //!
 //! `Splits.UseWeaponTargeting` reads `LegalTarget`, `Verses`,
 //! `CanTargetHouses`, WeaponTypeExt's `CanTarget`,
-//! `CanTarget.MinHealth/MaxHealth` and `CanTargetVeterancy`, the AttachEffect
-//! gates (through the shared `Simulation::weapon_attach_effects_allow`) and
-//! the split projectile's `AA`/`AAOnly`. Phobos' `SkipWeaponPicking` early
-//! return is equivalent to the all-default case this code evaluates directly.
+//! `CanTarget.MinHealth/MaxHealth`, `CanTargetVeterancy`, the AttachEffect
+//! gates (through the shared `Simulation::weapon_attach_effects_allow`) and the
+//! split projectile's
+//! `AA`/`AAOnly`. `SkipWeaponPicking` is derived from the weapon's target
+//! filters; when it is set, the individual TechnoType filters are skipped as
+//! Phobos' early return does. `CanTarget.DriverKilled` only enters that derived
+//! gate here: the split/shrapnel hooks do not test driver-killed state
+//! themselves. The default filters accept every target, so the all-default case
+//! still passes the same way.
 //!
-//! RESIDUAL (visual): `LaserPositionUpdate` tracking is not modeled. Phobos
-//! updates a tracked laser's endpoints every frame through LaserRT (FLH,
-//! burst index, building occupancy and the stop-on-convert latch); VERA's
-//! lasers are copied births with fixed endpoints, so a child laser follows
-//! neither its firer nor its target.
+//! `LaserPositionUpdate` is modeled by `super::laser::LaserFollow`: ordinary
+//! SpawnLaser shots track firer and/or target, while shrapnel and split child
+//! lasers pass `IgnoreShooter=true` and track only their target. The
+//! presentation owner re-reads each endpoint before LaserDraw's lifetime step.
 //!
 //! `CellRangeIterator`'s square is clipped to the loaded map's real cells
 //! before it is walked, so an arbitrarily large `AirburstSpread` costs the
@@ -65,7 +68,6 @@ use super::{FiredBullet, admit_fired_bullet};
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::spawn_anim_at_world;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -115,7 +117,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
     let Some(parent_type) = world.interner.projectile_type(parent_type_id, rules) else {
         return;
     };
-    if !(parent_type.airburst || parent_type.splits()) {
+    if !(parent_type.airburst || parent_type.splits(rules.phobos())) {
         return;
     }
     let Some(weapon_name) = parent_type.airburst_weapon.as_deref() else {
@@ -561,7 +563,7 @@ fn simulated_velocity(
         let gravity = f64::from_bits(
             crate::sim::projectile::projectile_gravity(
                 rules.general.gravity,
-                child_type.gravity(),
+                child_type.gravity(rules.phobos()),
                 child_type.floater,
             )
             .bits(),
@@ -1065,10 +1067,104 @@ fn splits_projectile_check(
     true
 }
 
+/// `IsAllowedSplitsTarget`'s weapon-targeting gates, exposed to shrapnel's
+/// `Shrapnel.UseWeaponTargeting` arm.
+pub(super) fn weapon_picking_allows(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    source_id: u64,
+    owner_house: InternedId,
+    weapon: &WeaponType,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    target: u64,
+) -> bool {
+    allowed_splits_target(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        houses,
+        resolved_terrain,
+        rules,
+        source_id,
+        owner_house,
+        weapon,
+        warhead,
+        target,
+        true,
+    )
+}
+
+/// `BulletClass_Shrapnel_Targeting`'s Terrain arm (`Hooks.cpp:355-397`):
+/// `pType->LegalTarget` and `Verses` always apply; when the weapon's derived
+/// `SkipWeaponPicking` is off, `IsCellEligible` also applies. Terrain has no
+/// Techno, so the house, Techno category, health, veterancy and AttachEffect
+/// gates are not reached.
+pub(super) fn terrain_picking_allows(
+    occupancy: &OccupancyGrid,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    weapon: &WeaponType,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    target: u64,
+    use_weapon_targeting: bool,
+) -> bool {
+    let Some(terrain) = terrain_objects.get(target) else {
+        return false;
+    };
+    let Some(terrain_type) =
+        rules.terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))
+    else {
+        return false;
+    };
+    if !terrain_type.legal_target {
+        return false;
+    }
+    if f64::from_bits(
+        warhead
+            .interaction(terrain_type.armor_id())
+            .multiplier()
+            .bits(),
+    ) == 0.0
+    {
+        return false;
+    }
+    if !use_weapon_targeting || weapon.skip_weapon_picking() {
+        return true;
+    }
+    let cell = terrain.cell();
+    let land = resolved_terrain.and_then(|terrain| {
+        terrain
+            .cell(cell.0, cell.1)
+            .and_then(|cell| crate::rules::terrain_rules::LandType::from_index(cell.land_type))
+    });
+    let techno_content = matches!(
+        native_cell_content(occupancy, terrain_objects, resolved_terrain, cell).next(),
+        Some(crate::sim::occupancy::CellObjectMember::Entity(_))
+    );
+    super::crit::cell_eligible(
+        land,
+        weapon.weapon_targeting().can_target,
+        Some(techno_content),
+        cell_has_bridge_head(resolved_terrain, cell),
+    )
+}
+
 /// `IsAllowedSplitsTarget`. Without weapon targeting the weapon's warhead
-/// applies its `Affects[Owner/Allies/Enemies]` gate; with it, `LegalTarget`,
-/// the warhead's Verses against the target's (or shield's) armor and the
-/// weapon's `CanTargetHouses` apply, and the warhead Affects gate is skipped.
+/// applies its `Affects[Owner/Allies/Enemies]` gate; with it, `LegalTarget`
+/// and the warhead's Verses against the target's (or shield's) armor apply,
+/// then — unless the weapon derives `SkipWeaponPicking` — the weapon's
+/// `CanTargetHouses`, `CanTarget` cell/Techno bits, health range, veterancy
+/// and AttachEffect gates.
 fn allowed_splits_target(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1107,6 +1203,13 @@ fn allowed_splits_target(
     let armor = crate::sim::shield::warhead_armor_for_target(interner, rules, entity, warhead);
     if f64::from_bits(warhead.interaction(armor).multiplier().bits()) == 0.0 {
         return false;
+    }
+    // `SkipWeaponPicking` is derived from the weapon's target filters. When
+    // every one is at its constructor default, Phobos skips the cell, house,
+    // Techno, health, veterancy and AttachEffect tests; `LegalTarget` and
+    // `Verses` above still apply (`Ext/Bullet/Hooks.cpp:355-397`).
+    if weapon.skip_weapon_picking() {
+        return true;
     }
     if !crate::sim::combat::can_target_house(
         weapon.can_target_houses(),
@@ -1260,6 +1363,8 @@ fn admit_firing_effects(
             origin,
             effect_to,
             context.weapon,
+            target,
+            rules.phobos(),
         );
     }
     if context.weapon.is_electric_bolt {

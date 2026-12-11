@@ -157,11 +157,10 @@ pub(super) fn classify_projectile_type(
             flak_scatter: projectile.flak_scatter,
             anti_air: projectile.aa,
             airburst: projectile.airburst,
-            explodes_airburst: Some(projectile.airburst_arm()),
+            explodes_airburst: Some(projectile.airburst_arm(rules.phobos())),
             inaccurate: projectile.inaccurate,
             floater: projectile.floater,
-            #[cfg(feature = "phobos")]
-            gravity: projectile.gravity(),
+            gravity: projectile.gravity(rules.phobos()),
             elasticity_bits: projectile.elasticity.to_bits(),
             arcing: projectile.arcing,
             subject_to_solid: rules.ares() && projectile.bullet_type_ext.subject_to_solid,
@@ -503,6 +502,7 @@ fn admit_bullet(
             rules,
             delivery.collision.flak_scatter,
             weapon,
+            projectile_type.unwrap_or_else(|| missing_projectile_fallback()),
             bullet.origin,
             bullet.target_position,
         );
@@ -573,17 +573,25 @@ pub(crate) fn ares_shrapnel_flak_placement(
     };
     let origin = bullet.position();
     let payload = bullet.payload();
-    let flak_scatter = payload
+    let projectile_type = payload
         .projectile_type()
-        .and_then(|id| interner.projectile_type(id, rules))
-        .is_some_and(|kind| kind.flak_scatter);
+        .and_then(|id| interner.projectile_type(id, rules));
+    let flak_scatter = projectile_type.is_some_and(|kind| kind.flak_scatter);
     let Some(weapon) = payload
         .installed_weapon()
         .and_then(|id| interner.weapon_type(id, rules))
     else {
         return placement;
     };
-    inviso_fire_placement(&mut *rng, rules, flak_scatter, weapon, origin, placement)
+    inviso_fire_placement(
+        &mut *rng,
+        rules,
+        flak_scatter,
+        weapon,
+        projectile_type.unwrap_or_else(|| missing_projectile_fallback()),
+        origin,
+        placement,
+    )
 }
 
 /// Ares `BulletClass_SetMovement_Obstacle @ 1001A940` (hook `0x4688BD`),
@@ -671,16 +679,26 @@ fn inviso_fire_placement(
     rules: &RuleSet,
     flak_scatter: bool,
     weapon: &WeaponType,
+    projectile_type: &crate::rules::projectile_type::ProjectileType,
     origin: ProjectileCoord,
     target: ProjectileCoord,
 ) -> ProjectileCoord {
     if !flak_scatter {
         return target;
     }
+    let default_max = rules.combat_damage.ballistic_scatter;
+    let (min, max) = if rules.phobos() {
+        projectile_type
+            .bullet_type_ext
+            .launch_scatter_bounds(true, default_max)
+    } else {
+        (0, default_max)
+    };
     crate::sim::projectile::launch::bullet_fire_flak_placement(
         origin,
         target,
-        rules.combat_damage.ballistic_scatter,
+        min,
+        max,
         weapon.range_leptons,
         &mut *scenario_rng,
     )

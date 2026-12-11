@@ -85,7 +85,9 @@ fn native_click_shroud_controls_match_cursor_and_both_object_pickers() {
             // The bounded ScreenSelection list wrongly removes projected-only
             // foreign mobiles before the actual pointer picker can see them.
             let encounter_order =
-                crate::app::presentation::instances::tactical_entity_encounter_order(&sim, None);
+                crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order(
+                    &sim, None,
+                );
             assert_eq!(encounter_order, [1]);
             let terrain = sim.resolved_terrain().unwrap();
 
@@ -114,16 +116,17 @@ fn native_click_shroud_controls_match_cursor_and_both_object_pickers() {
                 expected_cell
             );
             let expected = row["picked_target"].as_bool().unwrap().then_some(1);
-            let visible = crate::app::presentation::instances::cell_visibility_for_local_owner(
-                Some(player),
-                Some(sim.fog()),
-                20,
-                20,
-                false,
-                Some(terrain),
-            );
+            let visible =
+                crate::app::match_runtime::tactical_queries::cell_visibility_for_local_owner(
+                    Some(player),
+                    Some(sim.fog()),
+                    20,
+                    20,
+                    false,
+                    Some(terrain),
+                );
             assert_eq!(
-                visible == crate::app::presentation::instances::CellVisibilityState::Visible,
+                visible == crate::app::match_runtime::tactical_queries::CellVisibilityState::Visible,
                 !row["shrouded"].as_bool().unwrap(),
                 "{}",
                 row["name"]

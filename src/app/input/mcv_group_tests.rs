@@ -80,12 +80,12 @@ fn scene(yard: bool, blocked: bool) -> Option<(SimRuntime, MatchInputState, u64,
             additive: false,
         }],
     );
-    assert_eq!(input.selection_order, [reserve]);
+    assert_eq!(input.selection_order(), [reserve]);
     schedule_control_group_assignment(
         &mut runtime.simulation,
         "Americans",
         9,
-        input.selection_order.clone(),
+        input.selection_order().to_vec(),
     )
     .unwrap();
     frame(&mut runtime, &mut input, vec![]);
@@ -97,12 +97,12 @@ fn scene(yard: bool, blocked: bool) -> Option<(SimRuntime, MatchInputState, u64,
             additive: false,
         }],
     );
-    assert_eq!(input.selection_order, [original]);
+    assert_eq!(input.selection_order(), [original]);
     schedule_control_group_assignment(
         &mut runtime.simulation,
         "Americans",
         2,
-        input.selection_order.clone(),
+        input.selection_order().to_vec(),
     )
     .unwrap();
     frame(&mut runtime, &mut input, vec![]);
@@ -139,7 +139,7 @@ fn deploy(runtime: &mut SimRuntime, input: &mut MatchInputState, original: u64) 
     let commands = deploy_key_commands(
         &runtime.simulation,
         Some(&runtime.resources.rules),
-        &input.selection_order,
+        input.selection_order(),
         runtime.simulation.session().current_house(),
     );
     assert!(
@@ -200,7 +200,7 @@ fn assert_recall_and_saved_view(
         Some(&runtime.simulation),
         GroupPressAction::Recall,
         &runtime.simulation.projected_control_groups()[2],
-        &input.selection_order,
+        input.selection_order(),
     )
     .unwrap();
     assert!(recall.clear);
@@ -217,7 +217,7 @@ fn assert_recall_and_saved_view(
             additive: !recall.clear,
         }],
     );
-    assert_eq!(input.selection_order, [converted]);
+    assert_eq!(input.selection_order(), [converted]);
     assert_eq!(runtime.simulation.projected_control_groups()[9], [reserve]);
     let saved = input
         .capture_saved_local_view(
@@ -233,7 +233,7 @@ fn assert_recall_and_saved_view(
     PreparedSavedLocalView::new(saved, &runtime.simulation, &runtime.resources.rules)
         .unwrap()
         .commit_into(&mut restored, &mut SidebarGadgetState::new());
-    assert_eq!(restored.selection_order, [converted]);
+    assert_eq!(restored.selection_order(), [converted]);
     assert_eq!(
         team_walk_members(
             Some(&runtime.simulation),
@@ -305,7 +305,7 @@ fn repack(runtime: &mut SimRuntime, input: &mut MatchInputState, original: u64) 
     let (commands, _) = crate::app::input::context_order::building_cell_orders(
         &runtime.simulation,
         &runtime.resources.rules,
-        &input.selection_order,
+        input.selection_order(),
         owner,
         (26, 20),
         false,

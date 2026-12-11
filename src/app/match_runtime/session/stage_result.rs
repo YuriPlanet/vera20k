@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::app::match_bootstrap::{LoadingStartup, PreparedCampaignStart};
-use crate::app::shell_network_setup::campaign_room::CampaignRoom;
+use crate::app::match_protocol::campaign_room::CampaignRoom;
 use crate::map::campaign_manifest::CampaignManifest;
 use crate::net::global::{GlobalBatch, GlobalMessage};
 use crate::net::lan_messages::extended_setup::campaign::{Signal, StageChoice};
@@ -27,15 +27,15 @@ fn wol_stage_ack_grace_ms(retry_delta: u32) -> u64 {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StagePlan {
-    pub(crate) choice: StageChoice,
-    pub(crate) stage: String,
-    pub(crate) title: String,
-    pub(crate) carry: StageCarryOver,
+pub struct StagePlan {
+    pub choice: StageChoice,
+    pub stage: String,
+    pub title: String,
+    pub carry: StageCarryOver,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CampaignResult {
+pub struct CampaignResult {
     outcome: HouseOutcomeKind,
     plans: Vec<StagePlan>,
     ending_hash: u64,
@@ -57,13 +57,13 @@ pub(crate) struct CampaignResult {
     aborted: bool,
 }
 
-pub(crate) enum StageHandoff {
+pub enum StageHandoff {
     Lan(LoadingStartup),
     Wol,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(crate) enum StageProgress {
+pub enum StageProgress {
     Waiting,
     Commit,
     Abort,
@@ -72,7 +72,7 @@ pub(crate) enum StageProgress {
 impl CampaignResult {
     /// The verified manifest supplies all route targets. The completed world
     /// supplies carry-over for branches, while Retry reuses the entry record.
-    pub(crate) fn capture(
+    pub fn capture(
         manifest: &CampaignManifest,
         room: &CampaignRoom,
         sim: &Simulation,
@@ -148,11 +148,11 @@ impl CampaignResult {
         }
     }
 
-    pub(crate) fn outcome(&self) -> HouseOutcomeKind {
+    pub fn outcome(&self) -> HouseOutcomeKind {
         self.outcome
     }
 
-    pub(crate) fn plans(&self) -> &[StagePlan] {
+    pub fn plans(&self) -> &[StagePlan] {
         &self.plans
     }
 
@@ -164,7 +164,7 @@ impl CampaignResult {
                 .is_none_or(|until| now_ms >= until)
     }
 
-    pub(crate) fn progress(&self, playing: &[usize], now_ms: u64) -> StageProgress {
+    pub fn progress(&self, playing: &[usize], now_ms: u64) -> StageProgress {
         if self.aborted || playing != self.playing_sources {
             StageProgress::Abort
         } else if self.begin {
@@ -198,7 +198,7 @@ impl CampaignResult {
             .then_some(choice)
     }
 
-    pub(crate) fn plan_to_prepare(&self) -> Option<&StagePlan> {
+    pub fn plan_to_prepare(&self) -> Option<&StagePlan> {
         if self.prepared.is_some() {
             return None;
         }
@@ -206,7 +206,7 @@ impl CampaignResult {
         self.plans.iter().find(|plan| plan.choice == choice)
     }
 
-    pub(crate) fn outgoing(&self, host: bool, local: usize, now_ms: u64) -> Option<Signal> {
+    pub fn outgoing(&self, host: bool, local: usize, now_ms: u64) -> Option<Signal> {
         if !host
             && self.choice.is_none()
             && self
@@ -368,7 +368,7 @@ impl CampaignResult {
 }
 
 impl MatchSession {
-    pub(crate) fn open_campaign_result(
+    pub fn open_campaign_result(
         &mut self,
         mut result: CampaignResult,
     ) -> anyhow::Result<()> {
@@ -404,7 +404,7 @@ impl MatchSession {
         Ok(())
     }
 
-    pub(crate) fn campaign_result(&self) -> Option<&CampaignResult> {
+    pub fn campaign_result(&self) -> Option<&CampaignResult> {
         match &self.network.as_ref()?.phase {
             NetworkPhase::CampaignResult { result, .. } => Some(result),
             _ => None,
@@ -418,7 +418,7 @@ impl MatchSession {
         }
     }
 
-    pub(crate) fn vote_for_campaign_stage(&mut self, choice: StageChoice) {
+    pub fn vote_for_campaign_stage(&mut self, choice: StageChoice) {
         let host = self.host();
         let Some(local) = super::super::network_match::local_source(self) else {
             return;
@@ -431,7 +431,7 @@ impl MatchSession {
         }
     }
 
-    pub(crate) fn receive_campaign_stage_signal(
+    pub fn receive_campaign_stage_signal(
         &mut self,
         from: usize,
         from_host: bool,
@@ -478,14 +478,14 @@ impl MatchSession {
         }
     }
 
-    pub(crate) fn take_campaign_stage_receipts(&mut self, now_ms: u64) -> Vec<GlobalMessage> {
+    pub fn take_campaign_stage_receipts(&mut self, now_ms: u64) -> Vec<GlobalMessage> {
         self.campaign_result_mut()
             .filter(|result| result.ready_to_commit(now_ms))
             .map(|result| std::mem::take(&mut result.begun_receipts))
             .unwrap_or_default()
     }
 
-    pub(crate) fn confirm_campaign_stage_send(
+    pub fn confirm_campaign_stage_send(
         &mut self,
         signal: Signal,
         now_ms: u64,
@@ -499,7 +499,7 @@ impl MatchSession {
         }
     }
 
-    pub(crate) fn confirm_campaign_stage_delivery(
+    pub fn confirm_campaign_stage_delivery(
         &mut self,
         delivered: impl FnOnce(GlobalBatch) -> bool,
     ) {
@@ -508,7 +508,7 @@ impl MatchSession {
         }
     }
 
-    pub(crate) fn stage_prepared(
+    pub fn stage_prepared(
         &mut self,
         room: CampaignRoom,
         startup: PreparedCampaignStart,
@@ -523,7 +523,7 @@ impl MatchSession {
         result.verify_start(room, startup, local, host, now_ms)
     }
 
-    pub(crate) fn commit_campaign_stage(&mut self, now_ms: u64) -> anyhow::Result<StageHandoff> {
+    pub fn commit_campaign_stage(&mut self, now_ms: u64) -> anyhow::Result<StageHandoff> {
         let network = self
             .network
             .as_ref()

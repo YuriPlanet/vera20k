@@ -32,13 +32,13 @@ use crate::ui::shell::geom::ShellAlign;
 
 /// `Init_Game` `0x0052C5E2..0x0052C5EE`: the logo Play_Movie plays on every
 /// launch, before the startup splash (name `0x825F20`).
-pub(crate) const STARTUP_LOGO_MOVIE: &str = "EA_WWLOGO";
+pub const STARTUP_LOGO_MOVIE: &str = "EA_WWLOGO";
 /// `0x0052CB50` (called at `0x0052CA65`): the intro Play_Movie plays while
 /// WinMain's `[Intro] Play=` bit `[0xA8E960] & 4` is set (name `0x82618C`).
-pub(crate) const STARTUP_INTRO_MOVIE: &str = "A00_F00E";
+pub const STARTUP_INTRO_MOVIE: &str = "A00_F00E";
 
 /// The name Play_Movie resolves: truncated at the first `.`.
-pub(crate) fn movie_stem(name: &str) -> &str {
+pub fn movie_stem(name: &str) -> &str {
     name.split('.').next().unwrap_or(name)
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn movie_stem(name: &str) -> &str {
 /// An oversized movie is shown as its top-left crop; how retail's
 /// `BinkCopyToBuffer@28` (no destination width) renders an 800-wide movie on
 /// a 640-wide surface is not established.
-pub(crate) fn movie_origin(screen_w: i32, screen_h: i32, movie_w: i32, movie_h: i32) -> (i32, i32) {
+pub fn movie_origin(screen_w: i32, screen_h: i32, movie_w: i32, movie_h: i32) -> (i32, i32) {
     (
         ((screen_w - movie_w) / 2).max(0),
         ((screen_h - movie_h) / 2).max(0),
@@ -62,7 +62,7 @@ pub(crate) fn movie_origin(screen_w: i32, screen_h: i32, movie_w: i32, movie_h: 
 /// centred, with black bars on the spare sides. gamemd has no counterpart at
 /// those sizes: its `StretchMovies` option only reaches the VQA branch of
 /// Play_Movie `0x005BED40`, and every retail movie is a Bink file.
-pub(crate) fn movie_rect(screen_w: i32, screen_h: i32, movie_w: i32, movie_h: i32) -> [i32; 4] {
+pub fn movie_rect(screen_w: i32, screen_h: i32, movie_w: i32, movie_h: i32) -> [i32; 4] {
     if !crate::app::frontend::shell_layout::window_takes_fitted_shell((
         screen_w as u32,
         screen_h as u32,
@@ -80,7 +80,7 @@ pub(crate) fn movie_rect(screen_w: i32, screen_h: i32, movie_w: i32, movie_h: i3
 /// back when the clip ends (`R`): the caller's own continuation, which the
 /// player holds without knowing it. Code that only asks whether a clip
 /// plays takes `&MoviePlayer<R>` for any `R`.
-pub(crate) struct MoviePlayer<R> {
+pub struct MoviePlayer<R> {
     /// The clip that plays (Sneak Peeks, a movie-list entry, a startup,
     /// campaign or trigger movie).
     movie: Option<FullscreenMovie<R>>,
@@ -94,29 +94,29 @@ impl<R> Default for MoviePlayer<R> {
 
 impl<R> MoviePlayer<R> {
     /// Show `movie` full-screen until it ends.
-    pub(crate) fn play(&mut self, movie: FullscreenMovie<R>) {
+    pub fn play(&mut self, movie: FullscreenMovie<R>) {
         self.movie = Some(movie);
     }
 
     /// A clip plays.
-    pub(crate) fn is_playing(&self) -> bool {
+    pub fn is_playing(&self) -> bool {
         self.movie.is_some()
     }
 
     /// The clip that plays, to draw.
-    pub(crate) fn movie(&self) -> Option<&FullscreenMovie<R>> {
+    pub fn movie(&self) -> Option<&FullscreenMovie<R>> {
         self.movie.as_ref()
     }
 
     /// What the playing clip's caller gets back when it ends.
-    pub(crate) fn return_to(&self) -> Option<&R> {
+    pub fn return_to(&self) -> Option<&R> {
         self.movie.as_ref().map(|movie| &movie.return_to)
     }
 
     /// Step the clip's video and soundtrack, the soundtrack at
     /// `voice_volume`: whether it reached its last frame or was aborted, or
     /// its decode error. `false` while no clip plays.
-    pub(crate) fn advance(
+    pub fn advance(
         &mut self,
         gpu: &crate::render::gpu::GpuContext,
         voice_volume: f32,
@@ -130,26 +130,26 @@ impl<R> MoviePlayer<R> {
 
     /// End the clip and hand back its caller's return; `None` while none
     /// plays.
-    pub(crate) fn finish(&mut self) -> Option<R> {
+    pub fn finish(&mut self) -> Option<R> {
         self.movie.take().map(|movie| movie.return_to)
     }
 
     /// Abort the clip, as a bare Escape release does: the next step ends it.
-    pub(crate) fn skip(&mut self) {
+    pub fn skip(&mut self) {
         if let Some(movie) = self.movie.as_mut() {
             movie.playback.abort();
         }
     }
 
     /// Play, mute or pause the clip as the window's `activity` lets it.
-    pub(crate) fn follow_window(&mut self, activity: MovieActivity) {
+    pub fn follow_window(&mut self, activity: MovieActivity) {
         if let Some(movie) = self.movie.as_mut() {
             movie.playback.set_activity(activity);
         }
     }
 
     /// Capture only: hold the clip at frame `target`.
-    pub(crate) fn hold_at_frame_for_capture(
+    pub fn hold_at_frame_for_capture(
         &mut self,
         gpu: &crate::render::gpu::GpuContext,
         target: usize,
@@ -162,7 +162,7 @@ impl<R> MoviePlayer<R> {
 }
 
 /// One full-screen clip, and the return its caller handed over.
-pub(crate) struct FullscreenMovie<R> {
+pub struct FullscreenMovie<R> {
     playback: crate::app::movie_playback::MoviePlayback,
     return_to: R,
     /// `[VERA] MovieSubtitleOutline=`: dark stroke under movie subtitles.
@@ -170,7 +170,7 @@ pub(crate) struct FullscreenMovie<R> {
 }
 
 impl<R> FullscreenMovie<R> {
-    pub(crate) fn new(
+    pub fn new(
         surface: BinkMovieSurface,
         mixer: Option<&rodio::mixer::Mixer>,
         voice_volume: f32,
@@ -191,13 +191,13 @@ impl<R> FullscreenMovie<R> {
             subtitle_outline,
         }
     }
-    pub(crate) fn displayed_frame(&self) -> usize {
+    pub fn displayed_frame(&self) -> usize {
         self.playback.displayed_frame()
     }
-    pub(crate) fn surface(&self) -> &BinkMovieSurface {
+    pub fn surface(&self) -> &BinkMovieSurface {
         self.playback.surface()
     }
-    pub(crate) fn instance(&self, screen_w: i32, screen_h: i32) -> SpriteInstance {
+    pub fn instance(&self, screen_w: i32, screen_h: i32) -> SpriteInstance {
         let [x, y, w, h] = movie_rect(
             screen_w,
             screen_h,
@@ -222,7 +222,7 @@ impl<R> FullscreenMovie<R> {
     /// to 16 bits; `0x00433270` copies only the text's rectangle, clipped to
     /// the band, with packed colour 0 transparent. VERA widens that rectangle
     /// by [`SUBTITLE_MARGIN`] for bundled faces taller than the line.
-    pub(crate) fn subtitle_text(
+    pub fn subtitle_text(
         &self,
         font: &BitFont,
         screen_w: i32,
@@ -252,7 +252,7 @@ impl<R> FullscreenMovie<R> {
 /// box `wrap_layout` measures, so a scissor tight to that box cuts their top
 /// rows off (issue 5381). The margin widens the copy rectangle; the band still
 /// clamps it, so a cue can never spill outside the subtitle surface.
-pub(crate) const SUBTITLE_MARGIN: i32 = 3;
+pub const SUBTITLE_MARGIN: i32 = 3;
 
 /// Draw a movie subtitle cue into `ShellTextDraw`s sharing one scissor.
 ///
@@ -264,7 +264,7 @@ pub(crate) const SUBTITLE_MARGIN: i32 = 3;
 ///
 /// Returns an empty vector when the cue has no text, packs to transparent, or
 /// lands entirely outside the band.
-pub(crate) fn subtitle_draws(
+pub fn subtitle_draws(
     font: &BitFont,
     cue: &crate::app::movie_subtitles::Subtitle,
     movie_w: i32,
@@ -287,7 +287,7 @@ pub(crate) fn subtitle_draws(
 
 /// `subtitle_draws` with an explicit copy margin. The preview tool passes 0
 /// to show the pre-fix tight scissor beside the widened one (issue 5381).
-pub(crate) fn subtitle_draws_ex(
+pub fn subtitle_draws_ex(
     font: &BitFont,
     cue: &crate::app::movie_subtitles::Subtitle,
     movie_w: i32,
@@ -400,7 +400,7 @@ pub(crate) fn subtitle_draws_ex(
     draws
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

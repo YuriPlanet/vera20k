@@ -115,8 +115,8 @@ impl ReplayVideoEncoder {
         );
         match audio_pcm {
             Some(pcm) if pcm.exists() => {
-                let rate = crate::app::diagnostics::replay_video::audio::SAMPLE_RATE.to_string();
-                let channels = crate::app::diagnostics::replay_video::audio::CHANNELS.to_string();
+                let rate = crate::app::replay_audio::SAMPLE_RATE.to_string();
+                let channels = crate::app::replay_audio::CHANNELS.to_string();
                 let status = Command::new(&self.program)
                     .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
                     .arg(&self.silent_output)

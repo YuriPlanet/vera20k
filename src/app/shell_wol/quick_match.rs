@@ -660,7 +660,7 @@ pub(super) fn advance(state: &mut AppState) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     runner_request(
         &mut state.frontend,
@@ -773,52 +773,7 @@ pub(super) fn lobby_join_failed(
     );
 }
 
-/// What the request names (`0x007A0872..0x007A0CA2`): the persona's
-/// Country, Color and Match By Resolution, the locale table's entry for
-/// the nickname, and Options' screen width.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MatchRequest {
-    pub(crate) country: i32,
-    pub(crate) color: i32,
-    pub(crate) match_by_resolution: bool,
-    /// `None` when the nickname is not in the locale table: no `LOC`.
-    pub(crate) locale: Option<i32>,
-    pub(crate) width: i32,
-}
-
-/// The fields the request takes from the transport and the hardware.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct MatchTransport {
-    /// `Get_Performance_Profile` `0x005355D0`.
-    pub(crate) rating: i32,
-    /// `IPXAddressClass::CopyAddressParts` on the local address.
-    pub(crate) address: i32,
-    /// `[0xABFEC8] & 0xFFFF`.
-    pub(crate) nat: i32,
-    /// `[0xA8E228]`, the UDP port.
-    pub(crate) port: i32,
-}
-
-impl MatchRequest {
-    /// The text API+0x30 sends, built from the literal pieces at
-    /// `0x0084D1F0..0x0084D170` and `sprintf("%d")` numbers.
-    pub(crate) fn text(&self, transport: MatchTransport) -> String {
-        let mut text = format!(
-            "Match COU={}, COL={}, MBR={}",
-            self.country,
-            self.color,
-            u8::from(self.match_by_resolution)
-        );
-        if let Some(locale) = self.locale {
-            text.push_str(&format!(", LOC={locale}"));
-        }
-        text.push_str(&format!(
-            ", RAT={}, RES={}, ADR={}, NAT={}, PRT={}",
-            transport.rating, self.width, transport.address, transport.nat, transport.port
-        ));
-        text
-    }
-}
+pub(crate) use crate::app::services_protocol::{MatchRequest, MatchTransport};
 
 /// `0x007A0690`: fewer than two channel users, or no operator, fail
 /// (`[0xB77E14] = 1`, stage 0, false); otherwise `WOL:RequestingMatch` and
@@ -1333,7 +1288,7 @@ pub(crate) enum MatchMap<'a> {
 
 /// The pairing this game hosts: a private `Start` whose host
 /// [`start_role`] finds to be the local player. The guest builds nothing.
-pub(super) fn hosted_pairing(
+pub(crate) fn hosted_pairing(
     local: &str,
     text: &str,
     private: bool,
@@ -1348,7 +1303,7 @@ pub(super) fn hosted_pairing(
 /// The host's options for the VERA20K Online pairing it hosts
 /// ([`hosted_pairing`]), which the `Start` message carries (`[0xB73714]`);
 /// `None` for a pairing that cannot be built (logged).
-pub(super) fn online_start_options(
+pub(crate) fn online_start_options(
     frontend: &mut FrontendState,
     maps: &Maps,
     game_config: Option<&GameConfig>,
@@ -1376,7 +1331,7 @@ pub(super) fn online_start_options(
     }
 }
 
-pub(super) fn complete_online_pairing(
+pub(crate) fn complete_online_pairing(
     match_state: &crate::app::match_runtime::state::MatchState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
@@ -1758,7 +1713,7 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         csf_name_line(
             &mut state.frontend,
@@ -1781,7 +1736,7 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         csf_line(
             &mut state.frontend,
@@ -1882,7 +1837,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     csf_name_line(
         &mut state.frontend,
@@ -2239,7 +2194,7 @@ fn pump(state: &mut AppState) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             csf_line(
                 &mut state.frontend,
