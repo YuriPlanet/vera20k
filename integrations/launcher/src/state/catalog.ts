@@ -7,6 +7,7 @@ export const ART = {
   veralive: '/assets/maps/veralive.webp',
   avatar: '/assets/avatar.jpg',
   onlineCover: '/assets/vera-online-cover.webp',
+  onlineCoverLogo: '/assets/vera-online-logo.png',
 };
 
 export const COUNTRIES = [

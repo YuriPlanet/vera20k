@@ -109,6 +109,8 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
         <div id="vera-online-login-screen" class="floating-glass rounded-[6px] lg:flex-1 min-h-0 md:min-h-[360px] lg:min-h-0 lg:max-h-[620px] overflow-hidden flex flex-col md:flex-row">
           ${renderVeraOnlineCoverPanelHtml({
             imgId: 'online-login-cover-art',
+            logoId: 'online-login-cover-logo',
+            legalId: 'online-login-cover-legal',
             captionId: 'online-login-cover-caption',
             panelClass: 'h-52 md:h-auto lg:h-full md:w-auto md:min-w-[180px] lg:min-w-0 md:max-w-[44%] md:aspect-[2/3]',
           })}

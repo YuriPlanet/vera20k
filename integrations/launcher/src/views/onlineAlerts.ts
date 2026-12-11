@@ -80,6 +80,8 @@ export function handleOnlineStatusAlertClick(
 
 export function renderVeraOnlineCoverPanelHtml(opts: {
   imgId: string;
+  logoId?: string;
+  legalId?: string;
   captionId?: string;
   panelClass: string;
 }): string {
@@ -101,8 +103,43 @@ export function renderVeraOnlineCoverPanelHtml(opts: {
         class="block w-full h-full md:absolute md:inset-0 lg:static lg:h-full lg:w-auto lg:max-w-full object-cover object-[center_8%] md:object-top"
       />
       <div class="vera-online-cover-scrim absolute inset-0 pointer-events-none"></div>
-      <div class="vera-online-cover-caption-bar absolute inset-x-0 bottom-0 pointer-events-none flex items-end justify-between gap-2">
-        <div${opts.captionId ? ` id="${opts.captionId}"` : ''} class="vera-online-cover-caption hidden md:block font-medium text-[#d8ecff]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+      <div class="vera-online-cover-caption-bar absolute inset-x-0 bottom-0 pointer-events-none hidden md:flex flex-col items-start">
+        <img
+          ${opts.logoId ? `id="${opts.logoId}" ` : ''}src="${ART.onlineCoverLogo}"
+          draggable="false"
+          alt="Command &amp; Conquer VERA20K"
+          class="vera-online-cover-logo"
+        />
+        <div${opts.legalId ? ` id="${opts.legalId}"` : ''} class="vera-online-cover-legal">
+          <div class="vera-online-cover-legal-primary">${esc(
+            L(
+              'VERA20K © 2026 VERA20K contributors. All Rights Reserved.',
+              'VERA20K © 2026 VERA20K 贡献者。保留所有权利。',
+              'VERA20K © 2026 die Mitwirkenden an VERA20K. Alle Rechte vorbehalten.',
+              'VERA20K © 2026 ผู้ร่วมพัฒนา VERA20K สงวนลิขสิทธิ์',
+              'VERA20K © 2026 Các cộng tác viên VERA20K. Bảo lưu mọi quyền.'
+            )
+          )}</div>
+          <div>${esc(
+            L(
+              'You may share it under the GNU GPL v3. It has no warranty.',
+              '你可以依据 GNU GPL v3 分享本软件。本软件不附带任何担保。',
+              'Du darfst es unter der GNU GPL v3 weitergeben. Es gibt keine Gewährleistung.',
+              'คุณแบ่งปันโปรแกรมนี้ได้ภายใต้ GNU GPL v3 โปรแกรมนี้ไม่มีการรับประกันใด ๆ',
+              'Bạn có thể chia sẻ theo GNU GPL v3. Phần mềm không có bảo hành.'
+            )
+          )}</div>
+          <div>${esc(
+            L(
+              'License and source: github.com/YuriPlanet/vera20k',
+              '许可证和源代码：github.com/YuriPlanet/vera20k',
+              'Lizenz und Quellcode: github.com/YuriPlanet/vera20k',
+              'สัญญาอนุญาตและซอร์สโค้ด: github.com/YuriPlanet/vera20k',
+              'Giấy phép và mã nguồn: github.com/YuriPlanet/vera20k'
+            )
+          )}</div>
+        </div>
+        <div${opts.captionId ? ` id="${opts.captionId}"` : ''} class="vera-online-cover-caption font-medium text-[#d8ecff]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
           ${esc(
             L(
               'Ranked Ladder · Global Lobbies · Live Relay',

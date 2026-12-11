@@ -6093,11 +6093,13 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById(expectedFormId), `${expectedFormId} should render on ${authTab}`).not.toBeNull();
       expect(document.getElementById('auth-cover-art')).toBeNull();
       expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
     }
     app.state.online.connected = true;
     app.openOnlineAuthModal('signin');
     expect(document.getElementById('auth-cover-art')).toBeNull();
     expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+    expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
     app.state.online.connected = false;
     app.closeModal();
 
@@ -8266,6 +8268,16 @@ describe('Frontend regression suite', () => {
       expect(loginCoverEn?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
       expect(loginCoverEn?.getAttribute('draggable')).toBe('false');
       expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20000 Online cover art');
+      const loginLogoEn = document.getElementById('online-login-cover-logo') as HTMLImageElement | null;
+      expect(loginLogoEn).not.toBeNull();
+      expect(loginLogoEn?.getAttribute('src')).toBe('/assets/vera-online-logo.png');
+      expect(loginLogoEn?.getAttribute('draggable')).toBe('false');
+      const loginLegalEn = document.getElementById('online-login-cover-legal');
+      expect(loginLegalEn?.textContent).toContain('VERA20K © 2026 VERA20K contributors. All Rights Reserved.');
+      expect(loginLegalEn?.textContent).toContain('You may share it under the GNU GPL v3. It has no warranty.');
+      expect(loginLegalEn?.textContent).toContain('License and source: github.com/YuriPlanet/vera20k');
+      expect(loginLegalEn?.classList.contains('vera-online-cover-legal')).toBe(true);
+      expect(loginLegalEn?.classList.contains('text-[11px]')).toBe(false);
       const loginCaptionEn = document.getElementById('online-login-cover-caption');
       expect(loginCaptionEn?.textContent?.trim()).toBe(
         'Ranked Ladder · Global Lobbies · Live Relay'
@@ -8286,6 +8298,7 @@ describe('Frontend regression suite', () => {
       expect(document.querySelectorAll('#online-login-cover-art')).toHaveLength(1);
       expect(document.getElementById('auth-cover-art')).toBeNull();
       expect(document.querySelector('#modal-root img[src*="vera-online-cover"]')).toBeNull();
+      expect(document.querySelector('#modal-root img[src*="vera-online-logo"]')).toBeNull();
       expect(document.getElementById('auth-pass')).not.toBeNull();
       expect(document.getElementById('modal-root')?.textContent).toContain('VERA 20000 Online');
       app.closeModal();
@@ -8317,20 +8330,44 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'Spezialagentin Tanya — Titelbild für VERA 20000 Online'
       );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 die Mitwirkenden an VERA20K. Alle Rechte vorbehalten.'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'Lizenz und Quellcode: github.com/YuriPlanet/vera20k'
+      );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('zh-CN');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         '谭雅特工 — VERA 20000 Online 封面插画'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 VERA20K 贡献者。保留所有权利。'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        '许可证和源代码：github.com/YuriPlanet/vera20k'
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('th');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'สายลับพิเศษทันย่า — ภาพปก VERA 20000 Online'
       );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 ผู้ร่วมพัฒนา VERA20K สงวนลิขสิทธิ์'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'สัญญาอนุญาตและซอร์สโค้ด: github.com/YuriPlanet/vera20k'
+      );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('vi');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'Đặc vụ Tanya — Ảnh bìa VERA 20000 Online'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'VERA20K © 2026 Các cộng tác viên VERA20K. Bảo lưu mọi quyền.'
+      );
+      expect(document.getElementById('online-login-cover-legal')?.textContent).toContain(
+        'Giấy phép và mã nguồn: github.com/YuriPlanet/vera20k'
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('en');
