@@ -400,6 +400,12 @@ impl ObjectType {
                 None
             },
             speed: section.read_techno_speed("Speed", 0),
+            subterranean_height: phobos_read(|| {
+                section.read_phobos_nullable_int("SubterraneanHeight", None)
+            }),
+            subterranean_speed: phobos_read(|| {
+                section.read_nullable_speed_double("SubterraneanSpeed", None)
+            }),
             // TechnoTypeClass ctor/read contract: raw signed ints, with no
             // clamp or conversion. A zero WalkRate is invalid content natively
             // (the live consumer executes IDIV without a zero guard).

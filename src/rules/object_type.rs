@@ -795,6 +795,15 @@ pub struct ObjectType {
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.
     pub speed: i32,
+    /// Phobos `SubterraneanHeight=` (`TechnoTypeExt::SubterraneanHeight`, a
+    /// `Nullable<int>`): the Z a Tunnel unit travels at. `None` uses
+    /// `[General] SubterraneanHeight`.
+    pub subterranean_height: Option<i32>,
+    /// Phobos `SubterraneanSpeed=`: horizontal Tunnel speed in whole
+    /// leptons/frame, read through Phobos' `ReadSpeed` (a fractional value is
+    /// converted by `(v * 256) / 100`). `None` (an absent or negative key)
+    /// uses `[General] SubterraneanSpeed`.
+    pub subterranean_speed: Option<i32>,
     /// `WalkRate=` — signed native-frame divisor for Foot body animation.
     /// TechnoTypeClass owns this value; art.ini owns only the frame layout.
     pub walk_rate: i32,

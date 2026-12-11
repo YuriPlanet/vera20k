@@ -107,6 +107,11 @@ impl RuleSet {
                 // Area Guard override and the native 0x1000 lepton cap.
                 object.area_guard_range = None;
                 object.max_guard_range = crate::rules::object_type::DEFAULT_MAX_GUARD_RANGE_LEPTONS;
+                // `SubterraneanHeight=` and `SubterraneanSpeed=` are Phobos
+                // keys too; the Tunnel locomotor keeps its -256 / 19 lepton
+                // shape unless the switch plays.
+                object.subterranean_height = None;
+                object.subterranean_speed = None;
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
