@@ -271,7 +271,7 @@ fn post_percell_completion_matches_original_setter_refusal_and_stop_order() {
         loco.set_walk_destination(Some(coord(&input["destination"])));
         // The corpus enters after PerCell with supplied class bytes still set,
         // including the null-destination contrast and replacement-head rows.
-        if let LocomotorRuntimePayload::Walk(state) = loco.runtime_payload_mut() {
+        if let LocomotorRuntimePayload::Walk(state) = loco.runtime_payload_mut_for_test() {
             state.set_head_for_test(retained(&input["head"]));
             state.set_moving_for_test(true);
             state.set_animation_moving_for_test(true);

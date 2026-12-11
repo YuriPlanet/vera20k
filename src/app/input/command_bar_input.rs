@@ -4,20 +4,13 @@
 use super::*;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
-use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
-use crate::ui::shell::controller::DialogController;
 
 /// Where the command bar's twelve buttons take the pointer, in frame pixels
 /// (none: no button), and the thumb's id.
@@ -61,7 +54,7 @@ pub(crate) fn places(
     places_for(
         layout.as_ref(),
         closed,
-        crate::app::state::sidebar_frame(
+        crate::app::presentation::sidebar_surface::sidebar_frame(
             platform,
             settings,
             renderer,
@@ -166,28 +159,25 @@ pub(crate) fn tooltips(places: &CommandBarPlaces) -> Vec<(u16, Rect, &'static st
     tips
 }
 
-/// A command-bar button fired: `id` its result id; false when it is none.
+/// What a command-bar click did: not ours, handled locally (open/close thumb),
+/// or a command-bar slot for the `Layer::Entry` dispatcher to execute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CommandBarClick {
+    Ignored,
+    Consumed,
+    Dispatch { command: usize, right: bool },
+}
+
+/// A command-bar button fired: `id` its result id.
 pub(super) fn apply(
-    platform: &mut PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &mut RendererState,
-    diag: &DiagnosticsState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    maps: &mut Maps,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
-    settings: &mut RetailOptionsProfile,
     id: u16,
     right: bool,
-) -> bool {
+) -> CommandBarClick {
     if id == 0xF0 || id == 0xF1 {
         let opening = id == 0xF1;
         // Original gamemd.exe:
@@ -200,7 +190,7 @@ pub(super) fn apply(
                 .runtime()
                 .is_some_and(|runtime| runtime.simulation.local_player_defeated())
         {
-            return true;
+            return CommandBarClick::Consumed;
         }
         // 6D0860/6D091A call750920 with Rules+198/+194, even when the
         // existing bar state already matches. Programmatic6D1610/6D1660
@@ -214,7 +204,7 @@ pub(super) fn apply(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -224,35 +214,17 @@ pub(super) fn apply(
             .match_presentation
             .sidebar_gadget_state
             .command_bar_closed = !opening;
-        return true;
+        return CommandBarClick::Consumed;
     }
     if !(0xD6..0xE1).contains(&id) {
-        return false;
+        return CommandBarClick::Ignored;
     }
     // Original6D0660 routes these IDs by command identity. Existing action
     // owners retain gameplay authority.
-    crate::app::input::dispatch::dispatch_command_bar(
-        platform,
-        config,
-        renderer,
-        diag,
-        shell_art,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
-        strings,
-        audio,
-        persistence,
-        settings,
-        (id - 0xD6) as usize,
+    CommandBarClick::Dispatch {
+        command: (id - 0xD6) as usize,
         right,
-    );
-    true
+    }
 }
 
 /// The bar's pushed looks. The PlanningMode button's look (slot 9) is the

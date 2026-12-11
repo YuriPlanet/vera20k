@@ -19,8 +19,9 @@ use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::frontend::shell_cursor::software_cursor;
 use crate::app::frontend::shell_pass::{
-    ShellComposition, TexturedDraw, encode_shell_pass, software_cursor,
+    ShellComposition, TexturedDraw, encode_shell_pass,
 };
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::WolLobbyPaint;
@@ -29,7 +30,7 @@ use crate::app::frontend::skirmish_shell_render::gui_paint::{
 };
 use crate::app::frontend::skirmish_shell_render::{BoxLook, controller_tree, paint_shell_box};
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -620,7 +621,7 @@ pub(crate) fn render_wol_page<R>(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     strings,
                     gui,
@@ -656,7 +657,7 @@ pub(crate) fn render_wol_page<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             controller.gui(),
@@ -680,7 +681,7 @@ pub(crate) fn render_wol_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 &dialog.ui,
@@ -703,7 +704,7 @@ pub(crate) fn render_wol_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 &crate::ui::shell::modal::wol_add_buddy_layout(screen_w, screen_h),
@@ -726,7 +727,7 @@ pub(crate) fn render_wol_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 &renderer.bit_font,
@@ -748,7 +749,7 @@ pub(crate) fn render_wol_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 login,
@@ -772,7 +773,7 @@ pub(crate) fn render_wol_page<R>(
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
-                                &match_state.sim_runtime,
+                                match_state.sim_runtime.rules(),
                             ),
                             strings,
                             form,
@@ -799,7 +800,7 @@ pub(crate) fn render_wol_page<R>(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     strings,
                     &lobby.ui,
@@ -827,7 +828,7 @@ pub(crate) fn render_wol_page<R>(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                         strings,
                         &view,
@@ -845,7 +846,7 @@ pub(crate) fn render_wol_page<R>(
                                 crate::app::shell_rules::active_rules(
                                     rules_source,
                                     shell_rules,
-                                    &match_state.sim_runtime,
+                                    match_state.sim_runtime.rules(),
                                 ),
                                 strings,
                                 scale,
@@ -873,7 +874,7 @@ pub(crate) fn render_wol_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 &lobby.ui,
@@ -896,7 +897,7 @@ pub(crate) fn render_wol_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 &dialog.ui,
@@ -922,7 +923,7 @@ pub(crate) fn render_wol_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 verify,
@@ -942,7 +943,7 @@ pub(crate) fn render_wol_page<R>(
         frontend,
         dialogs,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
     );
 
@@ -1010,7 +1011,7 @@ pub(crate) fn render_wol_page<R>(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                         strings,
                         atlas,
@@ -1037,7 +1038,7 @@ pub(crate) fn render_wol_page<R>(
         shell_art,
         frontend,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         [title, status],
         scale,
@@ -1065,7 +1066,7 @@ pub(crate) fn render_wol_page<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             Some(atlas),

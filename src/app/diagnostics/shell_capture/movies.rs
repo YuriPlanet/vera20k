@@ -408,8 +408,7 @@ impl MoviesCapture {
             })
             .context("the Mods page lacks the button to press")?;
         for rect in row.into_iter().chain([button]) {
-            state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
-            state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
+            state.match_state.input.set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
             App::handle_mods_mouse(state, Some(true));
             App::handle_mods_mouse(state, Some(false));
         }
@@ -480,15 +479,14 @@ impl MoviesCapture {
         .button_rect(catalog::START)
         .context("campaign Start missing")?;
         for rect in [geometry.row(visible), start] {
-            state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
-            state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
+            state.match_state.input.set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             App::handle_campaign_mouse_move(
                 &state.renderer.gpu,
@@ -506,7 +504,7 @@ impl MoviesCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             App::handle_campaign_mouse_down(
                 &state.renderer.gpu,
@@ -540,8 +538,7 @@ impl MoviesCapture {
             }
             (width, height) => (width / 2, height / 2),
         };
-        input.cursor_x = x as f32;
-        input.cursor_y = y as f32;
+        input.set_cursor_position(x as f32, y as f32);
     }
 
     pub(super) fn after_present(
@@ -595,23 +592,23 @@ impl MoviesCapture {
                 &state.match_state,
                 &state.settings,
             )?);
-            let owner = crate::app::input::commands::preferred_local_owner_name(&state.match_state)
-                .context("initial save control has no local player")?;
+            let owner = crate::app::input::commands::preferred_local_owner_name(
+                &state.match_state.sim_runtime,
+            )
+            .context("initial save control has no local player")?;
             // The ordinary Options producer queues this before the admitted
             // frame. The automatic file must contain its consumed value.
             let mut sounds = UiSounds::default();
-            crate::app::input::commands::schedule_command(
+            state.match_state.schedule_command(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.strings,
                 &mut sounds,
                 &state.settings,
                 &owner,
@@ -624,13 +621,13 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
             self.route.push(
                 json!({"frame": frame, "action": "initial campaign Logic step",
                 "input": "ordinary Options SetGameSpeed producer", "speed": 2}),
@@ -642,7 +639,7 @@ impl MoviesCapture {
             let modified = std::fs::metadata(&path)?.modified()?;
             crate::app::persistence::commands::try_load_save_file(state, &path)
                 .context("load the initial automatic save through the ordinary loader")?;
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
             ensure!(
                 state.persistence.repository.read(&path)? == bytes
                     && std::fs::metadata(&path)?.modified()? == modified,
@@ -824,7 +821,7 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let snapshot = MainMenuCaptureSnapshot::from_state(
                     &state.platform,
@@ -1233,8 +1230,7 @@ impl MoviesCapture {
                     let rect = layout
                         .button_rect(LauncherButton::Category(category))
                         .context("D5 page button")?;
-                    state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
-                    state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
+                    state.match_state.input.set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
                     App::handle_launcher_options_mouse(state, None);
                     App::handle_launcher_options_mouse(state, Some(true));
                     App::handle_launcher_options_mouse(state, Some(false));
@@ -1255,13 +1251,12 @@ impl MoviesCapture {
                         &mut state.match_state.input,
                     );
                     if let Some((x, y)) = hover {
-                        state.match_state.input.cursor_x = x as f32;
-                        state.match_state.input.cursor_y = y as f32;
+                        state.match_state.input.set_cursor_position(x as f32, y as f32);
                     }
                     App::handle_launcher_options_mouse(state, None);
                     self.route.push(json!({"dialog": 0xd5, "frame": frame,
                         "action": "pointer rests", "point": [
-                            state.match_state.input.cursor_x, state.match_state.input.cursor_y]}));
+                            state.match_state.input.cursor_x(), state.match_state.input.cursor_y()]}));
                     self.phase = Phase::Settling(SETTLE_FRAMES);
                 }
             }
@@ -1316,15 +1311,14 @@ impl MoviesCapture {
                     if let MoviesTarget::CampaignStart { side, .. } = self.target {
                         let rect = layout.emblem(side);
                         let point = (rect.x + rect.w / 2, rect.y + rect.h / 2);
-                        state.match_state.input.cursor_x = point.0 as f32;
-                        state.match_state.input.cursor_y = point.1 as f32;
+                        state.match_state.input.set_cursor_position(point.0 as f32, point.1 as f32);
                         let rules = crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
                                 state.frontend.shell_route,
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_move(
                             &state.renderer.gpu,
@@ -1342,7 +1336,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1380,15 +1374,14 @@ impl MoviesCapture {
                             .button_rect(crate::ui::campaign_shell::BACK_BUTTON)
                             .context("campaign Back geometry missing")?;
                         let point = (rect.x + rect.w / 2, rect.y + rect.h / 2);
-                        state.match_state.input.cursor_x = point.0 as f32;
-                        state.match_state.input.cursor_y = point.1 as f32;
+                        state.match_state.input.set_cursor_position(point.0 as f32, point.1 as f32);
                         let rules = crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
                                 state.frontend.shell_route,
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_move(
                             &state.renderer.gpu,
@@ -1406,7 +1399,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1451,8 +1444,7 @@ impl MoviesCapture {
                                 on(point.1, at.y, slider.y),
                             )
                         };
-                        state.match_state.input.cursor_x = point.0 as f32;
-                        state.match_state.input.cursor_y = point.1 as f32;
+                        state.match_state.input.set_cursor_position(point.0 as f32, point.1 as f32);
                         if let Some(over) = hold_over {
                             // The pointer reaches the slider, presses, and keeps
                             // the button down on its way to `over`.
@@ -1462,7 +1454,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
@@ -1480,7 +1472,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_down(
                                 &state.renderer.gpu,
@@ -1492,15 +1484,14 @@ impl MoviesCapture {
                                 &state.process_assets,
                                 &mut state.audio.sfx_player,
                             );
-                            state.match_state.input.cursor_x = over.0 as f32;
-                            state.match_state.input.cursor_y = over.1 as f32;
+                            state.match_state.input.set_cursor_position(over.0 as f32, over.1 as f32);
                             let rules = crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
                                     state.frontend.shell_route,
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
@@ -1525,7 +1516,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1551,7 +1542,7 @@ impl MoviesCapture {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     App::handle_campaign_mouse_move(
                         &state.renderer.gpu,
@@ -1636,8 +1627,7 @@ impl MoviesCapture {
                     let rect = layout
                         .button_rect(LauncherButton::Exit(result))
                         .context("D5 page button")?;
-                    state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
-                    state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
+                    state.match_state.input.set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
                     App::handle_launcher_options_mouse(state, None);
                     App::handle_launcher_options_mouse(state, Some(true));
                     App::handle_launcher_options_mouse(state, Some(false));
@@ -1662,7 +1652,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         let rect = crate::app::input::keyboard::layout(
                             &state.platform,
@@ -1675,8 +1665,7 @@ impl MoviesCapture {
                         )
                         .and_then(|layout| layout.rect(KeyboardControl::Category.id()))
                         .context("A3 category")?;
-                        state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
-                        state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
+                        state.match_state.input.set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
                         let left = winit::event::MouseButton::Left;
                         crate::app::input::keyboard::mouse(state, left, true);
                         crate::app::input::keyboard::mouse(state, left, false);
@@ -1742,7 +1731,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
@@ -1770,8 +1759,7 @@ impl MoviesCapture {
                     };
                     if let MoviesTarget::FullList { down_presses } = self.target {
                         let point = on_list(LIST_DOWN_ARROW_POINT);
-                        state.match_state.input.cursor_x = point.0;
-                        state.match_state.input.cursor_y = point.1;
+                        state.match_state.input.set_cursor_position(point.0, point.1);
                         for _ in 0..down_presses {
                             list_mouse(state, Some(true));
                             list_mouse(state, Some(false));
@@ -1782,8 +1770,7 @@ impl MoviesCapture {
                     }
                     if self.target == MoviesTarget::List0x129Selected {
                         let point = on_list(LIST_ROW0_POINT);
-                        state.match_state.input.cursor_x = point.0;
-                        state.match_state.input.cursor_y = point.1;
+                        state.match_state.input.set_cursor_position(point.0, point.1);
                         list_mouse(state, Some(true));
                         list_mouse(state, Some(false));
                         self.route.push(json!({"dialog": 0x129, "frame": frame,
@@ -1893,8 +1880,7 @@ impl MoviesCapture {
                         WolPress::MainMenu => Some(WOL_MAIN_MENU_POINT),
                     };
                     if let Some((x, y)) = point {
-                        state.match_state.input.cursor_x = x as f32;
-                        state.match_state.input.cursor_y = y as f32;
+                        state.match_state.input.set_cursor_position(x as f32, y as f32);
                         App::handle_wol_mouse_down(state);
                         App::handle_wol_mouse_up(state);
                         // The native helper clicks, then recenters the pointer.
@@ -1916,13 +1902,12 @@ impl MoviesCapture {
                         &mut state.match_state.input,
                     );
                     if let Some((x, y)) = hover {
-                        state.match_state.input.cursor_x = x as f32;
-                        state.match_state.input.cursor_y = y as f32;
+                        state.match_state.input.set_cursor_position(x as f32, y as f32);
                     }
                     App::handle_wol_mouse_move(state);
                     self.route.push(json!({"dialog": 0x10e, "frame": frame,
                         "action": "pointer rests", "point": [
-                            state.match_state.input.cursor_x, state.match_state.input.cursor_y]}));
+                            state.match_state.input.cursor_x(), state.match_state.input.cursor_y()]}));
                     self.phase = Phase::Settling(SETTLE_FRAMES);
                 }
             }
@@ -1985,7 +1970,7 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                     &state.platform,
@@ -2118,7 +2103,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.settings,
                     ))? {
@@ -2849,7 +2834,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &state.match_state.match_presentation,
         )
         .context("loaded match has no sidebar view")?;
-        let rect = crate::app::state::sidebar_frame(
+        let rect = crate::app::presentation::sidebar_surface::sidebar_frame(
             &state.platform,
             &state.settings,
             &state.renderer,
@@ -2857,14 +2842,13 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &state.match_state.match_presentation.sidebar_layout_spec,
         )
         .rect_to_frame(view.top_buttons[index].rect);
-        state.match_state.input.cursor_x = rect.x + rect.w / 2.0;
-        state.match_state.input.cursor_y = rect.y + rect.h / 2.0;
+        state.match_state.input.set_cursor_position(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
         for edge in [ElementState::Pressed, ElementState::Released] {
-            crate::app::input::dispatch::handle_mouse_input(state, MouseButton::Left, edge);
+            crate::app::input_driver::handle_mouse_input(state, MouseButton::Left, edge);
         }
         // Options opens when the simulation consumes the queued request.
         if index == 1 && !state.match_state.paused() {
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         }
         *dialog = state.match_state.match_presentation.in_game_menu;
         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2906,10 +2890,11 @@ fn set_window_pointer_to_rect_center(
     rect: crate::ui::shell::geom::RectPx,
 ) -> [i32; 2] {
     let point = [rect.x + rect.w / 2, rect.y + rect.h / 2];
-    input.cursor_x =
-        point[0] as f32 * renderer.render_width(screen) as f32 / renderer.gpu.config().width as f32;
-    input.cursor_y = point[1] as f32 * renderer.render_height(screen) as f32
-        / renderer.gpu.config().height as f32;
+    input.set_cursor_position(
+        point[0] as f32 * renderer.render_width(screen) as f32 / renderer.gpu.config().width as f32,
+        point[1] as f32 * renderer.render_height(screen) as f32
+            / renderer.gpu.config().height as f32,
+    );
     point
 }
 
@@ -2926,8 +2911,8 @@ pub(super) fn press_in_game(
         &mut state.match_state.input,
         rect,
     );
-    crate::app::input::dispatch::handle_cursor_moved_in_game(state);
-    crate::app::input::dispatch::handle_mouse_input(
+    crate::app::input_driver::handle_cursor_moved_in_game(state);
+    crate::app::input_driver::handle_mouse_input(
         state,
         winit::event::MouseButton::Left,
         winit::event::ElementState::Pressed,
@@ -2955,7 +2940,7 @@ pub(super) fn click_in_game(
     rect: crate::ui::shell::geom::RectPx,
 ) -> [i32; 2] {
     let point = press_in_game(state, rect);
-    crate::app::input::dispatch::handle_mouse_input(
+    crate::app::input_driver::handle_mouse_input(
         state,
         winit::event::MouseButton::Left,
         winit::event::ElementState::Released,
@@ -3260,9 +3245,9 @@ fn installed_campaign_runtime_receipt(
         "scalar_difficulty_order": ["Firepower", "Groundspeed", "Airspeed", "Armor", "ROF", "Cost", "BuildTime", "RepairDelay", "BuildDelay"],
         "native_identity_cursor": sim.native_identity_cursor(),
         "rng": {"main": rng_receipt(&rng.main), "scenario": rng_receipt(&rng.scenario), "mapgen": rng_receipt(&rng.mapgen)},
-        "camera": {"world_pixel_origin": [match_state.input.camera_x, match_state.input.camera_y],
-            "zoom": match_state.input.zoom_level,
-            "tactical_centre_cell": crate::app::input::camera::tactical_centre_cell(platform, renderer, screen, match_state, settings),
+        "camera": {"world_pixel_origin": [match_state.input.camera_x(), match_state.input.camera_y()],
+            "zoom": match_state.input.zoom_level(),
+            "tactical_centre_cell": crate::app::input::camera::tactical_centre_cell(platform, renderer, screen, &match_state.input, match_state.camera_world(), settings),
             "view_bookmarks": (0..crate::app::input::camera::VIEW_BOOKMARK_SLOTS)
                 .map(|slot| match_state.input.view_bookmarks.get(slot)).collect::<Vec<_>>()},
     }))

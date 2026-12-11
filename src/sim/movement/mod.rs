@@ -116,8 +116,8 @@ mod per_cell;
 pub use per_cell::PerCellReason;
 pub(crate) mod ready_producer;
 mod scatter;
-#[cfg(test)]
-pub(crate) use infantry_scatter::answered_process;
+#[cfg(any(test, feature = "test-support"))]
+pub use infantry_scatter::answered_process;
 pub(crate) use scatter::{DamageRetaliation};
 pub use scatter::ScatterFlags;
 mod burrowing;
@@ -350,6 +350,8 @@ pub(crate) fn tick_movement_with_grid(
 
 #[cfg(all(test, tests_sim_movement))]
 mod balloon_hover_tests;
+#[cfg(any(test, feature = "test-support"))] // shared with the crates above
+pub mod bridge_layer_fixture;
 #[cfg(all(test, any(tests_sim_movement, tests_sim_h_o, tests_sim_combat_a_c)))]
 pub(crate) mod bridge_layer_oracle_tests;
 #[cfg(all(test, tests_sim_movement))]

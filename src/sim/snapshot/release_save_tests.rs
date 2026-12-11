@@ -98,6 +98,8 @@ released_saves! {
     per_factory_5b310138a: "per-factory-5b310138a", 0xD0D3_C2A0, Skirmish;
     phobos_falling_damage_868d0ea91: "phobos-falling-damage-868d0ea91", 0xF101_8E42, Skirmish;
     phobos_ore_gathering_b60ed8ef4: "phobos-ore-gathering-b60ed8ef4", 0x9991_E97E, Skirmish;
+    phobos_crate_improvements_b4bac9ef9: "phobos-crate-improvements-b4bac9ef9", 0xA0BB_A6FD, Skirmish;
+    phobos_heal_base_no_scatter: "phobos-heal-base-no-scatter", 0xE73C_0D54, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -652,35 +654,45 @@ fn resume_player_file(
                 cursor = start + width;
             }
             surviving.extend_from_slice(&original_body[cursor..]);
+            let unstarted: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+            let vehicle_cap_fifty: &[u8] = &[50, 0, 0, 0];
+            let credits_threshold_1500: &[u8] = &[0xDC, 0x05, 0, 0];
+            // Each new field reads as zeros, except the audited non-zero
+            // constructor fills: an unstarted clock or a Phobos `[CrateRules]`
+            // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`).
+            let mut expected = std::collections::BTreeMap::new();
+            for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
+                assert!(
+                    fill == unstarted
+                        || fill == vehicle_cap_fifty
+                        || fill == credits_threshold_1500
+                        || fill.iter().all(|&byte| byte == 0),
+                    "conversion inserted unaudited fill {fill:02X?}"
+                );
+                for &byte in fill {
+                    if byte != 0 {
+                        *expected.entry(byte).or_insert(0usize) += 1;
+                    }
+                }
+            }
             let mut source = surviving.iter().copied().peekable();
-            let mut inserted_ff = 0;
             for byte in converted_body {
                 if source.next_if_eq(byte).is_none() {
+                    if *byte == 0 {
+                        continue;
+                    }
+                    let count = expected.get_mut(byte).filter(|count| **count > 0);
                     assert!(
-                        matches!(*byte, 0 | 0xFF),
+                        count.is_some(),
                         "conversion changed the historical world: inserted {byte:#04X}"
                     );
-                    inserted_ff += usize::from(*byte == 0xFF);
+                    *count.unwrap() -= 1;
                 }
             }
             assert!(source.next().is_none(), "conversion truncated the world");
-            // Each new field reads as zeros or as a whole unstarted clock, and
-            // the world gains exactly those clocks' 0xFF bytes.
-            let unstarted: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
-            let mut clock_ff = 0;
-            for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
-                if fill == unstarted {
-                    clock_ff += 4;
-                } else {
-                    assert!(
-                        fill.iter().all(|&byte| byte == 0),
-                        "conversion inserted {fill:02X?}"
-                    );
-                }
-            }
-            assert_eq!(
-                inserted_ff, clock_ff,
-                "conversion inserted 0xFF bytes outside an unstarted clock"
+            assert!(
+                expected.values().all(|&count| count == 0),
+                "conversion did not insert every audited fill"
             );
         }
         assert!(

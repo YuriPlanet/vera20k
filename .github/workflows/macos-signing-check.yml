@@ -63,7 +63,7 @@ jobs:
           MACOS_SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_SIGNING_KEYCHAIN_PASSWORD }}
           MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          APP: ${{ inputs.target == 'launcher-macos' && 'VERA 20 000 LAUNCHER.app' || 'VERA20K.app' }}
+          APP: ${{ inputs.target == 'launcher-macos' && 'VERA 20000 LAUNCHER.app' || 'VERA20K.app' }}
         run: |
           set -euo pipefail
           images=(unsigned/*.dmg)

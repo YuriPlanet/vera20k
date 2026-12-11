@@ -7,7 +7,6 @@
 //! allocated while the shell is active.
 //! Process-lifetime GPU objects live in `app::renderer_state::RendererState`.
 
-use crate::util::time::Instant;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::app::strings::Strings;
@@ -27,6 +26,7 @@ use crate::rules::house_colors::{HouseColorIndex, RELATION_ALLY, RELATION_ENEMY,
 use crate::ui::sidebar::{SidebarChromeLayoutSpec, SidebarTab};
 
 pub(crate) struct MatchPresentationState {
+    pub(crate) frame_cache: super::frame_cache::PresentationFrameCache,
     pub(crate) unit_motion: super::unit_motion::UnitMotion,
     /// Native Techno+3CA waterline cache, captured by drawing and retained in
     /// the snapshot presentation supplement rather than simulation authority.
@@ -66,8 +66,7 @@ pub(crate) struct MatchPresentationState {
     /// This match's Ares `GraphicalText.Image/Palette` overlay art, rebuilt
     /// with the incoming world like the sidebar chrome. `None` keeps the
     /// process InitGame GRFXTXT art.
-    pub(crate) outcome_banner_side_art:
-        Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
+    pub(crate) outcome_banner_side_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
     /// This match's Ares `Text.*` superweapon status labels (hook 6CC2B0),
     /// resolved once with the incoming world: its Rules and the process
     /// string table stay fixed for the match. `None` unless Ares plays in
@@ -316,15 +315,8 @@ pub(crate) struct MatchPresentationState {
     /// Shared tooltip service (study S1) — the model is clock-injected; only
     /// `input::tooltips` reads the wall clock.
     pub(crate) tooltips: crate::ui::tooltips::TooltipService,
-    /// Epoch for the tooltip/message wall-clock (`now_ms` = elapsed since
-    /// app construction).
-    pub(crate) tooltip_epoch: Instant,
-    /// In-game chat/system message surface (study §3.1) — re-anchored to the
-    /// tactical viewport per frame by `input::messages`.
-    pub(crate) message_list: crate::ui::messages::MessageList,
-    /// The in-battle chat target and chat mask, beside the list whose edit
-    /// line they route.
-    pub(crate) chat: crate::app::input::chat::ChatState,
+    /// Last tactical tooltip text answered with the world home.
+    pub(crate) tactical_tip_cache: crate::app::input::tooltips::TacticalTipCache,
     /// The client's `BeaconManagerClass` (`0x0089C3B0`): placed and received
     /// multiplayer beacons, outside the world hash and saved games.
     pub(crate) beacons: crate::app::match_runtime::beacons::BeaconManager,
@@ -373,6 +365,36 @@ pub(crate) struct MatchPresentationState {
 }
 
 impl MatchPresentationState {
+    /// Cached [`PresentationFrame`] for `host` (frozen while lent, lazily
+    /// captured when home and never stale across writes).
+    pub(crate) fn frame(
+        &self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+    ) -> Option<std::sync::Arc<super::frame::PresentationFrame>> {
+        self.frame_cache.frame(host)
+    }
+
+    /// Capture the current home frame before a draw (and the debug world copy).
+    pub(crate) fn ensure_frame(
+        &mut self,
+        host: &mut crate::app::match_runtime::sim_host::SimHost,
+    ) {
+        self.frame_cache.ensure_frame(host);
+    }
+
+    /// Explicitly retire any cached presentation frame when a world is removed.
+    pub(crate) fn retire_frame(&mut self) {
+        self.frame_cache.retire_frame();
+    }
+
+    /// Prepare the presentation frame and world copy before lending a tick.
+    pub(crate) fn prepare_lend(
+        &mut self,
+        host: &mut crate::app::match_runtime::sim_host::SimHost,
+    ) -> crate::app::match_runtime::sim_host::LendPreparation {
+        self.frame_cache.prepare_lend(host)
+    }
+
     #[cfg(any(
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -444,6 +466,19 @@ impl MatchPresentationState {
         if map != self.relation_color_map {
             self.relation_color_map = map;
             self.relation_color_generation = self.relation_color_generation.wrapping_add(1);
+        }
+    }
+
+    /// Whether Phobos `[Phobos] ShowFlashOnSelecting` is active (always `false`
+    /// without the `phobos` feature).
+    pub(crate) fn show_flash_on_selecting(&self) -> bool {
+        #[cfg(feature = "phobos")]
+        {
+            self.show_flash_on_selecting
+        }
+        #[cfg(not(feature = "phobos"))]
+        {
+            false
         }
     }
 }

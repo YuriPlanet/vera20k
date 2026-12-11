@@ -5,7 +5,7 @@
 use super::HotkeyCommand;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CommandMetadata {
+pub struct CommandMetadata {
     pub command: HotkeyCommand,
     pub ini_name: &'static str,
     pub name_key: &'static str,
@@ -28,7 +28,7 @@ macro_rules! command {
     };
 }
 
-pub(crate) fn registered_commands() -> &'static [CommandMetadata] {
+pub fn registered_commands() -> &'static [CommandMetadata] {
     use std::sync::OnceLock;
     static ALL: OnceLock<Vec<CommandMetadata>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -50,8 +50,8 @@ pub(crate) fn registered_commands() -> &'static [CommandMetadata] {
 
 /// Original gamemd registration only; the keyboard-page fixture compares it
 /// row for row, so VeraX's own commands stay outside it.
-#[cfg(test)]
-pub(crate) fn retail_commands() -> &'static [CommandMetadata] {
+#[cfg(any(test, feature = "test-support"))]
+pub fn retail_commands() -> &'static [CommandMetadata] {
     &RETAIL_COMMANDS
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn retail_commands() -> &'static [CommandMetadata] {
 /// commands. Its name, like the camera commands' names and descriptions, is a
 /// `VERA:` label: the page reads it from VERA's language files, not the CSF
 /// (`app::input::keyboard::open`).
-pub(crate) const VERA_CATEGORY_KEY: &str = "VERA:HotkeyCategory";
+pub const VERA_CATEGORY_KEY: &str = "VERA:HotkeyCategory";
 
 /// Optional bindings: ordinary arrow fallback and retail W/A/S/D bindings
 /// remain unchanged until the player assigns a camera command in Keyboard.
@@ -983,7 +983,7 @@ const ARES_COMMANDS: [CommandMetadata; 2] = [
 ];
 
 /// Whether `command` is one of Ares' (`ARES_COMMANDS`).
-pub(crate) fn is_ares_command(command: HotkeyCommand) -> bool {
+pub fn is_ares_command(command: HotkeyCommand) -> bool {
     ARES_COMMANDS.iter().any(|row| row.command == command)
 }
 

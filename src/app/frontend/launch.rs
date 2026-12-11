@@ -1333,4 +1333,41 @@ mod tests {
         std::fs::remove_dir(&output).unwrap();
         std::fs::remove_dir(parent).unwrap();
     }
+
+    #[test]
+    fn check_game_data_cli_routes_to_report_writer_and_rejects_missing_output_dir() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
+            "installer-launch-flag",
+        );
+        let source = crate::test_fixture::checkout_root().join(".github/release/windows/test-game");
+        for entry in std::fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name() != "README.md" {
+                std::fs::copy(entry.path(), dir.path().join(entry.file_name())).unwrap();
+            }
+        }
+        let report_dir =
+            crate::assets::asset_manager::test_support::TestDirectory::new("installer-launch-out");
+        let code = try_game_data_check([
+            "--check-game-data".into(),
+            dir.path().as_os_str().to_owned(),
+            report_dir.path().as_os_str().to_owned(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(code, 0);
+        assert!(
+            std::fs::read_to_string(report_dir.path().join("required.txt"))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            try_game_data_check([
+                "--check-game-data".into(),
+                dir.path().as_os_str().to_owned(),
+            ])
+            .unwrap()
+            .is_err()
+        );
+    }
 }

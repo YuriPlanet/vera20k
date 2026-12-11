@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::util::ini_writer::{remove_ini_keys, set_ini_values};
 
-pub(crate) const WOLINFO_INI: &str = "wolinfoMD.ini";
+pub const WOLINFO_INI: &str = "wolinfoMD.ini";
 
 const DEFAULT_PERSONA: &str = "DefaultPersona";
 const ASK: &str = "Ask";
@@ -50,31 +50,31 @@ const MONTHS: [(&str, &str); 12] = [
 
 /// One persona record (`0x44` bytes, constructor `0x00779690`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolPersona {
+pub struct WolPersona {
     /// +8: a setter changed it since the load.
     dirty: bool,
     /// +0xC: the preferred server's display name.
-    pub(crate) server: String,
+    pub server: String,
     /// +0x10.
-    pub(crate) locale: i32,
+    pub locale: i32,
     /// +0x14.
-    pub(crate) locale_verified: bool,
+    pub locale_verified: bool,
     /// +0x18: how the locale was set; never written to the file.
     locale_priority: i32,
     /// +0x1C / +0x20: MultiPlayer item data, -2 for Random.
-    pub(crate) country: i32,
-    pub(crate) color: i32,
+    pub country: i32,
+    pub color: i32,
     /// +0x24..+0x34, -1 when unknown.
-    pub(crate) rank: i32,
-    pub(crate) points: i32,
-    pub(crate) wins: i32,
-    pub(crate) losses: i32,
-    pub(crate) disconnects: i32,
+    pub rank: i32,
+    pub points: i32,
+    pub wins: i32,
+    pub losses: i32,
+    pub disconnects: i32,
     /// +0x38.
-    pub(crate) match_by_res: bool,
+    pub match_by_res: bool,
     /// +0x3C / +0x40: the last ladder update, wide text.
-    pub(crate) update_time: String,
-    pub(crate) update_date: String,
+    pub update_time: String,
+    pub update_date: String,
 }
 
 impl Default for WolPersona {
@@ -102,7 +102,7 @@ impl Default for WolPersona {
 
 impl WolPersona {
     /// `0x0077A4A0`.
-    pub(crate) fn set_server(&mut self, server: &str) {
+    pub fn set_server(&mut self, server: &str) {
         if self.server != server {
             self.server = server.to_owned();
             self.dirty = true;
@@ -110,7 +110,7 @@ impl WolPersona {
     }
 
     /// `0x0077A760`: MatchByRes (+0x38).
-    pub(crate) fn set_match_by_res(&mut self, value: bool) {
+    pub fn set_match_by_res(&mut self, value: bool) {
         if self.match_by_res != value {
             self.match_by_res = value;
             self.dirty = true;
@@ -118,7 +118,7 @@ impl WolPersona {
     }
 
     /// `0x0077A780`: the MultiPlayer country item data (+0x1C).
-    pub(crate) fn set_country(&mut self, value: i32) {
+    pub fn set_country(&mut self, value: i32) {
         if self.country != value {
             self.country = value;
             self.dirty = true;
@@ -126,7 +126,7 @@ impl WolPersona {
     }
 
     /// `0x0077A7A0`: the MultiPlayer colour item data (+0x20).
-    pub(crate) fn set_color(&mut self, value: i32) {
+    pub fn set_color(&mut self, value: i32) {
         if self.color != value {
             self.color = value;
             self.dirty = true;
@@ -137,7 +137,7 @@ impl WolPersona {
     /// a service answer, priority 2); another needs a nonzero value and an
     /// unset locale or at least the stored priority, and priority 3 (the
     /// player's own pick) clears the verified flag.
-    pub(crate) fn set_locale(&mut self, locale: i32, priority: i32) {
+    pub fn set_locale(&mut self, locale: i32, priority: i32) {
         if locale == self.locale {
             if priority == 2 && !self.locale_verified {
                 self.locale_verified = true;
@@ -282,12 +282,12 @@ fn write_persona(
 
 /// The file in one settings directory.
 #[derive(Debug, Clone)]
-pub(crate) struct WolInfoFile {
+pub struct WolInfoFile {
     path: PathBuf,
 }
 
 impl WolInfoFile {
-    pub(crate) fn in_directory(directory: &Path) -> Self {
+    pub fn in_directory(directory: &Path) -> Self {
         Self {
             path: directory.join(WOLINFO_INI),
         }
@@ -329,52 +329,52 @@ impl WolInfoFile {
     }
 
     /// `WOLInfo__GetAutoLogin` `0x00779B50`: "" without the file.
-    pub(crate) fn auto_login(&self) -> String {
+    pub fn auto_login(&self) -> String {
         self.read_string(DEFAULT_PERSONA, AUTO_LOGIN)
     }
 
     /// `WOLInfo__SetAutoLogin` `0x00779C90`.
-    pub(crate) fn set_auto_login(&self, name: &str) {
+    pub fn set_auto_login(&self, name: &str) {
         self.update(|bytes| put_string(bytes, DEFAULT_PERSONA, AUTO_LOGIN, name));
     }
 
     /// `WOLInfo__GetLastValid` `0x00779DD0`.
-    pub(crate) fn last_valid(&self) -> String {
+    pub fn last_valid(&self) -> String {
         self.read_string(DEFAULT_PERSONA, LAST_VALID)
     }
 
     /// `WOLInfo__SetLastValid` `0x00779F10`.
-    pub(crate) fn set_last_valid(&self, name: &str) {
+    pub fn set_last_valid(&self, name: &str) {
         self.update(|bytes| put_string(bytes, DEFAULT_PERSONA, LAST_VALID, name));
     }
 
     /// `WOLSettings__GetAutoLogin` `0x00779730`: false without the file,
     /// else ReadBool with default true.
-    pub(crate) fn ask_auto_login(&self) -> bool {
+    pub fn ask_auto_login(&self) -> bool {
         self.read()
             .is_some_and(|ini| ini.section_or_empty(ASK).read_bool(AUTO_LOGIN, true))
     }
 
     /// `WOLSettings__SetAutoLogin` `0x00779830`.
-    pub(crate) fn set_ask_auto_login(&self, ask: bool) {
+    pub fn set_ask_auto_login(&self, ask: bool) {
         self.update(|bytes| put_string(bytes, ASK, AUTO_LOGIN, yes_no(ask)));
     }
 
     /// `WOLSettings__GetAddMatchBuddies` `0x00779940`: false without the
     /// file, else ReadBool with default true.
-    pub(crate) fn ask_add_match_buddies(&self) -> bool {
+    pub fn ask_add_match_buddies(&self) -> bool {
         self.read()
             .is_some_and(|ini| ini.section_or_empty(ASK).read_bool(ADD_MATCH_BUDDIES, true))
     }
 
     /// `WOLSettings__SetAddMatchBuddies` `0x00779A40`.
-    pub(crate) fn set_ask_add_match_buddies(&self, ask: bool) {
+    pub fn set_ask_add_match_buddies(&self, ask: bool) {
         self.update(|bytes| put_string(bytes, ASK, ADD_MATCH_BUDDIES, yes_no(ask)));
     }
 
     /// `WOLPlayerInfo__LoadRecord` `0x00778A20`: the file is created when
     /// missing; a missing section is the default record `0x00778710`.
-    pub(crate) fn load_persona(&self, name: &str, csf: &dyn Fn(&str) -> String) -> WolPersona {
+    pub fn load_persona(&self, name: &str, csf: &dyn Fn(&str) -> String) -> WolPersona {
         let ini = match self.read_or_create() {
             Ok(bytes) => IniFile::from_bytes(&bytes).unwrap_or_else(|_| IniFile::from_str("")),
             Err(error) => {
@@ -393,7 +393,7 @@ impl WolInfoFile {
 
     /// `WOLInfo__SaveProfileToINI` `0x0077A080`: only a changed record is
     /// written; an empty name writes `[_Default_]`.
-    pub(crate) fn save_persona(
+    pub fn save_persona(
         &self,
         persona: &mut WolPersona,
         name: &str,
@@ -412,7 +412,7 @@ impl WolInfoFile {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::map::source::test_support::TestDirectory;

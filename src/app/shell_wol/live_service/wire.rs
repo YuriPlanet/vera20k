@@ -3,13 +3,15 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::app::match_protocol::campaign_room::CampaignRoom;
+use crate::app::match_protocol::maps::GeneratedMapManifest;
+use crate::app::match_protocol::network_setup::{HostOptions, NetworkSetupEvent};
+use crate::app::match_protocol::wol::{WolHighScoreRecord, WolLadderRecord, WolMatch};
 use crate::app::match_runtime::session::{NetworkMapMetadata, NetworkVacancy};
-use crate::app::shell_network_setup::{HostOptions, NetworkSetupEvent};
-use crate::app::shell_wol::{WolHighScoreRecord, WolLadderRecord};
 use crate::ui::wol_lobby::{WolChannel, WolMember, WolRoomSummary};
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Channel {
+pub struct Channel {
     pub kind: u32,
     pub max_users: i32,
     pub users: i32,
@@ -107,7 +109,7 @@ impl From<Channel> for WolChannel {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Member {
+pub struct Member {
     pub player_id: String,
     pub name: String,
     #[serde(default)]
@@ -139,16 +141,16 @@ impl Member {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Options {
+pub struct Options {
     /// Authored campaign room record, sent only to a lobby that offers
     /// `campaign_rooms` (docs/en/lobby-protocol.md, HostOptions). The older
     /// fields carry only the lobby's participant/control and map proofs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub campaign: Option<crate::app::shell_network_setup::campaign_room::CampaignRoom>,
+    pub campaign: Option<CampaignRoom>,
     pub launch: crate::skirmish_launch::SkirmishLaunchSession,
     pub map_metadata: NetworkMapMetadata,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub random_map: Option<crate::app::shell_network_setup::maps::GeneratedMapManifest>,
+    pub random_map: Option<GeneratedMapManifest>,
     pub vacancies: [NetworkVacancy; crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT],
     pub observer_row: Option<u8>,
     pub cooperative_difficulty: i32,
@@ -167,7 +169,7 @@ pub(super) struct Options {
 }
 
 impl Options {
-    pub(super) fn matches_host_selection(
+    pub fn matches_host_selection(
         &self,
         session: &crate::app::match_runtime::session::MatchSession,
     ) -> bool {
@@ -224,20 +226,20 @@ impl Options {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Envelope {
+pub struct Envelope {
     pub sequence: u64,
     pub kind: String,
     pub payload: serde_json::Value,
 }
 
 #[derive(Deserialize)]
-pub(super) struct EventBatch {
+pub struct EventBatch {
     pub events: Vec<Envelope>,
     pub cursor: u64,
 }
 
 #[derive(Deserialize)]
-pub(super) struct Session {
+pub struct Session {
     pub player_id: String,
     pub nickname: String,
     pub token: String,
@@ -255,7 +257,7 @@ pub(super) struct Session {
 }
 
 #[derive(Deserialize)]
-pub(super) struct ChannelList {
+pub struct ChannelList {
     pub kind: u32,
     pub channels: Vec<Channel>,
 }
@@ -263,7 +265,7 @@ pub(super) struct ChannelList {
 /// `GET /v1/matches` (docs/en/lobby-protocol.md "Watching"). The game keeps
 /// only these fields of each match.
 #[derive(Deserialize)]
-pub(super) struct MatchList {
+pub struct MatchList {
     pub matches: Vec<Match>,
     /// VERA: the matches in play this game may not watch; a lobby from
     /// before them lists none.
@@ -274,7 +276,7 @@ pub(super) struct MatchList {
 /// A match of `running`: as a match to watch, without who plays it or its
 /// watchers, and whether its room has a password.
 #[derive(Deserialize)]
-pub(super) struct RunningMatch {
+pub struct RunningMatch {
     pub match_id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -291,7 +293,7 @@ pub(super) struct RunningMatch {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Match {
+pub struct Match {
     pub match_id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -319,7 +321,7 @@ fn listed_count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Opt
         .filter(|&n| usize::from(n) <= crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT))
 }
 
-impl From<Match> for crate::app::shell_wol::WolMatch {
+impl From<Match> for WolMatch {
     fn from(value: Match) -> Self {
         // Older watch lists carry these seat totals on the match itself.
         let summary = value.summary.or_else(|| {
@@ -344,7 +346,7 @@ impl From<Match> for crate::app::shell_wol::WolMatch {
     }
 }
 
-impl From<RunningMatch> for crate::app::shell_wol::WolMatch {
+impl From<RunningMatch> for WolMatch {
     fn from(value: RunningMatch) -> Self {
         Self {
             match_id: value.match_id,
@@ -362,20 +364,20 @@ impl From<RunningMatch> for crate::app::shell_wol::WolMatch {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Joined {
+pub struct Joined {
     pub channel: Channel,
     pub members: Vec<Member>,
 }
 
 #[derive(Deserialize)]
-pub(super) struct OptionsEvent {
+pub struct OptionsEvent {
     pub official_ruleset: crate::rules::room_inis::OfficialRuleset,
     pub revision: u64,
     pub options: Options,
 }
 
 #[derive(Deserialize)]
-pub(super) struct StartUser {
+pub struct StartUser {
     pub player_id: String,
     pub name: String,
     pub flags: u32,
@@ -384,7 +386,7 @@ pub(super) struct StartUser {
 
 // Deliberately no Debug: relay admission is a credential.
 #[derive(Deserialize)]
-pub(super) struct RelayGrant {
+pub struct RelayGrant {
     pub address: std::net::SocketAddrV4,
     pub ticket: String,
     pub packet_key: String,
@@ -397,7 +399,7 @@ pub(super) struct RelayGrant {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Start {
+pub struct Start {
     #[serde(default)]
     pub official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
     pub match_id: String,
@@ -412,7 +414,7 @@ pub(super) struct Start {
 /// `watch_started` (docs/en/lobby-protocol.md "Watching"): the start every
 /// player's game got, with the timing it agreed, and this watcher's grant.
 #[derive(Deserialize)]
-pub(super) struct WatchStarted {
+pub struct WatchStarted {
     pub official_ruleset: crate::rules::room_inis::OfficialRuleset,
     pub match_id: String,
     pub version: String,
@@ -429,7 +431,7 @@ pub(super) struct WatchStarted {
 }
 
 #[derive(Deserialize)]
-pub(super) struct WatchedUser {
+pub struct WatchedUser {
     pub name: String,
     pub flags: u32,
     pub source_index: u8,
@@ -437,7 +439,7 @@ pub(super) struct WatchedUser {
 
 // Deliberately no Debug: a watch grant is a credential.
 #[derive(Deserialize)]
-pub(super) struct WatchGrant {
+pub struct WatchGrant {
     pub address: std::net::SocketAddrV4,
     pub ticket: String,
     pub packet_key: String,
@@ -451,7 +453,7 @@ pub(super) struct WatchGrant {
 /// without a rated game there lacks, and the badge points of those that have
 /// played one.
 #[derive(Deserialize)]
-pub(super) struct Ladder {
+pub struct Ladder {
     /// The running season's number; `None` when none runs.
     pub season: Option<u32>,
     pub records: Vec<LadderRecord>,
@@ -463,7 +465,7 @@ pub(super) struct Ladder {
 impl Ladder {
     /// The ladder table from the season's records, and the high-score table,
     /// whose points pick the badges (`0x00783B80`), from the badge points.
-    pub(super) fn tables(&self) -> (Vec<WolLadderRecord>, Vec<WolHighScoreRecord>) {
+    pub fn tables(&self) -> (Vec<WolLadderRecord>, Vec<WolHighScoreRecord>) {
         (
             self.records.iter().map(WolLadderRecord::from).collect(),
             self.high_scores
@@ -477,7 +479,7 @@ impl Ladder {
 /// A player's badge points, the points that pick the badge of their OS, and
 /// their rank in the running season, 0 when unranked.
 #[derive(Deserialize)]
-pub(super) struct HighScoreRecord {
+pub struct HighScoreRecord {
     pub name: String,
     pub points: u32,
     pub rank: u32,
@@ -486,7 +488,7 @@ pub(super) struct HighScoreRecord {
 /// A player's season record: `points` their OS rounded and `os` their OS to
 /// the hundredth, which a lobby from before it leaves out.
 #[derive(Deserialize)]
-pub(super) struct LadderRecord {
+pub struct LadderRecord {
     pub name: String,
     pub points: u32,
     #[serde(default)]
@@ -531,12 +533,12 @@ impl From<&HighScoreRecord> for WolHighScoreRecord {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::app::shell_network_setup::maps::{AssetMetadata, GeneratedMapManifest};
+    use crate::app::match_protocol::maps::{AssetMetadata, GeneratedMapManifest};
     use crate::map::source::TransferResource;
     use crate::skirmish_launch::{
         AiDifficulty, HostRules, LaunchCountry, LaunchHumanRole, LaunchStartPosition, LaunchTeam,
@@ -572,7 +574,7 @@ mod tests {
             "observers":2,"computers":1
         }))
         .unwrap();
-        let watch = crate::app::shell_wol::WolMatch::from(watch);
+        let watch = WolMatch::from(watch);
         let seats = watch
             .summary
             .expect("older lobbies already list seated spectators and AI");
@@ -586,7 +588,6 @@ mod tests {
     /// none.
     #[test]
     fn running_matches_come_only_from_a_lobby_that_lists_them() {
-        use crate::app::shell_wol::WolMatch;
         let old: MatchList = serde_json::from_value(json!({"matches": []})).unwrap();
         assert!(old.running.is_empty());
         let list: MatchList = serde_json::from_value(json!({
@@ -609,7 +610,6 @@ mod tests {
     /// game never sends a room's id when it creates or advertises one.
     #[test]
     fn a_running_match_names_its_room_as_the_game_list_does() {
-        use crate::app::shell_wol::WolMatch;
         let list: MatchList = serde_json::from_value(json!({
             "matches": [],
             "running": [
@@ -756,7 +756,7 @@ mod tests {
             stage.cells[start] = (10 + at as i16, 160 - at as i16);
         }
         let start_staging = stage.to_w_text();
-        assert!(crate::app::shell_network_setup::maps::checked_staging(&start_staging, 30).is_ok());
+        assert!(crate::app::match_protocol::maps::checked_staging(&start_staging, 30).is_ok());
         let seed = crate::map::rmg::RmgOptions {
             num_players: 30,
             ..Default::default()

@@ -8,7 +8,6 @@
 //! removed on 2026-11-11: its pins were VERA's own values on this synthetic
 //! map, and they had drifted unnoticed since 2026-10-24.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::{EntityCategory, MapEntity};
 use crate::rules::ini_parser::IniFile;

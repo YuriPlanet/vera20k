@@ -113,9 +113,9 @@ impl AbortReturnInput {
             "pause menu requires bare Escape"
         );
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: winit::keyboard::KeyCode::Escape,
                 logical: &escape,
                 unmodified: &escape,
@@ -132,7 +132,7 @@ impl AbortReturnInput {
             && state.match_state.match_presentation.in_game_menu
                 != crate::ui::pause_menu::InGameMenuState::Menu
         {
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         }
         ensure!(
             !advance
@@ -173,7 +173,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
                     state.match_state.match_presentation.in_game_menu == InGameMenuState::Menu
@@ -193,9 +193,9 @@ impl AbortReturnInput {
                 // paused Escape release reaches this existing KeyEdge owner.
                 let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
                 let paused_at_event = state.match_state.paused();
-                crate::app::input::keyboard::in_game_key_edge(
+                crate::app::input_driver::in_game_key_edge(
                     state,
-                    crate::app::input::keyboard::InGameKeyEdge {
+                    crate::app::types::InGameKeyEdge {
                         physical: winit::keyboard::KeyCode::Escape,
                         logical: &escape,
                         unmodified: &escape,
@@ -216,7 +216,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let mut layout = crate::app::input::pause_menu::current_layout(
                     &state.platform,
@@ -251,7 +251,7 @@ impl AbortReturnInput {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             layout = crate::app::input::pause_menu::current_layout(
                                 &state.platform,
@@ -321,7 +321,7 @@ impl AbortReturnInput {
                             .pressed,
                     "the menu press changed before its presented release"
                 );
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
@@ -353,7 +353,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
                     state.match_state.match_presentation.in_game_menu
@@ -375,7 +375,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let layout = crate::app::input::abort::current_abort_layout(
                     &state.platform,
@@ -450,7 +450,7 @@ impl AbortReturnInput {
                 self.phase = AbortInputPhase::SurrenderOkPressed;
             }
             AbortInputPhase::SurrenderOkPressed => {
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
@@ -503,7 +503,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let secondary = crate::app::input::abort::current_abort_layout(
                     &state.platform,
@@ -515,7 +515,7 @@ impl AbortReturnInput {
                 )
                 .context("B6 has no loaded geometry")?
                 .secondary_kind;
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
@@ -597,7 +597,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let destructs = crate::app::input::abort::current_abort_layout(
                     &state.platform,
@@ -610,7 +610,7 @@ impl AbortReturnInput {
                 .context("B6 has no loaded geometry")?
                 .secondary_kind
                     == AbortSecondary::Observe;
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,

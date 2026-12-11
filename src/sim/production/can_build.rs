@@ -5,7 +5,7 @@
 //! The computer's unit choosers (`sim::ai_unit_choice`) ask CanBuild with
 //! neither flag; FindFactory asks it with both, which skips to the build
 //! limit. The chooser dispatch (`sim::ai_base_building`) and the AI trigger
-//! factory check (`sim::ai_team_creation`) ask FindFactory. The player's
+//! factory check (`vera20k-sim-teams`) ask FindFactory. The player's
 //! sidebar, its PRODUCE event and the per-frame production check ask all
 //! three (`production_tech`).
 //!

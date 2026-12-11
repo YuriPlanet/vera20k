@@ -102,7 +102,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let kick = phase.in_progress()
         && kicks_guest(
@@ -179,13 +179,30 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     //5E09CD..5E0AC6 services the direct Type10 drain before
                     // leaving. The visit owner bounds VERA's larger FIFO;
                     // its completion resumes this ordinary Back transition.
-                    if let Err(error) = crate::app::lan_service::request_setup_back(
-                        &mut state.frontend,
-                        &state.shell_layout,
-                        &state.maps,
-                        &mut state.match_state,
+                    if let Err(error) = crate::app::lan_service::begin_setup_back(
+                        state.match_state.lan_service.as_mut(),
+                        &state.match_state.session,
                     ) {
                         log::error!("LAN setup departure failed: {error:#}");
+                    } else {
+                        // LAN host Back (BC WndProc 005DE520, original 5DE733..5DE742)
+                        // calls Snapshot 5ED400 before publishing result 2. Preserve
+                        // that same profile before VERA's asynchronous departure lock
+                        // makes teardown read-only.
+                        if state
+                            .frontend
+                            .network_setup_protocol
+                            .as_ref()
+                            .is_some_and(|protocol| protocol.editable())
+                        {
+                            super::remember_setup(
+                                &mut state.frontend,
+                                &state.shell_layout,
+                                &state.maps,
+                                &mut state.match_state,
+                            );
+                        }
+                        super::lock_lan_departure(&mut state.frontend.network_setup_protocol);
                     }
                 } else {
                     // WOL C2 Back's leave (0x7900B8) goes to the lobby's
@@ -345,7 +362,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::wol::chat(
                 &state.renderer,
@@ -368,7 +385,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::wol::emote(
                 &state.renderer,
@@ -391,7 +408,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             if let Some(view) = super::view(
                 &state.renderer,
@@ -483,7 +500,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::shell_lan::append_room_chat(
                 &state.renderer,
@@ -517,7 +534,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             let rules = crate::app::shell_rules::active_rules(
                 rules_source,
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::room_notice(
                 &state.renderer,
@@ -569,7 +586,7 @@ fn toggle(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -667,7 +684,7 @@ fn trackbar(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -803,7 +820,7 @@ fn select(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -1091,7 +1108,7 @@ fn join(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -1157,7 +1174,7 @@ fn drop_row(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -1313,7 +1330,7 @@ pub(super) fn accept(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -1461,7 +1478,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
         } else if dialog.host {
             NetworkRoomReturn::LanHost
         } else {
-            crate::app::lan_service::admitted_host_room(&state.match_state)
+            crate::app::lan_service::admitted_host_room(state.match_state.lan_service.as_ref())
                 .map(|(host, game_id)| NetworkRoomReturn::LanGuest {
                     host,
                     game_id,

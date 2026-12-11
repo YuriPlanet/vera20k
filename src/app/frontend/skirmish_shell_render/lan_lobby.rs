@@ -12,7 +12,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
@@ -329,7 +329,7 @@ pub(crate) fn render_lan_lobby<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 gui,
@@ -356,7 +356,7 @@ pub(crate) fn render_lan_lobby<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 Some(atlas),
@@ -379,7 +379,7 @@ pub(crate) fn render_lan_lobby<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             atlas,

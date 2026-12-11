@@ -120,16 +120,19 @@ impl FailureCapture {
         let source = network_match::house_source(&match_state.session, sim, house)
             .context("failure peer source")?;
         let owner = sim.houses().order()[house as usize];
-        self.peer_name =
-            crate::app::presentation::house_ui::house_ui_name(match_state, rules, strings, owner)
-                .context("failure peer UI name")?;
+        self.peer_name = crate::app::match_protocol::house_ui::house_ui_name(
+            &match_state.sim_runtime,
+            rules,
+            strings,
+            owner,
+        )
+        .context("failure peer UI name")?;
         self.peer_house = Some(house);
         self.peer_source = Some(source);
         self.sent_before = live.sent_commands();
         self.replay_cursor = match_state
             .match_diagnostics
-            .replay_log
-            .as_ref()
+            .replay_log()
             .context("failure capture requires production command recording")?
             .ticks
             .len();
@@ -170,7 +173,7 @@ impl FailureCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -304,7 +307,7 @@ impl FailureCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.settings,
                     )
@@ -331,7 +334,7 @@ impl FailureCapture {
     }
 
     fn observe_commands(&mut self, match_state: &mut MatchState) -> Result<()> {
-        if let Some(log) = match_state.match_diagnostics.replay_log.as_ref() {
+        if let Some(log) = match_state.match_diagnostics.replay_log() {
             ensure!(
                 log.ticks.len() >= self.replay_cursor,
                 "failure replay prefix moved backwards"
@@ -462,8 +465,8 @@ impl FailureCapture {
             &[crate::assets::csf_file::CsfArg::Str(&self.peer_name)],
         );
         let lost_count = match_state
-            .match_presentation
-            .message_list
+            .messages
+            .list()
             .messages()
             .iter()
             .filter(|message| message.text == lost_line)

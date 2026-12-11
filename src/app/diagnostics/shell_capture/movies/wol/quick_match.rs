@@ -399,7 +399,7 @@ impl WolCapture {
     /// guest then joins and accepts, and the start runs to the loading
     /// screen.
     fn qm_host(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let options = crate::app::shell_wol::test_service_matchbot_options(
+        let options = crate::app::shell_wol_driver::test_service_matchbot_options(
             &state.frontend,
             &state.maps,
             state.config.game_config(),
@@ -409,7 +409,7 @@ impl WolCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.process_assets,
             NICKNAME,
@@ -654,7 +654,7 @@ impl WolCapture {
     /// `Start` naming the user as guest: the host's game listed, joined,
     /// then the host's options accepted at once (`A1`).
     fn qm_guest(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let mut options = crate::app::shell_wol::test_service_matchbot_options(
+        let mut options = crate::app::shell_wol_driver::test_service_matchbot_options(
             &state.frontend,
             &state.maps,
             state.config.game_config(),
@@ -664,7 +664,7 @@ impl WolCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.process_assets,
             PEER,

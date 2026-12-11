@@ -485,8 +485,8 @@ pub(in crate::app::input) fn ares_ivan_grinds(
 /// (`0x0051EB24..0x0051EB7E`): a player's Crazy Ivan (`Ivan=`, `+0xEAE`)
 /// whose action is Attack answers NoIvanBomb over an object that carries a
 /// bomb (`+0x38`) or is not `Bombable=` (`+0x22E`), else IvanBomb.
-pub(crate) fn ivan_bomb_refused(
-    target: &crate::sim::game_entity::GameEntity,
+pub fn ivan_bomb_refused(
+    _target: &crate::sim::game_entity::GameEntity,
     target_obj: Option<&crate::rules::object_type::ObjectType>,
     bombed: bool,
 ) -> bool {
@@ -498,7 +498,7 @@ pub(crate) fn ivan_bomb_refused(
 /// null target for anything that is not a Techno (AbstractFlags bit 1,
 /// `0x0046934D..0x00469361`), so only its type's `Bombable=` refuses it.
 /// The Ivan still answers IvanBomb, and his shot at a tree plants nothing.
-pub(crate) fn ivan_bomb_object_refused(
+pub fn ivan_bomb_object_refused(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     target_id: u64,

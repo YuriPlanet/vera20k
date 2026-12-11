@@ -4,9 +4,7 @@
 
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::cursor::{
-    CursorTargets, current_cursor_feedback_kind, cursor_id_for_feedback,
-};
+use crate::app::input::cursor::{CursorTargets, cursor_id_for_feedback};
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -512,7 +510,7 @@ fn health_strip_widened(
         viewer,
         entity.position.rx(),
         entity.position.ry(),
-        sim.session().game_options().fog_of_war,
+        sim.effective_fog_of_war(Some(viewer)),
         sim.resolved_terrain(),
     )
 }
@@ -692,7 +690,7 @@ fn admitted_techno_observer(
         entity,
         local_owner_id,
         sim.fog(),
-        false,
+        sim.viewer_is_defeated(local_owner_id),
         sim.session().binary_frame(),
         0,
         observer,
@@ -740,7 +738,7 @@ pub(crate) fn module_status_anchor(
             viewer,
             entity.position.rx(),
             entity.position.ry(),
-            sim.session().game_options().fog_of_war,
+            sim.effective_fog_of_war(Some(viewer)),
             sim.resolved_terrain(),
         ) {
             return None;
@@ -1164,12 +1162,15 @@ pub(crate) fn build_control_group_status_instances(
     sw: f32,
     sh: f32,
 ) -> BTreeMap<u64, StatusTextOverlayInstances> {
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     let (Some(sim), Some(frame), Some(rules)) = (
         match_state
             .sim_runtime
             .presentation()
             .map(|runtime| &runtime.simulation),
-        match_state.sim_runtime.frame(),
+        frame.as_deref(),
         rules,
     ) else {
         return BTreeMap::new();
@@ -1180,10 +1181,10 @@ pub(crate) fn build_control_group_status_instances(
             platform,
             renderer,
             &frontend.screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     let tactical_clip = [
         (tactical_x as f32 / zoom).round() as i32,
         (tactical_y as f32 / zoom).round() as i32,
@@ -1200,7 +1201,7 @@ pub(crate) fn build_control_group_status_instances(
         &match_state.match_presentation.house_color_map,
         &rules.house_color_ramps,
         &renderer.bit_font,
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         sw,
         sh,
         tactical_clip,
@@ -1269,7 +1270,7 @@ pub(crate) fn build_building_status_render_instances(
             current_house_id,
             entity.position.rx(),
             entity.position.ry(),
-            sim.session().game_options().fog_of_war,
+            sim.effective_fog_of_war(Some(current_house_id)),
             sim.resolved_terrain(),
         );
         let lines: &[crate::sim::superweapon::SuperChargeLine] =
@@ -1554,7 +1555,10 @@ pub(crate) fn build_building_status_instances(
         return BuildingStatusTextInstances::default();
     };
     let sim = &runtime.simulation;
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return BuildingStatusTextInstances::default();
     };
     // The local player comes from the world this frame draws, not from
@@ -1568,20 +1572,20 @@ pub(crate) fn build_building_status_instances(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     build_building_status_render_instances(
         sim,
-        frame,
+        &frame,
         body_opportunities,
         current_house,
         &match_state.match_presentation.house_color_map,
         &rules.house_color_ramps,
         &renderer.bit_font,
         csf,
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         zoom,
         [left as i32, top as i32, width as i32, height as i32],
         rules,
@@ -3737,14 +3741,17 @@ fn active_cursor_id(
     targets: &CursorTargets,
 ) -> Option<CursorId> {
     match_state.match_presentation.software_cursor.as_ref()?;
-    let kind = current_cursor_feedback_kind(
+    let kind = match_state.current_cursor_feedback_kind(
         platform,
         config,
         renderer,
         frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
         settings,
         targets,
     );
@@ -3775,10 +3782,13 @@ pub(crate) fn shown_cursor_id(
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Option<CursorId> {
-    let targets = CursorTargets::read(
+    let targets = match_state.cursor_targets(
         config,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     active_cursor_id(
         platform,
@@ -3812,15 +3822,18 @@ pub(crate) fn static_default_cursor(
         shell_art,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) {
         return false;
     }
-    let targets = CursorTargets::read(
+    let targets = match_state.cursor_targets(
         config,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     active_cursor_id(
         platform,
@@ -3867,7 +3880,7 @@ pub(crate) fn build_software_cursor_instances(
         shell_art,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) || !match_state.input.cursor_visibility.is_visible()
     {
@@ -3898,12 +3911,14 @@ pub(crate) fn build_software_cursor_instances(
         && crate::app::input::planning_mode::node_at_cursor(
             platform,
             renderer,
-            frontend,
-            match_state,
+            &frontend.screen,
+            &match_state.input,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.sidebar_layout_spec,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             settings,
         )
@@ -3939,8 +3954,8 @@ pub(crate) fn build_software_cursor_instances(
     // Note: cursor_x/y are in screen space; camera offset is NOT applied (cursor is UI).
     let sprite = SpriteInstance {
         position: [
-            match_state.input.cursor_x + match_state.input.camera_x - sequence.hotspot[0],
-            match_state.input.cursor_y + match_state.input.camera_y - sequence.hotspot[1],
+            match_state.input.cursor_x() + match_state.input.camera_x() - sequence.hotspot[0],
+            match_state.input.cursor_y() + match_state.input.camera_y() - sequence.hotspot[1],
         ],
         size: [frame.width, frame.height],
         uv_origin: [0.0, 0.0],

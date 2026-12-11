@@ -1,4 +1,4 @@
-# VERA 20 000 LAUNCHER
+# VERA 20000 LAUNCHER
 
 Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Alert 2 — Yuri's Revenge*), built with **Tauri v2 (Rust)** + **Vite / TypeScript / Tailwind CSS** + a real-time **8K WebGL2 spinning Planet Earth** backdrop.
 
@@ -14,7 +14,7 @@ Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Ale
 - **Real VERA20k CLI & Updater integration (Rust backend):**
   - Auto-detection & native file pickers for `vera20k(.exe)` and retail `ra2_dir`
   - Live `vera20k --version`, `--probe`, `--generate-map` (`VR1-…` share codes), and `-SPAWN` (`spawn.ini`) launch handoff
-  - Ed25519-verified engine update checks (`downloads.vera20k.org`) and GitHub launcher release checks (`launcher-v*` tags)
+  - Ed25519-verified engine & desktop launcher update checks and one-click in-place installs via `downloads.vera20k.org` (with SHA-256 verified GitHub Releases fallback)
 
 ## Development
 

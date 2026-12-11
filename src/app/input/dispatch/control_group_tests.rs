@@ -1,6 +1,6 @@
 //! Tests for control-group and team-key presses, assignment and team walks.
 
-use super::{
+use crate::app::input::dispatch::{
     GroupPressAction, KeyModifiers, control_group_press_action, schedule_control_group_assignment,
     team_walk_members,
 };

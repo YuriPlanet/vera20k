@@ -53,7 +53,7 @@ pub(crate) fn execute_fps_counter(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
-    if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
         .is_some_and(RuleSet::ares)
     {
         let presentation = &mut match_state.match_presentation;
@@ -128,7 +128,7 @@ pub(crate) fn build_instances(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let lines = place_lines(release_note, fps, view_height as i32, |text| {
@@ -141,7 +141,8 @@ pub(crate) fn build_instances(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let mut fills = Vec::with_capacity(lines.len());

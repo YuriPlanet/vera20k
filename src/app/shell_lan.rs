@@ -22,7 +22,6 @@ use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::net::lan_messages::setup;
 use crate::render::gpu::GpuContext;
-use crate::skirmish_launch::SkirmishHumanSlot;
 use crate::ui::lan_shell::*;
 use crate::ui::room_limits::RoomLimits;
 use crate::ui::shell::controller::DialogController;
@@ -77,51 +76,9 @@ enum RejoinEnd {
     NameRefused(&'static str),
 }
 
-/// Semantic UI requests consumed by the LAN transport adapter. Controlled
-/// captures use the same boundary; no request manufactures a successful reply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LanServiceRequest {
-    Refresh,
-    SelectGame {
-        game_id: Option<u64>,
-        change: LanSelectionChange,
-    },
-    NameChanged,
-    Chat {
-        text: Vec<u16>,
-    },
-    Join {
-        game_id: u64,
-        observe: bool,
-    },
-    CancelJoin {
-        game_id: u64,
-    },
-}
+pub(crate) use crate::app::match_protocol::lan::{LanServiceEvent, LanServiceRequest};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LanJoinAcceptance {
-    pub(crate) game_id: u64,
-    pub(crate) local: SkirmishHumanSlot,
-    pub(crate) host: SkirmishHumanSlot,
-    pub(crate) observer_row: Option<u8>,
-}
-
-pub(crate) enum LanServiceEvent {
-    Games(Vec<LanGameRow>),
-    /// Projection of discovery, never the admitted MatchSession roster.
-    Players {
-        game_id: Option<u64>,
-        players: Vec<LanPlayerRow>,
-    },
-    JoinDenied {
-        game_id: u64,
-        reason: u32,
-    },
-    JoinCanceled {
-        game_id: u64,
-    },
-}
+pub(crate) use crate::app::services_protocol::LanJoinAcceptance;
 
 #[derive(Debug, Clone)]
 struct PendingJoin {
@@ -291,7 +248,7 @@ impl App {
         #[cfg(target_os = "android")]
         crate::util::lan_network::acquire();
         let mut sounds = UiSounds::default();
-        crate::app::lan_service::open(
+        open_lan_service(
             platform,
             renderer,
             frontend,
@@ -309,7 +266,7 @@ impl App {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             sfx_player,
@@ -329,7 +286,13 @@ impl App {
     ) {
         frontend.multiplayer_shell_runtime.persist_lan_preferences();
         frontend.lan = None;
-        crate::app::lan_service::close(frontend, match_state);
+        let fallback_name = frontend.multiplayer_shell_runtime.local_participant().name;
+        crate::app::lan_service::close(
+            &mut match_state.lan_service,
+            match_state.live_network.as_mut(),
+            &match_state.session,
+            &fallback_name,
+        );
         #[cfg(target_os = "android")]
         crate::util::lan_network::release();
         match_state.session.leave_network();
@@ -369,7 +332,10 @@ impl App {
         }
         match rematch {
             NetworkRoomReturn::LanHost
-                if !crate::app::lan_service::unavailable(&state.platform, &state.match_state) =>
+                if !crate::app::lan_service::unavailable(
+                    state.platform.capture.running(),
+                    state.match_state.lan_service.as_ref(),
+                ) =>
             {
                 let observe = state
                     .frontend
@@ -389,7 +355,7 @@ impl App {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 append_chat(
                     &state.renderer,
@@ -412,9 +378,78 @@ impl App {
     }
 
     pub(crate) fn commit_lan_create(state: &mut AppState, observe: bool) {
-        crate::app::lan_service::force_presence(&mut state.match_state);
+        crate::app::lan_service::force_presence(state.match_state.lan_service.as_mut());
         state.frontend.lan = None;
         Self::open_host_setup(state, observe);
+    }
+}
+
+/// Open the LAN visit's physical sockets and report any failure in the LAN lobby UI.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_lan_service(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+) {
+    match crate::app::lan_service::open_service(
+        &mut match_state.lan_service,
+        platform.network_build_version().to_owned(),
+        platform.capture.running(),
+    ) {
+        Ok(()) => {}
+        Err(crate::app::lan_service::LanOpenError::WaitingForOnlineDeparture) => {
+            report_error(
+                renderer,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets,
+                strings,
+                sounds,
+                "VERA:WaitingForOnlineDeparture",
+            );
+        }
+        Err(crate::app::lan_service::LanOpenError::Io(error)) => {
+            log::error!("LAN socket initialization failed: {error}");
+            let key = if shell_layout.native_controls() {
+                "TXT_UNABLE_TO_CONNECT"
+            } else {
+                "VERA:LanPortsUnavailable"
+            };
+            report_error(
+                renderer,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets,
+                strings,
+                sounds,
+                key,
+            );
+        }
     }
 }
 
@@ -900,11 +935,13 @@ pub(crate) fn dispatch(
     if matches!(
         action,
         LanLobbyAction::Create { .. } | LanLobbyAction::Join { .. }
-    ) && crate::app::lan_service::unavailable(platform, match_state)
-    {
+    ) && crate::app::lan_service::unavailable(
+        platform.capture.running(),
+        match_state.lan_service.as_ref(),
+    ) {
         // Without its sockets the room would be one nobody sees: try them
         // again, and say why when they are still taken.
-        crate::app::lan_service::open(
+        open_lan_service(
             platform,
             renderer,
             frontend,
@@ -918,7 +955,10 @@ pub(crate) fn dispatch(
             strings,
             sounds,
         );
-        if crate::app::lan_service::unavailable(platform, match_state) {
+        if crate::app::lan_service::unavailable(
+            platform.capture.running(),
+            match_state.lan_service.as_ref(),
+        ) {
             if let Some(runtime) = frontend.lan.as_mut() {
                 runtime.lobby.set_enabled(true);
             }
@@ -981,7 +1021,7 @@ pub(crate) fn dispatch(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -1050,7 +1090,7 @@ pub(crate) fn dispatch(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -1117,7 +1157,7 @@ pub(crate) fn service_event(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -1176,7 +1216,7 @@ pub(crate) fn service_event(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -1286,7 +1326,7 @@ fn rejoin_host(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -1303,7 +1343,7 @@ fn rejoin_host(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
         LanChatLine {
@@ -1552,7 +1592,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -1783,7 +1823,7 @@ fn handle_events(state: &mut AppState) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -1842,7 +1882,7 @@ fn handle_events(state: &mut AppState) {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -1890,7 +1930,7 @@ fn handle_events(state: &mut AppState) {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1907,7 +1947,7 @@ fn handle_events(state: &mut AppState) {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -1933,7 +1973,7 @@ fn handle_events(state: &mut AppState) {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1977,7 +2017,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         report_error(
             &state.renderer,
@@ -1999,7 +2039,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,

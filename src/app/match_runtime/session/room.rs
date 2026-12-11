@@ -10,7 +10,7 @@ use super::{
 };
 
 impl MatchSession {
-    pub(crate) fn network_setup_capacity(&self) -> Option<i32> {
+    pub fn network_setup_capacity(&self) -> Option<i32> {
         match &self.network.as_ref()?.phase {
             NetworkPhase::Setup { capacity, .. } => Some(
                 self.campaign_room()
@@ -22,7 +22,7 @@ impl MatchSession {
 
     /// 5EB060/5E6440 service row limit (LAN 8, WOL 6 or a tournament
     /// room's 2) of the active visit.
-    pub(crate) fn network_row_limit(&self) -> Option<i32> {
+    pub fn network_row_limit(&self) -> Option<i32> {
         let network = self.network.as_ref()?;
         Some(
             if self
@@ -38,20 +38,20 @@ impl MatchSession {
 
     /// The WOL game channel's kind; set when its setup opens, before the
     /// first map selection.
-    pub(crate) fn set_network_room(&mut self, room: NetworkRoom) {
+    pub fn set_network_room(&mut self, room: NetworkRoom) {
         if let Some(network) = self.network.as_mut() {
             network.room = room;
         }
     }
 
-    pub(crate) fn network_room(&self) -> NetworkRoom {
+    pub fn network_room(&self) -> NetworkRoom {
         self.network
             .as_ref()
             .map(|network| network.room)
             .unwrap_or_default()
     }
 
-    pub(crate) fn network_observer_row(&self) -> Option<u8> {
+    pub fn network_observer_row(&self) -> Option<u8> {
         match &self.network.as_ref()?.phase {
             NetworkPhase::Setup { observer_row, .. } => *observer_row,
             _ => None,
@@ -60,7 +60,7 @@ impl MatchSession {
 
     /// Whether this is one of VERA's own rooms, where observers may take
     /// any number of rows (the Setup phase's `several_observers`).
-    pub(crate) fn network_several_observers(&self) -> bool {
+    pub fn network_several_observers(&self) -> bool {
         self.network.as_ref().is_some_and(|network| {
             matches!(
                 network.phase,
@@ -73,7 +73,7 @@ impl MatchSession {
     }
 
     /// The row is open for an observer or holds one.
-    pub(crate) fn network_row_for_observer(&self, row: u8) -> bool {
+    pub fn network_row_for_observer(&self, row: u8) -> bool {
         self.network_vacancy(row) == Some(NetworkVacancy::OpenObserver)
             || self.network_setup().is_some_and(|launch| {
                 launch
@@ -84,7 +84,7 @@ impl MatchSession {
     }
 
     /// Whether the host of a VERA room keeps a spectator row open.
-    pub(crate) fn set_network_spectators(&mut self, open: bool) -> anyhow::Result<()> {
+    pub fn set_network_spectators(&mut self, open: bool) -> anyhow::Result<()> {
         anyhow::ensure!(self.host, "only the host opens spectator rows");
         if let Some(NetworkSession {
             phase: NetworkPhase::Setup {
@@ -100,7 +100,7 @@ impl MatchSession {
 
     /// The most people the host of a VERA room lets in (its Create Game
     /// choice), players and spectators together.
-    pub(crate) fn set_network_people_limit(&mut self, people: u8) -> anyhow::Result<()> {
+    pub fn set_network_people_limit(&mut self, people: u8) -> anyhow::Result<()> {
         anyhow::ensure!(self.host, "only the host limits the room");
         let Some(NetworkSession {
             phase:
@@ -120,14 +120,14 @@ impl MatchSession {
 
     /// VERA's join queue (`launch.options.queue`): the spectators waiting
     /// for a seat, by name, first first.
-    pub(crate) fn network_queue(&self) -> &[String] {
+    pub fn network_queue(&self) -> &[String] {
         self.network_setup()
             .map(|launch| launch.options.queue.as_slice())
             .unwrap_or_default()
     }
 
     /// Where participant `index` waits in the join queue, 1 for the first.
-    pub(crate) fn network_queue_place(&self, index: usize) -> Option<usize> {
+    pub fn network_queue_place(&self, index: usize) -> Option<usize> {
         let launch = self.network_setup()?;
         let name = &launch.humans.get(index)?.name;
         let place = launch
@@ -140,7 +140,7 @@ impl MatchSession {
 
     /// Whether this VERA room queues the spectators who ask to play while
     /// no seat is free.
-    pub(crate) fn network_queue_open(&self) -> bool {
+    pub fn network_queue_open(&self) -> bool {
         matches!(
             self.network.as_ref().map(|network| &network.phase),
             Some(NetworkPhase::Setup {
@@ -153,7 +153,7 @@ impl MatchSession {
     /// The participant the host's join queue seats next: its first
     /// spectator, while a seat is free. The host's game seats it as the
     /// host's Seat does (`service::move_player`).
-    pub(crate) fn network_queue_next(&self) -> Option<usize> {
+    pub fn network_queue_next(&self) -> Option<usize> {
         if !self.host || self.network_no_open_player_row() {
             return None;
         }
@@ -168,7 +168,7 @@ impl MatchSession {
     /// The online lobby refused the join queue: the room goes on without
     /// one, and its spectators keep watching. Returns whether anyone
     /// waited.
-    pub(crate) fn stop_network_queue(&mut self) -> anyhow::Result<bool> {
+    pub fn stop_network_queue(&mut self) -> anyhow::Result<bool> {
         anyhow::ensure!(self.host, "only the host keeps the join queue");
         if let Some(NetworkSession {
             phase: NetworkPhase::Setup { join_queue, .. },
@@ -210,7 +210,7 @@ impl MatchSession {
     /// Whether this is a VERA room whose mode policy seats players on teams
     /// (`room_teams`), with allying allowed outside a clan room. Its rows list
     /// under team headers.
-    pub(crate) fn network_team_room(&self) -> bool {
+    pub fn network_team_room(&self) -> bool {
         let Some(NetworkPhase::Setup {
             launch,
             several_observers: true,
@@ -226,7 +226,7 @@ impl MatchSession {
 
     /// The Teams count of a VERA room that seats players on teams
     /// ([`Self::network_team_room`]), or `None` while Teams is Off.
-    pub(crate) fn network_teams(&self) -> Option<u8> {
+    pub fn network_teams(&self) -> Option<u8> {
         self.network_team_room()
             .then(|| self.network_setup()?.options.teams)
             .flatten()
@@ -241,7 +241,7 @@ impl MatchSession {
     /// someone else holds goes back to Random. Its bases are no longer
     /// shared, so the people seated past the map's seats watch and its AI
     /// there leave.
-    pub(crate) fn set_network_teams(&mut self, teams: Option<u8>) -> anyhow::Result<()> {
+    pub fn set_network_teams(&mut self, teams: Option<u8>) -> anyhow::Result<()> {
         anyhow::ensure!(self.host, "only the host sets the room's teams");
         let launch = self.editable_network_setup()?;
         let teams = teams.filter(|teams| crate::skirmish_launch::ROOM_TEAMS.contains(teams));
@@ -285,7 +285,7 @@ impl MatchSession {
 
     /// The team a player or AI takes in a VERA room with Teams Off: the
     /// mode's default, no team unless the mode must ally.
-    pub(crate) fn network_default_team(&self) -> LaunchTeam {
+    pub fn network_default_team(&self) -> LaunchTeam {
         self.network_setup()
             .map_or(LaunchTeam::None, |launch| mode_default_team(&launch.mode))
     }
@@ -296,7 +296,7 @@ impl MatchSession {
     /// starts (`teams::team_starts`), so the room's Max players, not its
     /// map, bounds who plays and no team is ever full. Its rows past the
     /// map's seats then seat people and AI too ([`Self::network_ai_seat`]).
-    pub(crate) fn network_shares_bases(&self) -> bool {
+    pub fn network_shares_bases(&self) -> bool {
         self.network_teams().is_some()
             && self
                 .network_setup()
@@ -340,7 +340,7 @@ impl MatchSession {
     }
 
     /// The players on `team`: its seated people and AI.
-    pub(crate) fn network_team_players(&self, team: u8) -> usize {
+    pub fn network_team_players(&self, team: u8) -> usize {
         let Some(launch) = self.network_setup() else {
             return 0;
         };
@@ -361,7 +361,7 @@ impl MatchSession {
     /// The host's moves (`service::move_player`) skip this. Returns whether it
     /// changed the pick, so the host republishes the room and the guest's own
     /// row shows its place again.
-    pub(crate) fn admit_network_team(
+    pub fn admit_network_team(
         &self,
         index: usize,
         choices: &mut SkirmishLocalSlot,
@@ -464,7 +464,7 @@ impl MatchSession {
 
     /// The host's Team Starts and Team Colors in a VERA room with Teams
     /// set: a start or a colour for each row named, a person's or an AI's.
-    pub(crate) fn set_network_seat_picks(
+    pub fn set_network_seat_picks(
         &mut self,
         picks: &[(u8, SeatPick)],
     ) -> anyhow::Result<()> {
@@ -505,7 +505,7 @@ impl MatchSession {
 
     /// A VERA room lets no one else in: it holds its host's Max players,
     /// or its people and AI take all thirty rows.
-    pub(crate) fn network_room_full(&self) -> bool {
+    pub fn network_room_full(&self) -> bool {
         match self.network.as_ref().map(|network| &network.phase) {
             Some(NetworkPhase::Setup {
                 launch,
@@ -522,7 +522,7 @@ impl MatchSession {
 
     /// A VERA room's Max players, players and spectators together, which
     /// its host sets in the team bar's Room size.
-    pub(crate) fn network_people_limit(&self) -> Option<u8> {
+    pub fn network_people_limit(&self) -> Option<u8> {
         match self.network.as_ref().map(|network| &network.phase) {
             Some(NetworkPhase::Setup {
                 people_limit,
@@ -551,7 +551,7 @@ impl MatchSession {
     /// online lobby: its Max players, and when no one else may watch, no
     /// more than the people in it and the seats a newcomer can take, an
     /// AI's among them ([`Self::free_network_seat_for_newcomer`]).
-    pub(crate) fn network_people_capacity(&self) -> Option<i32> {
+    pub fn network_people_capacity(&self) -> Option<i32> {
         let Some(NetworkPhase::Setup {
             launch,
             people_limit,
@@ -580,7 +580,7 @@ impl MatchSession {
     /// The seat a newcomer to a VERA room under its host's Max players gets
     /// when every seat is taken: the AI's on the last row. AI never fill a
     /// VERA room.
-    pub(crate) fn network_newcomer_ai_seat(&self) -> Option<u8> {
+    pub fn network_newcomer_ai_seat(&self) -> Option<u8> {
         // In a room with teams the newcomer watches first.
         let watches = self.network_team_room() && self.network_free_row(true).is_some();
         if !self.host
@@ -597,7 +597,7 @@ impl MatchSession {
 
     /// Frees [`Self::network_newcomer_ai_seat`] for the newcomer as the
     /// host's Remove does ([`Self::choose_network_row_kind`]), and returns it.
-    pub(crate) fn free_network_seat_for_newcomer(&mut self) -> anyhow::Result<Option<u8>> {
+    pub fn free_network_seat_for_newcomer(&mut self) -> anyhow::Result<Option<u8>> {
         let Some(row) = self.network_newcomer_ai_seat() else {
             return Ok(None);
         };
@@ -607,7 +607,7 @@ impl MatchSession {
 
     /// The host's own Player choice for a row (`0x005EC9F0`), after which a
     /// VERA room places its open spectator row again.
-    pub(crate) fn choose_network_row_kind(
+    pub fn choose_network_row_kind(
         &mut self,
         row: u8,
         kind: NetworkRowKind,
@@ -670,7 +670,7 @@ impl MatchSession {
     /// The rows the host's profile keeps (`0x005ED400`). A VERA room's
     /// spectator rows are kept as the Open rows a native room hides past its
     /// players, so a later map's players find them open.
-    pub(crate) fn network_remembered_vacancies(
+    pub fn network_remembered_vacancies(
         &self,
     ) -> [Option<NetworkVacancy>; NETWORK_PLAYER_SLOT_COUNT] {
         let spectators = if self.network_several_observers() {
@@ -734,7 +734,7 @@ impl MatchSession {
     /// WOL limit under six counts one more). The room list reads this same
     /// number (`shell_network_setup::view::room_listing`), so a row the room
     /// hands out is a row the list shows.
-    pub(crate) fn network_player_row_limit(&self) -> u8 {
+    pub fn network_player_row_limit(&self) -> u8 {
         let Some(capacity) = self.network_setup_capacity() else {
             return 0;
         };
@@ -777,7 +777,7 @@ impl MatchSession {
     /// `0x005E9510`: no Open player row, including the host-observer row0
     /// exception. Apply the same admitted row range as the actual allocator,
     /// a room sharing bases' spare rows too.
-    pub(crate) fn network_no_open_player_row(&self) -> bool {
+    pub fn network_no_open_player_row(&self) -> bool {
         self.network_setup().is_some() && self.network_free_row(false).is_none()
     }
 
@@ -786,7 +786,7 @@ impl MatchSession {
     /// (all thirty in VERA's rooms, whose spectator rows follow the players).
     /// A room sharing bases then seats a player in a spare row past the
     /// map's seats ([`Self::network_spare_seats`]).
-    pub(crate) fn network_free_row(&self, observer: bool) -> Option<u8> {
+    pub fn network_free_row(&self, observer: bool) -> Option<u8> {
         if !observer {
             return self
                 .network_open_seat()
@@ -817,7 +817,7 @@ impl MatchSession {
     /// then, in a room sharing bases, a spare row past them. There the AI
     /// starts on a teammate's start, beside them (`teams::team_starts`). The
     /// host's options carry an AI on every row, on LAN as online.
-    pub(crate) fn network_ai_seat(&self) -> Option<u8> {
+    pub fn network_ai_seat(&self) -> Option<u8> {
         self.network_open_seat()
             .or_else(|| self.network_spare_seats().next())
     }
@@ -847,7 +847,7 @@ impl MatchSession {
     /// everyone comes in watching, while a spectator row is open, and takes a
     /// seat with a team header's Join ([`Self::admit_network_team`]); with
     /// Teams Off the room is free-for-all and seats them as gamemd does.
-    pub(crate) fn network_join_row(&self, observer: bool) -> Option<(u8, bool)> {
+    pub fn network_join_row(&self, observer: bool) -> Option<(u8, bool)> {
         if self.network_room_full() {
             return None;
         }
@@ -881,7 +881,7 @@ impl MatchSession {
     /// `0x005E95E0`: the nodes, less an observer on the observer row (every
     /// observer in VERA's rooms), are more than
     /// [`Self::network_slot_test_rows`]. A room sharing bases seats more.
-    pub(crate) fn network_over_capacity(&self) -> bool {
+    pub fn network_over_capacity(&self) -> bool {
         let Some(launch) = self.network_setup() else {
             return false;
         };

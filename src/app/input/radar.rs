@@ -31,22 +31,27 @@
 //! the radar press it would need, so no release reaches both. Player effect:
 //! none known. Downstream risk: none.
 
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::PlaceAction;
 use crate::app::input::cursor::ActionQuery;
 use crate::app::input::dispatch::LeftUp;
 use crate::app::input::entity_pick::HoverObject;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
 use crate::app::types::{CursorFeedbackKind, CursorId};
-use crate::app::ui_sound::UiSounds;
 use crate::render::radar::NativeRadarInputTarget;
-use crate::ui::shell::controller::DialogController;
+use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 use winit::event::MouseButton;
+
+/// Presentation-side minimap geometry and hit-test facts captured at the
+/// `Entry`/`Presentation` boundary for `Layer::Input` radar queries.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RadarCursorSnapshot {
+    pub over_radar_gadget: bool,
+    pub minimap_shown: bool,
+    pub over_minimap_image: bool,
+    pub target: Option<NativeRadarInputTarget>,
+}
 
 /// An action `RadarClass::Action` keeps. Its keep table (`0x00653F04`,
 /// indexed by action - 1, `0x00653CA3..0x00653CBC`) keeps Move, NoMove,
@@ -54,7 +59,7 @@ use winit::event::MouseButton;
 /// LightningStorm, ParaDrop, AmerParaDrop, PsychicDominator, SpyPlane and
 /// PsychicReveal targeting actions, and drops every other one like Action0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RadarAction {
+pub enum RadarAction {
     /// Move (1).
     Move,
     /// Move or Attack while the attack-move chord or mode is active, which
@@ -90,7 +95,7 @@ pub(crate) enum RadarAction {
 impl RadarAction {
     /// The keep table for the selection's action as the cursor's What_Action
     /// port answers it ([`ActionQuery::selection_action`]).
-    pub(crate) fn kept(kind: CursorFeedbackKind) -> Option<Self> {
+    pub fn kept(kind: CursorFeedbackKind) -> Option<Self> {
         use CursorFeedbackKind as Kind;
         Some(match kind {
             Kind::Move => Self::Move,
@@ -152,7 +157,7 @@ impl RadarAction {
     /// mini set. Row 52 has none and keeps its main set (`0x005BDCA3`).
     /// `lead_moves_to_shroud` is whether the first selected object's type has
     /// MoveToShroud (`0x004AB3EC..0x004AB42B`).
-    pub(crate) fn cursor(self, shrouded: bool, lead_moves_to_shroud: bool) -> CursorId {
+    pub fn cursor(self, shrouded: bool, lead_moves_to_shroud: bool) -> CursorId {
         match self {
             // Row 18 in both switches.
             Self::Move => CursorId::MinimapMove,
@@ -191,7 +196,7 @@ impl RadarAction {
 /// A superweapon targeting action the radar keeps, by the armed type's
 /// `[SuperWeaponTypes]` index ([`armed_action`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RadarSuperWeapon {
+pub enum RadarSuperWeapon {
     /// Nuke (0x14), index 0.
     Nuke,
     /// LightningStorm (0x26), index 2.
@@ -211,7 +216,7 @@ pub(crate) enum RadarSuperWeapon {
 impl RadarSuperWeapon {
     /// The action's name in the ActionType table (`0x007E4C50`), which
     /// `CCINIClass::ReadAction @ 0x00474EE0` matches `Action=` against.
-    pub(crate) const fn action_name(self) -> &'static str {
+    pub const fn action_name(self) -> &'static str {
         match self {
             Self::Nuke => "Nuke",
             Self::LightningStorm => "LightningStorm",
@@ -274,7 +279,7 @@ const fn armed_action(index: usize) -> Armed {
 /// Techno (vt+0x74) or on the Cell (vt+0x70, mouse-over 0), shrouded or not:
 /// with Ctrl an armed building's Attack stays over shroud (`0x00447540`),
 /// which the shrouded switch draws with the Move mini (`0x004AB35A`).
-pub(crate) fn action(
+pub fn action(
     query: &ActionQuery<'_>,
     armed: Option<usize>,
     cell: (u16, u16),
@@ -327,7 +332,7 @@ pub(crate) fn action(
 /// mode just recentres the view. With the option on, that click answers the
 /// beacon action the tactical release places (`0x006929AF`, `0x004AC033`).
 /// Any action gamemd's radar does answer keeps priority.
-pub(crate) fn with_minimap_beacon(
+pub fn with_minimap_beacon(
     native: Option<RadarAction>,
     enabled: bool,
     beacon_mode: bool,
@@ -343,25 +348,28 @@ pub(crate) fn with_minimap_beacon(
 /// Whether the radar pixel under the cursor answers the beacon action
 /// ([`with_minimap_beacon`]), which VERA's right-click scheme otherwise
 /// leaves the left press to the camera for.
-pub(crate) fn minimap_beacon_armed(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for minimap beacon check")]
+pub fn minimap_beacon_armed(
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    sandbox_full_visibility: bool,
+    gadgets: &SidebarGadgetState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
+    snapshot: RadarCursorSnapshot,
 ) -> bool {
     settings.minimap_beacons()
-        && crate::app::input::beacon::mode_active(&match_state.match_presentation)
+        && crate::app::input::beacon::mode_active(gadgets)
         && hover(
-            platform,
-            renderer,
-            frontend,
-            match_state,
+            input,
+            sim_runtime,
+            sandbox_full_visibility,
+            gadgets,
             rules,
             overlay_registry,
             settings,
+            snapshot,
         )
         .is_some_and(|hover| hover.action == Some(RadarAction::PlaceBeacon))
 }
@@ -379,46 +387,34 @@ struct Hover {
 
 /// The radar pixel under the cursor and its action; `None` off the radar
 /// image, with the radar offline, or on the empty Cell (0,0).
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar hover")]
 fn hover(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    sandbox_full_visibility: bool,
+    gadgets: &SidebarGadgetState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
+    snapshot: RadarCursorSnapshot,
 ) -> Option<Hover> {
-    if !crate::app::presentation::sidebar_render::is_cursor_over_minimap(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        rules,
-        settings,
-    ) {
+    if !snapshot.over_minimap_image {
         return None;
     }
-    let target = crate::app::presentation::sidebar_render::minimap_input_target(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        rules,
-        settings,
-    )?;
+    let target = snapshot.target?;
     if target.cell == (0, 0) {
         return None;
     }
-    let sim = &match_state.sim_runtime.runtime()?.simulation;
-    let owner = crate::app::input::commands::preferred_local_owner_name(match_state)?;
+    let sim = &sim_runtime.runtime()?.simulation;
+    let owner = crate::app::input::commands::preferred_local_owner_name(sim_runtime)?;
     let object = target
         .tracker_hit
         .and_then(|id| crate::app::input::entity_pick::hover_object_by_id(sim, id, &owner));
     let selected = crate::app::input::dispatch::selected_stable_ids_in_order(
         Some(sim),
         rules,
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     let selected = crate::app::input::context_order::projected_order_selection(
         sim,
@@ -429,17 +425,25 @@ fn hover(
             .map(|target| target.stable_id),
     );
     // The Cell's What_Action without mouse-over (`0x00653C9A`).
-    let query = ActionQuery::new(match_state, rules, overlay_registry, sim, &selected, false);
-    let armed = match_state
-        .input
+    let query = ActionQuery::new(
+        input,
+        sim_runtime,
+        sandbox_full_visibility,
+        rules,
+        overlay_registry,
+        sim,
+        &selected,
+        false,
+    );
+    let armed = input
         .armed_super_weapon_type()
         .and_then(|section| rules?.super_weapon_index(section));
     let action = with_minimap_beacon(
         action(&query, armed, target.cell, object),
         settings.minimap_beacons(),
-        crate::app::input::beacon::mode_active(&match_state.match_presentation),
+        crate::app::input::beacon::mode_active(gadgets),
         selected.is_empty(),
-        match_state.input.armed_super_weapon_type().is_some(),
+        input.armed_super_weapon_type().is_some(),
     );
     Some(Hover {
         target,
@@ -451,7 +455,7 @@ fn hover(
 
 /// What `RadarClass::Action @ 0x006539D0` writes to the cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RadarCursor {
+pub enum RadarCursor {
     /// It writes none, and the last cursor stays: nothing else's region
     /// covers the map gadget (`0x00B04A10`).
     Kept,
@@ -466,39 +470,34 @@ pub(crate) enum RadarCursor {
 /// never sticks to the gadget (`GadgetClass::Action` gets flags 0,
 /// `0x00653ECB`), so a press dragged off it leaves the cursor to what lies
 /// there.
-pub(crate) fn cursor(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar cursor")]
+pub fn cursor(
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    sandbox_full_visibility: bool,
+    gadgets: &SidebarGadgetState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
+    snapshot: RadarCursorSnapshot,
 ) -> Option<RadarCursor> {
-    use crate::app::presentation::sidebar_render as sidebar;
-    if !sidebar::is_cursor_over_radar_gadget(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        rules,
-        settings,
-    ) {
+    if !snapshot.over_radar_gadget {
         return None;
     }
     Some(written_cursor(
-        match_state.input.tactical_mouse.left_held(),
-        sidebar::minimap_shown(&match_state.match_presentation),
-        sidebar::is_cursor_over_minimap(platform, renderer, frontend, match_state, rules, settings),
+        input.tactical_mouse.left_held(),
+        snapshot.minimap_shown,
+        snapshot.over_minimap_image,
         || {
             hover(
-                platform,
-                renderer,
-                frontend,
-                match_state,
+                input,
+                sim_runtime,
+                sandbox_full_visibility,
+                gadgets,
                 rules,
                 overlay_registry,
                 settings,
+                snapshot,
             )
             .map(|hover| {
                 hover.action.map_or(CursorId::DefaultMini, |action| {
@@ -532,119 +531,91 @@ fn written_cursor(
 /// Retain an order press on the online radar image until the same button
 /// releases. Hit admission is Radar6539E6..653A83; MatchInputState owns the
 /// pending button and selection-drag cancellation.
-pub(crate) fn begin_order_press(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
+pub fn begin_order_press(
+    input: &mut MatchInputState,
+    over_minimap_image: bool,
     button: MouseButton,
 ) -> bool {
-    if !crate::app::presentation::sidebar_render::is_cursor_over_minimap(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        settings,
-    ) {
+    if !over_minimap_image {
         return false;
     }
-    match_state.input.begin_minimap_press(button)
+    input.begin_minimap_press(button)
 }
 
-/// Begin the retail left-button context action, centring the camera on press
-/// when there is no action. An admitted action waits for release.
-pub(crate) fn begin_context_press(
-    platform: &PlatformState,
-    renderer: &mut RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+/// Begin the retail left-button context action. Returns `true` when there is
+/// no action so the caller recentres the camera on the minimap pick; an
+/// admitted action waits for release.
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar press")]
+pub fn begin_context_press(
+    input: &mut MatchInputState,
+    sim_runtime: &SimHost,
+    sandbox_full_visibility: bool,
+    gadgets: &SidebarGadgetState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
-) {
-    if begin_order_press(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        settings,
-        MouseButton::Left,
-    ) && hover(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
-        settings,
-    )
-    .is_none_or(|hover| hover.action.is_none())
-    {
-        centre_view_on_pick(
-            platform,
-            renderer,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+    snapshot: RadarCursorSnapshot,
+) -> bool {
+    begin_order_press(input, snapshot.over_minimap_image, MouseButton::Left)
+        && hover(
+            input,
+            sim_runtime,
+            sandbox_full_visibility,
+            gadgets,
+            rules,
+            overlay_registry,
             settings,
-        );
-    }
+            snapshot,
+        )
+        .is_none_or(|hover| hover.action.is_none())
 }
 
-/// Release the button owning a radar order: with an action,
-/// `DisplayClass::BandBox_LeftUp` for the pick (`0x00653D1A..0x00653D58`).
-/// Retail uses Left; VERA's alternative scheme also enters here with Right.
+/// Release the button owning a radar order, returning `Some(LeftUp::Radar { .. })`
+/// for `DisplayClass::BandBox_LeftUp` (`0x00653D1A..0x00653D58`) when the
+/// release has an admitted action. Retail uses Left; VERA's alternative scheme
+/// also enters here with Right.
 ///
 /// For a superweapon action its SPECIAL_PLACE names the first type whose
 /// `Action=` is the listed index's action, not the armed type; with the Ares
 /// superweapons on, the armed type for an Ares action or its own `Action=`,
 /// else none ([`crate::app::input::commands::special_place_type`]).
-pub(crate) fn finish_order_press(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    dialogs: &DialogController,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar release")]
+pub fn finish_order_press(
+    input: &mut MatchInputState,
+    sim_runtime: &SimHost,
+    sandbox_full_visibility: bool,
+    gadgets: &SidebarGadgetState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
+    snapshot: RadarCursorSnapshot,
     button: MouseButton,
-) {
-    if !match_state.input.finish_minimap_press(button) {
-        return;
+) -> Option<LeftUp> {
+    if !input.finish_minimap_press(button) {
+        return None;
     }
-    let Some(Hover {
+    let Hover {
         target,
         action: Some(action),
         ..
-    }) = hover(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+    } = hover(
+        input,
+        sim_runtime,
+        sandbox_full_visibility,
+        gadgets,
+        rules,
+        overlay_registry,
         settings,
-    )
+        snapshot,
+    )?
     else {
-        return;
+        return None;
     };
     // An Ares superweapon's NoCursor action (0x7E) reaches each selected
     // Foot's ClickedAction, which takes it and does nothing (hook 0x4D7524,
     // 10058390).
     if matches!(action, RadarAction::AresSuperWeapon { launch: false, .. }) {
-        return;
+        return None;
     }
     let super_weapon = match action {
         RadarAction::SuperWeapon(super_weapon) => {
@@ -653,92 +624,17 @@ pub(crate) fn finish_order_press(
         RadarAction::AresSuperWeapon { .. } => Some(PlaceAction::Ares),
         _ => None,
     };
-    crate::app::input::dispatch::band_box_left_up(
-        platform,
-        config,
-        renderer,
-        diag,
-        frontend,
-        dialogs,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        LeftUp::Radar {
-            target,
-            super_weapon,
-            beacon: action == RadarAction::PlaceBeacon,
-        },
-    );
+    Some(LeftUp::Radar {
+        target,
+        super_weapon,
+        beacon: action == RadarAction::PlaceBeacon,
+    })
 }
 
-/// Centre the camera immediately on the radar pixel under the cursor,
-/// independent of the selection's action. Retail binds this to right press.
-pub(crate) fn centre_view_at_cursor(
-    platform: &PlatformState,
-    renderer: &mut RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
-) {
-    if crate::app::presentation::sidebar_render::is_cursor_over_minimap(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        settings,
-    ) {
-        centre_view_on_pick(
-            platform,
-            renderer,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            settings,
-        );
-    }
-}
-
-/// The view centres on the pick's clamped Cell (`0x00653D7A..0x00653EA0`),
-/// except on the empty Cell (0,0) (`0x00653D84..0x00653D8C`).
-fn centre_view_on_pick(
-    platform: &PlatformState,
-    renderer: &mut RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
-) {
-    if crate::app::presentation::sidebar_render::minimap_input_target(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        settings,
-    )
-    .is_some_and(|target| target.cell == (0, 0))
-    {
-        return;
-    }
-    crate::app::presentation::sidebar_render::update_camera_from_minimap_cursor(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        settings,
-    );
-    // A complete redraw, and the Z seed back to DEFAULT_Z (`0x00653EA5..0x00653EBA`).
-    renderer.native_z_seed.reset();
+/// Whether the minimap snapshot should recentre the camera: over the minimap
+/// image and not on the empty Cell `(0, 0)` (`0x00653D84..0x00653D8C`).
+pub fn should_centre_view_on_pick(snapshot: RadarCursorSnapshot) -> bool {
+    snapshot.over_minimap_image && !snapshot.target.is_some_and(|target| target.cell == (0, 0))
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

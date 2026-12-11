@@ -7,7 +7,7 @@ use super::gui_paint::{ButtonArt, GuiStyle, HostRows, paint_gui_styled};
 use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -430,7 +430,7 @@ pub(crate) fn surrender_draw(
     strings: &Strings,
 ) -> (
     Option<SurrenderDraw>,
-    crate::app::presentation::window_ui::SurrenderTexts,
+    crate::app::window_ui_surface::SurrenderTexts,
 ) {
     if match_state.match_presentation.in_game_menu
         != crate::ui::pause_menu::InGameMenuState::Surrender
@@ -460,7 +460,7 @@ pub(crate) fn surrender_draw(
     let gpu = &renderer.gpu;
     // The UI camera follows the world camera's scroll (see the message
     // rows): add it back so the dialog stays at its screen pixels.
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let screen = |instances: &[crate::render::batch::SpriteInstance]| {
         let shifted: Vec<_> = instances
             .iter()

@@ -997,7 +997,8 @@ impl OverlayGrid {
     /// RTTI487E60 is11, so no Building-target foundation discount applies.
     /// Strict signed improvement from INT_MAX preserves the first tie.
     /// Source: original47D210..47D2A6; shared numeric controls are consumed by
-    /// team_script_vm::recruit_oracle_tests::object_distance_matches_the_original.
+    /// `recruit_oracle_tests::object_distance_matches_the_original`
+    /// (`vera20k-sim-teams`).
     pub fn reconstruct_map_wall_owners(
         &mut self,
         resolved_terrain: &ResolvedTerrainGrid,

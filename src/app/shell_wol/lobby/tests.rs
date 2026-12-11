@@ -140,7 +140,7 @@ fn join_errors_follow_the_on_join_sink() {
         }
     );
     assert_eq!(
-        join_error_reply(KEPT_OUT_JOIN_ERROR, true),
+        join_error_reply(crate::app::services_protocol::KEPT_OUT_JOIN_ERROR, true),
         JoinErrorReply::Box {
             key: "TXT_JOINBAN",
             close: false,

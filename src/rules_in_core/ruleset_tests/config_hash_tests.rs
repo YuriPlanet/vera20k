@@ -636,7 +636,6 @@ fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
     }
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
     let make = |keys: &str, general: &str| {
@@ -646,9 +645,9 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
         )))
         .unwrap()
     };
-    let base = make("", "");
-    let mut per_warhead = make("AnimList.CreateAll=yes\n", "");
-    let mut global = make("", "Conventional.IgnoreUnits=yes\n");
+    let base = make("", "Phobos=yes");
+    let mut per_warhead = make("AnimList.CreateAll=yes\n", "Phobos=yes");
+    let mut global = make("", "Phobos=yes\nConventional.IgnoreUnits=yes\n");
     per_warhead.source_ini_hash = base.source_ini_hash;
     global.source_ini_hash = base.source_ini_hash;
     assert_ne!(
@@ -660,6 +659,101 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
         base.simulation_config_hash(),
         global.simulation_config_hash(),
         "a [General] animation default changes the simulation config"
+    );
+
+    let off_base = make("", "Phobos=no");
+    let mut off_changed = make(
+        "AnimList.CreateAll=yes\n",
+        "Phobos=no\nConventional.IgnoreUnits=yes\n",
+    );
+    off_changed.source_ini_hash = off_base.source_ini_hash;
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_changed.simulation_config_hash(),
+        "with Phobos=no warhead animation keys stay out of the stock digest"
+    );
+
+    let with_art = |general: &str, art: &str| {
+        let ini = IniFile::from_str(&format!(
+            "[General]\n{general}\n[Warheads]\n0=WH\n[WH]\nAnimList=A\n[Animations]\n0=A\n"
+        ));
+        let art_ini = IniFile::from_str(&format!("[A]\nRate=900\n{art}\n"));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+        rules
+    };
+    assert_ne!(
+        with_art("Phobos=yes", "").simulation_config_hash(),
+        with_art("Phobos=yes", "MakeInfantryOwner=Invoker\n").simulation_config_hash(),
+        "MakeInfantryOwner changes the Phobos digest"
+    );
+    assert_eq!(
+        with_art("Phobos=no", "").simulation_config_hash(),
+        with_art("Phobos=no", "MakeInfantryOwner=Invoker\nCreateUnit=E1\n")
+            .simulation_config_hash(),
+        "with Phobos=no Phobos anim owner keys stay out of the stock digest"
+    );
+    assert_eq!(
+        with_art("Ares=yes\nPhobos=no", "").simulation_config_hash(),
+        with_art("Ares=yes\nPhobos=no", "MakeInfantryOwner=Invoker\n").simulation_config_hash(),
+        "an Ares default MakeInfantryOwner=Invoker does not perturb the non-Phobos digest"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_make_infantry_owner() {
+    let make = |owner: &str| {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[Warheads]\n0=WH\n[WH]\nAnimList=A\nAnimList.CreateAll=yes\n\
+             [Animations]\n0=A\n",
+        );
+        let art = IniFile::from_str(&format!("[A]\nMakeInfantry=0\nMakeInfantryOwner={owner}\n"));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    let base = make("Victim");
+    let mut changed = make("Invoker");
+    assert!(
+        changed.phobos(),
+        "the test's Phobos key turns the switch on"
+    );
+    let config = changed
+        .art()
+        .anim_runtime_config("A")
+        .expect("the test's animation has a runtime config");
+    assert_eq!(config.make_infantry, 0);
+    assert_eq!(
+        config.phobos_make_infantry_owner,
+        crate::rules::ares_warhead::HouseSelector::Invoker
+    );
+    changed.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "a MakeInfantryOwner selector changes the simulation config"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_create_unit_owner() {
+    let make = |keys: &str| {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[Warheads]\n0=WH\n[WH]\nAnimList=A\nAnimList.CreateAll=yes\n\
+             [Animations]\n0=A\n",
+        );
+        let art = IniFile::from_str(&format!("[A]\nCreateUnit=MTNK\n{keys}"));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    let base = make("");
+    let mut changed = make("CreateUnit.Owner=Invoker\n");
+    changed.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "a CreateUnit owner changes the simulation config"
     );
 }
 
@@ -1019,5 +1113,88 @@ fn simulation_config_hash_covers_weapon_attach_effect_and_open_topped_checks() {
         base.simulation_config_hash(),
         make("", "OpenTopped.CheckTransportDisableWeapons=yes\n").simulation_config_hash(),
         "the per-type open-topped check changes the digest"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_crate_improvements_only_when_phobos_plays() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=TNK\n[TNK]\nStrength=300\nCrateGoodie=yes\n",
+        ))
+        .expect("rules")
+    };
+    let base = make();
+    let mut changed = make();
+    assert_eq!(base.source_ini_hash(), changed.source_ini_hash());
+    changed.crate_rules.free_mcv_present = true;
+    changed.crate_rules.free_mcv = false;
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "FreeMCV presence changes the Phobos digest"
+    );
+    changed.crate_rules.free_mcv_present = false;
+    changed.crate_rules.crate_only_on_land = true;
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "CrateOnlyOnLand changes the Phobos digest"
+    );
+    changed.crate_rules.crate_only_on_land = false;
+    changed.crate_rules.unit_crate_vehicle_cap = 10;
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "UnitCrateVehicleCap changes the Phobos digest"
+    );
+    changed.crate_rules.unit_crate_vehicle_cap = 50;
+    changed.crate_rules.free_mcv_credits_threshold = 2000;
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "FreeMCV.CreditsThreshold changes the Phobos digest"
+    );
+    changed.crate_rules.free_mcv_credits_threshold = 1500;
+    changed.crate_rules.heal_base_no_scatter = Some(false);
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "HealBaseNoScatter changes the Phobos digest"
+    );
+    changed.crate_rules.heal_base_no_scatter = None;
+    changed
+        .object_list
+        .iter_mut()
+        .find(|object| object.id == "TNK")
+        .expect("TNK")
+        .crate_goodie_reroll_chance =
+        crate::util::native_x87::NativeF64Bits::from_bits(0.5_f64.to_bits());
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "CrateGoodie.RerollChance changes the Phobos digest"
+    );
+
+    let mut off_base = make();
+    off_base.set_phobos_for_test(false);
+    let mut off_changed = make();
+    off_changed.set_phobos_for_test(false);
+    off_changed.crate_rules.free_mcv_present = true;
+    off_changed.crate_rules.crate_only_on_land = true;
+    off_changed.crate_rules.unit_crate_vehicle_cap = -1;
+    off_changed.crate_rules.heal_base_no_scatter = Some(false);
+    off_changed.crate_rules.free_mcv_credits_threshold = 9999;
+    off_changed
+        .object_list
+        .iter_mut()
+        .find(|object| object.id == "TNK")
+        .expect("TNK")
+        .crate_goodie_reroll_chance =
+        crate::util::native_x87::NativeF64Bits::from_bits(0.5_f64.to_bits());
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_changed.simulation_config_hash(),
+        "with Phobos off every Phobos crate field stays out of the stock digest"
     );
 }

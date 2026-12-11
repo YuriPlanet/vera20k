@@ -436,8 +436,17 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
             .set_factory_scope(Vec::new());
         return;
     }
-    parts.sim.ensure_frame();
-    let selected_order = per_factory::selected_ids(parts.sim, parts.input);
+    parts.presentation.ensure_frame(parts.sim);
+    let lent_frame = parts
+        .sim
+        .is_lent()
+        .then(|| parts.presentation.frame(parts.sim))
+        .flatten();
+    let selected_order = per_factory::selected_ids_with_live(parts.sim, parts.input, |id| {
+        lent_frame
+            .as_deref()
+            .is_none_or(|frame| frame.object(id).is_some())
+    });
     let six_tabs = parts.six_tabs;
     follow_selection_tab(parts.presentation, six_tabs, &slots, &selected_order);
     let tab = parts.presentation.active_sidebar_tab;
@@ -990,7 +999,7 @@ pub(crate) fn build_instances(
     if layout.visible {
         // Screen-fixed UI drawn with `ui_camera_bind_group()` adds back the
         // rounded world camera position that `batch_shader.wgsl` subtracts.
-        let camera = [parts.input.camera_x.round(), parts.input.camera_y.round()];
+        let camera = [parts.input.camera_x().round(), parts.input.camera_y().round()];
         let font = &renderer.bit_font;
         let six_tabs = parts.six_tabs;
         let tab = parts.presentation.active_sidebar_tab;
@@ -1011,7 +1020,7 @@ pub(crate) fn build_instances(
             hold: &status_texts.hold,
         };
         let labels = labels(tab, six_tabs);
-        let cursor = (parts.input.cursor_x, parts.input.cursor_y);
+        let cursor = (parts.input.cursor_x(), parts.input.cursor_y());
         let hovered = match layout.hit_test(cursor.0, cursor.1) {
             Some(BarHit::Factory(building)) => layout.tile(building),
             _ => None,
@@ -1050,12 +1059,12 @@ pub(crate) fn build_instances(
         // bar, else the selected ones.
         let on_bar = layout.area.contains(cursor.0, cursor.1);
         let rules = presentation.map(|rt| &rt.resources.rules);
-        if let (Some(frame), Some(rules)) = (parts.sim.frame(), rules) {
+        if let (Some(frame), Some(rules)) = (parts.presentation.frame(parts.sim), rules) {
             for tile in layout.tiles.iter().filter(|tile| on_bar || tile.selected) {
                 draw_map_tag(
                     &mut huds,
                     &paint,
-                    frame,
+                    &frame,
                     rules,
                     parts.input,
                     tile,
@@ -1993,9 +2002,9 @@ fn draw_map_tag(
         false,
     );
     let (x, y) = crate::util::lepton::absolute_leptons_to_screen(render.x, render.y, render.z);
-    let zoom = input.zoom_level;
-    let cx = ((x - input.camera_x) * zoom).round();
-    let cy = ((y - input.camera_y) * zoom).round();
+    let zoom = input.zoom_level();
+    let cx = ((x - input.camera_x()) * zoom).round();
+    let cy = ((y - input.camera_y()) * zoom).round();
     // Above the foundation's top corner: a w×h foundation's diamond rises
     // (w+h)·15/2 pixels above its centre.
     let (fw, fh) = paint

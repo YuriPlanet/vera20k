@@ -491,7 +491,7 @@ fn an_owned_bolt_follows_the_committed_muzzle_beside_a_lent_tick() {
     assert_eq!(bolts.live[0].birth.from, initial);
 
     assert!(host.take_job_result().is_some());
-    host.ensure_frame();
+    host.ensure_presentation_copy();
     bolts.follow_owners(&host);
     assert_eq!(
         bolts.live[0].birth.from,

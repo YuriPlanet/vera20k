@@ -96,6 +96,7 @@ pub fn snapshot_engine_log(work_dir: &Path) -> Option<(SystemTime, u64)> {
 /// Watches VERA20k's startup log and hides the launcher window on the exact moment
 /// VERA20k finishes initializing (or after a short fallback while still running).
 /// Uses `exited_gate` so a hide can never race past an early exit/restore.
+#[allow(clippy::too_many_arguments)]
 pub fn start_handoff_watcher(
     app: AppHandle,
     running: RunningEngine,
@@ -190,20 +191,15 @@ pub struct EngineExitEvent {
     pub run_dir: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 enum RunningSlot {
+    #[default]
     Idle,
     Starting(String),
     Running {
         state: EngineRunningState,
         stop_requested: bool,
     },
-}
-
-impl Default for RunningSlot {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 #[derive(Clone, Default)]
@@ -1211,7 +1207,7 @@ pub fn prune_old_runs(runs_root: &Path, prefix: &str, keep: usize) {
             }
         })
         .collect();
-    dirs.sort_by(|a, b| b.1.cmp(&a.1));
+    dirs.sort_by_key(|a| std::cmp::Reverse(a.1));
     for (old, _) in dirs.into_iter().skip(keep) {
         let _ = fs::remove_dir_all(old);
     }
@@ -1239,7 +1235,7 @@ fn read_latest_log_tail(work_dir: &Path, max_lines: usize) -> Option<String> {
             }
         })
         .collect();
-    candidates.sort_by(|a, b| b.1.cmp(&a.1));
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
     let (latest, _) = candidates.first()?;
     let content = fs::read_to_string(latest).ok()?;
     let lines: Vec<&str> = content.lines().collect();
@@ -1254,6 +1250,7 @@ struct BundleConfigBackup {
 
 /// Manages staging, spawning, waiting, cleanup, and `engine-started` / `engine-exited` events
 /// for `-SPAWN` and direct launches.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_engine_managed(
     app: &AppHandle,
     running: &RunningEngine,

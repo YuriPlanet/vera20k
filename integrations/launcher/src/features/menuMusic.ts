@@ -71,19 +71,25 @@ export const MENU_MUSIC_TRACK: MenuMusicTrack = MENU_MUSIC_PLAYLIST[0];
 
 export const DEFAULT_MENU_MUSIC_VOLUME = 35;
 
+/**
+ * Global output gain multiplier so hot-mastered launcher soundtrack files play
+ * at 50% of raw curve loudness across all slider positions.
+ */
+export const MENU_MUSIC_GAIN_SCALE = 0.5;
+
 export function clampMenuMusicVolume(raw: number): number {
   if (!Number.isFinite(raw)) return DEFAULT_MENU_MUSIC_VOLUME;
   return Math.max(0, Math.min(100, Math.round(raw)));
 }
 
 /**
- * Perceptual volume curve so mid-range slider settings (25%–50%) sit
- * comfortably as ambient menu music while 100% reaches full track loudness.
+ * Perceptual volume curve scaled by `MENU_MUSIC_GAIN_SCALE` (50%) so slider
+ * settings sit comfortably as ambient menu music without playing too loud.
  */
 export function menuMusicGainForPercent(percent: number): number {
   const clamped = clampMenuMusicVolume(percent);
   if (clamped <= 0) return 0;
-  return Math.min(1, Math.max(0, Math.pow(clamped / 100, 1.45)));
+  return Math.min(1, Math.max(0, Math.pow(clamped / 100, 1.45) * MENU_MUSIC_GAIN_SCALE));
 }
 
 export interface MenuMusicAudioLike {

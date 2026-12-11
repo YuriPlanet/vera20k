@@ -5,7 +5,7 @@
 // Original4BEAC0/4BDF00/4BFD30/760190/75EDF0: packed operations, strict u16 Z.
 // Signed shifts use WGSL arithmetic shift: https://www.w3.org/TR/WGSL/#bit-expr
 @group(0) @binding(0) var old_words: texture_2d<u32>;
-@group(0) @binding(1) var old_depth: texture_2d<f32>;
+@group(0) @binding(1) var old_depth: texture_2d<u32>;
 // `a_sample` is the logical pixel whose A the operation reads, two i16.
 struct Operation {
     z: u32, strength: i32, rgb: u32, a_sample: u32, mode: u32,
@@ -57,7 +57,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @location(0) rect: vec4f,
 @fragment
 fn fs_main(input: Output) -> @location(0) vec4f {
     let p = vec2i(input.position.xy);
-    let old_z = u32(decoded_native_z(textureLoad(old_depth,p,0).r));
+    let old_z = u32(decoded_native_z_bits(textureLoad(old_depth,p,0).r));
     var word = textureLoad(old_words,p,0).r;
     var touched = false;
     for(var i = input.span.x; i < input.span.x + input.span.y; i += 1u) {
@@ -133,7 +133,7 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         }
         var gate_z = old_z;
         if op.mode == 3u || op.mode == 5u {
-            gate_z = u32(decoded_native_z(textureLoad(old_depth,vec2i(op.gate_x,op.gate_y),0).r));
+            gate_z = u32(decoded_native_z_bits(textureLoad(old_depth,vec2i(op.gate_x,op.gate_y),0).r));
         }
         if op.z >= gate_z { continue; }
         //4BBCA0 never reads A; every other store skips a zero A.

@@ -242,6 +242,54 @@ fn gather_when_mcv_deploy_no_leaves_the_ground_force_alone() {
     }
 }
 
+/// Phobos `AISetBaseCenter=no` (`0x7398D9..0x73992B`): a computer MCV deploy
+/// that leaves the house with more than one Construction Yard skips the
+/// base-center write, the `RefreshBuildOptionsAfterDeploy` rerun and the
+/// `GatherWhenMCVDeploy` hook. The default writes the deployed yard's cell.
+#[test]
+fn ai_set_base_center_no_keeps_the_old_center_after_a_second_yard() {
+    for (set_center, writes) in [(false, false), (true, true)] {
+        let mut rules = make_recalc_mcv_rules("0,0,0");
+        rules.set_phobos_for_test(true);
+        rules.general.ai_set_base_center = set_center;
+        let mut sim = deploy_sim(&rules);
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        add_house(&mut sim, "Americans", false);
+        let owner = sim.interner.intern("Americans");
+        let first_yard = sim
+            .spawn_object("GACNST", "Americans", 10, 10, 0, &rules)
+            .expect("spawn the first yard");
+        let mcv = sim
+            .spawn_object("AMCV", "Americans", 20, 22, 128, &rules)
+            .expect("spawn MCV");
+        assert!(sim.deploy_mcv(
+            mcv,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ));
+        let gacnst = sim.interner.intern("GACNST");
+        let deployed = sim
+            .substrate
+            .entities
+            .iter_sorted()
+            .find(|(id, entity)| {
+                *id != first_yard && entity.owner() == owner && entity.type_ref() == gacnst
+            })
+            .map(|(id, _)| id)
+            .expect("the deployed yard");
+        let yard = sim.substrate.entities.get(deployed).expect("deployed yard");
+        let yard_cell = (yard.position.rx(), yard.position.ry());
+        if writes {
+            assert_eq!(sim.houses[&owner].base_center(), Some(yard_cell));
+        } else {
+            assert_ne!(sim.houses[&owner].base_center(), Some(yard_cell));
+        }
+    }
+}
+
 #[test]
 fn an_mcv_deploy_moves_the_shield_onto_the_building() {
     let rules = make_shield_mcv_rules();

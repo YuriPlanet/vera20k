@@ -1,0 +1,988 @@
+//! Team-script tests moved from `sim/trigger_runtime_ai_activation_tests.rs`.
+
+use crate::rules::rule_policy::RulePolicy;
+use crate::sim::house_state::HouseAiActivationLatches;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
+use crate::sim::trigger_runtime::*;
+use crate::sim::world::FrameEffects;
+use crate::sim::world::Simulation;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
+use crate::util::save_codec;
+
+#[test]
+fn team_lookup_fixed_ai_uses_final_map_names_and_dependencies() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, team_ai_ini::TeamAiIniRegistry};
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n1=E2\n[E1]\nStrength=100\nTechLevel=1\n\
+         [E2]\nStrength=100\nTechLevel=7\n",
+    ))
+    .unwrap();
+    let fixed = IniFile::from_str(&format!(
+        "[TeamTypes]\n0=FIRST\n[FIRST]\nName=OLD\nScript=S\nTaskForce=F\n\
+         [ScriptTypes]\n0=S\n[S]\n0=5,1\n\
+         [TaskForces]\n0=F\n[F]\n0=1,E1\n\
+         [AITriggerTypes]\nA=Lookup,FINAL_ALIAS,<all>,0,-1,<none>,{},40,10,40,1,0,0,0,MAP_ALIAS,1,1,1\n",
+        "0".repeat(64)
+    ));
+    let map = crate::map::map_file::MapFile::from_ini(IniFile::from_str(
+        "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+         [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
+         [TeamTypes]\n0=FIRST\n1=MAP\n[FIRST]\nName=FINAL_ALIAS\n\
+         [MAP]\nName=MAP_ALIAS\nScript=S\nTaskForce=F\n\
+         [TaskForces]\n0=F\n[F]\n0=1,E2\n\
+         [Triggers]\nT=Neutral,<none>,constructor,0,1,1,1,0\n\
+         [Actions]\nT=1,7,1,LATE,0,0,0,0,A\n",
+    ))
+    .unwrap();
+    let registry =
+        TeamAiIniRegistry::from_sources(&fixed, &map.ini, RulePolicy::stock_multiplayer());
+    for prepared in [false, true] {
+        let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        if prepared {
+            sim.initialize_trigger_definitions(&map, &registry, None, None, None);
+        }
+        let rng = sim.scenario_rng().native_state_hex();
+        let diagnostics = sim.install_team_ai_registry(&registry, &rules);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let trigger = sim
+            .team_script_vm()
+            .vm()
+            .ai_triggers_in_order()
+            .next()
+            .unwrap()
+            .0;
+        assert_eq!(trigger.primary_team_type, sim.interner().get("FIRST"));
+        assert_eq!(trigger.secondary_team_type, sim.interner().get("MAP"));
+        assert_eq!(
+            trigger.threshold, 7,
+            "the selected final TaskForce owns TechLevel"
+        );
+        let expected = if prepared {
+            vec!["FIRST", "MAP", "LATE"]
+        } else {
+            vec!["FIRST", "MAP"]
+        };
+        assert_eq!(sim.trigger_runtime().team_types_for_test(), expected);
+        assert_eq!(sim.scenario_rng().native_state_hex(), rng);
+    }
+}
+
+fn corpus() -> &'static serde_json::Value {
+    let value = crate::test_fixture::json("tools/spatial_oracle/trigger_ai_activation.json");
+    assert_eq!(value["actions"]["controls"].as_array().unwrap().len(), 26);
+    assert_eq!(value["histories"].as_array().unwrap().len(), 14);
+    value
+}
+
+fn number(value: &serde_json::Value) -> i32 {
+    i32::try_from(value.as_i64().unwrap()).unwrap()
+}
+
+fn latches(value: &serde_json::Value) -> HouseAiActivationLatches {
+    let bit = |index: usize| number(&value[index]) != 0;
+    HouseAiActivationLatches {
+        production: bit(0),
+        autocreate_allowed: bit(1),
+        ai_triggers_active: bit(2),
+        auto_base_building: bit(3),
+    }
+}
+
+fn supply_rng(sim: &mut Simulation, states: &serde_json::Value) {
+    use crate::sim::rng::SimRng;
+    *sim.scenario_rng_mut_for_test() =
+        SimRng::from_native_state_hex_for_test(states["scenario"].as_str().unwrap());
+    *sim.main_rng_mut_for_test() =
+        SimRng::from_native_state_hex_for_test(states["main"].as_str().unwrap());
+    *sim.mapgen_rng_mut_for_test() =
+        SimRng::from_native_state_hex_for_test(states["mapgen"].as_str().unwrap());
+}
+
+fn assert_rng(sim: &Simulation, states: &serde_json::Value, context: &str) {
+    assert_eq!(
+        sim.scenario_rng().native_state_hex(),
+        states["scenario"],
+        "{context}: Scenario RNG"
+    );
+    assert_eq!(
+        sim.main_rng().native_state_hex(),
+        states["main"],
+        "{context}: Main RNG"
+    );
+    assert_eq!(
+        sim.mapgen_rng().native_state_hex(),
+        states["mapgen"],
+        "{context}: MapGen RNG"
+    );
+}
+
+fn assert_house_summary(
+    sim: &Simulation,
+    owner: crate::sim::intern::InternedId,
+    native: &serde_json::Value,
+    context: &str,
+) {
+    let house = &sim.houses()[&owner];
+    assert_eq!(
+        house.ai_activation(),
+        latches(&native["latches"]),
+        "{context}: activation bytes"
+    );
+    let timer = house.team_creation().timer();
+    // CdTimer retains the two consumed words. Native's unused middle dword
+    // is recorded in the corpus, not duplicated as simulation state.
+    assert_eq!(
+        [timer.start_frame(), timer.duration()],
+        [
+            number(&native["team_timer"][0]),
+            number(&native["team_timer"][2])
+        ],
+        "{context}: team timer"
+    );
+}
+
+fn run_native_action(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    houses: [crate::sim::intern::InternedId; 3],
+    row: &serde_json::Value,
+) {
+    let input = &row["input"];
+    let context = format!("Action{} {}", row["kind"], input["name"]);
+    sim.houses_mut_for_test()
+        .reorder_for_test(&input["order"].as_array().map_or_else(
+            || houses.to_vec(),
+            |order| {
+                order
+                    .iter()
+                    .map(|index| houses[index.as_u64().unwrap() as usize])
+                    .collect()
+            },
+        ));
+    // Original Scenario+1180 storage supplied by the native fixture: slot0
+    // resolves registered House1, slot1 House0, and slots2..7 are absent.
+    sim.session_mut_for_test()
+        .start_slot_houses_mut_for_test()
+        .clear();
+    sim.session_mut_for_test()
+        .start_slot_houses_mut_for_test()
+        .insert(0, houses[1]);
+    sim.session_mut_for_test()
+        .start_slot_houses_mut_for_test()
+        .insert(1, houses[0]);
+    crate::sim::trigger_runtime::ingress_fixture::install_event_ingress_map(
+        sim,
+        rules,
+        &format!(
+            "[Triggers]\nAI=Country0,<none>,AI,0,1,1,1,0\n\
+            [Events]\nAI=1,8,0,0\n\
+            [Actions]\nAI=1,{}\n[Tags]\nAITAG=2,AI,AI\n",
+            row["native_read"]["raw"].as_str().unwrap()
+        ),
+    );
+    let live = sim.trigger_runtime().trigger_order_for_test()[0];
+    sim.trigger_runtime_mut_for_test()
+        .set_trigger_retained_house_for_test(
+            live,
+            match input.get("trigger_owner") {
+                None => Some(houses[2]),
+                Some(value) => value.as_u64().map(|index| houses[index as usize]),
+            },
+        );
+    let typ = sim
+        .trigger_runtime()
+        .trigger(live)
+        .unwrap()
+        .type_index_for_test();
+    let action = sim.trigger_runtime().trigger_types_for_test()[typ].actions_for_test()[0].clone();
+    assert_eq!(
+        action.entry_for_test().kind,
+        number(&row["native_read"]["kind"])
+    );
+    assert_eq!(
+        action.value_for_test(),
+        Some(number(&row["native_read"]["value"]))
+    );
+    let incoming_house = match input.get("incoming") {
+        None => Some(houses[1]),
+        Some(value) => value.as_u64().map(|index| houses[index as usize]),
+    };
+    for (index, owner) in houses.iter().enumerate() {
+        assert_house_summary(sim, *owner, &row["houses_before"][index], &context);
+    }
+    let before: Vec<_> = houses
+        .iter()
+        .map(|owner| serde_json::to_value(&sim.houses()[owner]).unwrap())
+        .collect();
+    let teams_before: Vec<_> = sim
+        .team_script_vm()
+        .vm()
+        .teams_in_order()
+        .map(|team| save_codec::serialize(team).unwrap())
+        .collect();
+    let rng_before = rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng());
+    let result = sim.apply_live_trigger_action_for_test(
+        &action,
+        (input["null_trigger"].as_bool() != Some(true)).then_some(live),
+        incoming_house,
+        &mut Vec::new(),
+        rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    assert_eq!(result, number(&row["result"]) != 0, "{context}: AL");
+    for (index, owner) in houses.iter().enumerate() {
+        let native = &row["houses_after"][index];
+        assert_house_summary(sim, *owner, native, &context);
+        let mut expected = before[index].clone();
+        expected["ai_activation"] = serde_json::to_value(latches(&native["latches"])).unwrap();
+        assert_eq!(
+            serde_json::to_value(&sim.houses()[owner]).unwrap(),
+            expected,
+            "{context}: all other retained House state"
+        );
+    }
+    assert_eq!(
+        rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng()),
+        rng_before,
+        "{context}: no draw"
+    );
+    let teams_after: Vec<_> = sim
+        .team_script_vm()
+        .vm()
+        .teams_in_order()
+        .map(|team| save_codec::serialize(team).unwrap())
+        .collect();
+    assert_eq!(teams_after, teams_before, "{context}: existing Teams");
+    assert_eq!(row["rng_unchanged"], true);
+    assert_eq!(row["existing_team_unchanged"], true);
+}
+
+fn install_team_scene(
+    sim: &mut Simulation,
+    owner: crate::sim::intern::InternedId,
+) -> (u64, [crate::sim::intern::InternedId; 2]) {
+    use crate::rules::{locomotor_type::MovementZone, team_ai_ini::TeamAiDefinitionSource};
+    use crate::sim::team_script_vm::{
+        TeamScriptDefinition, TeamTaskForceDefinition, TeamTypeDefinition,
+    };
+    let script = sim.interner_mut_for_test().intern("SCRIPT");
+    let task_force = sim.interner_mut_for_test().intern("TASKFORCE");
+    sim.team_script_vm_mut()
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            actions: Vec::new(),
+            source: TeamAiDefinitionSource::FixedAimd,
+        });
+    sim.team_script_vm_mut()
+        .vm_mut()
+        .register_task_force(TeamTaskForceDefinition {
+            id: task_force,
+            group: -1,
+            entries: Vec::new(),
+            source: TeamAiDefinitionSource::FixedAimd,
+        });
+    let team_types = [
+        sim.interner_mut_for_test().intern("T0"),
+        sim.interner_mut_for_test().intern("T1"),
+    ];
+    for (index, id) in team_types.iter().copied().enumerate() {
+        sim.team_script_vm_mut()
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id,
+                script_id: script,
+                task_force_id: task_force,
+                priority: 0,
+                is_base_defense: index == 1,
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: MovementZone::Normal,
+                base_zone_relation_enforced: false,
+                transport_crossing_required: false,
+            });
+    }
+    let trigger = sim.interner_mut_for_test().intern("AI_TRIGGER");
+    sim.team_script_vm_mut().vm_mut().register_ai_trigger(
+        crate::sim::ai_team_creation::tests::ai_trigger(
+            trigger,
+            team_types[0],
+            None,
+            crate::util::native_x87::NativeF64Bits::from_bits(100.0_f64.to_bits()),
+        ),
+    );
+    let old_team =
+        sim.team_script_vm_mut()
+            .vm_mut()
+            .create_team_from_type(owner, team_types[1], &[], 7);
+    (old_team, team_types)
+}
+
+#[test]
+fn ai_activation_replays_original_action_to_timer_selector_histories() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+    let native = corpus();
+    for row in native["histories"].as_array().unwrap() {
+        let input = &row["input"];
+        let name = input["name"].as_str().unwrap();
+        // These are declared native fixture priors, not retail tuning.
+        let cap = input["cap"].as_i64().unwrap_or(8);
+        let mut ini = format!(
+            "[General]\nTeamDelays=300,600,900\nTotalAITeamCap={cap},{cap},{cap}\nMaximumAIDefensiveTeams=2,2,2\nMinimumAIDefensiveTeams=9,2,9\nUseMinDefenseRule=no\n[Countries]\n"
+        );
+        for index in 0..18 {
+            ini.push_str(&format!("{index}=Country{index}\n"));
+        }
+        for index in 0..18 {
+            ini.push_str(&format!("[Country{index}]\n"));
+        }
+        let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+        let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
+        sim.session_mut_for_test().set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
+                input["game_mode"].as_i64() != Some(0),
+            ),
+        );
+        let houses = [
+            sim.interner_mut_for_test().intern("H0"),
+            sim.interner_mut_for_test().intern("H1"),
+            sim.interner_mut_for_test().intern("H2"),
+        ];
+        let countries: Vec<_> = input["countries"]
+            .as_array()
+            .map_or(vec![0, 7, 0], |array| {
+                array.iter().map(number).collect::<Vec<_>>()
+            });
+        for (index, owner) in houses.iter().copied().enumerate() {
+            let country = sim
+                .interner_mut_for_test()
+                .intern(&format!("Country{}", countries[index]));
+            let mut house = HouseState::new(
+                owner,
+                index as u8,
+                Some(country),
+                input["human"].as_bool().unwrap_or(false),
+                0,
+                10,
+            );
+            house.set_player_control_for_test(input["control"].as_bool().unwrap_or(false));
+            house.set_multiplay_passive_for_test(input["passive"].as_bool().unwrap_or(false));
+            house.set_difficulty_for_test(HouseDifficulty::from_native(1).unwrap());
+            house.set_ai_activation_for_test(HouseAiActivationLatches {
+                production: false,
+                autocreate_allowed: true,
+                ai_triggers_active: input["initial_active"].as_bool().unwrap_or(true),
+                auto_base_building: false,
+            });
+            let timer = input["timer"].as_array();
+            house.team_creation_mut_for_test().restart_for_test(
+                timer.map_or(0, |t| number(&t[0])),
+                timer.map_or(10, |t| number(&t[2])),
+            );
+            sim.houses_mut_for_test().register(house);
+        }
+        sim.houses_mut_for_test()
+            .get_mut(&houses[0])
+            .unwrap()
+            .set_enemy_house_for_test(Some(houses[1]));
+        sim.houses_mut_for_test().reorder_for_test(&houses.to_vec());
+        supply_rng(&mut sim, &row["initial_rng_full"]);
+        let (old_team, team_types) = install_team_scene(&mut sim, houses[0]);
+        let old_bytes =
+            save_codec::serialize(sim.team_script_vm().vm().team(old_team).unwrap()).unwrap();
+        for (step_index, step) in row["steps"].as_array().unwrap().iter().enumerate() {
+            let context = format!("{name} step{step_index}");
+            if let Some(action) = step.get("action") {
+                run_native_action(&mut sim, &rules, houses, action);
+                continue;
+            }
+            let update = &step["update"];
+            let owner = houses[update["house"].as_u64().unwrap() as usize];
+            assert_house_summary(&sim, owner, &update["before"], &context);
+            sim.session_mut_for_test()
+                .set_binary_frame_for_test(number(&update["frame"]) as u32);
+            let before_ids: Vec<_> = sim
+                .team_script_vm()
+                .vm()
+                .teams_in_order()
+                .map(|team| team.id())
+                .collect();
+            let mut draw_check = sim.scenario_rng().clone();
+            for call in update["native_calls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|call| call["name"] == "rng_ranged")
+            {
+                let low = number(&call["args"][0]);
+                let high = number(&call["args"][1]);
+                assert_eq!(
+                    draw_check.next_range_i32_inclusive(low, high),
+                    number(&call["return_eax"]),
+                    "{context}: original ranged return"
+                );
+            }
+            // Independently consume the original recorded raw words. In the
+            // seed0 rejection witness one ranged request consumes TWO words.
+            let mut raw_check = sim.scenario_rng().clone();
+            for word in update["raw_rng_words"].as_array().unwrap() {
+                assert_eq!(
+                    raw_check.next_u32(),
+                    word.as_u64().unwrap() as u32,
+                    "{context}: raw word"
+                );
+            }
+            crate::sim::ai_team_creation::update_team_creation(
+                &mut sim,
+                &rules,
+                owner,
+                &mut FrameEffects::default(),
+            );
+            assert_eq!(
+                sim.scenario_rng().native_state_hex(),
+                update["scenario_rng_after_full"],
+                "{context}: complete Scenario stream"
+            );
+            assert_eq!(
+                draw_check.native_state_hex(),
+                sim.scenario_rng().native_state_hex(),
+                "{context}: request sequence"
+            );
+            assert_eq!(
+                raw_check.native_state_hex(),
+                sim.scenario_rng().native_state_hex(),
+                "{context}: raw sequence"
+            );
+            assert_house_summary(&sim, owner, &update["after"], &context);
+            let actual_created: Vec<_> = sim
+                .team_script_vm()
+                .vm()
+                .teams_in_order()
+                .filter(|team| !before_ids.contains(&team.id()))
+                .map(|team| {
+                    (
+                        team_types
+                            .iter()
+                            .position(|id| Some(*id) == team.team_type_id())
+                            .unwrap(),
+                        houses.iter().position(|id| *id == team.owner()).unwrap(),
+                    )
+                })
+                .collect();
+            let native_created: Vec<_> = update["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|event| event["call"] == "create_team_boundary")
+                .map(|event| {
+                    (
+                        event["team_type"].as_u64().unwrap() as usize,
+                        event["house"].as_u64().unwrap() as usize,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                actual_created, native_created,
+                "{context}: requests reach existing Team owner"
+            );
+            let autocreate: Vec<_> = team_types
+                .iter()
+                .map(|id| {
+                    i32::from(
+                        sim.team_script_vm()
+                            .vm()
+                            .definitions()
+                            .team_type_ini(*id)
+                            .unwrap()
+                            .autocreate,
+                    )
+                })
+                .collect();
+            let native_autocreate: Vec<_> = update["autocreate_after"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(number)
+                .collect();
+            assert_eq!(autocreate, native_autocreate, "{context}: Autocreate marks");
+            assert_eq!(
+                save_codec::serialize(sim.team_script_vm().vm().team(old_team).unwrap()).unwrap(),
+                old_bytes,
+                "{context}: existing Team retained"
+            );
+        }
+        assert_rng(&sim, &row["final_rng_full"], name);
+        assert_eq!(row["other_rng_streams_unchanged"], true);
+        assert_eq!(row["code_unchanged"], true);
+    }
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
+    use crate::rules::{process_owner::NativeScenarioRulesPrefix, team_ai_ini::TeamAiIniRegistry};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::snapshot::GameSnapshot;
+    let native = corpus();
+    let retail = &native["retail"];
+    let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let raw = assets.get_ref("ALL05UMD.MAP").unwrap();
+    assert_eq!(crate::util::sha256::sha256_hex(raw), retail["map_sha256"]);
+    let map = crate::map::map_file::MapFile::from_bytes(raw).unwrap();
+    let named = assets.resolve_ref("ALL05UMD.INI").map(|_| {
+        crate::rules::retail_sources::select_ini(&assets, "ALL05UMD.INI")
+            .unwrap()
+            .ini
+    });
+    let mut owner = crate::rules::retail_ini_fixture::retail_rules_owner(&assets);
+    let (rules, _, _, _) = owner
+        .load_scenario(
+            NativeScenarioRulesPrefix::Campaign(named.as_ref()),
+            &map.ini,
+        )
+        .unwrap()
+        .into_parts();
+    let native_delays: Vec<_> = retail["rules_team_delays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(number)
+        .collect();
+    assert_eq!(rules.general.team_delays, native_delays);
+    for (section, key) in [
+        ("Triggers", "raw_trigger"),
+        ("Events", "raw_event"),
+        ("Actions", "raw_actions"),
+    ] {
+        assert_eq!(
+            map.ini
+                .section(section)
+                .unwrap()
+                .read_string("092A219C", "", 4096),
+            retail[key]
+        );
+    }
+    let fixed_ai = crate::rules::retail_sources::select_ini(&assets, "AIMD.INI")
+        .unwrap()
+        .ini;
+    let teams = TeamAiIniRegistry::from_sources(&fixed_ai, &map.ini, RulePolicy::stock_campaign());
+    let roster =
+        crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
+    let mut sim = Simulation::with_seed(31);
+    crate::sim::team_script_vm::attach(&mut sim);
+    sim.session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+    sim.resolve_type_handles(&rules);
+    crate::sim::scenario_bootstrap::initialize_map_roster_houses(
+        &mut sim,
+        &roster,
+        &rules,
+        Some(&map.ini),
+    );
+    sim.session_mut_for_test().install_waypoints(&map.waypoints);
+    sim.install_team_ai_registry(&teams, &rules);
+    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
+    let targets: Vec<_> = retail["target_houses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|house| {
+            let country = crate::rules::ruleset::CountryIdx(
+                u16::try_from(number(&house["native_country"])).unwrap(),
+            );
+            let id = house_by_country_index(sim.interner(), sim.houses(), country, &rules).unwrap();
+            assert_eq!(sim.interner().resolve(id), house["name"].as_str().unwrap());
+            id
+        })
+        .collect();
+    assert_eq!(targets.len(), 2);
+    let stop_type = sim
+        .trigger_runtime_mut_for_test()
+        .tag_type_for_test("092A6E8C")
+        .unwrap();
+    let stop_tag = sim.shared_trigger_tag_for_test(stop_type);
+    let stop_live = sim
+        .trigger_runtime()
+        .tag(stop_tag)
+        .unwrap()
+        .triggers_for_test()[0];
+    let stop_definition = sim
+        .trigger_runtime()
+        .trigger(stop_live)
+        .unwrap()
+        .type_index_for_test();
+    assert_eq!(
+        sim.trigger_runtime().trigger_types_for_test()[stop_definition]
+            .actions_for_test()
+            .len(),
+        5
+    );
+    let begin_type = sim
+        .trigger_runtime_mut_for_test()
+        .tag_type_for_test("077A6CAC")
+        .unwrap();
+    let begin_tag = sim.shared_trigger_tag_for_test(begin_type);
+    let begin_live = sim
+        .trigger_runtime()
+        .tag(begin_tag)
+        .unwrap()
+        .triggers_for_test()[0];
+    assert!(
+        !sim.trigger_runtime()
+            .trigger(begin_live)
+            .unwrap()
+            .enabled_for_test()
+    );
+    let begin_definition = sim
+        .trigger_runtime()
+        .trigger(begin_live)
+        .unwrap()
+        .type_index_for_test();
+    let begin_actions = sim.trigger_runtime().trigger_types_for_test()[begin_definition]
+        .actions_for_test()
+        .to_vec();
+    // Supplied ready-state prior uses the actual two authored74 commands.
+    // The disabled begin Trigger's Event55->53 prerequisite is source-bound
+    // in the corpus, not claimed as a played ALL05 activation sequence here.
+    let begin: Vec<_> = begin_actions
+        .iter()
+        .filter(|action| action.entry_for_test().kind == 74)
+        .collect();
+    assert_eq!(begin.len(), 2);
+    for (index, action) in begin.iter().enumerate() {
+        assert_eq!(
+            action.value_for_test(),
+            Some(number(&retail["native_action74_reads"][index]["value"]))
+        );
+        assert!(sim.apply_live_trigger_action_for_test(
+            action,
+            Some(begin_live),
+            Some(targets[1]),
+            &mut Vec::new(),
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ));
+    }
+    assert!(
+        targets
+            .iter()
+            .all(|id| sim.houses()[id].ai_activation().ai_triggers_active)
+    );
+    let (old_team, _) = install_team_scene(&mut sim, targets[0]);
+    let old_bytes =
+        save_codec::serialize(sim.team_script_vm().vm().team(old_team).unwrap()).unwrap();
+    assert!(!sim.dispatch_live_tag_event_for_test(
+        stop_tag,
+        8,
+        &mut Vec::new(),
+        &rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    assert!(
+        targets
+            .iter()
+            .all(|id| sim.houses()[id].ai_activation().ai_triggers_active)
+    );
+    let timer = sim
+        .trigger_runtime()
+        .trigger(stop_live)
+        .unwrap()
+        .timer_for_test();
+    assert!(timer.duration() > 0);
+    // This is a Rust integration deadline from the already ported timer,
+    // not a new native240-second timer golden or whole-map scheduling claim.
+    sim.session_mut_for_test()
+        .set_binary_frame_for_test(timer.start_frame().wrapping_add(timer.duration()) as u32);
+    let before = GameSnapshot::save(&sim, 0, 0, "ALL05UMD.MAP", 0);
+    let mut restored = GameSnapshot::load(&before).unwrap().sim;
+    crate::sim::team_script_vm::attach(&mut restored);
+    restored.restore_after_snapshot_load().unwrap();
+    for candidate in [&mut sim, &mut restored] {
+        candidate
+            .trigger_runtime_mut_for_test()
+            .action_trace_mut_for_test()
+            .clear();
+        let siblings: Vec<_> = targets
+            .iter()
+            .map(|id| candidate.houses()[id].ai_activation())
+            .collect();
+        let timers: Vec<_> = targets
+            .iter()
+            .map(|id| candidate.houses()[id].team_creation().timer())
+            .collect();
+        assert!(candidate.dispatch_live_tag_event_for_test(
+            stop_tag,
+            8,
+            &mut Vec::new(),
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ));
+        assert_eq!(
+            candidate
+                .trigger_runtime()
+                .action_trace_for_test()
+                .iter()
+                .map(|action| action.0)
+                .collect::<Vec<_>>(),
+            [4, 53, 53, 75, 75]
+        );
+        for (index, id) in targets.iter().enumerate() {
+            let expected = HouseAiActivationLatches {
+                ai_triggers_active: false,
+                ..siblings[index]
+            };
+            assert_eq!(candidate.houses()[id].ai_activation(), expected);
+            assert_eq!(
+                candidate.houses()[id].team_creation().timer(),
+                timers[index]
+            );
+        }
+        assert_eq!(
+            save_codec::serialize(candidate.team_script_vm().vm().team(old_team).unwrap()).unwrap(),
+            old_bytes
+        );
+        let explicit = candidate
+            .interner()
+            .get(retail["explicit_team"]["id"].as_str().unwrap())
+            .unwrap();
+        assert!(
+            candidate
+                .team_script_vm()
+                .vm()
+                .teams_in_order()
+                .any(|team| team.team_type_id() == Some(explicit))
+        );
+        // An actual independent authored Action4 remains allowed while75 is
+        // off. New Team allocation/body parity is outside the native sink.
+        let scripted = begin_actions
+            .iter()
+            .find(|action| {
+                action.entry_for_test().kind == 4
+                    && match action.reference_for_test() {
+                        Some(DefinitionReference::Team(index)) => {
+                            candidate.trigger_runtime().team_types_for_test()[index]
+                                != retail["explicit_team"]["id"].as_str().unwrap()
+                        }
+                        _ => false,
+                    }
+            })
+            .unwrap();
+        let count = candidate.team_script_vm().vm().teams_in_order().count();
+        assert!(candidate.apply_live_trigger_action_for_test(
+            scripted,
+            Some(begin_live),
+            Some(targets[1]),
+            &mut Vec::new(),
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ));
+        assert!(candidate.team_script_vm().vm().teams_in_order().count() > count);
+        let frame = candidate.session().binary_frame() as i32;
+        let mut rng_check = candidate.scenario_rng().clone();
+        for id in &targets {
+            let house = candidate.houses_mut_for_test().get_mut(id).unwrap();
+            house.set_difficulty_for_test(HouseDifficulty::from_native(1).unwrap());
+            house
+                .team_creation_mut_for_test()
+                .restart_for_test(frame, 0);
+            rng_check.next_range_i32_inclusive(1, 100);
+            crate::sim::ai_team_creation::update_team_creation(
+                candidate,
+                &rules,
+                *id,
+                &mut FrameEffects::default(),
+            );
+            let timer = candidate.houses()[id].team_creation().timer();
+            assert_eq!(
+                [timer.start_frame(), timer.duration()],
+                [frame, native_delays[1]]
+            );
+            assert!(!candidate.houses()[id].ai_activation().ai_triggers_active);
+        }
+        assert_eq!(
+            candidate.scenario_rng().native_state_hex(),
+            rng_check.native_state_hex()
+        );
+        assert_eq!(
+            save_codec::serialize(candidate.team_script_vm().vm().team(old_team).unwrap()).unwrap(),
+            old_bytes
+        );
+        let after = GameSnapshot::save(candidate, 0, 0, "ALL05UMD.MAP", 0);
+        let mut loaded = GameSnapshot::load(&after).unwrap().sim;
+        crate::sim::team_script_vm::attach(&mut loaded);
+        loaded.restore_after_snapshot_load().unwrap();
+        for id in &targets {
+            assert!(!loaded.houses()[id].ai_activation().ai_triggers_active);
+        }
+        // Scenario load intentionally reseeds to0; Main/MapGen are process
+        // cursors, supplied by the app after this deserialize-only boundary.
+        // Compare the Scenario reset with an executed original seed0 prior,
+        // rather than expecting all three live cursors to survive the save.
+        let seed_zero = native["histories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["input"]["name"] == "stop_seed0_ranged_rejects_one_raw_word")
+            .unwrap();
+        assert_eq!(
+            loaded.scenario_rng().native_state_hex(),
+            seed_zero["initial_rng_full"]["scenario"]
+        );
+    }
+}
+
+#[test]
+fn house_team_controls_ordered_tag_history_preserves_native_due_selection_and_save() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::house_state::HouseDifficulty;
+    let (mut sim, mut rules, registry, houses) =
+        crate::sim::trigger_runtime::ingress_fixture::event_ingress_fixture();
+    crate::sim::team_script_vm::attach(&mut sim);
+    // The declared skirmish priors of the existing original AI fixture.
+    rules.general = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nTeamDelays=300,600,900\nTotalAITeamCap=8,8,8\nMaximumAIDefensiveTeams=2,2,2\nMinimumAIDefensiveTeams=9,2,9\nUseMinDefenseRule=no\n",
+    )).unwrap().general;
+    sim.session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    for (index, owner) in houses.iter().enumerate() {
+        let house = sim.houses_mut_for_test().get_mut(owner).unwrap();
+        house.set_ai_activation_for_test(
+            [
+                HouseAiActivationLatches {
+                    production: true,
+                    ai_triggers_active: true,
+                    ..Default::default()
+                },
+                HouseAiActivationLatches {
+                    auto_base_building: true,
+                    ..Default::default()
+                },
+                HouseAiActivationLatches {
+                    production: true,
+                    autocreate_allowed: true,
+                    ai_triggers_active: true,
+                    auto_base_building: true,
+                },
+            ][index],
+        );
+        house.set_difficulty_for_test(HouseDifficulty::Normal);
+        house.team_creation_mut_for_test().restart_for_test(0, 10);
+    }
+    sim.houses_mut_for_test()
+        .get_mut(&houses[0])
+        .unwrap()
+        .set_enemy_house_for_test(Some(houses[1]));
+    let (old_team, types) = install_team_scene(&mut sim, houses[0]);
+    let old_team_bytes =
+        save_codec::serialize(sim.team_script_vm().vm().team(old_team).unwrap()).unwrap();
+    crate::sim::trigger_runtime::ingress_fixture::install_event_ingress_map(
+        &mut sim,
+        &rules,
+        "[Triggers]\nAI=Country0,<none>,AI,0,1,1,1,0\n[Events]\nAI=1,13,0,0\n\
+         [Actions]\nAI=4,13,0,7,0,0,0,0,A,77,0,-2147483648,0,0,0,0,A,78,0,2147483647,0,0,0,0,A,79,0,257suffix,0,0,0,0,A\n\
+         [Tags]\nAITAG=0,AI,AI\n",
+    );
+    supply_rng(&mut sim, &corpus()["actions"]["rng_full_seed31"]);
+    let rng = rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng());
+    let main_before = sim.main_rng().native_state_hex();
+    let mapgen_before = sim.mapgen_rng().native_state_hex();
+    let untouched = save_codec::serialize(&sim.houses()[&houses[2]]).unwrap();
+    sim.advance_triggers(&rules, Some(&registry), &mut FrameEffects::default());
+    // Original consecutive Read/Execute13/77/78/79, Steam gamemd:
+    // 13 selects Country7, while all three ratio actions use incoming House0.
+    assert_eq!(
+        sim.houses()[&houses[0]].scenario_team_ratios(),
+        [i32::MIN, i32::MAX, 257]
+    );
+    assert_eq!(sim.houses()[&houses[1]].scenario_team_ratios(), [75; 3]);
+    assert!(!sim.houses()[&houses[0]].ai_activation().autocreate_allowed);
+    assert!(sim.houses()[&houses[1]].ai_activation().autocreate_allowed);
+    assert!(!sim.houses()[&houses[1]].ai_activation().production);
+    assert!(!sim.houses()[&houses[1]].ai_activation().ai_triggers_active);
+    assert!(sim.houses()[&houses[1]].ai_activation().auto_base_building);
+    assert_eq!(
+        save_codec::serialize(&sim.houses()[&houses[2]]).unwrap(),
+        untouched
+    );
+    assert_eq!(sim.houses()[&houses[0]].team_creation().ratio(), 100);
+    assert!(
+        houses
+            .iter()
+            .all(|id| sim.houses()[id].team_creation().timer()
+                == crate::sim::timer::CdTimer::started(0, 10))
+    );
+    assert_eq!(
+        rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng()),
+        rng
+    );
+    assert_eq!(sim.team_script_vm().vm().teams_in_order().count(), 1);
+
+    let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "Team controls", 0);
+    let loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
+        .unwrap()
+        .sim;
+    for owner in houses {
+        assert_eq!(
+            loaded.houses()[&owner].scenario_team_ratios(),
+            sim.houses()[&owner].scenario_team_ratios()
+        );
+        assert_eq!(
+            loaded.houses()[&owner].ai_activation(),
+            sim.houses()[&owner].ai_activation()
+        );
+        assert_eq!(
+            loaded.houses()[&owner].team_creation(),
+            sim.houses()[&owner].team_creation()
+        );
+    }
+
+    sim.session_mut_for_test().set_binary_frame_for_test(10);
+    crate::sim::ai_team_creation::update_team_creation(
+        &mut sim,
+        &rules,
+        houses[0],
+        &mut FrameEffects::default(),
+    );
+    // Same original history: only the independent +565C/AITriggersActive
+    // gate participates. Draws are (1,100)->84, then weight(1,100)->22;
+    // native Team allocation is a boundary sink, Rust uses its actual VM.
+    assert_eq!(
+        crate::util::sha256::sha256_hex(sim.scenario_rng().native_state_hex().as_bytes()),
+        "f04f3ddbbbc963c9ab693cef92909cb4f81582ce4f0d8ecd1f8bc663e4dcbe51"
+    );
+    let created: Vec<_> = sim
+        .team_script_vm()
+        .vm()
+        .teams_in_order()
+        .filter(|team| team.id() != old_team)
+        .map(|team| team.team_type_id())
+        .collect();
+    assert_eq!(created, vec![Some(types[0])]);
+    assert_eq!(
+        save_codec::serialize(sim.team_script_vm().vm().team(old_team).unwrap()).unwrap(),
+        old_team_bytes
+    );
+    assert_eq!(
+        sim.houses()[&houses[0]].team_creation().timer(),
+        crate::sim::timer::CdTimer::started(10, 600)
+    );
+    // Main is a process stream, intentionally absent from snapshots. Compare
+    // against this live process's prior, not the fresh load's placeholder.
+    assert_eq!(sim.main_rng().native_state_hex(), main_before);
+    assert_eq!(sim.mapgen_rng().native_state_hex(), mapgen_before);
+}

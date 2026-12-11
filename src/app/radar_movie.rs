@@ -417,7 +417,7 @@ fn wind_down_retired(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             true,
@@ -425,22 +425,21 @@ fn wind_down_retired(
     }
     play_radar_sound_loop(
         audio,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         false,
     );
     set_detail_floor(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         false,
     );
     if let Some(input) = pause {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,
@@ -506,7 +505,7 @@ fn radar_ai(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             true,
@@ -516,7 +515,7 @@ fn radar_ai(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             true,
         );
@@ -627,12 +626,11 @@ fn play_head(
         .radar_movies
         .set_scenario_pause(pause)
     {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,
@@ -718,25 +716,21 @@ fn play_head(
     }
     for (text, duration) in due {
         let mut sounds = UiSounds::default();
-        crate::app::input::messages::post_movie_subtitle(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            &mut sounds,
             settings,
-            &text,
-            duration,
         );
+        crate::app::input::messages::post_movie_subtitle(&mut ctx, &mut sounds, &text, duration);
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -758,19 +752,18 @@ fn play_head(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 true,
             );
         }
         if let Some(input) = service {
-            crate::app::match_runtime::scenario_pause::apply_pause_service(
+            match_state.apply_pause_service(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
                 process_assets,
@@ -788,7 +781,7 @@ fn play_head(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 false,
@@ -798,7 +791,7 @@ fn play_head(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 false,
             );
@@ -881,12 +874,11 @@ pub(crate) fn retire(
         radar.retire_movies();
     }
     if held {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,

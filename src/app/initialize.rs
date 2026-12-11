@@ -204,40 +204,7 @@ fn black_window_background(window: &Window, black: bool) {
     }
 }
 
-/// What the startup error card says about the player's own files.
-#[derive(Debug, Default)]
-pub(crate) struct StartupFiles {
-    /// The config.toml this launch read, or where a new one belongs.
-    pub(crate) config_file: Option<std::path::PathBuf>,
-    /// Why the launch has no game configuration, when it has none.
-    pub(crate) problem: Option<StartupProblem>,
-}
-
-/// Which of the player's own files stopped startup, so the error card does
-/// not send them looking for game files that are fine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StartupProblem {
-    /// config.toml could not be read or parsed.
-    ConfigFile,
-    /// The settings folder or VERA.INI could not be prepared;
-    /// the folder, when it is known.
-    Settings(Option<std::path::PathBuf>),
-}
-
-impl StartupProblem {
-    /// Where a failed [`GameConfig::load`] stopped: the file itself, or the
-    /// settings folder it names or defaults to.
-    pub(crate) fn of_config_load(error: &anyhow::Error) -> Self {
-        if error
-            .downcast_ref::<crate::util::config::ConfigFileError>()
-            .is_some()
-        {
-            Self::ConfigFile
-        } else {
-            Self::Settings(None)
-        }
-    }
-}
+pub(crate) use crate::app::startup::{StartupFiles, StartupProblem};
 
 /// Keep the first actionable failure while still constructing the error-screen state.
 fn startup_asset_or_error<T>(result: Result<T>, error: &mut Option<String>) -> Option<T> {
@@ -380,6 +347,9 @@ impl App {
         // An online room's pinned edition (`[Relay] Room`), which this launch
         // plays instead of `-ra2` or VERA.INI's `[VERA] RA2Mode=`.
         spawn_ra2: Option<bool>,
+        // The own game folder of a launch from the app bundle or the
+        // AppImage, which set up its game folder (`app_bundle`).
+        own_game_folder: Option<std::path::PathBuf>,
     ) -> Result<InitializationStep> {
         // One parsed retail profile snapshot yields two ordered products: the
         // independent frontend size selected after the early Video read, and the later
@@ -396,7 +366,12 @@ impl App {
             })
             .inspect_err(|error| startup_problem = Some(StartupProblem::of_config_load(error)))
             .and_then(|config| {
-                if capture_dimensions.is_none() {
+                // VERA.INI waits for the game: written before it, an empty one
+                // would stand for an import of the game folder's RA2MD.INI that
+                // never happened.
+                if capture_dimensions.is_none()
+                    && crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
+                {
                     let imported =
                         crate::app::persistence::profile_file::import_legacy(&config.paths);
                     if let Err(error) = imported {
@@ -438,6 +413,14 @@ impl App {
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),
             problem: startup_problem,
+            // Also a copy there that does not load, as one still being made.
+            own_game_folder: own_game_folder.filter(|own| {
+                game_config.as_ref().is_some_and(|config| {
+                    let ra2_dir = &config.paths.ra2_dir;
+                    ra2_dir.starts_with(own)
+                        || !crate::assets::asset_manager::holds_master_archives(ra2_dir)
+                })
+            }),
         };
         let mut options_load = select_startup_options_load(
             capture_dimensions,
@@ -929,7 +912,7 @@ impl App {
             None => BitFont::without_fnt(gpu.device(), gpu.queue(), &batch_renderer),
         };
         let outcome_banner_art = startup_asset_manager.as_ref().and_then(|assets| {
-            crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
+            crate::app::outcome_banner_art::OutcomeBannerArt::build(
                 &gpu,
                 &batch_renderer,
                 assets,
@@ -1212,7 +1195,7 @@ impl App {
                 let mut startup_tooltips = crate::ui::tooltips::TooltipService::new();
                 let mut startup_target_lines =
                     crate::app::presentation::target_lines::TargetLineState::default();
-                crate::app::persistence::options::apply_presentation_option_gates(
+                crate::app::presentation::target_lines::apply_presentation_option_gates(
                     &mut startup_target_lines,
                     &mut startup_tooltips,
                     &startup_in_game_options,
@@ -1287,6 +1270,8 @@ impl App {
                         config.pauses_on_focus_loss(),
                         capture_dimensions.map(|(w, h)| PhysicalSize::new(w, h)),
                         launch_window_size,
+                        env!("CARGO_PKG_VERSION"),
+                        crate::app::network_build_version(),
                     ),
                     config,
                     match_state: crate::app::match_runtime::state::MatchState {
@@ -1298,12 +1283,15 @@ impl App {
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
-                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(
-                            high_terrain_lift,
-                        ),
+                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(),
                         input: crate::app::input::state::MatchInputState::new(hotkey_bindings),
+                        messages: Default::default(),
                         match_presentation:
                             crate::app::presentation::state::MatchPresentationState {
+                                frame_cache:
+                                    crate::app::presentation::frame_cache::PresentationFrameCache::new(
+                                        high_terrain_lift,
+                                    ),
                                 sinking_waterlines: Default::default(),
                                 voxel_images: Default::default(),
                                 zshape_skips: Default::default(),
@@ -1327,12 +1315,7 @@ impl App {
                                 minimap_hud: Default::default(),
                                 added_grid_scroll: Vec::new(),
                                 tooltips: startup_tooltips,
-                                tooltip_epoch: Instant::now(),
-                                // The Constructor `0x005D39D0` (from Session's static
-                                // constructor `0x00697256`) leaves an empty list that
-                                // nothing posts to before Read_Scenario's Init.
-                                message_list: crate::ui::messages::MessageList::scenario(),
-                                chat: Default::default(),
+                                tactical_tip_cache: Default::default(),
                                 beacons: Default::default(),
                                 in_game_menu: crate::ui::pause_menu::InGameMenuState::default(),
                                 modal_latch: true,
@@ -1538,7 +1521,7 @@ impl App {
                         network_setup_protocol: None,
                         wol_art: Vec::new(),
                         wol_buddies: Default::default(),
-                        wol_test_buddies: crate::app::shell_wol::test_service_buddies(),
+                        wol_test_buddies: crate::app::shell_wol_driver::test_service_buddies(),
                         wol_test_guest: Default::default(),
                         wol_lobby_globals: Default::default(),
                         wol_preferences: Default::default(),
@@ -1656,10 +1639,10 @@ impl App {
                     crate::app::loading::pump::begin_loading(&mut state, request);
                 }
 
-                crate::app::mods::finish_start(
-                    &mut state.frontend,
-                    &state.process_assets,
-                    external_launch,
+                state.frontend.mods.finish_start(
+                    state.frontend.main_menu_shell_error.is_some(),
+                    state.process_assets.has_native_rules(),
+                    external_launch || state.frontend.screen != GameScreen::MainMenu,
                 );
                 Ok(InitializationStep::Ready(Box::new(state), Vec::new()))
             })
@@ -1674,12 +1657,32 @@ impl App {
 /// it too (`map_picture::session`).
 ///
 /// `RA2_QUICKPLAY_AI_COUNT=N` turns the shortcut into an AI-only match: N
-/// computer houses build and fight, while the single local slot is a
+/// computer houses build and fight (at least 2, since a seated observer enters
+/// `MPlayer_Defeated` on frame 1), while the single local slot is a
 /// non-playing observer (no base, no starting forces). The fixture path
 /// (count 0) keeps its no-bases, no-forces semantics unchanged.
 pub(crate) fn quickplay_launch_session(
     selected_map: String,
     modes: &[crate::skirmish_modes::SkirmishGameMode],
+) -> Option<crate::skirmish_launch::SkirmishLaunchSession> {
+    let ai_count = std::env::var("RA2_QUICKPLAY_AI_COUNT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
+    let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
+        Ok("easy") => crate::skirmish_launch::AiDifficulty::Easy,
+        Ok("normal") => crate::skirmish_launch::AiDifficulty::Normal,
+        _ => crate::skirmish_launch::AiDifficulty::Hard,
+    };
+    quickplay_launch_session_with_ai(selected_map, modes, ai_count, difficulty)
+}
+
+fn quickplay_launch_session_with_ai(
+    selected_map: String,
+    modes: &[crate::skirmish_modes::SkirmishGameMode],
+    ai_count: usize,
+    difficulty: crate::skirmish_launch::AiDifficulty,
 ) -> Option<crate::skirmish_launch::SkirmishLaunchSession> {
     use crate::skirmish_launch::{
         AiDifficulty, BATTLE_MODE_ID, LaunchCountry, LaunchStartPosition, LaunchTeam,
@@ -1689,18 +1692,15 @@ pub(crate) fn quickplay_launch_session(
         log::warn!("RA2_QUICKPLAY needs the MPModesMD.ini Battle row; not launching");
         return None;
     };
-    let ai_count = std::env::var("RA2_QUICKPLAY_AI_COUNT")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
+    let ai_count = ai_count.min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
     if ai_count > 0 {
-        // Retail's hardest row is `[Difficult]`; the dashboard calls it
-        // "brutal"/"冷酷". `AiDifficulty::Hard` is its VERA representation.
-        let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
-            Ok("easy") => AiDifficulty::Easy,
-            Ok("normal") => AiDifficulty::Normal,
-            _ => AiDifficulty::Hard,
+        let ai_count = if ai_count == 1 {
+            log::warn!(
+                "RA2_QUICKPLAY_AI_COUNT=1 leaves only one AI contender for an observer match; using 2"
+            );
+            2
+        } else {
+            ai_count
         };
         let countries = [
             LaunchCountry::Russia,
@@ -1727,19 +1727,6 @@ pub(crate) fn quickplay_launch_session(
         log::info!(
             "RA2_QUICKPLAY: {ai_count} {difficulty:?} AI opponents on {selected_map}, local slot is an observer"
         );
-        // An observer owns no vision — its fog grid reveals nothing — and only
-        // a dashboard draws the map without shroud. Say why the picture is
-        // empty here instead of leaving it to be discovered on screen.
-        #[cfg(feature = "telemetry-dashboard")]
-        let dashboard = std::env::var_os(crate::app::telemetry_server::ENV_ADDR).is_some();
-        #[cfg(not(feature = "telemetry-dashboard"))]
-        let dashboard = false;
-        if !dashboard {
-            log::warn!(
-                "RA2_QUICKPLAY: this launch has no dashboard, so the observer has no vision and the \
-                 picture stays black (start a telemetry-dashboard build with VERA_TELEMETRY_ADDR)"
-            );
-        }
         return Some(session);
     }
     Some(SkirmishLaunchSession::from_rows(
@@ -1866,6 +1853,26 @@ mod tests {
                 .ai_slots()
                 .iter()
                 .all(|slot| !slot.valid)
+        );
+    }
+
+    #[test]
+    fn quickplay_observer_clamps_single_ai_to_two_contenders() {
+        let session = quickplay_launch_session_with_ai(
+            "observer.mmx".into(),
+            &crate::skirmish_modes::stock_skirmish_modes(),
+            1,
+            crate::skirmish_launch::AiDifficulty::Hard,
+        )
+        .unwrap();
+        assert_eq!(
+            session.humans[0].role,
+            crate::skirmish_launch::LaunchHumanRole::Observer
+        );
+        assert_eq!(
+            session.opponents.len(),
+            2,
+            "AI-only observer quickplay needs at least two AI contenders"
         );
     }
 

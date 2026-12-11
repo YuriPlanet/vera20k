@@ -52,6 +52,17 @@ use crate::sim::world::planning::PlanningState;
 use crate::sim::world::planning::planning_start_actor;
 
 impl Simulation {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn assign_aircraft_destination_for_test(
+        &mut self,
+        id: u64,
+        requested: Option<NavTargetRef>,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        self.assign_aircraft_destination(id, requested, rules, frame_effects)
+    }
+
     /// `AircraftClass::Assign_Destination @ 0x0041AA80` (vt+0x480), the
     /// class setter every aircraft destination goes through, ending in the
     /// Foot setter (`0x004D94B0`):

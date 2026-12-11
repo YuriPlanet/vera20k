@@ -431,7 +431,7 @@ pub struct WarheadType {
     pub apply_per_target_effects_on_detonate: Option<bool>,
     /// Phobos animation-list enhancement settings (`AnimList.*`,
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
-    #[cfg(feature = "phobos")]
+    /// Read in every build; applied only while the Phobos switch is on.
     pub phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules,
 }
 
@@ -807,7 +807,6 @@ impl WarheadType {
             apply_per_target_effects_on_detonate: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None)
             }),
-            #[cfg(feature = "phobos")]
             phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules::from_section(
                 section,
             ),

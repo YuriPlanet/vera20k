@@ -929,6 +929,24 @@ impl ObjectRecord {
         self.body_facing.current(frame)
     }
 
+    /// Project a presentation object record into a diagnostic motion observation.
+    pub(crate) fn actor_motion_observation(
+        &self,
+        sim: &Simulation,
+    ) -> crate::app::match_diagnostics::ActorMotionObservation {
+        crate::app::match_diagnostics::ActorMotionObservation::from_parts(
+            sim.interner().resolve(self.type_ref()),
+            self.locomotor.as_ref().map(LocomotorView::active_kind),
+            self.locomotor.as_ref().and_then(LocomotorView::drive_track),
+            self.applied_fraction.bits(),
+            self.place.moving,
+            (
+                self.mission.current().raw(),
+                self.mission.queued().raw(),
+            ),
+        )
+    }
+
     pub(crate) fn is_object_alive(&self) -> bool {
         self.lifecycle.object_alive()
     }
@@ -1455,7 +1473,7 @@ impl Listed {
             listed.ids.push(object.id);
             listed
                 .spans
-                .push(crate::app::presentation::display_members::ScreenSpan::of(
+                .push(crate::app::presentation::display_members::screen_span_of(
                     object,
                 ));
             if object.category() == EntityCategory::Structure {
@@ -1522,8 +1540,11 @@ pub(crate) struct PresentationFrame {
 impl PresentationFrame {
     /// Free the frame's 20,000 object records on the pool. The frame holds
     /// none of the match's resources, so a Rules write need not wait for it.
-    pub(crate) fn retire(self: Box<Self>) {
-        crate::sim::parallel::drop_on_pool(self);
+    /// Drop this frame on the worker pool when this is the last strong reference.
+    pub(crate) fn retire(self: std::sync::Arc<Self>) {
+        if let Ok(frame) = std::sync::Arc::try_unwrap(self) {
+            crate::sim::parallel::drop_on_pool(frame);
+        }
     }
 
     /// The records of `runtime`'s objects, as its local player (the

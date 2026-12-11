@@ -196,7 +196,7 @@ pub(crate) fn build(state: &mut AppState) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let side =
         crate::app::presentation::sidebar_render::current_sidebar_side(&state.match_state, rules);
@@ -216,8 +216,8 @@ pub(crate) fn build(state: &mut AppState) {
     // The frame's instances follow the world camera's scroll, which the UI
     // camera takes back off (as the layout's parts over the battlefield).
     let camera = [
-        state.match_state.input.camera_x,
-        state.match_state.input.camera_y,
+        state.match_state.input.camera_x(),
+        state.match_state.input.camera_y(),
     ];
     let AppState {
         renderer,

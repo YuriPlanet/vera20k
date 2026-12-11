@@ -5,7 +5,7 @@
 //! rendering and input without creating an alternate gameplay route.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum ShellRoute {
+pub enum ShellRoute {
     /// The stock main menu (or its degraded fallback).
     #[default]
     MainMenu,
@@ -37,4 +37,65 @@ pub(crate) enum ShellRoute {
     /// single-player shell (directly, or on resume after a match), so Back
     /// returns there.
     Skirmish,
+}
+
+/// A page drawn over the current screen, top first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalPage {
+    /// The main-menu shell error card.
+    ShellError,
+    NetworkFailure,
+    /// 0xEA, the in-game connection wait.
+    NetworkWait,
+    /// A3, from the launcher or in-game Options.
+    Keyboard,
+    /// A shell message box over a page other than the main menu.
+    ShellMessageBox,
+}
+
+/// The page that owns the current screen when no modal page is open.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenPage {
+    FullscreenMovie,
+    CreditsRoll,
+    MovieList,
+    Replays,
+    /// VERA's Mods page.
+    Mods,
+    Campaign,
+    LanLobby,
+    NetworkSetup,
+    Wol,
+    LoadSavedGame,
+    /// Launcher Options 0xD5, over the main menu.
+    LauncherOptions,
+    Skirmish,
+    SinglePlayer,
+    MoviesAndCredits,
+    /// The main menu 0xE2, also for a route whose page is not built.
+    #[default]
+    MainMenu,
+    Loading,
+    /// An in-scenario modal drawn as its active-game shell.
+    InGameShell(crate::ui::pause_menu::InGameMenuState),
+    /// An in-scenario modal without its retail art.
+    InGameCard,
+    /// The battlefield, under any popup it keeps drawing (0xCF, Surrender).
+    Battlefield,
+    CoopScore,
+    CampaignScore,
+    Score,
+    /// A result with no native score page.
+    ResultCard,
+}
+
+/// The layer that takes a window input event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputLayer {
+    /// Takes every event; a release still drops held input state.
+    HouseOutcomeWait,
+    /// A shell slide or the quit cascade: no page takes input.
+    ShellTransition,
+    Page(ModalPage),
+    Screen(ScreenPage),
 }

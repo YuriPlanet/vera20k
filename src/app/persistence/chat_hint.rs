@@ -22,7 +22,7 @@ const KEY: &str = "ChatHint";
 ///
 /// An unreadable or malformed profile keeps the default and still records the
 /// value, exactly as `intro_play` does for the intro.
-pub(crate) fn consume(settings_dir: &Path) -> bool {
+pub fn consume(settings_dir: &Path) -> bool {
     let path = super::profile_file::path(settings_dir);
     let due = match crate::util::file_system::read(&path) {
         Ok(bytes) => match IniFile::from_bytes(&bytes) {
@@ -54,7 +54,7 @@ pub(crate) fn consume(settings_dir: &Path) -> bool {
     due
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

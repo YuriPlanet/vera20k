@@ -13,7 +13,7 @@ use crate::ui::shell::page::PageCue;
 
 /// One interface sound, by the [AudioVisual] key that names it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum UiSound {
+pub enum UiSound {
     /// GUIMainButtonSound (`Rules+0x188`): an owner-draw button's press, and
     /// the in-game Repair/Sell toggle's click.
     GuiMainButton,
@@ -65,7 +65,7 @@ pub(crate) enum UiSound {
 
 impl UiSound {
     /// The sound `rules` name for this cue; `None` while the key is unset.
-    pub(crate) fn sound_name(self, rules: &RuleSet) -> Option<&str> {
+    pub fn sound_name(self, rules: &RuleSet) -> Option<&str> {
         let general = &rules.general;
         match self {
             Self::GuiMainButton => general.gui_main_button_sound.as_deref(),
@@ -118,15 +118,15 @@ impl From<PageCue> for UiSound {
 
 /// The interface sounds of one event, poll or step, in the order they play.
 #[derive(Debug, Default)]
-pub(crate) struct UiSounds(Vec<UiSound>);
+pub struct UiSounds(Vec<UiSound>);
 
 impl UiSounds {
-    pub(crate) fn push(&mut self, sound: UiSound) {
+    pub fn push(&mut self, sound: UiSound) {
         self.0.push(sound);
     }
 
-    #[cfg(test)] // shared by test groups
-    pub(crate) fn as_slice(&self) -> &[UiSound] {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn as_slice(&self) -> &[UiSound] {
         &self.0
     }
 }
@@ -146,7 +146,7 @@ impl Extend<UiSound> for UiSounds {
 /// Plays `sounds` in order under the active `rules`: each the sound its key
 /// names from the process audio `catalog`. Nothing plays for a key left
 /// unset, nor while there are no rules, no sound player or no audio catalog.
-pub(crate) fn play_ui_sounds(
+pub fn play_ui_sounds(
     rules: Option<&RuleSet>,
     catalog: Option<&ProcessAudioCatalog>,
     sfx_player: &mut Option<SfxPlayer>,
@@ -170,7 +170,27 @@ pub(crate) fn play_ui_sounds(
     }
 }
 
-#[cfg(all(test, tests_app))]
+/// Moves the sounds of `events`' control cues, in order, into `sounds`
+/// and returns the other events. A list row's GenericClick goes in only
+/// with `list_click`; otherwise the page cues it where its list proc does.
+pub fn take_page_cues(
+    sounds: &mut UiSounds,
+    events: Vec<crate::ui::shell::page::PageEvent>,
+    list_click: bool,
+) -> Vec<crate::ui::shell::page::PageEvent> {
+    use crate::ui::shell::page::PageEvent;
+    let mut rest = Vec::with_capacity(events.len());
+    for event in events {
+        match event {
+            PageEvent::Cue(PageCue::ListClick) if !list_click => {}
+            PageEvent::Cue(cue) => sounds.push(cue.into()),
+            event => rest.push(event),
+        }
+    }
+    rest
+}
+
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -210,14 +230,14 @@ mod tests {
             ]
         };
         let mut sounds = UiSounds::default();
-        let rest = crate::app::App::take_page_cues(&mut sounds, events(), false);
+        let rest = take_page_cues(&mut sounds, events(), false);
         assert_eq!(rest, [PageEvent::Activated(7)]);
         assert_eq!(
             sounds.as_slice(),
             [UiSound::GuiMainButton, UiSound::GuiCheckbox]
         );
         let mut sounds = UiSounds::default();
-        crate::app::App::take_page_cues(&mut sounds, events(), true);
+        take_page_cues(&mut sounds, events(), true);
         assert_eq!(
             sounds.as_slice(),
             [

@@ -84,8 +84,8 @@ impl App {
         if !state.exit.browser_exit_pending() {
             return false;
         }
-        let deadline = crate::app::shell_wol::poll(state);
-        if crate::app::shell_wol::online_cleanup_pending(&state.frontend, &state.match_state)
+        let deadline = crate::app::shell_wol_driver::poll(state);
+        if crate::app::shell_wol_driver::online_cleanup_pending(&state.frontend, &state.match_state)
             || state.match_state.lan_service.is_some()
         {
             event_loop.set_control_flow(ControlFlow::WaitUntil(

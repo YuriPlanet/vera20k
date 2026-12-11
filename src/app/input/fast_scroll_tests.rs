@@ -574,7 +574,7 @@ fn saved_camera_center_and_new_viewport_match_original_load_and_resize() {
             }
             if dimensions != viewport {
                 let center = tactical_camera_center(
-                    (input.camera_x, input.camera_y),
+                    (input.camera_x(), input.camera_y()),
                     viewport[0] as f32,
                     viewport[1] as f32,
                     1.0,
@@ -590,7 +590,7 @@ fn saved_camera_center_and_new_viewport_match_original_load_and_resize() {
             let native_top_left: [f32; 2] =
                 serde_json::from_value(expected["top_left"].clone()).unwrap();
             assert_eq!(
-                (input.camera_x, input.camera_y),
+                (input.camera_x(), input.camera_y()),
                 (
                     native_top_left[0] + world_bias.0,
                     native_top_left[1] + world_bias.1
@@ -601,7 +601,7 @@ fn saved_camera_center_and_new_viewport_match_original_load_and_resize() {
                 serde_json::from_value(expected["committed"].clone()).unwrap();
             assert_eq!(
                 tactical_camera_center(
-                    (input.camera_x, input.camera_y),
+                    (input.camera_x(), input.camera_y()),
                     dimensions[0] as f32,
                     dimensions[1] as f32,
                     1.0,

@@ -154,8 +154,7 @@ fn retail_supers_recheck_live_admission_after_power_loss_and_recovery() {
         );
         assert!(
             input
-                .targeting_mode
-                .as_ref()
+                .targeting_mode()
                 .unwrap()
                 .as_building_placement()
                 .is_some()
@@ -211,8 +210,7 @@ fn retail_supers_recheck_live_admission_after_power_loss_and_recovery() {
                 );
                 assert!(
                     input
-                        .targeting_mode
-                        .as_ref()
+                        .targeting_mode()
                         .unwrap()
                         .as_building_placement()
                         .is_some()
@@ -269,7 +267,7 @@ fn retail_supers_recheck_live_admission_after_power_loss_and_recovery() {
             "{name}: restored click"
         );
         assert_eq!(
-            input.targeting_mode.as_ref().unwrap().as_super_weapon(),
+            input.targeting_mode().unwrap().as_super_weapon(),
             Some(name.as_str())
         );
         assert!(!gadgets.repair_mode_on);
@@ -286,7 +284,7 @@ fn retail_supers_recheck_live_admission_after_power_loss_and_recovery() {
             SuperWeaponClick::None
         );
         assert!(
-            input.targeting_mode.is_none(),
+            input.targeting_mode().is_none(),
             "{name}: stale/offline right-click cancels"
         );
         if name == "NukeSpecial" {
@@ -333,7 +331,7 @@ fn retail_supers_recheck_live_admission_after_power_loss_and_recovery() {
                 SuperWeaponClick::None,
                 "stale ready cameo after provider loss"
             );
-            assert!(input.targeting_mode.is_none());
+            assert!(input.targeting_mode().is_none());
         }
         covered.push((name.as_str(), sw.is_powered));
     }
@@ -416,15 +414,14 @@ fn authored_stock_action_case_and_unknown_layer_drive_cursor_and_press() {
         );
         if expected == SuperWeaponClick::Target {
             assert_eq!(
-                input.targeting_mode.as_ref().unwrap().as_super_weapon(),
+                input.targeting_mode().unwrap().as_super_weapon(),
                 Some("NukeSpecial")
             );
             assert!(!gadgets.repair_mode_on);
         } else {
             assert_eq!(
                 input
-                    .targeting_mode
-                    .as_ref()
+                    .targeting_mode()
                     .unwrap()
                     .as_building_placement(),
                 Some("GAPILE")

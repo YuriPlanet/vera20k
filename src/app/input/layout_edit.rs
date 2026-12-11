@@ -176,7 +176,7 @@ pub(crate) fn toggle(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -195,7 +195,7 @@ pub(crate) fn start(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
@@ -217,17 +217,18 @@ pub(crate) fn start(
         .match_presentation
         .dialog_ui
         .push_modal(EDIT_DIALOG);
-    crate::app::input::messages::post_layout_edit(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
-        sounds,
         settings,
+    );
+    crate::app::input::messages::post_layout_edit(
+        &mut ctx,
+        sounds,
         crate::app::input::messages::LayoutEditLine::On,
     );
 }
@@ -310,17 +311,18 @@ fn finish(
         );
     }
     let mut sounds = UiSounds::default();
-    crate::app::input::messages::post_layout_edit(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
-        &mut sounds,
         settings,
+    );
+    crate::app::input::messages::post_layout_edit(
+        &mut ctx,
+        &mut sounds,
         if save {
             crate::app::input::messages::LayoutEditLine::Saved
         } else {
@@ -328,7 +330,7 @@ fn finish(
         },
     );
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
@@ -352,7 +354,7 @@ fn reset(
 ) {
     let Some(side) = sidebar_render::local_side_name(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .map(str::to_owned) else {
         return;
@@ -444,7 +446,7 @@ pub(crate) fn targets(
 ) -> Vec<Target> {
     let presentation = &match_state.match_presentation;
     let spec = presentation.sidebar_layout_spec;
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -624,7 +626,7 @@ fn buttons(
         platform,
         renderer,
         screen,
-        presentation,
+        &presentation.sidebar_layout_spec,
         settings,
     );
     let [x, y, w, h] = [x, y, w, h].map(|v| v as i32);
@@ -659,7 +661,7 @@ fn sync_nodes(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
     );
@@ -851,7 +853,7 @@ pub(crate) fn cursor_moved(
     let name = grab.name.clone();
     let Some(side) = sidebar_render::local_side_name(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .map(str::to_owned) else {
         return;
@@ -927,7 +929,7 @@ pub(crate) fn instances(
     Vec<SpriteInstance>,
     Vec<SpriteInstance>,
 ) {
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let pieces = pieces(
         platform,
         renderer,

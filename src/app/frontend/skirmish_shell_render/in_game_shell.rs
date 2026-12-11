@@ -13,7 +13,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::dialog_page::InGameDialog;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
@@ -81,7 +81,7 @@ pub(crate) fn in_game_shell_size(
     presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
-    let (width, height) = crate::app::state::sidebar_frame_in(
+    let (width, height) = crate::app::presentation::sidebar_surface::sidebar_frame_in(
         platform,
         settings,
         renderer,
@@ -103,7 +103,7 @@ pub(crate) fn in_game_shell_cursor(
     settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
     let (x, y) = match_state.input.cursor_position();
-    crate::app::state::sidebar_frame_in(
+    crate::app::presentation::sidebar_surface::sidebar_frame_in(
         platform,
         settings,
         renderer,
@@ -750,7 +750,7 @@ pub(super) fn render_shell_frame<R>(
     let window_raster = Some(renderer.bit_font.raster())
         .filter(|raster| *raster != crate::render::bit_font::TextRaster::NATIVE);
     let sidebar_frame = matches!(art, ShellFrameArt::Sidebar).then(|| {
-        crate::app::state::sidebar_frame_in(
+        crate::app::presentation::sidebar_surface::sidebar_frame_in(
             platform,
             settings,
             renderer,
@@ -793,7 +793,7 @@ pub(super) fn render_shell_frame<R>(
         .unwrap_or(crate::render::bit_font::TextRaster::NATIVE)
     });
     let cursor: Vec<_> = match cursor_policy {
-        ShellFrameCursor::Visible => crate::app::frontend::shell_pass::software_cursor(
+        ShellFrameCursor::Visible => crate::app::frontend::shell_cursor::software_cursor(
             platform,
             renderer,
             shell_art,
@@ -820,7 +820,7 @@ pub(super) fn render_shell_frame<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
             )
             .expect("active side art")
@@ -899,7 +899,7 @@ pub(super) fn render_shell_frame<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 settings,
             )
@@ -913,7 +913,7 @@ pub(super) fn render_shell_frame<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 &shell,
             )?;

@@ -26,14 +26,15 @@
 //! it, and it ends when its transport is lost, is stopped (the Stop key),
 //! gets a new ferry order, is found away from its route, or another match starts.
 
-use crate::app::input::commands::{
-    ordinary_cell_move_goal_with, preferred_local_owner_name, try_schedule_command,
-};
+use crate::app::input::commands::{ordinary_cell_move_goal_with, try_schedule_command_parts};
 use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::input::state::MatchInputState;
 use crate::app::input::transport_orders::unload_command_with;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_audio::MatchAudioState;
+use crate::app::match_diagnostics::MatchDiagnosticsState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::map::entities::EntityCategory;
+use crate::net::live_commands::LiveCommandSession;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -53,10 +54,10 @@ type Cell = (u16, u16);
 /// Logic frames between two looks at the routes.
 const CHECK_INTERVAL: u64 = 8;
 /// Radius of the pick-up circle in cells, measured between cell centres.
-pub(crate) const PICKUP_RADIUS_CELLS: i64 = 4;
+pub const PICKUP_RADIUS_CELLS: i64 = 4;
 /// Radius of the drop zone in cells: a transport leaving for the drop spot
 /// heads for the free cell nearest the spot within it.
-pub(crate) const DROP_RADIUS_CELLS: i64 = 3;
+pub const DROP_RADIUS_CELLS: i64 = 3;
 /// A loading transport farther than this from its pick-up spot has been
 /// driven away.
 const LEASH_CELLS: i64 = PICKUP_RADIUS_CELLS + 3;
@@ -116,7 +117,7 @@ enum Leg {
 
 /// What one look reads from a route's live transport.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct TransportFacts {
+pub struct TransportFacts {
     pub cell: Cell,
     /// On Guard with no destination and a locomotor at rest.
     pub idle: bool,
@@ -135,7 +136,7 @@ pub(crate) struct TransportFacts {
 
 /// The order a look sends for a route's transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FerryAction {
+pub enum FerryAction {
     None,
     /// Move to a leg's end: the pick-up spot, or the drop zone.
     MoveTo(Cell),
@@ -148,7 +149,7 @@ pub(crate) enum FerryAction {
 
 /// One transport's route and where it is on it.
 #[derive(Debug, Clone)]
-pub(crate) struct FerryRoute {
+pub struct FerryRoute {
     transport: u64,
     pickup: Cell,
     drop: Cell,
@@ -172,7 +173,7 @@ pub(crate) struct FerryRoute {
 }
 
 impl FerryRoute {
-    pub(crate) fn new(transport: u64, pickup: Cell, drop: Cell, passengers: u32, now: u64) -> Self {
+    pub fn new(transport: u64, pickup: Cell, drop: Cell, passengers: u32, now: u64) -> Self {
         Self {
             transport,
             pickup,
@@ -189,7 +190,7 @@ impl FerryRoute {
     }
 
     /// The same route through these waypoints.
-    pub(crate) fn with_via(mut self, via: Vec<Cell>) -> Self {
+    pub fn with_via(mut self, via: Vec<Cell>) -> Self {
         self.via = via;
         self
     }
@@ -268,7 +269,7 @@ impl FerryRoute {
     }
 
     /// Advance the route by one look and name the order to send.
-    pub(crate) fn step(&mut self, transport: &TransportFacts, now: u64) -> FerryAction {
+    pub fn step(&mut self, transport: &TransportFacts, now: u64) -> FerryAction {
         if !transport.idle {
             self.seen_busy = true;
         }
@@ -392,7 +393,7 @@ impl Boarder {
 
 /// The local player's ferry routes and the armed drop click.
 #[derive(Debug, Default)]
-pub(crate) struct FerryState {
+pub struct FerryState {
     /// The Ferry key was pressed: the next left click names the drop spot.
     armed: bool,
     /// The Planning Mode key, held while the click is armed: clicks add
@@ -410,12 +411,12 @@ pub(crate) struct FerryState {
 }
 
 impl FerryState {
-    pub(crate) fn armed(&self) -> bool {
+    pub fn armed(&self) -> bool {
         self.armed
     }
 
     /// Drop the armed click; whether there was one.
-    pub(crate) fn disarm(&mut self) -> bool {
+    pub fn disarm(&mut self) -> bool {
         self.via_key = None;
         self.pending_via.clear();
         std::mem::take(&mut self.armed)
@@ -438,18 +439,18 @@ impl FerryState {
     }
 
     /// Whether the waypoint key is held: the armed click adds a waypoint.
-    pub(crate) fn waypoint_click(&self) -> bool {
+    pub fn waypoint_click(&self) -> bool {
         self.armed && self.via_key.is_some()
     }
 
     /// End the routes of these transports, as the Stop key does.
-    pub(crate) fn end_for(&mut self, transports: &[u64]) {
+    pub fn end_for(&mut self, transports: &[u64]) {
         self.routes
             .retain(|route| !transports.contains(&route.transport));
     }
 
     /// Add a route; a transport's earlier route is replaced.
-    pub(crate) fn add(&mut self, route: FerryRoute) {
+    pub fn add(&mut self, route: FerryRoute) {
         self.end_for(&[route.transport]);
         if self.routes.len() < MAX_ROUTES {
             self.routes.push(route);
@@ -458,7 +459,7 @@ impl FerryState {
 
     /// One look at every route: the orders to send, in issue order. Routes
     /// that ended are dropped.
-    pub(crate) fn check(
+    pub fn check(
         &mut self,
         sim: &Simulation,
         rules: &RuleSet,
@@ -863,22 +864,23 @@ fn board_orders(
 }
 
 /// The selected transports a ferry order can take.
-fn selected_transports(match_state: &MatchState) -> Vec<u64> {
+fn selected_transports(input: &MatchInputState, sim_runtime: &SimHost) -> Vec<u64> {
     crate::app::match_runtime::sim_host::home_answer(
-        &match_state.sim_runtime,
-        &match_state.input.ferry.transports_seen,
-        || find_selected_transports(match_state),
+        sim_runtime,
+        &input.ferry.transports_seen,
+        || find_selected_transports(input, sim_runtime),
     )
 }
 
-fn find_selected_transports(match_state: &MatchState) -> Vec<u64> {
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
+fn find_selected_transports(input: &MatchInputState, sim_runtime: &SimHost) -> Vec<u64> {
+    let Some(runtime) = sim_runtime.runtime() else {
         return Vec::new();
     };
     let sim = &runtime.simulation;
     let rules = &runtime.resources.rules;
-    let Some(owner) =
-        preferred_local_owner_name(match_state).and_then(|name| sim.interner().get(&name))
+    let Some(owner) = sim_runtime
+        .local_player_owner()
+        .and_then(|name| sim.interner().get(name))
     else {
         return Vec::new();
     };
@@ -886,8 +888,8 @@ fn find_selected_transports(match_state: &MatchState) -> Vec<u64> {
     selected_stable_ids_in_order(
         Some(sim),
         Some(rules),
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
+        input.selection_order(),
+        input.selection_order_pending(),
     )
     .into_iter()
     .filter(|&id| ferry_transport(sim, &control, rules, id, owner).is_some())
@@ -896,26 +898,26 @@ fn find_selected_transports(match_state: &MatchState) -> Vec<u64> {
 
 /// The Ferry key: arm the drop click when a transport is selected; a second
 /// press drops it again.
-pub(crate) fn hotkey_pressed(match_state: &mut MatchState) {
-    if match_state.input.ferry.disarm() {
+pub fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost) {
+    if input.ferry.disarm() {
         return;
     }
-    match_state.input.guard_zone.disarm();
-    match_state.input.ferry.armed = !selected_transports(match_state).is_empty();
+    input.guard_zone.disarm();
+    input.ferry.armed = !selected_transports(input, sim_runtime).is_empty();
 }
 
 /// The Planning Mode key's edge while the drop click is armed: held, clicks
 /// add waypoints. Going down and coming up it gives Planning Mode's own
 /// sounds (`StartPlanningModeSound`, `EndPlanningModeSound`), as the key does
 /// there.
-pub(crate) fn via_key_edge(
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+pub fn via_key_edge(
+    input: &mut MatchInputState,
+    match_audio: &mut MatchAudioState,
+    rules: Option<&RuleSet>,
     physical: winit::keyboard::KeyCode,
     down: bool,
 ) {
-    let ferry = &mut match_state.input.ferry;
+    let ferry = &mut input.ferry;
     let changed = if down {
         ferry.press_via_key(physical)
     } else {
@@ -924,19 +926,16 @@ pub(crate) fn via_key_edge(
     if !changed {
         return;
     }
-    let sound =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-            .and_then(|rules| {
-                if down {
-                    rules.general.start_planning_mode_sound.as_deref()
-                } else {
-                    rules.general.end_planning_mode_sound.as_deref()
-                }
-                .map(|name| rules.sound_name(name))
-            });
+    let sound = rules.and_then(|rules| {
+        if down {
+            rules.general.start_planning_mode_sound.as_deref()
+        } else {
+            rules.general.end_planning_mode_sound.as_deref()
+        }
+        .map(|name| rules.sound_name(name))
+    });
     if let Some(sound_id) = sound {
-        match_state
-            .match_audio
+        match_audio
             .sound_events
             .push(crate::audio::events::GameSoundEvent::UiSound { sound_id });
     }
@@ -972,43 +971,46 @@ fn route_for(
 
 /// The armed left click: every selected transport ferries from where it
 /// stands to the clicked cell. Returns whether the click was taken.
-pub(crate) fn drop_click(match_state: &mut MatchState) -> bool {
+pub fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> bool {
     // With the Planning Mode key held, the click is a waypoint and the drop
     // click stays armed.
-    if match_state.input.ferry.waypoint_click() {
-        let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
-            match_state,
-            match_state.input.cursor_x,
-            match_state.input.cursor_y,
+    if input.ferry.waypoint_click() {
+        let clicked = crate::app::input::camera::screen_point_to_world_cell(
+            input,
+            sim_runtime,
+            input.cursor_x(),
+            input.cursor_y(),
         );
         // A cell none of the selected transports can move to is not taken.
-        let accepted = armed_preview(match_state).is_some_and(|(_, _, accepted)| accepted);
-        let pending = &mut match_state.input.ferry.pending_via;
+        let accepted = armed_preview(input, sim_runtime).is_some_and(|(_, _, accepted)| accepted);
+        let pending = &mut input.ferry.pending_via;
         if accepted && pending.len() < MAX_VIA {
             pending.push(clicked);
         }
         return true;
     }
-    let via = std::mem::take(&mut match_state.input.ferry.pending_via);
-    if !match_state.input.ferry.disarm() {
+    let via = std::mem::take(&mut input.ferry.pending_via);
+    if !input.ferry.disarm() {
         return false;
     }
-    let transports = selected_transports(match_state);
+    let transports = selected_transports(input, sim_runtime);
     if transports.is_empty() {
         return false;
     }
-    let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
-        match_state,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
+        input,
+        sim_runtime,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let routes: Vec<FerryRoute> = {
-        let Some(runtime) = match_state.sim_runtime.runtime() else {
+        let Some(runtime) = sim_runtime.runtime() else {
             return true;
         };
         let sim = &runtime.simulation;
-        let Some(owner) =
-            preferred_local_owner_name(match_state).and_then(|name| sim.interner().get(&name))
+        let Some(owner) = sim_runtime
+            .local_player_owner()
+            .and_then(|name| sim.interner().get(name))
         else {
             return true;
         };
@@ -1031,28 +1033,33 @@ pub(crate) fn drop_click(match_state: &mut MatchState) -> bool {
             .collect()
     };
     for route in routes {
-        match_state.input.guard_zone.end_for(&[route.transport]);
-        match_state.input.ferry.add(route);
+        input.guard_zone.end_for(&[route.transport]);
+        input.ferry.add(route);
     }
     true
 }
 
 /// The Stop key ends the selected transports' routes.
-pub(crate) fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
+pub fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
     input.ferry.end_for(selected);
 }
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames look at the routes
 /// and send their orders.
-pub(crate) fn frame_pass(match_state: &mut MatchState) {
-    if match_state.input.ferry.routes.is_empty() {
+pub fn frame_pass(
+    input: &mut MatchInputState,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
+) {
+    if input.ferry.routes.is_empty() {
         return;
     }
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+    let Some(owner_name) = sim_runtime.local_player_owner().map(str::to_owned) else {
         return;
     };
-    let mut ferry = std::mem::take(&mut match_state.input.ferry);
-    let orders = match match_state.sim_runtime.runtime() {
+    let mut ferry = std::mem::take(&mut input.ferry);
+    let orders = match sim_runtime.runtime() {
         Some(runtime) => {
             let sim = &runtime.simulation;
             let now = sim.session().tick();
@@ -1065,10 +1072,16 @@ pub(crate) fn frame_pass(match_state: &mut MatchState) {
         }
         None => Vec::new(),
     };
-    match_state.input.ferry = ferry;
+    input.ferry = ferry;
     for order in orders {
         // An order the queue cannot take now is sent again by a later look.
-        let _ = try_schedule_command(match_state, &owner_name, order);
+        let _ = try_schedule_command_parts(
+            sim_runtime,
+            match_diagnostics,
+            live_network,
+            &owner_name,
+            order,
+        );
     }
 }
 
@@ -1077,27 +1090,33 @@ pub(crate) fn frame_pass(match_state: &mut MatchState) {
 /// taken: a route for at least one of them, or with the waypoint key held a
 /// cell at least one of them can move to. `None` while no click is armed or no transport
 /// is selected.
-fn armed_preview(match_state: &MatchState) -> Option<(Vec<Cell>, Cell, bool)> {
-    if !match_state.input.ferry.armed() {
+fn armed_preview(
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+) -> Option<(Vec<Cell>, Cell, bool)> {
+    if !input.ferry.armed() {
         return None;
     }
-    crate::app::match_runtime::sim_host::home_answer(
-        &match_state.sim_runtime,
-        &match_state.input.ferry.preview_seen,
-        || find_armed_preview(match_state),
-    )
+    crate::app::match_runtime::sim_host::home_answer(sim_runtime, &input.ferry.preview_seen, || {
+        find_armed_preview(input, sim_runtime)
+    })
 }
 
-fn find_armed_preview(match_state: &MatchState) -> Option<(Vec<Cell>, Cell, bool)> {
-    let transports = selected_transports(match_state);
-    let runtime = match_state.sim_runtime.runtime()?;
+fn find_armed_preview(
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+) -> Option<(Vec<Cell>, Cell, bool)> {
+    let transports = selected_transports(input, sim_runtime);
+    let runtime = sim_runtime.runtime()?;
     let sim = &runtime.simulation;
-    let owner =
-        preferred_local_owner_name(match_state).and_then(|name| sim.interner().get(&name))?;
-    let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
-        match_state,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
+    let owner = sim_runtime
+        .local_player_owner()
+        .and_then(|name| sim.interner().get(name))?;
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
+        input,
+        sim_runtime,
+        input.cursor_x(),
+        input.cursor_y(),
     );
     let pickups: Vec<Cell> = transports
         .iter()
@@ -1109,7 +1128,7 @@ fn find_armed_preview(match_state: &MatchState) -> Option<(Vec<Cell>, Cell, bool
     }
     // A waypoint click needs only a cell one of them can move to; the drop
     // click needs a whole route.
-    let waypoint_click = match_state.input.ferry.waypoint_click();
+    let waypoint_click = input.ferry.waypoint_click();
     let rules = &runtime.resources.rules;
     let control = sim.control_projection();
     let accepted = transports.iter().any(|&id| {
@@ -1133,14 +1152,14 @@ fn find_armed_preview(match_state: &MatchState) -> Option<(Vec<Cell>, Cell, bool
 
 /// Whether the armed drop click would be taken where the cursor is; `None`
 /// while none is armed. The cursor shows a refusal.
-pub(crate) fn armed_click_accepted(match_state: &MatchState) -> Option<bool> {
-    armed_preview(match_state).map(|(_, _, accepted)| accepted)
+pub fn armed_click_accepted(input: &MatchInputState, sim_runtime: &SimHost) -> Option<bool> {
+    armed_preview(input, sim_runtime).map(|(_, _, accepted)| accepted)
 }
 
 /// One circle of the ferry's marks: the corners of a closed line, in leptons
 /// at the height of the ground under its centre.
 #[derive(Debug, Clone)]
-pub(crate) struct FerryRing {
+pub struct FerryRing {
     pub points: Vec<DriveCoord>,
     /// The drop zone's circle; otherwise a pick-up area's.
     pub drop: bool,
@@ -1149,25 +1168,21 @@ pub(crate) struct FerryRing {
 }
 
 /// The routes that show their marks: only a selected transport's.
-/// Drawing reads the objects from the presentation frame.
-fn shown_routes(match_state: &MatchState) -> Vec<&FerryRoute> {
-    let frame = match_state.sim_runtime.frame();
-    match_state
-        .input
+fn shown_routes(
+    input: &MatchInputState,
+    is_selected: impl Fn(u64) -> bool,
+) -> Vec<&FerryRoute> {
+    input
         .ferry
         .routes
         .iter()
-        .filter(|route| {
-            frame
-                .and_then(|frame| frame.object(route.transport))
-                .is_some_and(|entity| entity.selection.is_selected())
-        })
+        .filter(|route| is_selected(route.transport))
         .collect()
 }
 
 /// A ferry's waypoints as one path of cells, drawn in Planning Mode's look.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FerryPath {
+pub struct FerryPath {
     /// The pick-up spot, the waypoints in order, and the drop spot once it is
     /// clicked.
     pub cells: Vec<Cell>,
@@ -1179,8 +1194,13 @@ pub(crate) struct FerryPath {
 /// The waypoint paths to draw: one for each selected transport's route that
 /// has waypoints, and while the drop click is armed one from each selected
 /// transport through the waypoints clicked so far.
-pub(crate) fn waypoint_paths(match_state: &MatchState) -> Vec<FerryPath> {
-    let mut paths: Vec<FerryPath> = shown_routes(match_state)
+pub fn waypoint_paths(
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    is_selected: impl Fn(u64) -> bool,
+    object_cell: impl Fn(u64) -> Option<Cell>,
+) -> Vec<FerryPath> {
+    let mut paths: Vec<FerryPath> = shown_routes(input, is_selected)
         .into_iter()
         .filter(|route| !route.via.is_empty())
         .map(|route| FerryPath {
@@ -1191,14 +1211,10 @@ pub(crate) fn waypoint_paths(match_state: &MatchState) -> Vec<FerryPath> {
             pending: false,
         })
         .collect();
-    let ferry = &match_state.input.ferry;
-    if ferry.armed
-        && !ferry.pending_via.is_empty()
-        && let Some(frame) = match_state.sim_runtime.frame()
-    {
-        for id in selected_transports(match_state) {
-            if let Some(entity) = frame.object(id) {
-                let pickup = (entity.position.rx(), entity.position.ry());
+    let ferry = &input.ferry;
+    if ferry.armed && !ferry.pending_via.is_empty() {
+        for id in selected_transports(input, sim_runtime) {
+            if let Some(pickup) = object_cell(id) {
                 paths.push(FerryPath {
                     cells: std::iter::once(pickup)
                         .chain(ferry.pending_via.iter().copied())
@@ -1215,16 +1231,20 @@ pub(crate) fn waypoint_paths(match_state: &MatchState) -> Vec<FerryPath> {
 /// pick-up area and one around its drop zone; and, while a drop click is
 /// armed, the same circles for the selected transports and the cell under the
 /// cursor. The waypoints are [`waypoint_paths`].
-pub(crate) fn marks(match_state: &MatchState) -> Vec<FerryRing> {
+pub fn marks(
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    is_selected: impl Fn(u64) -> bool,
+) -> Vec<FerryRing> {
     use crate::util::lepton::{GROUND_LEVEL_HEIGHT_LEPTONS, LEPTONS_PER_CELL_I32};
-    let routes = shown_routes(match_state);
-    let preview = armed_preview(match_state);
+    let routes = shown_routes(input, is_selected);
+    let preview = armed_preview(input, sim_runtime);
     if routes.is_empty() && preview.is_none() {
         return Vec::new();
     }
-    let cells = match_state
-        .sim_view()
-        .and_then(|view| crate::app::match_runtime::sim_tick::tactical_cells(view.simulation()));
+    let cells = sim_runtime
+        .runtime()
+        .and_then(|rt| crate::app::match_runtime::sim_tick::tactical_cells(&rt.simulation));
     let cell = LEPTONS_PER_CELL_I32 as f32;
     let pickup_radius = (PICKUP_RADIUS_CELLS as f32 + 0.5) * cell;
     let drop_radius = (DROP_RADIUS_CELLS as f32 + 0.5) * cell;
@@ -1261,7 +1281,7 @@ pub(crate) fn marks(match_state: &MatchState) -> Vec<FerryRing> {
         // With the waypoint key held the click adds a waypoint, not the drop:
         // no drop zone follows the cursor, and a cell no transport can move
         // to is the cursor's to refuse.
-        let waypoint_click = match_state.input.ferry.waypoint_click();
+        let waypoint_click = input.ferry.waypoint_click();
         for pickup in pickups {
             rings.push(ring(pickup, false, !accepted && !waypoint_click));
         }

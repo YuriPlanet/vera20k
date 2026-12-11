@@ -59,8 +59,8 @@ pub(super) fn disguise_inputs(
     let draw = if entity.category() == crate::map::entities::EntityCategory::Unit {
         // The record the draw reads (`presentation::frame`).
         let frame = match_state
-            .sim_runtime
-            .frame()
+            .match_presentation
+            .frame(&match_state.sim_runtime)
             .context("presentation frame absent")?;
         let entity = frame
             .object(entity.stable_id())
@@ -680,7 +680,7 @@ pub(super) fn terrain_render_observation(
             y + crate::map::terrain::TILE_HEIGHT / 2.0,
         ]
     });
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let a_source = (!match_state.sandbox_full_visibility)
         .then_some(presentation.shroud_buffer.as_ref())
         .flatten();

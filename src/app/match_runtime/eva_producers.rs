@@ -124,7 +124,7 @@ use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::spy_infiltration::InfiltrationEffect;
 
 #[derive(Clone, Copy)]
-pub(crate) enum SuperWeaponEvaStage {
+pub enum SuperWeaponEvaStage {
     Ready,
     Activated,
     Detected,
@@ -134,7 +134,7 @@ pub(crate) enum SuperWeaponEvaStage {
 /// Launch10032FC3 select the retained EVA ordinal, when the Rules were read
 /// the Ares way (`ares`, `RuleSet::ares_form`). New handlers suppress stock
 /// fallbacks even for -1; unported stock redirects keep their old owner.
-pub(crate) fn resolved_superweapon_eva<'a>(
+pub fn resolved_superweapon_eva<'a>(
     sw: &'a crate::rules::superweapon_type::SuperWeaponType,
     stage: SuperWeaponEvaStage,
     stock: Option<&'static str>,
@@ -152,17 +152,17 @@ pub(crate) fn resolved_superweapon_eva<'a>(
 
 /// `EVA_NewRallyPointEstablished` (string `0x00818E58`), spoken at
 /// `0x00443A69` by the click handler.
-pub(crate) const EVA_NEW_RALLY_POINT_ESTABLISHED: &str = "EVA_NewRallyPointEstablished";
+pub const EVA_NEW_RALLY_POINT_ESTABLISHED: &str = "EVA_NewRallyPointEstablished";
 /// String `0x00819030`.
-pub(crate) const EVA_STRUCTURE_SOLD: &str = "EVA_StructureSold";
+pub const EVA_STRUCTURE_SOLD: &str = "EVA_StructureSold";
 /// String `0x00818F18`.
-pub(crate) const EVA_REPAIRING: &str = "EVA_Repairing";
+pub const EVA_REPAIRING: &str = "EVA_Repairing";
 /// String `0x00818FAC`.
-pub(crate) const EVA_BUILDING_CAPTURED: &str = "EVA_BuildingCaptured";
+pub const EVA_BUILDING_CAPTURED: &str = "EVA_BuildingCaptured";
 /// String `0x00818FC4` (a game Ares plays in plays the type's `LostEvaEvent`).
-pub(crate) const EVA_TECH_BUILDING_LOST: &str = "EVA_TechBuildingLost";
+pub const EVA_TECH_BUILDING_LOST: &str = "EVA_TechBuildingLost";
 /// String `0x00824B70`.
-pub(crate) const EVA_PLAYER_DEFEATED: &str = "EVA_PlayerDefeated";
+pub const EVA_PLAYER_DEFEATED: &str = "EVA_PlayerDefeated";
 /// String `0x008191E4`.
 const EVA_RADAR_SABOTAGED: &str = "EVA_RadarSabotaged";
 /// String `0x008191C4`.
@@ -189,7 +189,7 @@ const EVA_NEW_TECHNOLOGY_ACQUIRED: &str = "EVA_NewTechnologyAcquired";
 /// 7 → `0x842470`, 8 → `0x84242C`, 9 → `0x842414`, 10 → `0x8424A4`,
 /// 11 → `0x8423FC`. `SuperClass::AI_Charging` (call site `0x006CC179`)
 /// shares the same case → string map.
-pub(crate) fn super_weapon_ready_event(kind: SuperWeaponKind) -> Option<&'static str> {
+pub fn super_weapon_ready_event(kind: SuperWeaponKind) -> Option<&'static str> {
     Some(match kind {
         SuperWeaponKind::MultiMissile => "EVA_NuclearMissileReady",
         SuperWeaponKind::IronCurtain => "EVA_IronCurtainReady",
@@ -229,7 +229,7 @@ pub(crate) fn super_weapon_ready_event(kind: SuperWeaponKind) -> Option<&'static
 /// `[SuperWeaponTypes]` order puts NukeSpecial, IronCurtainSpecial,
 /// LightningStormSpecial, ChronoSphereSpecial, ..., PsychicDominatorSpecial
 /// (7), ..., GeneticConverterSpecial (9) on exactly those slots.
-pub(crate) fn super_weapon_detected_event(
+pub fn super_weapon_detected_event(
     kind: SuperWeaponKind,
     list_index: usize,
 ) -> Option<&'static str> {
@@ -262,7 +262,7 @@ pub(crate) fn super_weapon_detected_event(
 /// - `0x004468E7 MOV EAX,[0xA8B238]` — `GameMode == 0` (campaign) → silent;
 /// - `0x004468FA..0x00446935` — the superweapon's `AuxBuilding=` is set and
 ///   the building's owner owns none of it → silent.
-pub(crate) fn super_weapon_detected_allowed(
+pub fn super_weapon_detected_allowed(
     alliances: &HouseAllianceMap,
     owner_name: &str,
     local_name: &str,
@@ -286,7 +286,7 @@ pub(crate) fn super_weapon_detected_allowed(
 /// any other building says `EVA_BuildingCaptured` once the radar event was
 /// accepted (`0x0044847C`) — for whichever side is local (the outer gate
 /// `0x004483C6/0x004483D1` already required one of them to be).
-pub(crate) fn capture_eva_events(
+pub fn capture_eva_events(
     tech_building: bool,
     radar_accepted: bool,
     capture_eva_event: Option<&str>,
@@ -317,7 +317,7 @@ pub(crate) fn capture_eva_events(
 /// (`0x0045722F CreateRadarEvent(9)`), created only when the owner or the
 /// spy's house is local (`0x004571FE`, `0x0045720E`). The owner's Spy
 /// Satellite silences both radar lines (`0x0045726C`, `0x004572A2`).
-pub(crate) fn infiltration_eva_events(
+pub fn infiltration_eva_events(
     effect: InfiltrationEffect,
     radar_accepted: bool,
     local_is_owner: bool,
@@ -439,7 +439,7 @@ pub(crate) fn infiltration_eva_events(
 /// a `ResourceDestination=` (`Type+0x5ED`, stored by
 /// `TechnoTypeClass::ReadINI 0x007143FE`; stock refineries). The owner gate
 /// (`0x00443A3C CALL 0x0050B6F0`) is the caller's — the click is local.
-pub(crate) fn rally_point_announces(obj: &ObjectType) -> bool {
+pub fn rally_point_announces(obj: &ObjectType) -> bool {
     !obj.construction_yard && !obj.resource_destination
 }
 

@@ -182,7 +182,7 @@ pub(super) fn push_framed_edit(
         composed_units.start.max(first),
         composed_units.end.max(first),
     );
-    let composition_rgb = crate::app::input::ime::COMPOSITION_RGB.map(|c| f32::from(c) / 255.0);
+    let composition_rgb = crate::app::types::COMPOSITION_RGB.map(|c| f32::from(c) / 255.0);
     let mut x = 0;
     for (units, rgb) in [
         (first..start, rgb),

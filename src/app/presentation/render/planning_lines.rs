@@ -45,7 +45,10 @@ pub(super) fn build(
     let Some(viewer) = sim.session().current_house() else {
         return (out, highlights);
     };
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return (out, highlights);
     };
     // The captured graph has no hovered or highlighted node: those are
@@ -63,8 +66,10 @@ pub(super) fn build(
     let hovered = node(crate::app::input::planning_mode::hover_node(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        &match_state.input,
+        &match_state.sim_runtime,
+        &match_state.match_presentation.sidebar_layout_spec,
         rules,
         settings,
     ));

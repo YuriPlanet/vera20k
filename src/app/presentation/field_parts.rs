@@ -35,14 +35,14 @@ pub(crate) fn rect(
     settings: &RetailOptionsProfile,
     part: FieldPart,
 ) -> [i32; 4] {
-    let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
+    crate::app::presentation::sidebar_surface::field_part_rect_for_spec(
         platform,
         renderer,
         screen,
-        presentation,
+        &presentation.sidebar_layout_spec,
         settings,
-    );
-    layout(presentation).part_rect(part, [x as i32, y as i32, width as i32, height as i32])
+        part,
+    )
 }
 
 /// What an overlay laid out in a piece's own pixels (its box's corner at
@@ -65,7 +65,7 @@ pub(crate) fn lane_camera(
         part,
     );
     [
-        match_state.input.camera_x + x as f32,
-        match_state.input.camera_y + y as f32,
+        match_state.input.camera_x() + x as f32,
+        match_state.input.camera_y() + y as f32,
     ]
 }

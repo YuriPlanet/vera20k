@@ -100,7 +100,6 @@ fn production_scenario_mode_reads_stay_behind_admission() {
     const COMPLETED_CHAINS: &[&str] = &[
         "sim/ai_base_building.rs",
         "sim/ai_base_site.rs",
-        "sim/ai_team_creation.rs",
         "sim/ares_tiberium_storage.rs",
         "sim/base_plan.rs",
         "sim/combat/base_defense_response/admission.rs",
@@ -120,6 +119,7 @@ fn production_scenario_mode_reads_stay_behind_admission() {
         "sim/production/production_repair.rs",
         "sim/production/production_sell.rs",
         "sim/team_script_vm/actions.rs",
+        "sim/team_script_vm/ai_team_creation.rs",
         "sim/team_script_vm/membership.rs",
         "sim/team_script_vm/reinforcements.rs",
         "sim/world/aircraft_fire_location.rs",
@@ -700,9 +700,6 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "observer_houses",
             &[
-                // Launch marks each observer House MultiplayPassive; every peer
-                // holds the same observer list from the room and reads it here.
-                ("sim/scenario_bootstrap/launch_houses.rs", 1),
                 ("sim/scenario_session.rs", 1),
                 ("sim/snapshot/simulation_restore.rs", 1),
                 // `only_ai_play` asks offline whether the match seats an
@@ -723,9 +720,16 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
                 ("sim/superweapon/mod.rs", 1),
+                // Telemetry reports mark seated observers passive so dashboard
+                // tables exclude them from combatant party rows.
+                ("sim/telemetry.rs", 1),
                 // The third is `only_ai_play`: it asks of every House,
                 // and each peer holds the same observer list from the room.
                 ("sim/world/house_defeat.rs", 3),
+                // LAN AI-only observer matches keep their seated observer host
+                // eligible as network timing publisher after frame-1 defeat;
+                // every peer shares the same observer list from room launch.
+                ("sim/world/network_commands.rs", 1),
             ],
         ),
         (
@@ -3070,7 +3074,7 @@ fn owner_type_verdict(
 /// the trait through the world's own entries.
 #[test]
 fn team_script_vm_handle_stays_with_the_team_scripts() {
-    const TEAM_SCRIPTS: &[&str] = &["sim/team_script_vm/", "sim/ai_team_creation.rs"];
+    const TEAM_SCRIPTS: &[&str] = &["sim/team_script_vm/"];
     let (own, outside): (Vec<_>, Vec<_>) = production_files_in(&[""])
         .into_iter()
         .filter(|(_, code)| {

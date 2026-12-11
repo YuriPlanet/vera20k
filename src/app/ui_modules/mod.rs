@@ -508,10 +508,8 @@ fn catching_up(match_state: &MatchState) -> bool {
         .live_network
         .as_ref()
         .is_some_and(|live| live.restoring_match())
-        || crate::app::match_runtime::watching::catching_up(
-            match_state,
-            crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
-        )
+        || match_state
+            .watcher_catching_up(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32)
 }
 
 /// This player's view (RFC 10, "Client reads"). A watcher is a spectator
@@ -526,10 +524,8 @@ fn viewer(state: &AppState) -> Viewer {
     if state.frontend.replays.playing() {
         return spectator(true);
     }
-    if crate::app::match_runtime::watching::active(&state.match_state) {
-        return spectator(crate::app::match_runtime::watching::whole_map(
-            &state.match_state,
-        ));
+    if state.match_state.is_watching() {
+        return spectator(state.match_state.watching_whole_map());
     }
     let Some(runtime) = state.match_state.sim_runtime.runtime() else {
         return spectator(false);
@@ -556,7 +552,14 @@ fn battlefield_cell(state: &AppState, x: f32, y: f32) -> Option<(u16, u16)> {
         && y >= top as f32
         && x < (left + width) as f32
         && y < (top + height) as f32;
-    inside.then(|| crate::app::match_runtime::sim_tick::screen_point_to_world_cell(&state.match_state, x, y))
+    inside.then(|| {
+        crate::app::input::camera::screen_point_to_world_cell(
+            &state.match_state.input,
+            &state.match_state.sim_runtime,
+            x,
+            y,
+        )
+    })
 }
 
 /// The battlefield's frame-pixel rect.
@@ -565,7 +568,7 @@ fn viewport(state: &AppState) -> (u32, u32, u32, u32) {
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.match_presentation.sidebar_layout_spec,
         &state.settings,
     )
 }
@@ -743,7 +746,11 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         || !ui.status.is_empty()
         || !ui.pending_lines.is_empty()
     {
-        state.match_state.sim_runtime.capture_status_amounts(ui.status.has_templates());
+        state
+            .match_state
+            .match_presentation
+            .frame_cache
+            .capture_status_amounts(&state.match_state.sim_runtime, ui.status.has_templates());
         state.match_state.ui_modules = Some(ui);
         rebind_game_keys(&mut state.match_state);
     }
@@ -757,8 +764,14 @@ pub(crate) fn drop_modules(match_state: &mut MatchState) {
     if match_state.ui_modules.take().is_none() {
         return;
     }
-    match_state.sim_runtime.set_local_looks(Default::default());
-    match_state.sim_runtime.capture_status_amounts(false);
+    match_state
+        .match_presentation
+        .frame_cache
+        .set_local_looks(&match_state.sim_runtime, Default::default());
+    match_state
+        .match_presentation
+        .frame_cache
+        .capture_status_amounts(&match_state.sim_runtime, false);
     let gui = match_state.match_presentation.dialog_ui.gui_mut();
     for origin in [tree::MOD_MODULE, tree::MAP_MODULE, tree::MAP_LAYOUT] {
         gui.remove_origin(origin);
@@ -801,11 +814,15 @@ pub(crate) fn collect_sim_outbox(match_state: &mut MatchState) {
 
 /// One render frame of the match's client modules (see the module docs,
 /// "Frame order"). Nothing without modules or outside the battlefield.
-pub(crate) fn render_frame(state: &mut AppState) {
+/// Returns any `[VeraUI]` map button commands clicked this frame for the
+/// `Layer::Entry` frame loop to run.
+pub(crate) fn render_frame(
+    state: &mut AppState,
+) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
     if state.match_state.ui_modules.is_none()
         || state.frontend.screen != crate::ui::game_screen::GameScreen::InGame
     {
-        return;
+        return Vec::new();
     }
     // The animations step on the interface's clock, set on every pass so a
     // probe judges the picture by the frames due now (`paint::layers_key`).
@@ -826,7 +843,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             ui.outbox = ClientOutbox::default();
             ui.last_render = None;
         }
-        return;
+        return Vec::new();
     }
     let viewer = viewer(state);
     let inputs = local_inputs(state);
@@ -836,9 +853,13 @@ pub(crate) fn render_frame(state: &mut AppState) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
-    let selected = crate::app::input::dispatch::selected_in_order(&state.match_state, rules);
+    let selected = crate::app::input::dispatch::selected_in_order(
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
+        rules,
+    );
     let playback = state.match_state.match_diagnostics.is_replay_playback();
     let now = Instant::now();
     let mut out = CallOutput::default();
@@ -851,7 +872,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             match_state.ui_modules.as_mut(),
             match_state.sim_runtime.home_runtime(),
         ) else {
-            return;
+            return Vec::new();
         };
         let gui = match_state.match_presentation.dialog_ui.gui_mut();
         // The animations played once to their end say so before the modules
@@ -861,8 +882,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             // Static map parts only: the tree's events have no reader, but
             // their buttons' commands run.
             ui.tree.take_events(&mut Vec::new());
-            run_map_part_commands(state);
-            return;
+            return take_map_part_commands(&mut state.match_state);
         }
         let dt = ui
             .last_render
@@ -882,8 +902,9 @@ pub(crate) fn render_frame(state: &mut AppState) {
     }
     post_lines(state, out.lines);
     apply_effects(state, out.effects);
-    run_map_part_commands(state);
+    let commands = take_map_part_commands(&mut state.match_state);
     publish_local_looks(&mut state.match_state);
+    commands
 }
 
 /// The decorations' `Tint`, `TintIntensity` and `HideAnchor` on their
@@ -895,8 +916,9 @@ fn publish_local_looks(match_state: &mut MatchState) {
         return;
     };
     match_state
-        .sim_runtime
-        .capture_status_amounts(ui.status.has_templates());
+        .match_presentation
+        .frame_cache
+        .capture_status_amounts(&match_state.sim_runtime, ui.status.has_templates());
     let revision = ui.tree.attached_revision();
     if ui.published_looks == Some(revision) {
         return;
@@ -923,23 +945,26 @@ fn publish_local_looks(match_state: &mut MatchState) {
         look.hidden |= attached.hide_anchor;
     }
     looks.retain(|_, look| look.tint.is_some() || look.hidden);
-    match_state.sim_runtime.set_local_looks(looks);
+    match_state
+        .match_presentation
+        .frame_cache
+        .set_local_looks(&match_state.sim_runtime, looks);
 }
 
-/// The map's `[VeraUI]` buttons clicked this frame run their `Command=` as
-/// the `veraui.ini` buttons do (`presentation::layout_parts::run`).
-fn run_map_part_commands(state: &mut AppState) {
-    let commands = state
-        .match_state
+/// Collect the map's `[VeraUI]` buttons clicked this frame so the
+/// `Layer::Entry` frame loop runs them as `veraui.ini` buttons do.
+fn take_map_part_commands(
+    match_state: &mut MatchState,
+) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
+    let commands = match_state
         .ui_modules
         .as_mut()
         .map(|ui| ui.tree.take_commands())
         .unwrap_or_default();
-    for name in commands {
-        if let Some(command) = crate::app::presentation::layout_parts::command_named(&name) {
-            crate::app::presentation::layout_parts::run(state, command, false);
-        }
-    }
+    commands
+        .into_iter()
+        .filter_map(|name| crate::app::presentation::layout_parts::command_named(&name))
+        .collect()
 }
 
 /// The modules' log lines and faults in the in-game console, as the
@@ -957,17 +982,18 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::messages::post_chat_line(
+            let mut ctx = state.match_state.message_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
-                &mut sounds,
                 &state.settings,
+            );
+            crate::app::input::messages::post_chat_line(
+                &mut ctx,
+                &mut sounds,
                 &name,
                 &text,
                 [1.0, 0.4, 0.4],
@@ -979,7 +1005,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -991,17 +1017,18 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::messages::post_chat_line(
+            let mut ctx = state.match_state.message_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
-                &mut sounds,
                 &state.settings,
+            );
+            crate::app::input::messages::post_chat_line(
+                &mut ctx,
+                &mut sounds,
                 &name,
                 &line,
                 [1.0, 0.8, 0.4],
@@ -1013,7 +1040,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1036,8 +1063,8 @@ pub(crate) fn pointer_moved(state: &mut AppState) {
         return;
     }
     let (x, y) = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
     );
     let cell = battlefield_cell(state, x, y);
     let match_state = &mut state.match_state;
@@ -1065,8 +1092,8 @@ pub(crate) fn pointer_button(
         return false;
     }
     let (x, y) = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        state.match_state.input.cursor_x(),
+        state.match_state.input.cursor_y(),
     );
     let cell = battlefield_cell(state, x, y);
     let match_state = &mut state.match_state;

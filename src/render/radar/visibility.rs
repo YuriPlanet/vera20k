@@ -578,6 +578,7 @@ pub fn build_radar_object_update(
             building_cloak_stage: entity.building_cloak_stage(),
             fogged: fogged_over
                 || !full_visibility
+                    && !control.viewer_is_defeated(local_owner)
                     && local_owner
                         .is_some_and(|local| fog.is_object_fogged(local, entity.stable_id())),
             has_sensor,

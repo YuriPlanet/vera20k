@@ -1,44 +1,52 @@
 //! The gameplay transport boundary (native 697B70): moving the setup socket into
 //! the live command owner, returning it afterwards, and sending raw bytes to sources.
 
-use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::match_runtime::network_quality::{NetworkQualityReport, NetworkQualityStats};
+use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
+use crate::app::process_assets::ProcessAssets;
 use crate::net::global::GlobalDestination;
-use crate::net::live_commands::LiveCommandMode;
+use crate::net::live_commands::{LiveCommandMode, LiveCommandSession};
 use crate::net::reliable::RetryTiming;
 use crate::net::udp::LanUdpTransport;
+use crate::util::config::GameConfig;
 
-use super::{SessionMode, direct, gameplay_connections};
+use super::{LanService, direct, gameplay_connections};
 
 /// Session697B70 binds source nodes to the actual constructed House table.
 /// The same physical transport used for discovery/loading enters the command
 /// owner; no private peer is inferred from a colour or UI row.
-pub(crate) fn install_gameplay(
-    platform: &crate::app::PlatformState,
-    config: &crate::app::config::Config,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &mut crate::app::process_assets::ProcessAssets,
+#[allow(clippy::too_many_arguments)]
+pub fn install_gameplay(
+    capture_running: bool,
+    game_config: Option<&GameConfig>,
+    lan_service: &mut Option<LanService>,
+    live_network: &mut Option<LiveCommandSession>,
+    session: &MatchSession,
+    sim_runtime: &mut SimHost,
+    network_quality: &mut NetworkQualityStats,
+    process_assets: &mut ProcessAssets,
 ) -> anyhow::Result<()> {
-    if !matches!(
-        match_state.session_mode(),
-        SessionMode::Lan | SessionMode::Wol
-    ) || (platform.capture.running() && match_state.lan_service.is_none())
+    let session_mode = session.active_mode(sim_runtime.runtime().map(|rt| rt.simulation.session()));
+    if !matches!(session_mode, SessionMode::Lan | SessionMode::Wol)
+        || (capture_running && lan_service.is_none())
     {
         return Ok(());
     }
-    if match_state.session_mode() == SessionMode::Wol {
+    if session_mode == SessionMode::Wol {
         anyhow::ensure!(
-            match_state
-                .lan_service
+            lan_service
                 .as_ref()
                 .and_then(|service| service.transport.as_ref())
                 .is_some_and(LanUdpTransport::relay_ready),
             "online startup requires a connected relay"
         );
     }
-    anyhow::ensure!(
-        match_state.lan_service.is_some(),
-        "LAN transport was not opened"
-    );
+    let build_version = lan_service
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("LAN transport was not opened"))?
+        .build_version()
+        .to_owned();
     // VERA: the rules digest leaves the original game's terrain files out. A
     // match whose map names a tile the original game lacks read this game
     // folder's, so its start names them (`ProcessAssets::match_terrain_digest`).
@@ -49,20 +57,20 @@ pub(crate) fn install_gameplay(
     // VERA: the start every player's game certifies names its build and
     // rules too, so a launcher's relay match, which no lobby compared,
     // refuses games that would desync.
-    let mut multiplayer = super::shell_network_setup::agreement::local(
-        config.game_config(),
-        &match_state.session,
+    let mut multiplayer = crate::app::shell_network_setup::agreement::local(
+        &build_version,
+        game_config,
+        session,
         process_assets,
     )?;
     // VERA: and whether Ares plays in the match as it loaded, which the
     // room's digest leaves to the start (`agreement::start_rules`).
-    let rules = &match_state
-        .sim_runtime
+    let rules = &sim_runtime
         .runtime()
         .ok_or_else(|| anyhow::anyhow!("LAN startup has no constructed world"))?
         .resources
         .rules;
-    multiplayer.rules_digest = super::shell_network_setup::agreement::start_rules(
+    multiplayer.rules_digest = crate::app::shell_network_setup::agreement::start_rules(
         multiplayer.rules_digest,
         terrain.as_deref(),
         rules,
@@ -73,8 +81,8 @@ pub(crate) fn install_gameplay(
     // games would take their battles apart in mid-match.
     let file_inputs = rules.file_inputs_hash();
     // The refusal's box names three files; the log names them all.
-    let picture_files = super::shell_network_setup::agreement::match_picture_files(
-        &match_state.sim_runtime,
+    let picture_files = crate::app::shell_network_setup::agreement::match_picture_files(
+        sim_runtime,
         process_assets,
     );
     if !picture_files.is_empty() {
@@ -83,29 +91,25 @@ pub(crate) fn install_gameplay(
             picture_files.join(", ")
         );
     }
-    super::shell_network_setup::agreement::log_rules_parts(&match_state.session, process_assets);
-    let sim = &match_state
-        .sim_runtime
+    crate::app::shell_network_setup::agreement::log_rules_parts(session, process_assets);
+    let sim = &sim_runtime
         .runtime()
         .ok_or_else(|| anyhow::anyhow!("LAN startup has no constructed world"))?
         .simulation;
-    let startup_transport = match_state
-        .lan_service
+    let startup_transport = lan_service
         .as_ref()
         .and_then(|service| service.transport.as_ref())
         .ok_or_else(|| anyhow::anyhow!("LAN startup transport is already owned by a match"))?;
     let (local_house, seed, connections) =
-        gameplay_connections(&match_state.session, sim, startup_transport.retry_timing())?;
-    let host_house = if match_state.session.host() {
+        gameplay_connections(session, sim, startup_transport.retry_timing())?;
+    let host_house = if session.host() {
         local_house
     } else {
-        let host_name = match_state
-            .lan_service
+        let host_name = lan_service
             .as_ref()
             .and_then(|service| service.admitted_host.as_ref().map(|host| host.0.as_str()))
             .ok_or_else(|| anyhow::anyhow!("gameplay has no admitted host identity"))?;
-        let source = match_state
-            .session
+        let source = session
             .network_setup()
             .and_then(|launch| {
                 launch
@@ -115,7 +119,7 @@ pub(crate) fn install_gameplay(
             })
             .ok_or_else(|| anyhow::anyhow!("host is absent from the admitted roster"))?;
         i8::try_from(
-            super::match_runtime::network_match::source_house(&match_state.session, sim, source)
+            crate::app::match_runtime::network_match::source_house(session, sim, source)
                 .ok_or_else(|| anyhow::anyhow!("host has no constructed House"))?,
         )
         .map_err(|_| anyhow::anyhow!("host House index cannot be encoded by the command channel"))?
@@ -124,44 +128,35 @@ pub(crate) fn install_gameplay(
     // timing from MatchSession's accepted connected roster before the first
     // shared frame; `gameplay_connections` built the private connections from
     // the same roster.
-    let source_houses = match_state
-        .session
+    let source_houses = session
         .network_connected_source_indices()
         .iter()
         .map(|&source| {
-            let house = super::match_runtime::network_match::source_house(
-                &match_state.session,
-                sim,
-                source,
-            )
-            .ok_or_else(|| anyhow::anyhow!("connected source has no constructed House"))?;
+            let house =
+                crate::app::match_runtime::network_match::source_house(session, sim, source)
+                    .ok_or_else(|| anyhow::anyhow!("connected source has no constructed House"))?;
             i8::try_from(house)
                 .map_err(|_| anyhow::anyhow!("connected House index cannot be encoded"))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let full_houses = match_state
-        .session
+    let full_houses = session
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("gameplay has no frozen original admission"))?
         .humans
         .iter()
         .enumerate()
         .map(|(source, human)| {
-            let row = if match_state.session.campaign_room().is_some() {
-                match_state
-                    .session
+            let row = if session.campaign_room().is_some() {
+                session
                     .network_source_sender(source)
                     .and_then(|sender| u8::try_from(sender).ok())
             } else {
                 human.raw_slot_index
             }
             .ok_or_else(|| anyhow::anyhow!("admitted human has no shared setup row"))?;
-            let house = super::match_runtime::network_match::source_house(
-                &match_state.session,
-                sim,
-                source,
-            )
-            .ok_or_else(|| anyhow::anyhow!("admitted source has no constructed House"))?;
+            let house =
+                crate::app::match_runtime::network_match::source_house(session, sim, source)
+                    .ok_or_else(|| anyhow::anyhow!("admitted source has no constructed House"))?;
             Ok((
                 row,
                 i8::try_from(house)
@@ -169,12 +164,10 @@ pub(crate) fn install_gameplay(
             ))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let active_rows = match_state
-        .session
+    let active_rows = session
         .network_connected_source_indices()
         .iter()
         .map(|&source| {
-            let session = &match_state.session;
             let row = if session.campaign_room().is_some() {
                 session
                     .network_source_sender(source)
@@ -188,15 +181,14 @@ pub(crate) fn install_gameplay(
             row.ok_or_else(|| anyhow::anyhow!("active human has no shared setup row"))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let mode = if match_state.session_mode() == SessionMode::Wol {
+    let mode = if session_mode == SessionMode::Wol {
         LiveCommandMode::Wol
     } else {
         LiveCommandMode::Lan
     };
     let online_timing = if mode == LiveCommandMode::Wol {
         Some(
-            match_state
-                .lan_service
+            lan_service
                 .as_ref()
                 .and_then(|service| service.online_timing)
                 .ok_or_else(|| anyhow::anyhow!("online startup has no agreed measured timing"))?,
@@ -218,8 +210,7 @@ pub(crate) fn install_gameplay(
         |_| std::num::NonZeroU8::MIN,
     );
     let rate = std::num::NonZeroU32::from(frame_send_rate);
-    let sim = &mut match_state
-        .sim_runtime
+    let sim = &mut sim_runtime
         .write_sim(SimWrite::Network)
         .expect("constructed world")
         .simulation;
@@ -265,13 +256,10 @@ pub(crate) fn install_gameplay(
             .into_iter()
             .chain(sim.state_hash_owners())
             .collect();
-        match_state.network_quality.record_start_parts(parts);
+        network_quality.record_start_parts(parts);
     }
-    if match_state.session_mode() == SessionMode::Lan {
-        let service = match_state
-            .lan_service
-            .as_mut()
-            .ok_or_else(super::closed_visit)?;
+    if session_mode == SessionMode::Lan {
+        let service = lan_service.as_mut().ok_or_else(super::closed_visit)?;
         let scope = service
             .setup_scope()
             .ok_or_else(|| anyhow::anyhow!("LAN gameplay has no final accepted scope"))?;
@@ -281,8 +269,7 @@ pub(crate) fn install_gameplay(
             .ok_or_else(|| anyhow::anyhow!("LAN gameplay lost its transport"))?
             .set_lan_scope(scope)?;
     }
-    let mut transport = match_state
-        .lan_service
+    let mut transport = lan_service
         .as_mut()
         .ok_or_else(super::closed_visit)?
         .transport
@@ -299,7 +286,7 @@ pub(crate) fn install_gameplay(
     }
     // LAN5DD2DF/5DD49F is independent of game speed. WOL794F6F uses
     // the same agreed timing owner; the manifest binds that initial cadence.
-    let mut live = crate::net::live_commands::LiveCommandSession::new(
+    let mut live = LiveCommandSession::new(
         agreement,
         transport,
         local_house,
@@ -308,8 +295,7 @@ pub(crate) fn install_gameplay(
         mode,
         ordering_clock,
     )?;
-    if match_state
-        .lan_service
+    if lan_service
         .as_ref()
         .is_some_and(|service| service.online_restore)
     {
@@ -320,32 +306,40 @@ pub(crate) fn install_gameplay(
     {
         live.configure_precalculated_timing(timing.precalc_max_ahead, timing.precalc_frame_rate);
     }
-    match_state.live_network = Some(live);
+    *live_network = Some(live);
     Ok(())
 }
 
 /// End private channels on leaving gameplay, retaining the LAN visit's same
 /// socket pair for BB. It is dropped only when that visit itself ends.
-pub(crate) fn return_transport(
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-) {
-    crate::app::match_runtime::network_quality::capture_pending_desync(match_state);
-    if let Some(report) =
-        crate::app::match_runtime::network_quality::close(&mut match_state.network_quality)
-    {
-        crate::app::shell_wol::keep_network_report(frontend.wol.as_mut(), &report);
-    }
-    let online = match_state.session_mode() == SessionMode::Wol;
-    let Some(live) = match_state.live_network.take() else {
-        return;
+///
+/// Returns the closed network quality report (if any) so the caller can hand
+/// it to the online visit (`shell_wol::keep_network_report`).
+#[must_use]
+pub fn return_transport(
+    sim_runtime: &SimHost,
+    live_network: &mut Option<LiveCommandSession>,
+    network_quality: &mut NetworkQualityStats,
+    session: &mut MatchSession,
+    lan_service: &mut Option<LanService>,
+) -> Option<NetworkQualityReport> {
+    crate::app::match_runtime::network_quality::capture_pending_desync(
+        sim_runtime,
+        live_network.as_ref(),
+        network_quality,
+    );
+    let report = crate::app::match_runtime::network_quality::close(network_quality);
+    let online = session.active_mode(sim_runtime.runtime().map(|rt| rt.simulation.session()))
+        == SessionMode::Wol;
+    let Some(live) = live_network.take() else {
+        return report;
     };
     if live.watching()
         && let Ok(endpoint) = live.primary_addr()
     {
-        match_state.session.disconnect_network_watcher(endpoint);
+        session.disconnect_network_watcher(endpoint);
     }
-    if let Some(service) = match_state.lan_service.as_mut() {
+    if let Some(service) = lan_service.as_mut() {
         let mut transport = live.into_transport();
         transport.connections_mut().reset();
         if online {
@@ -356,32 +350,39 @@ pub(crate) fn return_transport(
         service.transport = Some(transport);
         service.clear_setup();
     }
+    report
 }
 
-pub(super) fn send_bytes(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+pub fn send_bytes(
+    lan_service: Option<&mut LanService>,
+    live_network: Option<&mut LiveCommandSession>,
     bytes: &[u8],
     destination: GlobalDestination,
     reliable: bool,
 ) -> bool {
-    if let Some(live) = match_state.live_network.as_mut() {
+    if let Some(live) = live_network {
         live.send_global(bytes, reliable, destination)
     } else {
-        match_state
-            .lan_service
-            .as_mut()
-            .is_some_and(|service| service.send(bytes, destination, reliable))
+        lan_service.is_some_and(|service| service.send(bytes, destination, reliable))
     }
 }
 
-pub(super) fn send_sources(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+pub fn send_sources(
+    mut lan_service: Option<&mut LanService>,
+    mut live_network: Option<&mut LiveCommandSession>,
+    session: &MatchSession,
     bytes: &[u8],
     sources: impl IntoIterator<Item = usize>,
 ) {
     for source in sources {
-        if let Some(endpoint) = match_state.session.network_endpoint(source) {
-            send_bytes(match_state, bytes, direct(endpoint), true);
+        if let Some(endpoint) = session.network_endpoint(source) {
+            send_bytes(
+                lan_service.as_deref_mut(),
+                live_network.as_deref_mut(),
+                bytes,
+                direct(endpoint),
+                true,
+            );
         }
     }
 }

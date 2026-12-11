@@ -246,7 +246,7 @@ impl CampaignScoreCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.settings,
                     )
@@ -359,7 +359,7 @@ impl CampaignScoreCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if rendered == PresentedShell::MainMenu
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
@@ -844,8 +844,7 @@ pub(super) fn click_campaign_continue(state: &mut AppState) -> Result<()> {
         .first()
         .map(|button| button.rect)
         .unwrap_or_default();
-    state.match_state.input.cursor_x = (button.x + button.w / 2) as f32;
-    state.match_state.input.cursor_y = (button.y + button.h / 2) as f32;
+    state.match_state.input.set_cursor_position((button.x + button.w / 2) as f32, (button.y + button.h / 2) as f32);
     App::handle_campaign_score_mouse(state, None);
     App::handle_campaign_score_mouse(state, Some(true));
     ensure!(
@@ -983,8 +982,7 @@ impl ScoreCapture {
     }
 
     fn set_pointer(input: &mut MatchInputState, point: (i32, i32)) {
-        input.cursor_x = point.0 as f32;
-        input.cursor_y = point.1 as f32;
+        input.set_cursor_position(point.0 as f32, point.1 as f32);
     }
 
     pub(super) fn after_present(
@@ -1008,7 +1006,7 @@ impl ScoreCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.settings,
                     )
@@ -1021,7 +1019,7 @@ impl ScoreCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let mut model = comparison_model(rules, &state.strings)?;
                 model.side = self.fixture.side;

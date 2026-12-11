@@ -207,7 +207,9 @@ fn respond_to_base_attack(
             .get(victim_id)
             .expect("response victim represented");
         let last_attacker_house_index = houses.get(&victim.owner()).map_or(-1, |house| {
-            house.strategy_emergency().last_attacker_house_index()
+            house
+                .strategy_emergency()
+                .last_attacker_house_index_for_test()
         });
         fixture
             .trace
@@ -4382,13 +4384,12 @@ fn emit_detonation_anim(
     crit_active: bool,
     out: &mut CombatEmit,
 ) {
-    #[cfg(not(feature = "phobos"))]
-    let _ = warhead_anim_runtime;
     //469AA4 retains the raw coordinate before49F420; packing first would
     // change negative edges and coordinates beyond the signed cell word.
     // Phobos jumps over this scatter (`DEFINE_JUMP(LJMP, 0x469AC1,
     // 0x469AF0)`): the light and the Iron Curtain anim keep the raw impact,
-    // and its `0x469C46` tail scatters each animation itself.
+    // and its `0x469C46` tail scatters each animation itself. With the Phobos
+    // switch off the stock scatter runs here.
     let (x, y) = if inviso && !rules.phobos() {
         inviso_scatter::random_direction_coord(
             cell_grid(
@@ -4410,12 +4411,10 @@ fn emit_detonation_anim(
     // coordinate copied at469AA4. The terrain here includes the synchronous
     // bridge continuation, so a collapsed deck can now select SplashList.
     let (selection_coordinate, on_bridge) = bullet_location(&*projectiles, detonation);
-    #[cfg(feature = "phobos")]
-    let ignore_water_units = warhead
-        .phobos_anim
-        .conventional_ignore_units(&rules.phobos_warhead_anim);
-    #[cfg(not(feature = "phobos"))]
-    let ignore_water_units = false;
+    let ignore_water_units = rules.phobos()
+        && warhead
+            .phobos_anim
+            .conventional_ignore_units(&rules.phobos_warhead_anim);
     let land = detonation_anim::bullet_land(
         &substrate.occupancy,
         &substrate.entities,
@@ -4431,7 +4430,6 @@ fn emit_detonation_anim(
     );
     // Selection still runs for an isolated Iron Curtain impact, including
     // EMEffect RNG. Only afterward469BEA replaces its constructor type.
-    #[cfg(feature = "phobos")]
     let selection = detonation_anim::select_with_context(
         &mut *interner,
         &mut *rng,
@@ -4443,21 +4441,6 @@ fn emit_detonation_anim(
         detonation.payload.base_damage,
         land,
         selection_coordinate,
-        crit_active,
-    );
-    #[cfg(not(feature = "phobos"))]
-    let selected = detonation_anim::explosion_effect(
-        &mut *interner,
-        &mut *rng,
-        map.resolved_terrain.as_ref(),
-        &map.shared_cell_dummy,
-        lightning_storm,
-        rules,
-        warhead,
-        detonation.payload.base_damage,
-        land,
-        selection_coordinate,
-        placement,
         crit_active,
     );
     // `0x00469BD6..0x00469C41`: a Bright bullet (`+0xE0`, the weapon's
@@ -4479,7 +4462,6 @@ fn emit_detonation_anim(
                 flags,
             });
     }
-    #[cfg(feature = "phobos")]
     {
         if area_result == Some(AreaDamageResult::IronCurtain) {
             if !rules.general.weapon_nullify_anim.is_empty() {
@@ -4520,6 +4502,15 @@ fn emit_detonation_anim(
                 detonation,
                 rules.phobos(),
             );
+            let victim_house = match detonation.target {
+                ProjectileTarget::Entity(id) => {
+                    substrate.entities.get(id).map(|target| target.owner())
+                }
+                ProjectileTarget::Terrain(_)
+                | ProjectileTarget::Cell { .. }
+                | ProjectileTarget::DummyCell
+                | ProjectileTarget::None => None,
+            };
             for effect in detonation_anim::bullet_effects(
                 playfield_bounds,
                 playfield_size_height,
@@ -4539,6 +4530,7 @@ fn emit_detonation_anim(
                 detonation.source_id,
                 crit_active,
                 invoker_house,
+                victim_house,
             ) {
                 crate::sim::world::damage_consequences::admit_explosion_effect(
                     object_placement_scope_depth,
@@ -4566,46 +4558,6 @@ fn emit_detonation_anim(
                     effect,
                 );
             }
-        }
-    }
-    #[cfg(not(feature = "phobos"))]
-    {
-        let effect = if area_result == Some(AreaDamageResult::IronCurtain) {
-            (!rules.general.weapon_nullify_anim.is_empty()).then(|| {
-                let type_id = interner.intern(&rules.general.weapon_nullify_anim);
-                // 46A2A1..46A301 uses the same placement and constructor row as
-                // the ordinary impact, then returns before the ordinary tail.
-                detonation_anim::placed_effect(type_id, placement)
-            })
-        } else {
-            selected
-        };
-        if let Some(effect) = effect {
-            crate::sim::world::damage_consequences::admit_explosion_effect(
-                object_placement_scope_depth,
-                &mut *substrate,
-                &mut *interner,
-                &mut *terrain_objects,
-                ore_growth_config,
-                &mut *ore_growth_state,
-                session,
-                &mut *rng,
-                &mut *native_unique_ids_slot,
-                &mut *lifecycle_test_events,
-                &mut *sounds,
-                &mut *projectiles,
-                &mut *waves,
-                &mut *houses,
-                effect_anims,
-                &mut map.resolved_terrain,
-                &map.shared_cell_dummy,
-                &mut map.overlay_grid,
-                &mut map.smudge_grid,
-                &mut *dirty_cells,
-                &mut *alpha_shapes,
-                rules,
-                effect,
-            );
         }
     }
 }

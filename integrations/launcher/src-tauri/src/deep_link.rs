@@ -257,7 +257,7 @@ mod tests {
     fn extract_deep_links_from_args_filters_regular_cli_flags() {
         let args = [
             "C:\\Games\\张三\\VERA20k\\vera20k-desktop-launcher.exe",
-            "/Applications/VERA 20 000 LAUNCHER.app/Contents/MacOS/vera20k-desktop-launcher",
+            "/Applications/VERA 20000 LAUNCHER.app/Contents/MacOS/vera20k-desktop-launcher",
             "--flag",
             "vera20k://seed/VR1-4P-TMP-9001",
             "vera20k://invalid/thing",

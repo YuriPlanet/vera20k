@@ -2430,8 +2430,8 @@ impl MainMenuCaptureSnapshot {
                 rules,
                 settings,
             ),
-            cursor_x: match_state.input.cursor_x,
-            cursor_y: match_state.input.cursor_y,
+            cursor_x: match_state.input.cursor_x(),
+            cursor_y: match_state.input.cursor_y(),
         }
     }
 }
@@ -2790,8 +2790,7 @@ impl ShellCaptureSession {
         settings: &mut RetailOptionsProfile,
     ) {
         settings.apply_capture_layout(self.request.wide_main_menu, self.request.skirmish_panel_map);
-        match_state.input.cursor_x = self.request.cursor_x as f32;
-        match_state.input.cursor_y = self.request.cursor_y as f32;
+        match_state.input.set_cursor_position(self.request.cursor_x as f32, self.request.cursor_y as f32);
         shell_layout.use_native_controls(self.request.native_shell_ui());
         frontend.wol_capture_provider = self.request.wol_welcome_provider();
         // As the Language list applies a pick; a language no file provides

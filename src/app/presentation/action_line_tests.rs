@@ -601,18 +601,18 @@ fn original_timer_default_and_successful_load_reanchor() {
         let mut state = TargetLineState::default();
         let frame = input["frame"].as_u64().unwrap() as u32;
         if let Some(before) = input.get("timer_before") {
-            state.timer = CdTimer::from_raw(
+            state.set_timer_raw_for_test(
                 before[0].as_u64().unwrap() as i32,
                 before[2].as_u64().unwrap() as i32,
             );
             state.reanchor_after_load(frame);
             assert_eq!(
-                state.timer.start_frame(),
+                state.timer_raw_for_test().0,
                 row["native_timer"][0].as_u64().unwrap() as i32
             );
         }
         assert_eq!(
-            state.timer.duration(),
+            state.timer_raw_for_test().1,
             row["native_timer"][2].as_u64().unwrap() as i32,
             "{input}"
         );

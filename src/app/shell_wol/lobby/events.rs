@@ -284,7 +284,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             check_next_room(
                 &mut state.frontend,
@@ -696,17 +696,19 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::messages::post_wol_connection_lost(
+        let mut ctx = state.match_state.message_ctx(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
+            &state.settings,
+        );
+        crate::app::input::messages::post_wol_connection_lost(
+            &mut ctx,
             &state.strings,
             &mut sounds,
-            &state.settings,
         );
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
@@ -715,7 +717,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -882,7 +884,7 @@ pub(in crate::app::shell_wol) fn kicked(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::shell_lan::append_wol_lobby_chat(
                 &state.renderer,
@@ -946,7 +948,7 @@ pub(in crate::app::shell_wol) fn kicked(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         message_line(
             &mut state.frontend,
@@ -1060,19 +1062,16 @@ pub(in crate::app::shell_wol) fn page_received(
     };
     if in_game {
         let row = String::from_utf16_lossy(&line.text);
-        crate::app::input::messages::post_wol_row(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            &row,
         );
+        crate::app::input::messages::post_wol_row(&mut ctx, sounds, &row);
     } else {
         super::page::append_page_line(frontend, dialogs, renderer, line.clone());
         // The walk down the stack stops at the first `0x53F`: the lobby's
@@ -1093,7 +1092,7 @@ pub(in crate::app::shell_wol) fn page_received(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,

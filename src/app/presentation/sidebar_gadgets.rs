@@ -120,8 +120,13 @@ pub(crate) fn update_sidebar_gadget_state(
         .sidebar_gadget_state
         .command_pressed[9] = planning;
     // A ready tab's completed object is the frame's (`presentation::frame`).
-    match_state.sim_runtime.ensure_frame();
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    match_state
+        .match_presentation
+        .ensure_frame(&mut match_state.sim_runtime);
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return;
     };
     let Some(sim) = match_state
@@ -132,11 +137,11 @@ pub(crate) fn update_sidebar_gadget_state(
         return;
     };
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
-    let Some(owner) = preferred_local_owner_name(match_state) else {
+    let Some(owner) = preferred_local_owner_name(&match_state.sim_runtime) else {
         return;
     };
     let owner_iid = sim.interner().get(&owner).unwrap_or_default();
@@ -159,7 +164,7 @@ pub(crate) fn update_sidebar_gadget_state(
             .match_presentation
             .sidebar_projection
             .model
-            .ready_building_tabs(sim, frame, owner)
+            .ready_building_tabs(sim, &frame, owner)
     });
     let (tick, frame) = (sim.session().tick(), sim.session().binary_frame() as i32);
     let presentation = &mut match_state.match_presentation;

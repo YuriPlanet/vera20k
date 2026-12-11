@@ -76,6 +76,10 @@ PYTHON_TOOL_EXACT_PATHS = frozenset({
     'Cargo.toml',
     'Cargo.lock',
     'src/Cargo.toml',
+    'android/lib_main/Cargo.toml',
+    'android/lib_mappic/Cargo.toml',
+    'integrations/launcher/src-tauri/Cargo.toml',
+    'integrations/launcher/src-tauri/Cargo.lock',
     '.github/workflows/pr-fast.yml',
 })
 
@@ -248,9 +252,11 @@ def _path_attr_owners(
 
 
 def _followers(root: Path, crates: dict[str, group_tests.Crate]) -> list[tuple[str, str, tuple[str, ...]]]:
-    """(package, group, leader packages) from `[package.metadata.test-groups-follow]`:
-    a group holding tests of another crate's code (the rules' tests that need the
-    engine, in core's `rules-in-core`) runs whenever a group of that crate does."""
+    """(package, group, leaders) from `[package.metadata.test-groups-follow]`:
+    a group holding tests of another crate's code (e.g. core's `rules-in-core`,
+    or client's `app-input-a-c`) runs whenever a leader matches. A leader entry
+    is either `<package>` (any group of that crate) or `<package>:<group>` (that
+    specific group only)."""
     found = []
     try:
         listed = group_tests.manifests(root)
@@ -263,6 +269,13 @@ def _followers(root: Path, crates: dict[str, group_tests.Crate]) -> list[tuple[s
         for group, leaders in follows.items():
             found.append((package, group, tuple(leaders)))
     return found
+
+
+def _leader_matched(found: dict[str, set[str]], leader: str) -> bool:
+    if ':' in leader:
+        package, group = leader.split(':', 1)
+        return group in found.get(package, set())
+    return bool(found.get(leader))
 
 
 def _crate_and_groups(
@@ -395,7 +408,7 @@ def plan_for_files(
         for package, group in _crate_and_groups(rel, crates, path_owners):
             found[package].add(group)
     for package, group, leaders in _followers(root, crates):
-        if any(found.get(leader) for leader in leaders):
+        if any(_leader_matched(found, leader) for leader in leaders):
             found[package].add(group)
 
     # `Frozen player save check` owns `SAVE_GUARD_GROUP`, so touching it expands

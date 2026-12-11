@@ -428,6 +428,16 @@ impl FlyRuntime {
         self.taking_off = false;
     }
 
+    /// A destination retained ([`Self::retain_destination`]), and with
+    /// `moving` false finished ([`Self::finish_destination`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_destination_for_test(&mut self, destination: DriveCoord, moving: bool) {
+        self.retain_destination(destination, None, || unreachable!());
+        if !moving {
+            self.finish_destination();
+        }
+    }
+
     ///4CEF5F precedes null MoveTo. Null MoveTo itself never writes+34.
     pub(crate) fn finish_destination(&mut self) {
         self.moving = false;

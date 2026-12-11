@@ -432,7 +432,7 @@ fn shunned(fails: &[((u16, u16), u32)], frame: u32, from: (u16, u16), cell: (u16
 /// carrier with passengers keeps to its work (an IFV that mends, one whose
 /// gunner the army needs), as does one waiting for its crew or taking in
 /// infantry, a unit out with an attack and one firing on a bridge.
-fn hunter(profiles: &Profiles, state: &ArmyState, orders: &Orders, unit: &Own, frame: u32) -> bool {
+fn hunter(profiles: &Profiles, state: &ArmyState, orders: &Orders<'_>, unit: &Own, frame: u32) -> bool {
     unit.kind == Kind::Vehicle
         && !unit.docked
         && !unit.deployed
@@ -472,7 +472,7 @@ pub(crate) fn hunt(
     tuning: &BrainTuning,
     dangers: Option<&Dangers>,
     state: &mut ArmyState,
-    orders: &mut Orders,
+    orders: &mut Orders<'_>,
     free: &[&Own],
     home_radius: i32,
     quiet: bool,

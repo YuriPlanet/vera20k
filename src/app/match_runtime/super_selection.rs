@@ -35,7 +35,7 @@ fn chrono_warp_selection(rules: &RuleSet) -> Option<&str> {
 /// Ares hook 6CBCDE (10035870), when the Rules were read the Ares way
 /// (`RuleSet::ares_form`), asks instead whether the selected type's `Type=`
 /// is ChronoWarp.
-pub(crate) fn chrono_warp_selected(targeting: Option<&TargetingMode>, rules: &RuleSet) -> bool {
+pub fn chrono_warp_selected(targeting: Option<&TargetingMode>, rules: &RuleSet) -> bool {
     let selected = targeting.and_then(TargetingMode::as_super_weapon);
     if rules.ares_form() {
         selected.is_some_and(|name| {
@@ -62,7 +62,7 @@ pub(crate) fn chrono_warp_selected(targeting: Option<&TargetingMode>, rules: &Ru
 /// clears it when the selected Super's hold changes or it is lost
 /// (`HouseClass @ 0x0050AF10`, `0x0050B181..0x0050B190`). Other houses'
 /// Supers leave it alone. The stock nuclear tail also runs without a silo.
-pub(super) fn follow_selection_writes(
+pub fn follow_selection_writes(
     targeting: &mut Option<TargetingMode>,
     events: &[SimSoundEvent],
     sim: &Simulation,
@@ -222,7 +222,7 @@ pub(super) fn follow_selection_writes(
 /// (AnimClass `+0x19D`) has no other writer for this anim, so a hidden one
 /// stays hidden after its Super lets it go. `hidden` keeps the client's
 /// bytes; anims that are gone leave it.
-pub(super) fn hide_placement_anims(
+pub fn hide_placement_anims(
     hidden: &mut BTreeSet<AnimId>,
     sim: &Simulation,
     chrono_warp_selected: bool,
@@ -248,7 +248,7 @@ pub(super) fn hide_placement_anims(
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
     use crate::sim::superweapon::chronosphere_tests::{
@@ -317,7 +317,7 @@ mod tests {
             7,
             crate::sim::intern::InternedId::from_index(0)
         ));
-        let mut placing = input.targeting_mode;
+        let mut placing = input.targeting_mode().cloned();
         follow_selection_writes(
             &mut placing,
             &[launched(local, warp)],

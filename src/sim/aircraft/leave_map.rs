@@ -29,6 +29,16 @@ use crate::sim::world::map_size_diamond;
 use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, Teardown};
 
 impl Simulation {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cleanup_aircraft_dummy_cells_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        self.cleanup_aircraft_dummy_cells(id, rules, effects)
+    }
+
     /// Aircraft AI414FDF..415046: compare NavCom, then the live Target, with
     /// DummyCell00ABDC50. Each match calls Assign_Destination(NULL, true),
     /// Assign_Target(NULL), Enter_Idle_Mode(false, true), in that order.

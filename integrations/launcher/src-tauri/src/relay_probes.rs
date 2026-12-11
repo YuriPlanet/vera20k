@@ -160,28 +160,28 @@ struct TargetState {
 }
 
 fn is_transient_recv_error(error: &std::io::Error) -> bool {
-    if matches!(
+    let kind_transient = matches!(
         error.kind(),
         ErrorKind::WouldBlock
             | ErrorKind::TimedOut
             | ErrorKind::Interrupted
             | ErrorKind::ConnectionReset
-    ) {
-        return true;
-    }
+    );
     #[cfg(windows)]
     {
         const WSAEMSGSIZE: i32 = 10040;
         const WSAENETRESET: i32 = 10052;
         const WSAECONNRESET: i32 = 10054;
-        if matches!(
-            error.raw_os_error(),
-            Some(WSAEMSGSIZE | WSAENETRESET | WSAECONNRESET)
-        ) {
-            return true;
-        }
+        kind_transient
+            || matches!(
+                error.raw_os_error(),
+                Some(WSAEMSGSIZE | WSAENETRESET | WSAECONNRESET)
+            )
     }
-    false
+    #[cfg(not(windows))]
+    {
+        kind_transient
+    }
 }
 
 /// The median round trip of a pass and the spread of the middle half of its

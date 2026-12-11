@@ -2,13 +2,17 @@
 layout: default
 title: "Phobos AlternateFLH-Feuerursprünge"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Phobos AlternateFLH-Feuerursprünge
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Dieses Merkmal ist in jedem Build enthalten. Ein Spiel verwendet es, wenn seine Regeln oder Art-Einträge einen Phobos-AlternateFLH-Schlüssel enthalten oder `[General] Phobos=yes` Phobos einschaltet; mit ausgeschaltetem Phobos bleibt der ursprüngliche Feuerursprung erhalten. Die Schlüssel wählen, ob ein alternativer Feueroffset dem Turm oder dem Rumpf folgt, ob ein Unit-Passagier aus den Ports seines oben offenen Transporters feuern darf, einen optionalen sechsten Port und einen Extraturm-Offset pro Burst für Unit-Typen.
+Dieses Merkmal ist in jedem Build enthalten. Ein Spiel verwendet es, wenn seine Regeln oder Art-Einträge einen Phobos-AlternateFLH-Schlüssel enthalten oder `[General] Phobos=yes` Phobos einschaltet; mit ausgeschaltetem Phobos bleibt der ursprüngliche Feuerursprung erhalten, mit einer Ausnahme unter „Reste“. Die Schlüssel wählen, ob ein alternativer Feueroffset dem Turm oder dem Rumpf folgt, ob ein Unit-Passagier aus den Ports seines oben offenen Transporters feuern darf, einen optionalen sechsten Port und einen Extraturm-Offset pro Burst für Unit-Typen.
 
 ```ini
 [General]                         ; rulesmd.ini
@@ -41,9 +45,9 @@ Mit eingeschaltetem Phobos verwendet auch eine reguläre Waffe (nicht negativer 
 
 ## `AlternateFLH5`, der sechste Port
 
-Der ursprüngliche Leser füllt `AlternateFLH0` bis `AlternateFLH4` für jeden Typ; jeder fehlende Eintrag verwendet die FLH der ersten Waffe, nicht null. `AlternateFLH5=` ist ein separater optionaler Eintrag: fehlt er, gibt es keinen sechsten Port; ein vorhandenes `0,0,0` ist ein echter sechster Port im Ursprung. Das Lesen des Schlüssels allein schaltet Phobos ein.
+Der ursprüngliche Leser füllt `AlternateFLH0` bis `AlternateFLH4` für jeden Typ; jeder fehlende Eintrag verwendet die FLH der ersten Waffe, nicht null. `AlternateFLH5=` ist ein separater optionaler Eintrag: fehlt er, gibt es keinen sechsten Port; ein vorhandenes `0,0,0` ist ein echter sechster Port im Ursprung. Das Lesen des Schlüssels allein schaltet Phobos ein. Phobos liest danach `AlternateFLH6`, `AlternateFLH7` und weitere, bis ein Schlüssel fehlt; VERA hört bei `AlternateFLH5` auf (siehe Reste).
 
-Ein oben offener Träger ordnet der Frachtposition `k` (einsbasiert vom Kopf aus) den Port `k-1` zu. Ein sechster Passagier fragt daher `AlternateFLH5`; eine Position nach dem sechsten hat keinen Phobos-Eintrag und bleibt bei der ursprünglichen Null-FLH. Der Port folgt derselben Turm-/Rumpf-Prüfung wie die Ports null bis vier.
+Ein oben offener Träger ordnet der Frachtposition `k` (einsbasiert vom Kopf aus) den Port `k-1` zu. Ein sechster Passagier fragt daher `AlternateFLH5`. In VERA bleibt eine Position nach dem sechsten bei der ursprünglichen Null-FLH; unter Phobos nimmt sie `AlternateFLH6` und weitere, wenn diese Schlüssel gelesen wurden. Der sechste Port folgt derselben Turm-/Rumpf-Prüfung wie die Ports null bis vier.
 
 ## `ExtraTurretCount`, `ExtraTurretOffsetN` und `BurstPerTurret`
 
@@ -65,7 +69,7 @@ Der Schlüssel wird ausschließlich aus dem Art-Abschnitt des **Transporters** g
 
 Ein Infantry-Passagier behält den Trägerport unabhängig von `AlternateFLH.ApplyVehicle`; das `AlternateFLH.OnTurret` des Trägers entscheidet weiterhin, ob dieser Port im Turm- oder Rumpfraum transformiert wird. Ein Aircraft-Passagier behält seine eigene FLH, weil Phobos diese Überschreibung nur auf `UnitClass` installiert. Das eigene `AlternateFLH.ApplyVehicle` eines Passagiers wird ignoriert.
 
-Ein Unit-Träger kann selbst Passagier eines oben offenen Transporters sein. Phobos ruft `pTransporter->GetFLH(-idx, ...)` auf, sodass die Suche über die eigene `UnitClass`-Überschreibung dieses Trägers weiterläuft. VERA folgt derselben Kette: zuerst der direkte Träger; wenn dieser ein Unit in einem anderen oben offenen Transporter ist und der äußere Träger `AlternateFLH.ApplyVehicle=yes` hat, geht sie zum äußeren Träger. Port, Position, Transformation und Ausrichtung stammen vom äußersten erlaubten Träger; die Zielausrichtung des Passagiers bleibt die des Passagiers. Ein äußeres `no` stoppt beim innersten Träger, der den Port erlaubt. Ein Infantry-Passagier rekursiert genauso, weil seine ursprüngliche GetFLH ebenfalls den Transporter fragt.
+Ein Unit-Träger kann selbst Passagier eines oben offenen Transporters sein. Phobos ruft `pTransporter->GetFLH(-idx, ...)` auf, sodass die Suche über die eigene `UnitClass`-Überschreibung dieses Trägers weiterläuft. VERA folgt derselben Kette: zuerst der direkte Träger; wenn dieser ein Unit in einem anderen oben offenen Transporter ist und der äußere Träger `AlternateFLH.ApplyVehicle=yes` hat, geht sie zum äußeren Träger. Die Suche betritt nie einen äußeren Träger mit `no`, auch wenn ein Träger weiter außen `yes` hat. Port, Position, Transformation und Ausrichtung stammen vom zuletzt betretenen Träger; die Zielausrichtung des Passagiers bleibt die des Passagiers. Ein Infantry-Passagier rekursiert genauso, weil seine ursprüngliche GetFLH ebenfalls den Transporter fragt.
 
 ## Burst-Parität
 
@@ -76,7 +80,7 @@ Mit eingeschaltetem Phobos überspringen der alternative Zweig und ein oben offe
 - `Ext/Techno/Hooks.Firing.cpp` installiert die `UnitClass`-GetFLH-Überschreibung (vtable `0x7F5D20`) und liest `AlternateFLH.ApplyVehicle` des Trägers; die Erweiterung des Passagiers wird nicht befragt.
 - Derselbe Hook liest den negativ indizierten `AlternateFLHs`-Eintrag, wendet `AlternateFLH.OnTurret` an, wählt `ExtraTurretOffsetN` über `turIdx` und überspringt die Burst-Parität. `TechnoClass_GetFLH` ist bei `0x6F3AEB` gehakt.
 - `Ext/UnitType/Body.cpp` liest die nummerierten Offsets und `BurstPerTurret` nur bei `ExtraTurretCount > 0`; `ApplyTurretOffsetUnit` wählt zwischen `TurretOffset` und `ExtraTurretOffsets[turIdx]`.
-- `Ext/TechnoType/Body.cpp` liest `AlternateFLH0` bis `AlternateFLH5`; die ersten fünf verwenden standardmäßig die FLH der ersten Waffe, der sechste wird nur bei vorhandenem Schlüssel angehängt.
+- `Ext/TechnoType/Body.cpp` liest immer `AlternateFLH0` bis `AlternateFLH4`, jeweils standardmäßig mit der FLH der ersten Waffe, und liest dann `AlternateFLH5`, `AlternateFLH6` und weitere, bis ein Schlüssel fehlt. Der GetFLH-Hook verwendet jeden gelesenen Eintrag.
 - `Ext/Techno/Body.Internal.cpp` ist `GetFLHAbsoluteCoords`: Die Turmmatrix wird nur bei `allowOnTurret && (pType->Turret || !isFoot)` angewendet, und der gewählte Multiturm-Offset wird vor dieser Transformation angewendet.
 - `InfantryClass::GetFLH @ 0x00523250` und `CargoClass::IndexOf @ 0x00473500` liefern den ursprünglichen oben offenen Port und die Frachtposition.
 
@@ -89,3 +93,8 @@ Mit eingeschaltetem Phobos überspringen der alternative Zweig und ein oben offe
 - `rules/ruleset/config_hash.rs` — die globalen und typspezifischen Werte im Phobos-Regeldigest.
 - `util/flh_transform.rs` — die dreiachsige Turmoffset-Transformation, gemeinsam für ursprüngliche X-Offsets und Phobos-`CoordStruct`-Offsets.
 - `sim/combat/fire_coord.rs` — Auswahl des alternativen Zweigs, Rumpfraum-Ausrichtung, sechster Port, Burst-/Turmauswahl, rekursiver oben offener Trägerport und die fokussierten Regressionstests.
+
+## Reste
+
+- VERA liest die alternativen Ports nur bis `AlternateFLH5`. Phobos liest außerdem `AlternateFLH6` und weitere, bis ein Schlüssel fehlt; unter Phobos feuert ein siebter oder späterer Passagier eines oben offenen Trägers, der den Trägerport nutzt (ein Infantry-Passagier oder ein Unit-Passagier, wenn der Träger `AlternateFLH.ApplyVehicle=yes` hat), daher aus diesen Ports, in VERA behält er die ursprüngliche Null-FLH.
+- Mit ausgeschaltetem Phobos beantwortet VERA Port 5 weiterhin aus einem gesetzten `AlternateFLH5`, zum Beispiel für einen sechsten Infantry-Passagier eines oben offenen Trägers. Das ursprüngliche gamemd hat keinen sechsten Port und verwendet dort die Null-FLH. Das geschieht nur mit `[General] Phobos=no` oder ausgeschalteter Starteinstellung, da der Schlüssel Phobos sonst einschaltet.

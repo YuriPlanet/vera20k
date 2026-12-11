@@ -26,7 +26,7 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         abort(state, Some("VERA:CampaignStageUnavailable"));
         return;
     }
-    let _ = super::sim_tick::flush_replay_log(state);
+    let _ = super::sim_tick_driver::flush_replay_log(state);
     App::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
     state.frontend.screen = GameScreen::MainMenu;
     state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
@@ -179,7 +179,10 @@ pub(crate) fn receive(
     signal: Signal,
     receipt: Option<GlobalMessage>,
 ) {
-    let from_host = crate::app::lan_service::campaign_host_source(match_state) == Some(source);
+    let from_host = crate::app::lan_service::campaign_host_source(
+        match_state.lan_service.as_ref(),
+        &match_state.session,
+    ) == Some(source);
     let relay_retry_delta = relay_retry_delta(
         match_state.session.network_return_context(),
         match_state.live_network.as_ref(),
@@ -275,7 +278,13 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         return;
     }
     if let Some(CampaignControlSend::Queued(batch)) =
-        crate::app::lan_service::send_campaign_control(&mut state.match_state, &peers, signal)
+        crate::app::lan_service::send_campaign_control(
+            state.match_state.lan_service.as_mut(),
+            state.match_state.live_network.as_mut(),
+            &state.match_state.session,
+            &peers,
+            signal,
+        )
     {
         state
             .match_state
@@ -297,7 +306,10 @@ fn recipients(
             .filter(|&source| source != local)
             .collect()
     } else {
-        crate::app::lan_service::campaign_host_source(match_state)
+        crate::app::lan_service::campaign_host_source(
+            match_state.lan_service.as_ref(),
+            &match_state.session,
+        )
             .into_iter()
             .collect()
     }
@@ -307,7 +319,9 @@ fn abort(state: &mut AppState, notice: Option<&str>) {
     if let Some(local) = super::network_match::local_source(&state.match_state.session) {
         let peers = recipients(&state.match_state, local);
         let _ = crate::app::lan_service::send_campaign_control(
-            &mut state.match_state,
+            state.match_state.lan_service.as_mut(),
+            state.match_state.live_network.as_mut(),
+            &state.match_state.session,
             &peers,
             Signal::StageAbort,
         );
@@ -335,9 +349,11 @@ fn commit(state: &mut AppState, now_ms: u64) {
             .match_state
             .session
             .take_campaign_stage_receipts(now_ms);
-        if let Err(error) =
-            crate::app::lan_service::advance_campaign_transport(&mut state.match_state, receipts)
-        {
+        if let Err(error) = crate::app::lan_service::advance_campaign_transport(
+            state.match_state.lan_service.as_mut(),
+            &mut state.match_state.live_network,
+            receipts,
+        ) {
             log::warn!("Cannot advance LAN campaign transport: {error:#}");
             abort(state, Some("VERA:CampaignStageUnavailable"));
             return;
@@ -364,7 +380,7 @@ fn commit(state: &mut AppState, now_ms: u64) {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
     use crate::net::live_commands::{LiveCommandMode, StartupAgreement};

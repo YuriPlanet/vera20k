@@ -3870,6 +3870,21 @@ fn fireat_tail(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
+    /// [`fireat_tail`]: the FireOnce release after a launch.
+    pub fn fireat_tail_for_test(
+        &mut self,
+        rules: &RuleSet,
+        snap: &AttackerSnapshot,
+        weapon: &WeaponType,
+        bullet: Option<u64>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        fireat_tail(self, rules, snap, weapon, bullet, effects);
+    }
+}
+
 /// What a firer shoots this frame, and its infantry fire latch: a building's
 /// request carries the target its visit fired at ([`super::BuildingShot`]);
 /// any other firer fires at its live target, the Target (`+0x2B4`) that
@@ -4683,10 +4698,6 @@ mod house_firepower_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "reveal_on_fire_tests.rs"]
 mod reveal_on_fire_tests;
-
-#[cfg(all(test, tests_sim_combat_d_z))]
-#[path = "fire_once_tests.rs"]
-mod fire_once_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "latched_choice_tests.rs"]

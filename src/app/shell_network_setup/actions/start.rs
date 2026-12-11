@@ -99,7 +99,7 @@ pub(super) fn request_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -125,7 +125,7 @@ pub(super) fn request_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -152,7 +152,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -189,7 +189,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -208,7 +208,7 @@ pub(super) fn request_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -226,7 +226,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -248,7 +248,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -299,7 +299,7 @@ pub(super) fn request_start(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -322,7 +322,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -359,7 +359,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -378,7 +378,7 @@ pub(super) fn request_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -392,7 +392,10 @@ pub(super) fn request_start(
         .expect("validated setup")
         .clone();
     if !wol {
-        crate::app::lan_service::prepare_host_timing(match_state)?;
+        crate::app::lan_service::prepare_host_timing(
+            match_state.lan_service.as_mut(),
+            &mut match_state.session,
+        )?;
     }
     let max_ahead_frames = if wol {
         // Start Game Now derives WOL timing after OnGameStart.
@@ -443,7 +446,7 @@ pub(super) fn request_start(
         .clone();
     let banned = crate::app::shell_network_setup::bans::banned_countries(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         launch.options.bans,
     );
     let resolved = frontend
@@ -533,7 +536,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -557,7 +560,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -583,7 +586,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -603,7 +606,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -625,7 +628,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -657,14 +660,17 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
         ) {
             return Ok(());
         }
-        crate::app::lan_service::prepare_host_timing(match_state)?;
+        crate::app::lan_service::prepare_host_timing(
+            match_state.lan_service.as_mut(),
+            &mut match_state.session,
+        )?;
         let session = &match_state.session;
         let seed = session
             .network_start_seed()
@@ -737,7 +743,10 @@ pub(crate) fn begin_external_lan_go(
             .is_some_and(|protocol| !protocol.locked),
         "setup is locked"
     );
-    crate::app::lan_service::prepare_host_timing(match_state)?;
+    crate::app::lan_service::prepare_host_timing(
+            match_state.lan_service.as_mut(),
+            &mut match_state.session,
+        )?;
     let max_ahead_frames = match_state
         .session
         .network_max_ahead_frames()
@@ -885,7 +894,7 @@ fn mode_start(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
