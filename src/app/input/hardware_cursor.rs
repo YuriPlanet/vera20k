@@ -21,11 +21,10 @@
 
 use crate::app::PlatformState;
 use crate::app::input::state::MatchInputState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::platform::hardware_cursor::{Shape, Shown};
-pub(crate) use crate::app::state::platform::hardware_cursor::{CursorFrame, HardwareCursor};
-use crate::app::types::CursorId;
+pub(crate) use crate::app::state::platform::hardware_cursor::{
+    CursorFrame, HardwareCursor, Shape, Shown,
+};
 use crate::ui::game_screen::GameScreen;
 
 pub(crate) fn takes_shell_cursor(
@@ -69,42 +68,10 @@ fn pointer_is_on_cursor(pointer: (f32, f32), cursor: (f32, f32), scale: f32) -> 
     (pointer.0 - cursor.0).abs() <= slack && (pointer.1 - cursor.1).abs() <= slack
 }
 
-fn zoom_scale(renderer: &RendererState, screen: &GameScreen) -> f32 {
+pub(crate) fn zoom_scale(renderer: &RendererState, screen: &GameScreen) -> f32 {
     renderer
         .tactical_zoom(screen)
         .map_or(1.0, |zoom| zoom.scale())
-}
-
-/// After a draw, put what it settled on at the pointer: the shape it offered,
-/// else the `arrow`, else nothing.
-pub(crate) fn show(
-    platform: &mut PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    match_state: &MatchState,
-    menu_cursor_scale: f32,
-    run: &dyn crate::app::RunHost,
-    arrow: bool,
-) {
-    let offered = platform.hardware_cursor.take_offer();
-    let next = match offered
-        .filter(|offer| offer.on_plane && !arrow)
-        .and_then(|offer| {
-            prepare_image(
-                platform,
-                renderer,
-                screen,
-                match_state,
-                menu_cursor_scale,
-                run,
-                offer.frame,
-            )
-        }) {
-        Some(shape) => Shown::Game(shape),
-        None if arrow => Shown::Arrow,
-        None => Shown::Hidden,
-    };
-    HardwareCursor::apply(platform, next);
 }
 
 /// The window went to the background and may draw no frame that would give
@@ -119,39 +86,6 @@ pub(crate) fn hide_game_cursor(platform: &mut PlatformState) {
     if platform.hardware_cursor.showing_game() {
         HardwareCursor::apply(platform, Shown::Hidden);
     }
-}
-
-/// The offered frame at the window's current size, made on its
-/// first use. `None` leaves this draw without a cursor and the next ones with
-/// the sprite.
-fn prepare_image(
-    platform: &mut PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    match_state: &MatchState,
-    menu_cursor_scale: f32,
-    run: &dyn crate::app::RunHost,
-    offered: CursorFrame,
-) -> Option<Shape> {
-    let scale = menu_cursor_scale * zoom_scale(renderer, screen);
-    let backing = platform.window.scale_factor();
-    let presentation = &match_state.match_presentation;
-    let (art, id, frame) = match offered {
-        CursorFrame::Shell => (presentation.shell_cursor()?, CursorId::Default, 0),
-        CursorFrame::Battlefield(id, frame) => (presentation.software_cursor.as_ref()?, id, frame),
-    };
-    let shape = Shape {
-        id,
-        frame,
-        art: art.art_id(),
-        scale: scale.to_bits(),
-        backing: backing.to_bits(),
-    };
-    let cursor = &mut platform.hardware_cursor;
-    if cursor.has_image(shape) {
-        return Some(shape);
-    }
-    cursor.register_image(run.event_loop(), shape, art.os_image(id, frame, scale), backing)
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

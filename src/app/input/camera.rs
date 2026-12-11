@@ -1940,7 +1940,7 @@ pub(crate) fn apply_touch_pinch(
     // the battlefield: fingers on the sidebar, its panels or a black bar
     // beside the frame leave the map.
     if match_state.paused()
-        || crate::app::input::campaign_input::is_locked(match_state)
+        || match_state.is_input_locked()
         || match_state.match_presentation.in_game_menu.is_open()
         || !pinch_starts_on_battlefield(
             zoom,
@@ -3225,6 +3225,23 @@ pub(crate) fn screen_point_to_world(
     )
 }
 
+/// Narrow-borrow form of [`screen_point_to_world_cell`] (`Layer::Input`).
+pub(crate) fn screen_point_to_world_cell_in_sim(
+    input: &MatchInputState,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    screen_x: f32,
+    screen_y: f32,
+) -> (u16, u16) {
+    let (world_x, world_y) = screen_point_to_world(input, screen_x, screen_y);
+    crate::app::match_runtime::sim_tick::world_point_to_cell(
+        world_x,
+        world_y,
+        sim_runtime
+            .runtime()
+            .and_then(|rt| crate::app::match_runtime::sim_tick::tactical_cells(&rt.simulation)),
+    )
+}
+
 /// Shared owner for screen-space cursor -> map-cell resolution in the app layer.
 ///
 /// This is the entry point UI/input code should use when starting from screen
@@ -3234,14 +3251,7 @@ pub(crate) fn screen_point_to_world_cell(
     screen_x: f32,
     screen_y: f32,
 ) -> (u16, u16) {
-    let (world_x, world_y) = screen_point_to_world(&match_state.input, screen_x, screen_y);
-    crate::app::match_runtime::sim_tick::world_point_to_cell(
-        world_x,
-        world_y,
-        match_state
-            .sim_view()
-            .and_then(|view| crate::app::match_runtime::sim_tick::tactical_cells(view.simulation())),
-    )
+    screen_point_to_world_cell_in_sim(&match_state.input, &match_state.sim_runtime, screen_x, screen_y)
 }
 
 /// Re-centre the foundation ([`crate::app::match_runtime::sim_tick::FoundationCentre`])

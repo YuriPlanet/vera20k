@@ -83,7 +83,7 @@ pub(crate) fn sidebar_scroll_command(
     settings: &RetailOptionsProfile,
     action: WheelAction,
 ) {
-    if crate::app::input::campaign_input::is_locked(match_state) {
+    if match_state.is_input_locked() {
         return;
     }
     // VERA `PerFactoryQueues=yes`: a notch over the bottom bar scrolls it.
@@ -188,7 +188,7 @@ pub(crate) fn sidebar_cameo_wheel(
     action: WheelAction,
 ) -> bool {
     if !settings.scroll_wheel_queue()
-        || crate::app::input::campaign_input::is_locked(match_state)
+        || match_state.is_input_locked()
         || crate::app::input::layout_edit::active(&match_state.match_presentation)
     {
         return false;
@@ -965,7 +965,7 @@ fn apply_sidebar_action_inner(
     settings: &mut RetailOptionsProfile,
     action: SidebarAction,
 ) {
-    if crate::app::input::campaign_input::is_locked(match_state) {
+    if match_state.is_input_locked() {
         return;
     }
     match action {

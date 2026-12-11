@@ -7,7 +7,6 @@
 //! usual message, which `LiveLanCapture::after_present` fails on.
 
 use super::*;
-use crate::app::match_runtime::watching;
 use winit::event::MouseButton;
 
 /// Frames the watcher must play once it has caught up.
@@ -292,7 +291,7 @@ impl LiveRoundFlow {
         frame: u32,
     ) -> Result<()> {
         ensure!(
-            frontend.screen == GameScreen::InGame && watching::active(match_state),
+            frontend.screen == GameScreen::InGame && match_state.is_watching(),
             "the watched match ended {} frames after its catch-up, before {FRAMES_AFTER_CATCH_UP}",
             run.frames_after
         );
@@ -310,7 +309,7 @@ impl LiveRoundFlow {
             );
         }
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
-        if watching::catching_up(match_state, now_ms) {
+        if match_state.watcher_catching_up(now_ms) {
             if !run.catch_up_seen || run.caught_up_frame.is_some() {
                 self.record(frame, &format!("Catching up at native frame {native}"));
             }
@@ -436,7 +435,7 @@ impl LiveRoundFlow {
             }
             return Ok(());
         }
-        watching::mouse(
+        crate::app::input_driver::watching_mouse(
             platform,
             renderer,
             frontend,
@@ -615,7 +614,7 @@ fn begin_pan(
         "the resting pointer is off the battlefield"
     );
     let from = (match_state.input.camera_x, match_state.input.camera_y);
-    watching::mouse(
+    crate::app::input_driver::watching_mouse(
         platform,
         renderer,
         frontend,
@@ -642,12 +641,12 @@ fn press(
     code: KeyCode,
 ) -> Result<()> {
     ensure!(
-        frontend.screen == GameScreen::InGame && watching::active(match_state),
+        frontend.screen == GameScreen::InGame && match_state.is_watching(),
         "{code:?} reached no watched match"
     );
     for pressed in [true, false] {
         ensure!(
-            watching::key(
+            crate::app::input_driver::watching_key(
                 platform,
                 match_state,
                 rules_source,

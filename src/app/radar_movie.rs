@@ -435,12 +435,11 @@ fn wind_down_retired(
         false,
     );
     if let Some(input) = pause {
-        crate::app::input::campaign_input::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,
@@ -627,12 +626,11 @@ fn play_head(
         .radar_movies
         .set_scenario_pause(pause)
     {
-        crate::app::input::campaign_input::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,
@@ -761,12 +759,11 @@ fn play_head(
             );
         }
         if let Some(input) = service {
-            crate::app::input::campaign_input::apply_pause_service(
+            match_state.apply_pause_service(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
                 process_assets,
@@ -877,12 +874,11 @@ pub(crate) fn retire(
         radar.retire_movies();
     }
     if held {
-        crate::app::input::campaign_input::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,

@@ -169,12 +169,9 @@ pub(crate) fn commit_prepared_load(
             )
         });
     // Load rearms614; reapply physical audio without a new pause acquisition.
-    crate::app::input::campaign_input::resume_pause(
-        &state.frontend.screen,
-        &mut state.match_state,
-        &mut state.audio,
-        wall_ms,
-    );
+    state
+        .match_state
+        .resume_pause(&state.frontend.screen, &mut state.audio, wall_ms);
     state.match_state.sandbox_full_visibility = false;
     let runtime = state
         .match_state

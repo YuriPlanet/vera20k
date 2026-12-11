@@ -622,7 +622,7 @@ impl App {
             Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
         if was_open != will_be_open {
-            let locked = crate::app::input::campaign_input::is_locked(match_state);
+            let locked = match_state.is_input_locked();
             let cursor = &mut match_state.input.cursor_visibility;
             if will_be_open {
                 cursor.show_for_menus();

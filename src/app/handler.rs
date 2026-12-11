@@ -2294,7 +2294,7 @@ impl App {
             }
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield
                 if !state.match_state.paused()
-                    && !crate::app::input::campaign_input::is_locked(&state.match_state) =>
+                    && !state.match_state.is_input_locked() =>
             {
                 if crate::app::presentation::super_timers::wheel(
                     &state.platform,
@@ -3088,8 +3088,7 @@ impl ApplicationHandler for App {
         // view.
         let replay = state.match_state.match_diagnostics.is_replay_playback();
         let in_game = state.frontend.screen == GameScreen::InGame;
-        let watching =
-            !replay && in_game && crate::app::match_runtime::watching::active(&state.match_state);
+        let watching = !replay && in_game && state.match_state.is_watching();
         let replay_observer = replay && in_game && state.frontend.replays.playing();
         let observer_mouse = watching || replay_observer;
         if replay || watching {
@@ -3132,7 +3131,7 @@ impl ApplicationHandler for App {
                                 event_loop.exit();
                             }
                         } else if watching
-                            && crate::app::match_runtime::watching::key(
+                            && crate::app::input_driver::watching_key(
                                 &state.platform,
                                 &mut state.match_state,
                                 rules_source,
@@ -3223,7 +3222,7 @@ impl ApplicationHandler for App {
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
-                        crate::app::match_runtime::watching::mouse(
+                        crate::app::input_driver::watching_mouse(
                             &state.platform,
                             &mut state.renderer,
                             &state.frontend,

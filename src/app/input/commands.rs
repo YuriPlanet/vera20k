@@ -1473,25 +1473,83 @@ pub(crate) fn roundtrip_ordinary_local_megamission(
     }
 }
 
-/// Queue one ordinary deterministic command and return its actual execute tick.
-///
-/// Tactical certification records this raw issue ordinal. Offline input does
-/// not pre-delay the envelope; the next ordinary command drain admits it.
-/// Network transfer overwrites the stamp with its negotiated ahead frame.
-pub(crate) fn try_schedule_command(
-    match_state: &mut MatchState,
+/// Narrow borrowed command-scheduling bus (`Layer::Input`): owns only the
+/// disjoint handles needed to submit commands into `SimHost` and post
+/// backpressure feedback into `MatchMessagesState`.
+pub(crate) struct CommandBus<'a> {
+    pub(crate) sim_runtime: &'a mut SimHost,
+    pub(crate) match_diagnostics: &'a crate::app::match_diagnostics::MatchDiagnosticsState,
+    pub(crate) live_network: Option<&'a crate::net::live_commands::LiveCommandSession>,
+    pub(crate) messages: &'a mut crate::app::input::messages::MatchMessagesState,
+    pub(crate) message_env: crate::app::input::messages::MessageEnv<'a>,
+}
+
+impl<'a> CommandBus<'a> {
+    pub(crate) fn rules(&self) -> Option<&crate::rules::ruleset::RuleSet> {
+        self.message_env.active_rules(self.sim_runtime)
+    }
+
+    pub(crate) fn local_owner(&self) -> Option<String> {
+        self.sim_runtime.local_player_owner().map(str::to_owned)
+    }
+
+    pub(crate) fn command_owner(&self) -> Option<String> {
+        preferred_command_owner(self.sim_runtime)
+    }
+
+    pub(crate) fn message_ctx(&mut self) -> crate::app::input::messages::MessageCtx<'_> {
+        self.message_env.ctx(self.sim_runtime, self.messages)
+    }
+
+    pub(crate) fn try_schedule(&mut self, owner: &str, payload: Command) -> Option<u64> {
+        try_schedule_command_parts(
+            self.sim_runtime,
+            self.match_diagnostics,
+            self.live_network,
+            owner,
+            payload,
+        )
+    }
+
+    pub(crate) fn schedule(&mut self, sounds: &mut UiSounds, owner: &str, payload: Command) {
+        if self.try_schedule(owner, payload).is_none()
+            && self
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.available_local_command_slots() == 0)
+        {
+            let mut ctx = self.message_ctx();
+            super::messages::post_command_backpressure(&mut ctx, sounds);
+        }
+    }
+
+    pub(crate) fn has_selection_capacity(&mut self, sounds: &mut UiSounds, count: usize) -> bool {
+        let blocked = self
+            .sim_runtime
+            .runtime()
+            .is_some_and(|runtime| count > runtime.simulation.available_local_command_slots());
+        if blocked {
+            let mut ctx = self.message_ctx();
+            super::messages::post_command_backpressure(&mut ctx, sounds);
+        }
+        !blocked
+    }
+}
+
+/// Queue one ordinary deterministic command using narrow borrows (`Layer::Input`).
+pub(crate) fn try_schedule_command_parts(
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &crate::app::match_diagnostics::MatchDiagnosticsState,
+    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
     owner: &str,
     payload: Command,
 ) -> Option<u64> {
-    if match_state.match_diagnostics.is_replay_playback() {
+    if match_diagnostics.is_replay_playback() {
         return None;
     }
     // The relay owns a fixed match clock. Native connection/speed controls
     // cannot independently retime this negotiated command timeline.
-    if match_state
-        .live_network
-        .as_ref()
-        .is_some_and(|live| live.uses_sequenced_lockstep())
+    if live_network.is_some_and(|live| live.uses_sequenced_lockstep())
         && matches!(
             payload,
             Command::SetGameSpeed { .. }
@@ -1502,7 +1560,7 @@ pub(crate) fn try_schedule_command(
     {
         return None;
     }
-    let runtime = match_state.sim_runtime.write_sim(SimWrite::Command)?;
+    let runtime = sim_runtime.write_sim(SimWrite::Command)?;
     let sim = &runtime.simulation;
     let command_owner = if sim.session().has_custom_control_grants() {
         sim.control_projection()
@@ -1519,6 +1577,40 @@ pub(crate) fn try_schedule_command(
     )
 }
 
+/// Queue one ordinary deterministic command and return its actual execute tick.
+///
+/// Tactical certification records this raw issue ordinal. Offline input does
+/// not pre-delay the envelope; the next ordinary command drain admits it.
+/// Network transfer overwrites the stamp with its negotiated ahead frame.
+pub(crate) fn try_schedule_command(
+    match_state: &mut MatchState,
+    owner: &str,
+    payload: Command,
+) -> Option<u64> {
+    try_schedule_command_parts(
+        &mut match_state.sim_runtime,
+        &match_state.match_diagnostics,
+        match_state.live_network.as_ref(),
+        owner,
+        payload,
+    )
+}
+
+/// Narrow-borrow form of [`command_executed_by`].
+pub(crate) fn command_executed_by_parts(
+    sim_runtime: &SimHost,
+    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    now: u64,
+) -> u64 {
+    executed_by(
+        now,
+        live_network.and_then(|live| live.relay_head_frame()),
+        sim_runtime
+            .runtime()
+            .and_then(|runtime| runtime.simulation.session().network_max_ahead_frames()),
+    )
+}
+
 /// Frames past the relay's head, or past MaxAhead, that a command sent now
 /// may still take to execute: its trip to the relay and back.
 const EXECUTE_MARGIN: u64 = 90;
@@ -1530,16 +1622,10 @@ const EXECUTE_MARGIN: u64 = 90;
 /// match's lockstep puts it up to MaxAhead frames past now. A VERA helper
 /// that sends a toggle waits for this before it sends another.
 pub(crate) fn command_executed_by(match_state: &MatchState, now: u64) -> u64 {
-    executed_by(
+    command_executed_by_parts(
+        &match_state.sim_runtime,
+        match_state.live_network.as_ref(),
         now,
-        match_state
-            .live_network
-            .as_ref()
-            .and_then(|live| live.relay_head_frame()),
-        match_state
-            .sim_runtime
-            .runtime()
-            .and_then(|runtime| runtime.simulation.session().network_max_ahead_frames()),
     )
 }
 

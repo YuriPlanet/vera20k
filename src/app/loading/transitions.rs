@@ -1173,7 +1173,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::match_runtime::watching::begin_replay_observer_view(
+                crate::app::input_driver::begin_replay_observer_view(
                     &state.platform,
                     &mut state.match_state,
                     rules_source,
@@ -1270,14 +1270,14 @@ fn install_watcher(
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     external_launch: bool,
 ) {
-    if !crate::app::match_runtime::watching::active(match_state) {
+    if !match_state.is_watching() {
         return;
     }
     if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
         runtime.simulation.install_watcher();
     }
     if external_launch {
-        crate::app::match_runtime::watching::begin_on_observers_view(
+        crate::app::input_driver::begin_watching_on_observers_view(
             platform,
             match_state,
             rules_source,

@@ -900,7 +900,7 @@ pub(crate) fn build_sidebar_cameo_instances(
     let hovered_slot = hovered_cameo_slot(
         crate::app::input::chrome_input::hovered_cameo(&match_state.match_presentation),
         view.items.len(),
-        crate::app::input::campaign_input::is_locked(match_state),
+        match_state.is_input_locked(),
     );
     // SetSidebarTextColor72F440 writes B0FA1C, which Draw packs at 6A9A4F.
     // The layout's `[Cameos] LabelColor=`, by default the side text colour.

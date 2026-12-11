@@ -179,8 +179,11 @@ pub(crate) fn answer_kept_questions(
         settings,
         &targets,
     );
-    crate::app::input::ferry::armed_click_accepted(match_state);
-    crate::app::input::guard_zone::armed_click_accepted(match_state);
+    crate::app::input::ferry::armed_click_accepted(&match_state.input, &match_state.sim_runtime);
+    crate::app::input::guard_zone::armed_click_accepted(
+        &match_state.input,
+        &match_state.sim_runtime,
+    );
     crate::app::input::planning_mode::hover_node(
         platform,
         renderer,
@@ -471,7 +474,10 @@ fn find_cursor_feedback_kind(
     // waypoint key held the click is a waypoint: the Move cursor, or its
     // refusal on a cell no selected transport can move to.
     if match_state.input.ferry.armed() {
-        let refused = crate::app::input::ferry::armed_click_accepted(match_state) == Some(false);
+        let refused = crate::app::input::ferry::armed_click_accepted(
+            &match_state.input,
+            &match_state.sim_runtime,
+        ) == Some(false);
         let waypoint = match_state.input.ferry.waypoint_click();
         return Some(match (waypoint, refused) {
             (true, false) => CursorFeedbackKind::Move,
@@ -483,8 +489,10 @@ fn find_cursor_feedback_kind(
     // VERA guard zone: the armed area click shows the guard-area cursor, or
     // its refusal outside the playfield.
     if match_state.input.guard_zone.armed() {
-        let refused =
-            crate::app::input::guard_zone::armed_click_accepted(match_state) == Some(false);
+        let refused = crate::app::input::guard_zone::armed_click_accepted(
+            &match_state.input,
+            &match_state.sim_runtime,
+        ) == Some(false);
         return Some(if refused {
             CursorFeedbackKind::Invalid
         } else {

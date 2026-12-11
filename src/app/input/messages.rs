@@ -17,6 +17,87 @@ use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::ui::game_screen::GameScreen;
 
+/// Shared read-only environment for constructing a [`MessageCtx`] once the
+/// caller finishes borrowing `&mut SimHost` (`Layer::Messages`).
+#[derive(Clone, Copy)]
+pub(crate) struct MessageEnv<'a> {
+    pub(crate) bit_font: &'a crate::render::bit_font::BitFont,
+    pub(crate) rules_source: crate::app::shell_rules::RulesSource,
+    pub(crate) shell_rules: &'a crate::app::shell_rules::ShellRules,
+    pub(crate) house_colors: &'a crate::map::houses::HouseColorMap,
+    pub(crate) now_ms: u64,
+    pub(crate) lane: crate::app::presentation::sidebar_surface::MessageLaneView,
+    pub(crate) detailed_eva_text: bool,
+}
+
+impl<'a> MessageEnv<'a> {
+    pub(crate) fn from_parts(
+        platform: &PlatformState,
+        renderer: &'a RendererState,
+        diag: &DiagnosticsState,
+        screen: &GameScreen,
+        scroll_text: bool,
+        sidebar_layout_spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+        match_diagnostics: &crate::app::match_diagnostics::MatchDiagnosticsState,
+        sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+        house_colors: &'a crate::map::houses::HouseColorMap,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &RetailOptionsProfile,
+    ) -> Self {
+        Self {
+            bit_font: &renderer.bit_font,
+            rules_source,
+            shell_rules,
+            house_colors,
+            now_ms: match_diagnostics.presentation_now_ms(diag, sim_runtime),
+            lane: crate::app::presentation::sidebar_surface::message_lane_view(
+                platform,
+                renderer,
+                screen,
+                sidebar_layout_spec,
+                settings,
+                scroll_text,
+            ),
+            detailed_eva_text: settings.detailed_eva_text(),
+        }
+    }
+
+    pub(crate) fn active_rules<'b>(
+        &self,
+        sim_runtime: &'b crate::app::match_runtime::sim_host::SimHost,
+    ) -> Option<&'b crate::rules::ruleset::RuleSet>
+    where
+        'a: 'b,
+    {
+        crate::app::shell_rules::active_rules(
+            self.rules_source,
+            self.shell_rules,
+            sim_runtime.rules(),
+        )
+    }
+
+    pub(crate) fn ctx<'b>(
+        self,
+        sim_runtime: &'b crate::app::match_runtime::sim_host::SimHost,
+        messages: &'b mut MatchMessagesState,
+    ) -> MessageCtx<'b>
+    where
+        'a: 'b,
+    {
+        MessageCtx {
+            messages,
+            bit_font: self.bit_font,
+            sim_runtime,
+            rules: self.active_rules(sim_runtime),
+            house_colors: self.house_colors,
+            now_ms: self.now_ms,
+            lane: self.lane,
+            detailed_eva_text: self.detailed_eva_text,
+        }
+    }
+}
+
 /// Borrowed context for posting and updating in-match messages (`Layer::Messages`).
 pub(crate) struct MessageCtx<'a> {
     pub(crate) messages: &'a mut MatchMessagesState,

@@ -74,7 +74,7 @@ pub(crate) fn handle_type_select_key_edge(
     element_state: ElementState,
     repeat: bool,
 ) -> bool {
-    if crate::app::input::campaign_input::is_locked(match_state) {
+    if match_state.is_input_locked() {
         return false;
     }
     let is_type_select = resolution == HotkeyResolution::Command(HotkeyCommand::TypeSelect);
@@ -234,7 +234,7 @@ fn handle_hotkey_pressed_inner(
     resolution: HotkeyResolution,
     physical_code: winit::keyboard::KeyCode,
 ) {
-    if crate::app::input::campaign_input::is_locked(&state.match_state)
+    if state.match_state.is_input_locked()
         && resolution != HotkeyResolution::Command(HotkeyCommand::Options)
     {
         return;
@@ -421,7 +421,7 @@ fn select_sidebar_tab_command(
     settings: &RetailOptionsProfile,
     index: i32,
 ) {
-    if crate::app::input::campaign_input::is_locked(match_state) {
+    if match_state.is_input_locked() {
         return;
     }
     // The experimental six tabs: 3, 4 and 5 are Vehicles, Aircraft and Naval.
@@ -1314,9 +1314,15 @@ fn dispatch_retail_hotkey(
             );
         }
         // VERA: the next left click names the drop spot.
-        HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(match_state),
+        HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(
+            &mut match_state.input,
+            &match_state.sim_runtime,
+        ),
         // VERA: the next left click names the guard zone (ground defense / air patrol).
-        HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(match_state),
+        HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(
+            &mut match_state.input,
+            &match_state.sim_runtime,
+        ),
         // VERA: the selected factories take turns being primary; with
         // `PerFactoryQueues=yes` there is no primary factory.
         HotkeyCommand::RotatePrimary
@@ -1783,7 +1789,7 @@ pub(crate) fn dispatch_command_bar(
     command: usize,
     right: bool,
 ) {
-    if crate::app::input::campaign_input::is_locked(match_state) {
+    if match_state.is_input_locked() {
         return;
     }
     let action = match command {
@@ -1928,7 +1934,7 @@ pub(crate) fn dispatch_command_bar(
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) {
-    if crate::app::input::campaign_input::is_locked(&state.match_state) {
+    if state.match_state.is_input_locked() {
         return;
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(

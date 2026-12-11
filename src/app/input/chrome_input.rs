@@ -1030,7 +1030,7 @@ pub(crate) fn mouse_button(
     pressed: bool,
 ) -> ChromeRoute {
     let replay = state.frontend.replays.playing();
-    if !replay && crate::app::input::campaign_input::is_locked(&state.match_state) {
+    if !replay && state.match_state.is_input_locked() {
         return ChromeRoute::Consumed;
     }
     // VERA's radar order owns one button. The retail gadget's sticky byte
@@ -1212,7 +1212,7 @@ pub(crate) fn refresh_pointer(
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
-    if !crate::app::input::campaign_input::is_locked(match_state) {
+    if !match_state.is_input_locked() {
         sync(
             platform,
             renderer,

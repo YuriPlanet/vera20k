@@ -856,6 +856,7 @@ impl PassByWindow {
 mod tests {
     use super::*;
     use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::components::Position;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::LocomotorState;
 

@@ -508,10 +508,8 @@ fn catching_up(match_state: &MatchState) -> bool {
         .live_network
         .as_ref()
         .is_some_and(|live| live.restoring_match())
-        || crate::app::match_runtime::watching::catching_up(
-            match_state,
-            crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
-        )
+        || match_state
+            .watcher_catching_up(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32)
 }
 
 /// This player's view (RFC 10, "Client reads"). A watcher is a spectator
@@ -526,10 +524,8 @@ fn viewer(state: &AppState) -> Viewer {
     if state.frontend.replays.playing() {
         return spectator(true);
     }
-    if crate::app::match_runtime::watching::active(&state.match_state) {
-        return spectator(crate::app::match_runtime::watching::whole_map(
-            &state.match_state,
-        ));
+    if state.match_state.is_watching() {
+        return spectator(state.match_state.watching_whole_map());
     }
     let Some(runtime) = state.match_state.sim_runtime.runtime() else {
         return spectator(false);

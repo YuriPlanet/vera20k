@@ -200,7 +200,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // docs/en/spawn.md "Watching": a launcher's watcher is none of the players,
     // so the House it stands in deciding ends the watch with no verdict or
     // score page of that player's, and its launch with no result.
-    if state.external_launch.is_external() && super::watching::active(&state.match_state) {
+    if state.external_launch.is_external() && state.match_state.is_watching() {
         log::info!("The watched match is decided; the watcher leaves it");
         crate::app::App::leave_network_wait_to_main_menu(state);
         return;
@@ -1106,12 +1106,11 @@ fn advance_in_game_runtime_mode(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::campaign_input::poll_pause(
+        state.match_state.poll_pause(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1771,7 +1770,7 @@ fn after_simulation_pass<R>(
         .sidebar_projection
         .view()
         .is_some()
-        && !crate::app::input::campaign_input::is_locked(match_state)
+        && !match_state.is_input_locked()
     {
         crate::app::presentation::sidebar_render::republish_sidebar_projection(
             platform,
@@ -3343,12 +3342,29 @@ fn finish_simulation_frame(
             );
             // VERA ferry: the routes' orders, as ordinary input for a later
             // frame.
-            crate::app::input::ferry::frame_pass(&mut state.match_state);
+            crate::app::input::ferry::frame_pass(
+                &mut state.match_state.input,
+                &mut state.match_state.sim_runtime,
+                &state.match_state.match_diagnostics,
+                state.match_state.live_network.as_ref(),
+            );
             // VERA guard zone: ground area defense and air patrol/rearm orders.
-            crate::app::input::guard_zone::frame_pass(&mut state.match_state);
+            crate::app::input::guard_zone::frame_pass(
+                &mut state.match_state.input,
+                &mut state.match_state.sim_runtime,
+                &state.match_state.match_diagnostics,
+                state.match_state.live_network.as_ref(),
+            );
             // VERA Auto Repair: Repair orders for damaged buildings, the same
             // way.
-            crate::app::input::auto_repair::frame_pass(&mut state.match_state, &state.settings);
+            crate::app::input::auto_repair::frame_pass(
+                &mut state.match_state.input,
+                &mut state.match_state.sim_runtime,
+                &mut state.match_state.match_audio,
+                &state.match_state.match_diagnostics,
+                state.match_state.live_network.as_ref(),
+                &state.settings,
+            );
             // VERA primary rotation: the factory groups' turns.
             crate::app::input::primary_rotation::frame_pass(&mut state.match_state);
         }
@@ -3483,8 +3499,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 outermost,
             } => {
                 let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                crate::app::input::campaign_input::enter_pause(
-                    &mut state.match_state,
+                state.match_state.enter_pause(
                     &mut state.audio,
                     *duration,
                     *outermost,
@@ -3493,9 +3508,8 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             }
             TriggerEffect::ScenarioResume => {
                 let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                crate::app::input::campaign_input::resume_pause(
+                state.match_state.resume_pause(
                     &state.frontend.screen,
-                    &mut state.match_state,
                     &mut state.audio,
                     now,
                 );
@@ -3607,12 +3621,11 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::campaign_input::apply_lock_effect(
+                state.match_state.apply_lock_effect(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
                     &state.process_assets,

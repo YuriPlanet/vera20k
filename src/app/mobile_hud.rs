@@ -317,7 +317,7 @@ pub(crate) fn tick(state: &mut AppState) -> Vec<String> {
     #[cfg(target_os = "android")]
     let replay = state.match_state.match_diagnostics.is_replay_playback();
     #[cfg(target_os = "android")]
-    let watching = !replay && crate::app::match_runtime::watching::active(&state.match_state);
+    let watching = !replay && state.match_state.is_watching();
     let mut chat_lines = Vec::new();
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
@@ -564,7 +564,7 @@ fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
         Command::Menu => {
             if state.match_state.match_diagnostics.is_replay_playback() {
                 request_leave(LeaveRequest::Replay);
-            } else if crate::app::match_runtime::watching::active(&state.match_state) {
+            } else if state.match_state.is_watching() {
                 request_leave(LeaveRequest::Watching);
             } else {
                 dispatch_hud_hotkey(state, HotkeyCommand::Options);
@@ -978,7 +978,7 @@ pub(crate) fn aim_touch(
     if !gestures(state)
         || state.match_state.input.targeting_mode.is_none()
         || state.match_state.paused()
-        || crate::app::input::campaign_input::is_locked(&state.match_state)
+        || state.match_state.is_input_locked()
     {
         hud(|hud| hud.aim_radar_touch = None);
         return output;
@@ -1604,7 +1604,7 @@ fn snapshot(state: &mut AppState) -> Value {
             out["aimAt"] = aim_at;
         }
         out["replay"] = json!(match_state.match_diagnostics.is_replay_playback());
-        out["watching"] = json!(crate::app::match_runtime::watching::active(match_state));
+        out["watching"] = json!(match_state.is_watching());
     }
 
     if let Some(view) = presentation.sidebar_projection.view() {

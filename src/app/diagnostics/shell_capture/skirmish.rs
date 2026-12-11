@@ -754,7 +754,6 @@ impl SkirmishCapture {
     /// the sidebar arrows and check that the wheel also moves the roster.
     fn check_replay_scroll(state: &mut AppState) -> Result<usize> {
         use crate::app::input::chrome_input::{self, ChromeRoute};
-        use crate::app::match_runtime::watching;
         use crate::app::presentation::sidebar_render::current_sidebar_view;
         use winit::event::MouseButton;
         let presentation = &state.match_state.match_presentation;
@@ -778,7 +777,7 @@ impl SkirmishCapture {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        watching::mouse(
+        crate::app::input_driver::watching_mouse(
             &state.platform, &mut state.renderer, &state.frontend, &mut state.match_state,
             rules_source, &state.shell_rules, &state.settings, MouseButton::Right, true,
         );

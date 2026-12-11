@@ -477,7 +477,7 @@ pub(crate) fn tactical_mouse(
     button: MouseButton,
     btn_state: ElementState,
 ) {
-    if crate::app::input::campaign_input::is_locked(match_state) {
+    if match_state.is_input_locked() {
         return;
     }
     match button {
@@ -978,12 +978,18 @@ fn tactical_left_up(
     }
     // VERA ferry: the armed click sets the selected transports' route, a
     // left-button tool in both control schemes like the ones around it.
-    if crate::app::input::ferry::drop_click(match_state) {
+    if crate::app::input::ferry::drop_click(&mut match_state.input, &match_state.sim_runtime) {
         return;
     }
     // VERA guard zone: the armed click assigns the selected units to guard
     // the clicked area (ground area defense or air patrol & rearm).
-    if crate::app::input::guard_zone::zone_click(match_state) {
+    if crate::app::input::guard_zone::zone_click(
+        &mut match_state.input,
+        &mut match_state.sim_runtime,
+        &mut match_state.match_audio,
+        &match_state.match_diagnostics,
+        match_state.live_network.as_ref(),
+    ) {
         return;
     }
     // Planning-node editing stays a left-button tool in both control schemes,
@@ -1739,7 +1745,7 @@ pub(crate) fn minimap_mouse(
     button: MouseButton,
     btn_state: ElementState,
 ) {
-    if crate::app::input::campaign_input::is_locked(match_state) {
+    if match_state.is_input_locked() {
         return;
     }
     #[cfg(any(
@@ -2093,7 +2099,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     if state.match_state.input.minimap_press_button() == Some(MouseButton::Left)
         && crate::touch_hud::active()
         && state.match_state.input.cursor_from_touch
-        && !crate::app::input::campaign_input::is_locked(&state.match_state)
+        && !state.match_state.is_input_locked()
     {
         state.match_state.input.note_minimap_drag();
         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2115,7 +2121,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         return;
     }
     // Clamp drag position to the tactical viewport (exclude sidebar area).
-    if crate::app::input::campaign_input::is_locked(&state.match_state) {
+    if state.match_state.is_input_locked() {
         return;
     }
     let clamped_endpoint = clamp_tactical_drag_endpoint(

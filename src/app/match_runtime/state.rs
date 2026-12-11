@@ -222,6 +222,258 @@ impl MatchState {
         self.sim_runtime.local_player_owner()
     }
 
+    /// Whether Scenario input lock or single-player scenario pause currently
+    /// blocks tactical commands and cursors (`Layer::Input` uses `campaign_input::is_locked`).
+    pub(crate) fn is_input_locked(&self) -> bool {
+        crate::app::input::campaign_input::is_locked(&self.sim_runtime, self.session_mode())
+    }
+
+    /// Whether this game watches its match instead of playing in it.
+    pub(crate) fn is_watching(&self) -> bool {
+        super::watching::active_parts(&self.session, self.live_network.is_some())
+    }
+
+    /// Whether the viewer sees the whole map in the observer's view.
+    pub(crate) fn watching_whole_map(&self) -> bool {
+        super::watching::whole_map_parts(
+            &self.sim_runtime,
+            &self.session,
+            self.live_network.is_some(),
+        )
+    }
+
+    /// Whether a live watcher is catching up to the relay's stream.
+    pub(crate) fn watcher_catching_up(&self, now_ms: u32) -> bool {
+        super::watching::catching_up_parts(
+            &self.session,
+            self.live_network.as_ref(),
+            &self.sim_runtime,
+            now_ms,
+        )
+    }
+
+    /// Ordered effect emitted after the authoritative Scenario lock mutation
+    /// (`Layer::Entry` coordinator over `chrome_input`, `campaign_input`, and
+    /// `sidebar_render`).
+    #[allow(clippy::too_many_arguments, reason = "entry coordinator matches caller arguments")]
+    pub(crate) fn apply_lock_effect(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        strings: &crate::app::strings::Strings,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        locked: bool,
+        was_locked: bool,
+    ) {
+        if locked {
+            crate::app::input::chrome_input::cancel(&mut self.match_presentation);
+        }
+        crate::app::input::campaign_input::apply_input_lock_transition(
+            &mut self.input,
+            locked,
+            was_locked,
+        );
+        crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            self,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
+        );
+    }
+
+    pub(crate) fn enter_pause(
+        &mut self,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        duration: i32,
+        outermost: bool,
+        wall_ms: u64,
+    ) {
+        let mode = self.session_mode();
+        crate::app::match_runtime::scenario_pause::enter_with_owners(
+            &mut self.match_presentation.scenario_pause,
+            &mut self.scenario_elapsed_clock,
+            mode,
+            audio.sfx_player.as_mut(),
+            duration,
+            outermost,
+            wall_ms,
+        );
+    }
+
+    pub(crate) fn resume_pause(
+        &mut self,
+        screen: &crate::ui::game_screen::GameScreen,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        wall_ms: u64,
+    ) {
+        let elapsed_paused = self.elapsed_clock_paused(screen);
+        let audio_paused = self.presentation_paused(screen);
+        crate::app::match_runtime::scenario_pause::resume_with_owners(
+            &mut self.scenario_elapsed_clock,
+            audio.sfx_player.as_mut(),
+            elapsed_paused,
+            audio_paused,
+            wall_ms,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "entry coordinator matches caller arguments")]
+    pub(crate) fn poll_pause(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        strings: &crate::app::strings::Strings,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        wall_ms: u64,
+    ) {
+        if crate::app::match_runtime::scenario_pause::timed_pause_due(
+            self.session_mode(),
+            &self.match_presentation.scenario_pause,
+            &self.sim_runtime,
+            wall_ms,
+        ) {
+            self.apply_pause_service(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                settings,
+                crate::sim::replay::ScenarioPauseInput::ExpireTimedPause,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "entry coordinator matches caller arguments")]
+    pub(crate) fn apply_pause_service(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        strings: &crate::app::strings::Strings,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        input: crate::sim::replay::ScenarioPauseInput,
+    ) {
+        use crate::sim::scenario_session::ScenarioPauseChange;
+        let change = crate::app::match_runtime::scenario_pause::apply_pause_transition(
+            &mut self.sim_runtime,
+            &mut self.match_diagnostics,
+            input,
+        );
+        match change {
+            ScenarioPauseChange::NoEffect => {}
+            ScenarioPauseChange::Pause {
+                duration,
+                outermost,
+                lock_input: should_lock,
+            } => {
+                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+                self.enter_pause(audio, duration, outermost, now);
+                if should_lock {
+                    self.apply_lock_effect(
+                        platform,
+                        renderer,
+                        diag,
+                        frontend,
+                        rules_source,
+                        shell_rules,
+                        process_assets,
+                        strings,
+                        audio,
+                        settings,
+                        true,
+                        false,
+                    );
+                }
+            }
+            ScenarioPauseChange::Resume { unlock_input } => {
+                if let Some(was_locked) = unlock_input {
+                    self.apply_lock_effect(
+                        platform,
+                        renderer,
+                        diag,
+                        frontend,
+                        rules_source,
+                        shell_rules,
+                        process_assets,
+                        strings,
+                        audio,
+                        settings,
+                        false,
+                        was_locked,
+                    );
+                }
+                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+                self.resume_pause(&frontend.screen, audio, now);
+            }
+        }
+    }
+
+    /// Narrow borrowed command-scheduling bus (`Layer::Input`) built from
+    /// disjoint fields of this match state.
+    pub(crate) fn command_bus<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> crate::app::input::commands::CommandBus<'a> {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let message_env = crate::app::input::messages::MessageEnv::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        crate::app::input::commands::CommandBus {
+            sim_runtime: &mut self.sim_runtime,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            messages: &mut self.messages,
+            message_env,
+        }
+    }
+
     /// Tactical pick source bound to this match's last presented unit anchors
     /// and translucent-fog viewer (`Layer::Input` takes narrow borrows).
     pub(crate) fn presented_world<'a>(

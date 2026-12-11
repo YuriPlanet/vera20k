@@ -349,7 +349,7 @@ impl OpeningCapture {
                 return Ok(());
             }
         }
-        let locked = crate::app::input::campaign_input::is_locked(&state.match_state);
+        let locked = state.match_state.is_input_locked();
         let probes = !matches!(
             self.target,
             OpeningTarget::RadarAlert
@@ -736,7 +736,7 @@ impl OpeningCapture {
             self.steps_after_load += 1;
             return Ok(());
         }
-        let locked = crate::app::input::campaign_input::is_locked(&state.match_state);
+        let locked = state.match_state.is_input_locked();
         let Some(pre_lock) = self.pre_lock_save.clone() else {
             ensure!(
                 !locked,
@@ -854,7 +854,7 @@ impl OpeningCapture {
             InGameMenuState::Closed,
         );
         self.loaded_frame = Some(installed_frame(&state.match_state.sim_runtime)?);
-        let locked_after = crate::app::input::campaign_input::is_locked(&state.match_state);
+        let locked_after = state.match_state.is_input_locked();
         let depth_after = state.match_state.input.cursor_visibility.level();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

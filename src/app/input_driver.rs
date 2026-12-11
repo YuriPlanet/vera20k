@@ -825,10 +825,15 @@ pub(crate) fn in_game_key_edge(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::ferry::via_key_edge(
-            &mut state.match_state,
+        let rules = crate::app::shell_rules::active_rules(
             rules_source,
             &state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        );
+        crate::app::input::ferry::via_key_edge(
+            &mut state.match_state.input,
+            &mut state.match_state.match_audio,
+            rules,
             edge.physical,
             false,
         );
@@ -872,7 +877,7 @@ pub(crate) fn in_game_key_edge(
         return;
     }
     let is_escape = matches!(edge.logical, Key::Named(NamedKey::Escape));
-    let locked = crate::app::input::campaign_input::is_locked(&state.match_state);
+    let locked = state.match_state.is_input_locked();
     // Esc dismisses a client module's node before the game's own Escape
     // (RFC 0001 section 10, `Dismiss`).
     if is_escape
@@ -908,10 +913,15 @@ pub(crate) fn in_game_key_edge(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::ferry::via_key_edge(
-                &mut state.match_state,
+            let rules = crate::app::shell_rules::active_rules(
                 rules_source,
                 &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            );
+            crate::app::input::ferry::via_key_edge(
+                &mut state.match_state.input,
+                &mut state.match_state.match_audio,
+                rules,
                 edge.physical,
                 true,
             );
@@ -1257,7 +1267,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     }
     // ScrollHandleMouse6930A0 refuses ordinary pointer messages while the
     // Scenario input lock is active; capture cancellation already ran in46.
-    if crate::app::input::campaign_input::is_locked(&state.match_state) {
+    if state.match_state.is_input_locked() {
         return;
     }
     // Client module nodes lie over the match: a press on a clickable one, a
@@ -1480,6 +1490,222 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         &mut state.audio,
         &state.settings,
     );
+}
+
+/// After a draw, put what it settled on at the pointer: the shape it offered,
+/// else the `arrow`, else nothing (`Layer::Entry` half of `hardware_cursor`).
+pub(crate) fn show_hardware_cursor(
+    platform: &mut crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    menu_cursor_scale: f32,
+    run: &dyn crate::app::RunHost,
+    arrow: bool,
+) {
+    use crate::app::input::hardware_cursor::{CursorFrame, HardwareCursor, Shape, Shown};
+    use crate::app::types::CursorId;
+
+    let offered = platform.hardware_cursor.take_offer();
+    let next = match offered
+        .filter(|offer| offer.on_plane && !arrow)
+        .and_then(|offer| {
+            let scale = menu_cursor_scale
+                * crate::app::input::hardware_cursor::zoom_scale(renderer, screen);
+            let backing = platform.window.scale_factor();
+            let presentation = &match_state.match_presentation;
+            let (art, id, frame) = match offer.frame {
+                CursorFrame::Shell => (presentation.shell_cursor()?, CursorId::Default, 0),
+                CursorFrame::Battlefield(id, frame) => {
+                    (presentation.software_cursor.as_ref()?, id, frame)
+                }
+            };
+            let shape = Shape {
+                id,
+                frame,
+                art: art.art_id(),
+                scale: scale.to_bits(),
+                backing: backing.to_bits(),
+            };
+            let cursor = &mut platform.hardware_cursor;
+            if cursor.has_image(shape) {
+                return Some(shape);
+            }
+            cursor.register_image(
+                run.event_loop(),
+                shape,
+                art.os_image(id, frame, scale),
+                backing,
+            )
+        }) {
+        Some(shape) => Shown::Game(shape),
+        None if arrow => Shown::Arrow,
+        None => Shown::Hidden,
+    };
+    HardwareCursor::apply(platform, next);
+}
+
+fn apply_watch_view_switched(
+    platform: &crate::app::PlatformState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    switched: crate::app::match_runtime::watching::WatchViewSwitched,
+) {
+    match_state
+        .match_presentation
+        .sidebar_projection
+        .model
+        .reset_cameo_seed();
+    match_state.refresh_relation_colors();
+    match_state.sandbox_full_visibility = switched.whole_map;
+    let presentation = &mut match_state.match_presentation;
+    if let Some(shroud) = presentation.shroud_buffer.as_mut() {
+        shroud.mark_stale();
+    }
+    if let Some(minimap) = presentation.minimap.as_mut() {
+        minimap.mark_stale();
+    }
+    crate::app::presentation::building_anim::set_local_tactical_radar(
+        match_state,
+        sfx_player,
+        switched.radar_available,
+    );
+    platform.window.request_redraw();
+}
+
+/// Entry coordinator for a watcher's own keys (Escape/Tab).
+pub(crate) fn watching_key(
+    platform: &crate::app::PlatformState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    code: winit::keyboard::KeyCode,
+    pressed: bool,
+    repeat: bool,
+) -> bool {
+    let outcome = crate::app::match_runtime::watching::key_parts(
+        &mut match_state.sim_runtime,
+        &match_state.session,
+        match_state.live_network.as_mut(),
+        rules_source,
+        shell_rules,
+        code,
+        pressed,
+        repeat,
+    );
+    if let Some(switched) = outcome.switched {
+        apply_watch_view_switched(platform, match_state, sfx_player, switched);
+    }
+    outcome.handled
+}
+
+/// Entry coordinator for a watcher's mouse button edges.
+pub(crate) fn watching_mouse(
+    platform: &crate::app::PlatformState,
+    renderer: &mut crate::app::renderer_state::RendererState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    button: winit::event::MouseButton,
+    pressed: bool,
+) {
+    let over_minimap = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        settings,
+    );
+    let over_battlefield = !over_minimap
+        && crate::app::input::camera::cursor_over_battlefield(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            settings,
+        );
+    match crate::app::match_runtime::watching::mouse_parts(
+        &mut match_state.input,
+        over_minimap,
+        over_battlefield,
+        button,
+        pressed,
+    ) {
+        crate::app::match_runtime::watching::WatchMouseAction::None => {}
+        crate::app::match_runtime::watching::WatchMouseAction::CentreRadarAtCursor => {
+            crate::app::input::radar::centre_view_at_cursor(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+        }
+        crate::app::match_runtime::watching::WatchMouseAction::ResetViewDistance => {
+            crate::app::input::camera::middle_press_resets_view_distance(
+                platform,
+                renderer,
+                &frontend.screen,
+                match_state,
+                settings,
+            );
+        }
+    }
+}
+
+/// A launcher's watcher starts on the observer's sidebar, with the whole map.
+pub(crate) fn begin_watching_on_observers_view(
+    platform: &crate::app::PlatformState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+) {
+    let live_present = match_state.live_network.is_some();
+    if let Some(switched) = crate::app::match_runtime::watching::switch_view_parts(
+        &mut match_state.sim_runtime,
+        &match_state.session,
+        live_present,
+        rules_source,
+        shell_rules,
+        crate::app::match_runtime::watching::WatchView::Observer,
+    ) {
+        apply_watch_view_switched(platform, match_state, sfx_player, switched);
+    }
+    log::info!(
+        "Watching from the observer's view: whole map {}",
+        match_state.watching_whole_map()
+    );
+}
+
+pub(crate) fn begin_replay_observer_view(
+    platform: &crate::app::PlatformState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+) {
+    let live_present = match_state.live_network.is_some();
+    if let Some(switched) = crate::app::match_runtime::watching::switch_view_parts(
+        &mut match_state.sim_runtime,
+        &match_state.session,
+        live_present,
+        rules_source,
+        shell_rules,
+        crate::app::match_runtime::watching::WatchView::ReplayObserver,
+    ) {
+        apply_watch_view_switched(platform, match_state, sfx_player, switched);
+    }
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

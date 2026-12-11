@@ -349,10 +349,9 @@ impl App {
         let mut result = RuntimeServiceResult::default();
         // A watcher catching up plays minutes of its match at once, muted,
         // with a longer budget a picture (`LocalFramePacer::permits_catch_up`).
-        let watcher_catching_up = crate::app::match_runtime::watching::catching_up(
-            &state.match_state,
-            crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
-        );
+        let watcher_catching_up = state
+            .match_state
+            .watcher_catching_up(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32);
         let restoring = state
             .match_state
             .live_network
@@ -1422,7 +1421,7 @@ impl App {
             settings,
             saved_games,
         );
-        crate::app::input::hardware_cursor::show(
+        crate::app::input_driver::show_hardware_cursor(
             platform,
             renderer,
             &frontend.screen,
