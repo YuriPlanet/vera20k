@@ -5,7 +5,7 @@
 // IonBlast 0053D580: a ripple frame moves destination pixels where native Z
 // lies behind the blast's row threshold. Reads the blast's own snapshot.
 @group(0) @binding(0) var old_words: texture_2d<u32>;
-@group(0) @binding(1) var old_depth: texture_2d<f32>;
+@group(0) @binding(1) var old_depth: texture_2d<u32>;
 @group(1) @binding(0) var frames: texture_2d_array<u32>;
 // Each ripple byte's move in pixels (x, rows); see ion_blast_ripple.rs.
 struct Moves { by_byte: array<vec4<i32>, 128> };
@@ -42,7 +42,7 @@ fn fs_main(input: Output) -> @location(0) vec4f {
     // 53D6A2..53D6B9, 53D765: the row's threshold low16(seed - y - 3),
     // 53D72F: unsigned, the pixel moves only where Z lies above it.
     let threshold = (input.frame_seed.y - u32(logical.y) - 3u) & 65535u;
-    if threshold >= u32(decoded_native_z(textureLoad(old_depth, p, 0).r)) { discard; }
+    if threshold >= u32(decoded_native_z_bits(textureLoad(old_depth, p, 0).r)) { discard; }
     let size = vec2i(textureDimensions(old_words));
     let read = clamp(p + vec2i(round(vec2f(moves.by_byte[byte].xy) * input.zoom)),
         vec2i(0), size - 1);
