@@ -1389,14 +1389,6 @@ fn build_planning_draw_graph(
             .get(actor)
             .is_some_and(|entity| entity_visible(actor, entity))
     };
-    let entity_house = |entity: &crate::sim::game_entity::GameEntity| {
-        let owner = entity.owner();
-        if house_is_human_player(session, houses, owner) {
-            session.current_house().unwrap_or(owner)
-        } else {
-            owner
-        }
-    };
     let record_coord = |record: &CommandRecord| {
         planning_record_target(record).and_then(|target| {
             planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
@@ -1524,7 +1516,7 @@ fn build_planning_draw_graph(
         if !entity_visible(actor_id, entity) {
             continue;
         }
-        let owner = entity_house(entity);
+        let owner = planning_owner_house(session, houses, entity.owner());
         let actor_coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
         // While a unit with a planning token waits for a popped planned order
         // to begin, show that pending leg alone (even if it was the last node
@@ -2344,6 +2336,18 @@ fn planning_node_house(
     planning_actor_house(entities, session, houses, actor)
 }
 
+fn planning_owner_house(
+    session: &ScenarioSession,
+    houses: &Houses,
+    owner: InternedId,
+) -> InternedId {
+    if house_is_human_player(session, houses, owner) {
+        session.current_house().unwrap_or(owner)
+    } else {
+        owner
+    }
+}
+
 // Plan6339B0 supplies the same effective house to node grouping and
 // commit637E37; controlled campaign houses map to the current player.
 fn planning_actor_house(
@@ -2352,12 +2356,11 @@ fn planning_actor_house(
     houses: &Houses,
     actor: u64,
 ) -> Option<InternedId> {
-    let owner = entities.get(actor)?.owner();
-    if house_is_human_player(session, houses, owner) {
-        session.current_house().or(Some(owner))
-    } else {
-        Some(owner)
-    }
+    Some(planning_owner_house(
+        session,
+        houses,
+        entities.get(actor)?.owner(),
+    ))
 }
 
 fn planning_target_coords(
