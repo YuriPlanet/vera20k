@@ -286,6 +286,19 @@ impl ObjectType {
     pub(crate) fn project_ore_gathering(&mut self, gathering: &PhobosOreGathering) {
         self.ore_gathering = gathering.clone();
     }
+
+    /// Phobos `TechnoTypeExt::ParadropMission`: `None` inherits
+    /// `[General] ParadropMission=`.
+    pub fn paradrop_mission(&self) -> Option<crate::rules::mission_data::MissionType> {
+        self.paradrop_mission
+    }
+
+    /// Phobos `TechnoTypeExt::AIParadropMission`: `None` inherits
+    /// `[General] AIParadropMission=`.
+    pub fn ai_paradrop_mission(&self) -> Option<crate::rules::mission_data::MissionType> {
+        self.ai_paradrop_mission
+    }
+
     #[inline]
     pub fn emp_rules(&self) -> Option<&crate::rules::ares_emp::EmpTypeRules> {
         self.emp.as_ref()

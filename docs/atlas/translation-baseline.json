@@ -1936,6 +1936,16 @@
       "source": "en/phobos-team-member-considered-as.md",
       "sourceHash": "0330509c9c5977afb81630c92a61a8df1c0f9a6a91105d3683ca7f089561692a",
       "translationHash": "0e505c8a3135f5d96f95078d94f165c9c6dfc6b70928d5c1d9798f46f50f206b"
+    },
+    "zh-CN/phobos-paradrop-missions.md": {
+      "source": "en/phobos-paradrop-missions.md",
+      "sourceHash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
+      "translationHash": "df4291d0bba04d438f7cff312ccca956d3ae8fee78f02267a91d1186baad8838"
+    },
+    "de/phobos-paradrop-missions.md": {
+      "source": "en/phobos-paradrop-missions.md",
+      "sourceHash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
+      "translationHash": "470c7fa948f01352bc3c1cedffb0116a45f464d7f2c77f0314945ceafada5359"
     }
   }
 }

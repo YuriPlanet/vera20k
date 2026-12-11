@@ -68,6 +68,7 @@
 
 use super::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::SpeedType;
+use crate::rules::mission_data::MissionType;
 use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits, NativeF64Bits};
 
 /// 0x20 = ASCII space; gamemd `strtrim` strips bytes <= 0x20 (space + all ASCII
@@ -905,6 +906,28 @@ impl IniSection {
     /// Phobos shares Ares's `Parser<int>::TryParse`, including `$%d`.
     pub fn read_phobos_nullable_int(&self, key: &str, current: Option<i32>) -> Option<i32> {
         self.read_phobos_nullable_with(key, current, parse_ares_int)
+    }
+
+    /// Phobos `Valueable<Mission>` (`Utilities/TemplateDef.h`, `read<Mission>`):
+    /// `MissionControlClass::FindIndex` accepts the 32 case-insensitive mission
+    /// names and rejects `Mission::None`; absent, empty and rejected text keep
+    /// the current value. [`MissionType::from_map_name`] is that same name
+    /// table and returns `None` for an unknown or `none` token.
+    pub(crate) fn read_phobos_mission(&self, key: &str, current: MissionType) -> MissionType {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            MissionType::from_map_name(raw).unwrap_or(current)
+        })
+    }
+
+    /// Phobos `Nullable<Mission>`: the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`] (`<default>`, `none`, `<none>`), then
+    /// the same mission-name parse. A rejected name keeps the existing value.
+    pub(crate) fn read_phobos_nullable_mission(
+        &self,
+        key: &str,
+        current: Option<MissionType>,
+    ) -> Option<MissionType> {
+        self.read_phobos_nullable_with(key, current, MissionType::from_map_name)
     }
 
     /// Phobos `Valueable<int>`: `INI_EX::ReadInteger` is ReadString(2048),

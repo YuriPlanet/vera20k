@@ -1514,6 +1514,14 @@ pub struct ObjectType {
     /// Phobos `UnitTypeExt`'s three `OreGathering.*` lists, retained per
     /// VehicleType and read by the harvester's gather overlay.
     ore_gathering: PhobosOreGathering,
+    /// Phobos `TechnoTypeExt::ParadropMission` (`Nullable<Mission>`): a human
+    /// house's paradropped Infantry or Unit of this type takes this mission,
+    /// or the global value when unset.
+    paradrop_mission: Option<crate::rules::mission_data::MissionType>,
+    /// Phobos `TechnoTypeExt::AIParadropMission` (`Nullable<Mission>`): an AI
+    /// house's paradropped Infantry or Unit of this type takes this mission,
+    /// or the global value when unset.
+    ai_paradrop_mission: Option<crate::rules::mission_data::MissionType>,
     /// `NukeSilo=` (BuildingType `+0x16BA`, ReadBool at `0x00460A45`,
     /// constructor clear at `0x0045E127`): `SuperClass::Launch @ 0x006CC390`
     /// fires a `MultiMissile` weapon from the first such type granting it,
