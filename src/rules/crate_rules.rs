@@ -207,12 +207,53 @@ impl CrateRules {
         });
         let unit_crate_vehicle_cap = self.unit_crate_vehicle_cap;
         self.unit_crate_vehicle_cap = crate::rules::phobos_switch::phobos_read(|| {
-            section.read_int("UnitCrateVehicleCap", unit_crate_vehicle_cap)
+            section.read_phobos_int("UnitCrateVehicleCap", unit_crate_vehicle_cap)
         });
         let free_mcv_credits_threshold = self.free_mcv_credits_threshold;
         self.free_mcv_credits_threshold = crate::rules::phobos_switch::phobos_read(|| {
-            section.read_int("FreeMCV.CreditsThreshold", free_mcv_credits_threshold)
+            section.read_phobos_int("FreeMCV.CreditsThreshold", free_mcv_credits_threshold)
         });
+    }
+
+    /// Hash only the 14 stock `[CrateRules]` fields in their original
+    /// declaration order so stock `simulation_config_hash` stays identical.
+    /// Phobos's four crate fields enter the digest behind `rules.phobos()`.
+    pub fn hash_stock<H: std::hash::Hasher>(&self, state: &mut H) {
+        use std::hash::Hash;
+        let Self {
+            free_mcv,
+            free_mcv_present: _,
+            crate_only_on_land: _,
+            unit_crate_vehicle_cap: _,
+            free_mcv_credits_threshold: _,
+            wood_crate_img,
+            crate_img,
+            water_crate_img,
+            heal_crate_sound,
+            minimum,
+            maximum,
+            radius,
+            regen,
+            unit_crate_type,
+            solo_crate_money,
+            silver_crate,
+            wood_crate,
+            water_crate,
+        } = self;
+        free_mcv.hash(state);
+        wood_crate_img.hash(state);
+        crate_img.hash(state);
+        water_crate_img.hash(state);
+        heal_crate_sound.hash(state);
+        minimum.hash(state);
+        maximum.hash(state);
+        radius.hash(state);
+        regen.hash(state);
+        unit_crate_type.hash(state);
+        solo_crate_money.hash(state);
+        silver_crate.hash(state);
+        wood_crate.hash(state);
+        water_crate.hash(state);
     }
 
     /// The fields Full_Init's Type reset leaves dangling, cleared; the
@@ -331,6 +372,19 @@ mod tests {
         assert_eq!(rules.unit_crate_vehicle_cap, -1);
         assert!(rules.free_mcv_present);
         assert!(!rules.free_mcv);
+        assert_eq!(rules.free_mcv_credits_threshold, 2500);
+    }
+
+    /// Phobos `Valueable<int>` keeps the prior pass's value on an empty or
+    /// invalid token and parses `$%d` as decimal rather than stock hex.
+    #[test]
+    fn phobos_crate_globals_retain_prior_pass_on_invalid_and_parse_dollar_decimal() {
+        let rules = parse_layers(&[
+            "[CrateRules]\nUnitCrateVehicleCap=$10\nFreeMCV.CreditsThreshold=2500\n",
+            "[CrateRules]\nUnitCrateVehicleCap=\nFreeMCV.CreditsThreshold=notanumber\n",
+        ]);
+
+        assert_eq!(rules.unit_crate_vehicle_cap, 10);
         assert_eq!(rules.free_mcv_credits_threshold, 2500);
     }
 

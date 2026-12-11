@@ -86,22 +86,21 @@ on average.
 
 ## Distribution
 
-Phobos replaces the draw itself: it samples a diamond inside the client's
-`VisibleRect` and snaps with `MapClass::NearByLocation`, so crates spread more
-evenly across what the local player sees. A headless simulation has no client
-view, so a Phobos game samples the scenario's playfield instead: it draws over
-the stock `MapRect` square on the Scenario RNG and rejects any draw outside
-`IsCellInPlayfield` or without a `CellClass`, which makes every playfield cell
-equally likely. The stock sampler instead keeps those draws and lets the
-nearby-passable snap pull them back inward, which overweights the map edge. The
-live viewport restriction is not part of the simulation: a camera is
-presentation, and letting it choose crate cells would change saves, replays and
-online matches. Stock play keeps the stock draw and RNG stream; a Phobos game's
+Phobos replaces the draw itself: it samples a diamond over `MapClass::VisibleRect`
+(`MapClass+0xFC`, the map's `[Map] LocalSize=` playfield rectangle) and snaps
+with `MapClass::NearByLocation`, so crates spread evenly across the playfield
+instead of bunching along the border. VERA samples that same playfield uniformly
+while Phobos plays: it draws over the stock `MapRect` square on the Scenario RNG
+and rejects any draw outside `IsCellInPlayfield` or without a `CellClass`, which
+makes every playfield cell equally likely. The stock sampler instead keeps those
+draws and lets the nearby-passable snap pull them back inward, which overweights
+the map edge. Stock play keeps the stock draw and RNG stream; a Phobos game's
 stream differs from stock and from Phobos' own.
 
 ## Residual
 
-The live-client viewport is the one part of Phobos' sampler this port cannot
-carry: VERA places crates across the whole playfield rather than only inside the
-current camera. Everything else — the land-only skip, the uniform playfield
-draw and the stock snap — is in the simulation.
+VERA achieves uniform playfield placement by rejection sampling over `MapRect`
+rather than Phobos' direct `VisibleRect` diamond formula (`(XP + YP) / 2`,
+`(YP - XP) / 2`) and `MapClass::NearByLocation` snap. The distribution over
+playfield cells is uniform, while the exact RNG stream and snap differ from
+Phobos' hook.

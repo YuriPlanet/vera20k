@@ -385,14 +385,12 @@ fn place_one_random_crate(
     };
     for _ in 0..MAX_PLACEMENT_ATTEMPTS {
         // Phobos' `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B` replaces the
-        // stock `MapRect` draw with a diamond inside the client's
-        // `VisibleRect`. A headless simulation has no client view, so this
-        // samples the scenario's playfield cells instead: draws over the stock
-        // square are rejected until one is inside `IsCellInPlayfield`, which
-        // removes the border bias the stock draw plus `NearByLocation` snap
-        // produces, without making presentation a simulation input. The live
-        // viewport itself remains outside the simulation; stock play keeps the
-        // stock draw.
+        // stock `MapRect` draw with a diamond draw over `MapClass::VisibleRect`
+        // (`MapClass+0xFC`, the map's `[Map] LocalSize=` playfield rectangle).
+        // VERA samples that same playfield uniformly by rejecting draws over
+        // the stock `MapRect` square until one lies inside `IsCellInPlayfield`,
+        // removing the border bias the stock draw plus snap produces; stock
+        // play keeps the stock draw.
         let drawn = if rules.phobos() {
             draw_playfield_candidate(
                 &mut *rng,

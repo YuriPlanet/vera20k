@@ -654,18 +654,23 @@ fn resume_player_file(
             }
             surviving.extend_from_slice(&original_body[cursor..]);
             let unstarted: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
-            // Each new field reads as zeros, except the audited fills: a whole
-            // unstarted clock inserts four 0xFF bytes, and a field whose
-            // constructor value is not zero inserts that value's bytes.
+            let vehicle_cap_fifty: &[u8] = &[50, 0, 0, 0];
+            let credits_threshold_1500: &[u8] = &[0xDC, 0x05, 0, 0];
+            // Each new field reads as zeros, except the audited non-zero
+            // constructor fills: an unstarted clock or a Phobos `[CrateRules]`
+            // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`).
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
-                if fill == unstarted {
-                    *expected.entry(0xFF).or_insert(0usize) += 4;
-                } else {
-                    for &byte in fill {
-                        if byte != 0 {
-                            *expected.entry(byte).or_insert(0usize) += 1;
-                        }
+                assert!(
+                    fill == unstarted
+                        || fill == vehicle_cap_fifty
+                        || fill == credits_threshold_1500
+                        || fill.iter().all(|&byte| byte == 0),
+                    "conversion inserted unaudited fill {fill:02X?}"
+                );
+                for &byte in fill {
+                    if byte != 0 {
+                        *expected.entry(byte).or_insert(0usize) += 1;
                     }
                 }
             }

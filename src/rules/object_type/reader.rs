@@ -813,7 +813,7 @@ impl ObjectType {
                 crate::rules::phobos_switch::phobos_read(|| {
                     NativeF64Bits::from_bits(
                         section
-                            .read_double("CrateGoodie.RerollChance", 0.0)
+                            .read_phobos_double("CrateGoodie.RerollChance", 0.0)
                             .to_bits(),
                     )
                 })

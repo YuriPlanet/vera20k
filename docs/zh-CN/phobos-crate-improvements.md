@@ -47,8 +47,8 @@ CrateGoodie.RerollChance=0.0     ; 浮点数，默认 0.0
 
 ## 分布
 
-Phobos 还替换了抽取本身：在本机客户端的 `VisibleRect` 内做菱形采样，并用 `MapClass::NearByLocation` 吸附，使箱子在本地玩家可见范围内更均匀地分布。无头模拟没有客户端视图，因此 Phobos 生效时改为在场景的可玩格内均匀抽取：在 Scenario 随机数流上对原版 `MapRect` 方形抽签，并丢弃落在 `IsCellInPlayfield` 之外或没有 `CellClass` 的抽签，使每个可玩格概率相同。原版收集器会保留这些抽签，再让附近可通行格吸附把它们拉回地图内，从而使边缘格获得额外权重。实时视口不属于模拟：相机是表现层，让它决定箱子格子会改变存档、回放和联机。原版玩法保留原版抽取和随机数流；Phobos 局的随机数流与原版和 Phobos 本身都不同。
+Phobos 还替换了抽取本身：在 `MapClass::VisibleRect`（`MapClass+0xFC`，即地图的 `[Map] LocalSize=` 可玩区域矩形）内做菱形采样，并用 `MapClass::NearByLocation` 吸附，使箱子均匀分布在可玩区域内，而不是堆积在边缘。Phobos 生效时，VERA 同样在可玩格内均匀抽取：在 Scenario 随机数流上对原版 `MapRect` 方形抽签，并丢弃落在 `IsCellInPlayfield` 之外或没有 `CellClass` 的抽签，使每个可玩格概率相同。原版采样器会保留这些抽签，再让附近可通行格吸附把它们拉回地图内，从而使边缘格获得额外权重。原版玩法保留原版抽取和随机数流；Phobos 局的随机数流与原版和 Phobos 本身都不同。
 
 ## 残留差异
 
-实时客户端视口是本移植无法承载的唯一部分：VERA 会在整个可玩区域内放置箱子，而不是只在当前相机范围内。其余部分——陆地限制、可玩格均匀抽取和原版吸附——都在模拟内。
+VERA 通过对 `MapRect` 做拒绝采样来实现可玩格均匀分布，而不是直接使用 Phobos 的 `VisibleRect` 菱形公式（`(XP + YP) / 2`、`(YP - XP) / 2`）与 `MapClass::NearByLocation` 吸附。可玩区域上的空间分布同样均匀，但具体的随机数流和吸附位置与 Phobos 钩子不同。
