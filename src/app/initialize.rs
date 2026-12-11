@@ -1270,6 +1270,8 @@ impl App {
                         config.pauses_on_focus_loss(),
                         capture_dimensions.map(|(w, h)| PhysicalSize::new(w, h)),
                         launch_window_size,
+                        env!("CARGO_PKG_VERSION"),
+                        crate::app::network_build_version(),
                     ),
                     config,
                     match_state: crate::app::match_runtime::state::MatchState {
@@ -1523,7 +1525,7 @@ impl App {
                         network_setup_protocol: None,
                         wol_art: Vec::new(),
                         wol_buddies: Default::default(),
-                        wol_test_buddies: crate::app::shell_wol::test_service_buddies(),
+                        wol_test_buddies: crate::app::shell_wol_driver::test_service_buddies(),
                         wol_test_guest: Default::default(),
                         wol_lobby_globals: Default::default(),
                         wol_preferences: Default::default(),

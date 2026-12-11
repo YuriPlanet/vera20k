@@ -208,9 +208,12 @@ impl GatedProgressSink<'_> {
 
     fn service(&mut self) -> anyhow::Result<()> {
         if let Some(network) = self.network.as_mut() {
+            let rows = &mut *self.progress_row;
             network.milestone(
                 gamemd_ftol_positive_domain(self.progress.current_percent()),
-                self.progress_row,
+                |session, source, percent| {
+                    accept_network_loading_progress_row(session, rows, source, percent);
+                },
             )?;
         }
         Ok(())
@@ -1367,10 +1370,10 @@ fn service_network_loading_boundary(
             context.session_mode() == crate::app::match_runtime::session::SessionMode::Wol
         })
     {
-        super::super::shell_wol::poll(state);
+        super::super::shell_wol_driver::poll(state);
     }
     if network_loading_active(&state.frontend.screen, &state.loading) {
-        super::super::lan_service::poll(
+        super::super::lan_service_driver::poll(
             state,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
@@ -1818,7 +1821,10 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     state.platform.capture.running(),
                 )?
             {
-                return network.resume(&mut native.progress_row);
+                let rows = &mut native.progress_row;
+                return network.resume(|session, source, percent| {
+                    accept_network_loading_progress_row(session, rows, source, percent);
+                });
             }
             Ok(true)
         })();
@@ -2167,7 +2173,9 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             // VERA adaptation: a returning process has nobody to wait for, the
             // others left their own loading long ago and report nothing more.
             if matches!(result.scenario.startup, LoadingStartup::Network(_))
-                && !crate::app::lan_service::online_restore(&state.match_state)
+                && !crate::app::lan_service::online_restore(
+                    state.match_state.lan_service.as_ref(),
+                )
             {
                 let native = native.expect("network load retains its source progress rows");
                 let now = (crate::app::match_runtime::frame_pacer::wall_clock_ms() >> 4) as i32;

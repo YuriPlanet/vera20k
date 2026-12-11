@@ -3865,7 +3865,6 @@ dependencies = [
  "console_log",
  "getrandom 0.3.4",
  "glam",
- "icu_plurals",
  "image",
  "js-sys",
  "libc",
@@ -3888,10 +3887,10 @@ dependencies = [
  "swash",
  "tempfile",
  "thiserror 2.0.18",
- "tungstenite",
  "ureq",
  "vera20k-app-leaf",
  "vera20k-app-match",
+ "vera20k-app-services",
  "vera20k-asset-tools",
  "vera20k-audio",
  "vera20k-core",
@@ -3904,7 +3903,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-rayon",
  "web-sys",
- "webpki-roots",
  "wgpu",
  "windows",
  "windows-sys 0.61.2",
@@ -3988,6 +3986,33 @@ dependencies = [
  "vera20k-i18n",
  "vera20k-render",
  "vera20k-ui",
+]
+
+[[package]]
+name = "vera20k-app-services"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "icu_plurals",
+ "js-sys",
+ "log",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tungstenite",
+ "ureq",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-core",
+ "vera20k-i18n",
+ "vera20k-ui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "webpki-roots",
 ]
 
 [[package]]

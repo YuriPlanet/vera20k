@@ -13,7 +13,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_bootstrap::PreparedCampaignStart;
 pub(crate) use crate::app::match_protocol::campaign_room::{
-    CampaignRoom, PlayingSource, local_map_verified, stage_player_limit,
+    CampaignRoom, PlayingSource, stage_player_limit,
 };
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;

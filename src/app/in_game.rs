@@ -197,7 +197,15 @@ impl App {
         state.match_state.match_presentation.saved_game_browser = None;
         state.match_state.network_wait = Default::default();
         state.match_state.network_failure = None;
-        crate::app::lan_service::return_transport(&mut state.frontend, &mut state.match_state);
+        if let Some(report) = crate::app::lan_service::return_transport(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.live_network,
+            &mut state.match_state.network_quality,
+            &mut state.match_state.session,
+            &mut state.match_state.lan_service,
+        ) {
+            crate::app::shell_wol::keep_network_report(state.frontend.wol.as_mut(), &report);
+        }
         // Persist the deterministic diagnostic log before leaving the scenario.
         // Runtime and presentation resources remain retained in the shell.
         let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);

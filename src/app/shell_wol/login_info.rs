@@ -12,12 +12,7 @@ use crate::util::time::{Duration, Instant};
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// The lobby's `/v1/stats` counts the page uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct LobbyStats {
-    pub(crate) online: u32,
-    pub(crate) games_24h: u32,
-}
+pub(crate) use crate::app::services_protocol::{LobbyStats, MAX_STATS_BYTES, STATS_PATH};
 
 #[derive(Default)]
 pub(crate) struct LoginInfo {
@@ -88,10 +83,6 @@ pub(crate) fn poll(frontend: &mut FrontendState) -> Option<Instant> {
         .ok();
     next
 }
-
-pub(super) const STATS_PATH: &str = "/v1/stats";
-/// The answer is well under a kilobyte.
-pub(super) const MAX_STATS_BYTES: u32 = 64 * 1024;
 
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
 fn start_read() -> Option<Receiver<Result<LobbyStats>>> {

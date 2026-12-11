@@ -4087,7 +4087,7 @@ impl ApplicationHandler for App {
                     None
                 },
                 crate::app::shell_lan::poll,
-                crate::app::shell_wol::poll,
+                crate::app::shell_wol_driver::poll,
                 |state| {
                     let rules_source = crate::app::shell_rules::RulesSource::of(
                         state.frontend.shell_route,
@@ -4462,7 +4462,7 @@ impl ApplicationHandler for App {
             } else if Self::online_start_runs_while_hidden(&state.platform, &state.match_state) {
                 // The relay is installed before its RTT barrier. Its IO
                 // worker cannot advance the lobby, map or Ready on our behalf.
-                crate::app::lan_service::poll(
+                crate::app::lan_service_driver::poll(
                     state,
                     crate::app::match_runtime::frame_pacer::wall_clock_ms(),
                 );

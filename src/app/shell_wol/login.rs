@@ -70,7 +70,10 @@ pub(super) fn open(
     options_profile: &RetailOptionsProfile,
 ) {
     let remembered = super::live_service::remembered_name(
-        frontend.wol.as_ref(),
+        frontend
+            .wol
+            .as_ref()
+            .and_then(|visit| visit.live_service.as_ref()),
         &frontend.launcher_sign_in,
         game_config,
     );

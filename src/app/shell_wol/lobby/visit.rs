@@ -51,7 +51,7 @@ pub(crate) fn visiting(wol: Option<&WolVisit>) -> bool {
 /// the public lobby this player visits lists it (case-insensitive, `true`),
 /// else as the current channel does. A roommate in both visits too and sees
 /// the lobby page. `None` when neither lists it, and in a match.
-pub(in crate::app::shell_wol) fn page_target<'a>(
+pub(crate) fn page_target<'a>(
     visit: &'a super::WolVisit,
     name: &str,
 ) -> Option<(&'a str, bool)> {
@@ -267,7 +267,7 @@ pub(super) fn back_to_room(
 
 /// Ends a visit here, for Back to Room or the room's start (the lobby ends
 /// it for a start itself): the room shows again. False without a visit.
-pub(in crate::app::shell_wol) fn visit_ends(
+pub(crate) fn visit_ends(
     shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,

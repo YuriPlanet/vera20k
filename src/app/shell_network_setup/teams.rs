@@ -447,39 +447,7 @@ fn fit_picks(
     }
 }
 
-/// A room needs a start per playing participant, or one per playing team
-/// plus a start per unteamed participant when the room shares bases.
-pub(crate) fn starts_needed(
-    launch: &SkirmishLaunchSession,
-    shared: bool,
-    flavor: SetupFlavor,
-) -> i32 {
-    let people = launch.humans.iter().filter(|human| !human.is_observer());
-    if !shared {
-        let ai = match flavor {
-            SetupFlavor::Wol => launch.opponents.len() as i32,
-            SetupFlavor::Lan => launch.ai_player_count,
-        };
-        return people.count() as i32 + ai;
-    }
-    // Online the lobby counts every published player. LAN shares bases among
-    // the people bound to rows; a node awaiting its row occupies no base yet.
-    let people =
-        people.filter(|human| flavor == SetupFlavor::Wol || human.raw_slot_index.is_some());
-    let mut teams = Vec::new();
-    let mut alone = 0;
-    for team in people
-        .map(|human| human.slot.team)
-        .chain(launch.opponents.iter().map(|ai| ai.team))
-    {
-        match team {
-            LaunchTeam::Team(team) if !teams.contains(&team) => teams.push(team),
-            LaunchTeam::Team(_) => {}
-            LaunchTeam::None => alone += 1,
-        }
-    }
-    (teams.len() + alone) as i32
-}
+pub(crate) use crate::app::match_protocol::network_setup::starts_needed;
 
 /// The rows that play, in row order, with their teams and starts: the
 /// seated people and the AI.

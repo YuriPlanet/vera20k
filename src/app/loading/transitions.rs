@@ -1088,9 +1088,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
             let installed = crate::app::lan_service::install_gameplay(
-                &state.platform,
-                &state.config,
-                &mut state.match_state,
+                state.platform.capture.running(),
+                state.config.game_config(),
+                &mut state.match_state.lan_service,
+                &mut state.match_state.live_network,
+                &state.match_state.session,
+                &mut state.match_state.sim_runtime,
+                &mut state.match_state.network_quality,
                 &mut state.process_assets,
             );
             if installed.is_ok() {

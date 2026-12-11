@@ -93,7 +93,8 @@ pub use input::android_back;
 pub use input::android_mouse;
 #[cfg(target_os = "android")]
 pub use input::android_stylus;
-pub(crate) mod lan_service;
+pub(crate) use vera20k_app_services::app::lan_service;
+pub(crate) mod lan_service_driver;
 pub(crate) mod loading;
 pub(crate) use vera20k_app_leaf::app::lobby_http;
 #[cfg(target_os = "macos")]
@@ -152,6 +153,7 @@ pub(crate) use vera20k_app_leaf::app::restart;
 pub(crate) use vera20k_app_leaf::app::rules_parts;
 use vera20k_app_leaf::app::saved_games_page;
 pub(crate) use vera20k_app_leaf::app::scenario_catalog;
+pub(crate) use vera20k_app_services::app::services_protocol;
 mod shell_campaign;
 pub(crate) mod shell_lan;
 mod shell_load_saved_game;
@@ -176,13 +178,14 @@ mod shell_saved_seeds;
 mod shell_skirmish;
 mod shell_skirmish_setups;
 mod shell_skirmish_team_menus;
-mod shell_wol;
+pub(crate) mod shell_wol;
+pub(crate) mod shell_wol_driver;
 pub(crate) mod sidebar_projection;
 #[cfg(all(test, tests_app))]
 mod sidebar_projection_tests;
 pub(crate) use vera20k_app_leaf::app::spawn_frame_cost;
 pub(crate) mod spawn_probe;
-pub(crate) mod spawn_room;
+pub(crate) use vera20k_app_services::app::spawn_room;
 use vera20k_app_leaf::app::startup;
 mod state;
 pub(crate) use vera20k_app_leaf::app::strings;

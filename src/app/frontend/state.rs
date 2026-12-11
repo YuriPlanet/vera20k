@@ -126,7 +126,7 @@ pub(crate) struct FrontendState {
     /// server-side one for the process.
     pub(crate) wol_test_buddies: Vec<String>,
     /// The offline WOL test service's stand-in guest of a created game.
-    pub(crate) wol_test_guest: crate::app::shell_wol::WolTestGuest,
+    pub(crate) wol_test_guest: crate::app::shell_wol_driver::WolTestGuest,
     /// The custom lobby's process globals (sorts, lobby number, filters).
     pub(crate) wol_lobby_globals: crate::app::shell_wol::lobby::WolLobbyGlobals,
     /// The live `[WOnline]` globals (`[0xB76234]`..`[0xB73AD0]`): each WOL
