@@ -28,7 +28,7 @@ use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
 /// Create the Load Saved Game page with scanned rows and return any UI cues
 /// emitted by the opening hover pass.
 #[must_use]
-pub(crate) fn open_load_saved_game_page(
+pub fn open_load_saved_game_page(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
@@ -81,7 +81,7 @@ pub(crate) fn open_load_saved_game_page(
 }
 
 /// Close Load Saved Game after Back's teardown and reopen Single Player.
-pub(crate) fn commit_load_saved_game_back(
+pub fn commit_load_saved_game_back(
     saved_games: &mut SavedGamesPage,
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
@@ -106,7 +106,7 @@ fn load_saved_game_pointer(
 }
 
 #[must_use]
-pub(crate) fn handle_load_saved_game_mouse(
+pub fn handle_load_saved_game_mouse(
     gpu: &GpuContext,
     shell_layout: &ShellLayout,
     input: &MatchInputState,
@@ -117,7 +117,7 @@ pub(crate) fn handle_load_saved_game_mouse(
 }
 
 #[must_use]
-pub(crate) fn handle_load_saved_game_mouse_move(
+pub fn handle_load_saved_game_mouse_move(
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     shell_layout: &ShellLayout,
@@ -130,7 +130,7 @@ pub(crate) fn handle_load_saved_game_mouse_move(
 }
 
 /// The name edit and its error box get Escape before the shell menu.
-pub(crate) fn load_saved_game_leaves_escape(
+pub fn load_saved_game_leaves_escape(
     load_saved_game: Option<&SavedSeedBrowserState<PathBuf>>,
 ) -> bool {
     load_saved_game
@@ -138,7 +138,7 @@ pub(crate) fn load_saved_game_leaves_escape(
 }
 
 /// Scrollbar arrow repeat, each frame the page shows.
-pub(crate) fn update_load_saved_game_scroll(
+pub fn update_load_saved_game_scroll(
     renderer: &RendererState,
     saved_games: &mut SavedGamesPage,
     shell_layout: &ShellLayout,
@@ -151,7 +151,7 @@ pub(crate) fn update_load_saved_game_scroll(
 
 /// Finish a load initiated from the menu browser; failure reports an error and
 /// keeps the current rows and selection.
-pub(crate) fn finish_load_saved_game_from_menu(
+pub fn finish_load_saved_game_from_menu(
     screen: &GameScreen,
     saved_games: &mut SavedGamesPage,
     menus: &mut crate::app::input::menus_state::MatchMenusState,
@@ -174,14 +174,14 @@ pub(crate) fn finish_load_saved_game_from_menu(
 }
 
 /// Status help key of the control under the cursor.
-pub(crate) fn load_saved_game_status_key(
+pub fn load_saved_game_status_key(
     load_saved_game: Option<&SavedSeedBrowserState<PathBuf>>,
 ) -> Option<String> {
     (load_saved_game?.hovered_help()).map(str::to_owned)
 }
 
 /// Default description for a new save of the running match.
-pub(crate) fn current_save_description(
+pub fn current_save_description(
     session_mode: SessionMode,
     campaign_names: &CampaignScenarioNames,
     strings: &Strings,
@@ -190,7 +190,7 @@ pub(crate) fn current_save_description(
 }
 
 /// Build rows for a saved-game browser, newest first.
-pub(crate) fn open_saved_game_rows(
+pub fn open_saved_game_rows(
     session_mode: SessionMode,
     campaign_names: &CampaignScenarioNames,
     strings: &Strings,
@@ -210,7 +210,7 @@ pub(crate) fn open_saved_game_rows(
     )
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
     use crate::sim::snapshot::GameSnapshot;

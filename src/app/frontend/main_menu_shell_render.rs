@@ -56,14 +56,14 @@ use crate::ui::shell::static_reveal::Kind1RevealWindow;
 /// the 640-wide loop, ships only here, so both looks play it.
 const RA2_MOVIE_ARCHIVE: &str = "language.mix";
 
-pub(crate) enum MainMenuShellRenderResult {
+pub enum MainMenuShellRenderResult {
     Rendered,
     Fallback,
 }
 
 /// Dialog whose child static `0x71A` owns the active RA2TS movie handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ra2tsDialogOwner {
+pub enum Ra2tsDialogOwner {
     MainMenu0xE2,
     SinglePlayer0x100,
     MoviesAndCredits0x101,
@@ -76,7 +76,7 @@ pub(crate) enum Ra2tsDialogOwner {
 /// which game's copy of the movie the session plays, so it is part of the
 /// identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Ra2tsMovieSessionIdentity {
+pub struct Ra2tsMovieSessionIdentity {
     owner: Ra2tsDialogOwner,
     base: MainMenuMovieBase,
     yr_original_style: bool,
@@ -95,11 +95,11 @@ impl Ra2tsMovieSessionIdentity {
         }
     }
 
-    pub(crate) const fn owner(self) -> Ra2tsDialogOwner {
+    pub const fn owner(self) -> Ra2tsDialogOwner {
         self.owner
     }
 
-    pub(crate) const fn base(self) -> MainMenuMovieBase {
+    pub const fn base(self) -> MainMenuMovieBase {
         self.base
     }
 }
@@ -114,13 +114,13 @@ fn ra2ts_movie_session_is_reusable(
 
 /// Time between consecutive paints of a playing menu movie.
 #[derive(Default)]
-pub(crate) struct MenuMovieClock {
+pub struct MenuMovieClock {
     last_paint: Option<Instant>,
 }
 
 impl MenuMovieClock {
     /// A focus or visibility change can pass without a single menu redraw.
-    pub(crate) fn pause(&mut self) {
+    pub fn pause(&mut self) {
         self.last_paint = None;
     }
 
@@ -137,7 +137,7 @@ impl MenuMovieClock {
 ///
 /// This models destruction of the owning dialog's child static `0x71A`. The
 /// next movie-bearing dialog reconstructs its own session lazily on first paint.
-pub(crate) fn clear_ra2ts_movie_session(main_menu: &mut MainMenuOwner) {
+pub fn clear_ra2ts_movie_session(main_menu: &mut MainMenuOwner) {
     main_menu.set_movie(None);
     main_menu.set_movie_identity(None);
     main_menu.movie_clock_mut().pause();
@@ -163,7 +163,7 @@ impl MainMenuSlide {
     }
 }
 
-pub(crate) fn main_menu_title_text(strings: &Strings) -> std::borrow::Cow<'_, str> {
+pub fn main_menu_title_text(strings: &Strings) -> std::borrow::Cow<'_, str> {
     strings.text(MAIN_MENU_PAGE.title_key).into()
 }
 
@@ -210,7 +210,7 @@ impl MainMenuCover {
 
 /// Path-A tint for a right-panel kind-1 static (heading `0x694`, status line
 /// `0x695`): yellow text with a white highlight trail.
-pub(crate) fn shell_reveal_path_a(window: Kind1RevealWindow) -> PathAReveal {
+pub fn shell_reveal_path_a(window: Kind1RevealWindow) -> PathAReveal {
     PathAReveal {
         count: window.count,
         range: window.range,
@@ -266,7 +266,7 @@ fn version_labels<'a>(
 /// movie and chrome, and in the RA2TS area of the menu pages while no movie
 /// is drawn. The retail layout draws the canvas at the centred dialog origin;
 /// a scaled page grows it with the page.
-pub(crate) fn shell_parent_background_instances(
+pub fn shell_parent_background_instances(
     atlas: &MainMenuShellChromeAtlas,
     screen_w: i32,
     screen_h: i32,
@@ -293,7 +293,7 @@ pub(crate) fn shell_parent_background_instances(
 
 /// A family list box `window` over that parent background
 /// ([`push_list_backing`]).
-pub(crate) fn push_family_list_backing(
+pub fn push_family_list_backing(
     out: &mut Vec<SpriteInstance>,
     atlas: &MainMenuShellChromeAtlas,
     (screen_w, screen_h): (i32, i32),
@@ -319,7 +319,7 @@ pub(crate) fn push_family_list_backing(
 /// background one RGB565 unit darker (translucency 0), and, when the list
 /// has a scrollbar `bar`, `plain` inside the bar. Both come from the texels
 /// the background draws there.
-pub(crate) fn push_list_backing(
+pub fn push_list_backing(
     out: &mut Vec<SpriteInstance>,
     (plain, dark): (
         Option<crate::render::main_menu_shell_chrome::MainMenuShellChromeEntry>,
@@ -358,7 +358,7 @@ pub(crate) fn push_list_backing(
 }
 
 /// The RA2TS movie filling `rect`, once its session is loaded.
-pub(crate) fn movie_draw(
+pub fn movie_draw(
     main_menu_movie: Option<&BinkMovieSurface>,
     rect: RectPx,
 ) -> Option<TexturedDraw<'_>> {
@@ -447,7 +447,7 @@ pub(super) fn wide_backdrop_draws<'a>(
 /// ([`beside_panel`]), or a blurred background over the window: Campaign's
 /// and the online pages' own, or the shell's. None on a page that is not
 /// wide.
-pub(super) fn wide_still_draws<'a>(
+pub fn wide_still_draws<'a>(
     renderer: &RendererState,
     shell_art: &'a ShellArt,
     own_wide_background: Option<&'a crate::render::movie_backdrop::MovieBackdrop>,
@@ -533,7 +533,7 @@ pub(super) fn wide_list_backing(shell_art: &ShellArt, window: RectPx) -> Option<
 }
 
 /// [`wide_list_backing`] behind each of `windows`.
-pub(super) fn wide_grounds<'a>(
+pub fn wide_grounds<'a>(
     shell_art: &'a ShellArt,
     windows: &[RectPx],
 ) -> Option<TexturedDraw<'a>> {
@@ -562,7 +562,7 @@ pub(super) fn wide_score_ground(
     })
 }
 
-pub(crate) fn ensure_movie_for_current_layout(
+pub fn ensure_movie_for_current_layout(
     renderer: &RendererState,
     main_menu: &mut MainMenuOwner,
     process_assets: &ProcessAssets,
@@ -726,7 +726,7 @@ fn menu_movie_bytes<'a>(
 }
 
 /// Paint 0xE2, sliding in, sliding out or steady.
-pub(crate) fn render_main_menu_shell(
+pub fn render_main_menu_shell(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -984,7 +984,7 @@ const EXIT_CONFIRM_MODAL_DEPTHS: shell_paint::ModalDepths = shell_paint::ModalDe
 /// Paint the open message box over a page that keeps showing: the page has
 /// been composed on the shell surface, so the box and the cursor go on top
 /// and the surface is presented again.
-pub(crate) fn render_shell_message_box_over_page(
+pub fn render_shell_message_box_over_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -1309,7 +1309,7 @@ fn build_shell_message_box_overlay(
     Some(draw)
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use crate::assets::asset_manager::MediaArchiveMode;

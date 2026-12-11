@@ -41,7 +41,7 @@ const STILL: u32 = 3;
 
 /// The enlarged preview, while it shows.
 #[derive(Debug, Default)]
-pub(crate) struct PreviewZoom {
+pub struct PreviewZoom {
     /// Where the press that opened it was, until the pointer moves away.
     opened_at: Option<(i32, i32)>,
 }
@@ -54,7 +54,7 @@ fn available(shell_art: &ShellArt) -> bool {
 
 /// Whether the pointer is on `dialog`'s preview static `0x468`, as its
 /// widgets hit-test it.
-pub(crate) fn over_box(
+pub fn over_box(
     shell_controller: &DialogController,
     input: &MatchInputState,
     dialog: crate::ui::shell::descriptor::DialogResourceId,
@@ -70,7 +70,7 @@ pub(crate) fn over_box(
 
 /// Enlarge the preview when a press lands on the box (`over`) while it
 /// shows a picture. True when it did, as the press is then the preview's.
-pub(crate) fn press_on_box(
+pub fn press_on_box(
     shell_art: &ShellArt,
     aux: &mut SkirmishAuxOwner,
     dialogs: &mut DialogController,
@@ -109,7 +109,7 @@ pub(crate) fn press_on_box(
 }
 
 /// The preview box's `help`, ending with the hint that a press enlarges it.
-pub(crate) fn box_help(shell_art: &ShellArt, help: String) -> String {
+pub fn box_help(shell_art: &ShellArt, help: String) -> String {
     if !available(shell_art) {
         return help;
     }
@@ -120,7 +120,7 @@ pub(crate) fn box_help(shell_art: &ShellArt, help: String) -> String {
     }
 }
 
-pub(crate) fn close(
+pub fn close(
     window: &crate::app::state::PlatformWindow,
     aux: &mut SkirmishAuxOwner,
     dialogs: &mut DialogController,
@@ -148,7 +148,7 @@ impl PreviewZoom {
 
 /// Whether the map's briefing shows in its box `frame` (in window pixels)
 /// over the enlarged preview, where the pointer is now.
-pub(crate) fn shows_briefing(
+pub fn shows_briefing(
     aux: &mut SkirmishAuxOwner,
     dialogs: &mut DialogController,
     input: &MatchInputState,
@@ -192,7 +192,7 @@ fn input(
 /// The pointer while the enlarged preview shows: a move (`None`) or any
 /// button's press or release, every button its one button's press. A press
 /// and then its release close it. True while it shows.
-pub(crate) fn pointer(
+pub fn pointer(
     window: &crate::app::state::PlatformWindow,
     aux: &mut SkirmishAuxOwner,
     dialogs: &mut DialogController,
@@ -212,7 +212,7 @@ pub(crate) fn pointer(
 /// A key while the enlarged preview shows: Enter (and Space, which clicks
 /// its button) its default, Escape its cancel; both close it. True while it
 /// shows, as it takes every key.
-pub(crate) fn key(
+pub fn key(
     window: &crate::app::state::PlatformWindow,
     aux: &mut SkirmishAuxOwner,
     dialogs: &mut DialogController,
@@ -231,7 +231,7 @@ pub(crate) fn key(
 
 /// The wheel while the enlarged preview shows, which nothing takes. True
 /// while it shows.
-pub(crate) fn wheel(
+pub fn wheel(
     window: &crate::app::state::PlatformWindow,
     aux: &mut SkirmishAuxOwner,
     dialogs: &mut DialogController,
@@ -239,13 +239,13 @@ pub(crate) fn wheel(
     input(window, aux, dialogs, None)
 }
 
-pub(crate) fn is_open(
+pub fn is_open(
     preview_zoom: Option<&crate::app::frontend::preview_zoom::PreviewZoom>,
 ) -> bool {
     preview_zoom.is_some()
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
 

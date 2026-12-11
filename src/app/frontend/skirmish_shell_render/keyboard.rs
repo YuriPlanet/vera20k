@@ -40,7 +40,7 @@ use crate::ui::shell::keyboard::{
 use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::time::Instant;
 
-pub(crate) fn render_keyboard_shell(
+pub fn render_keyboard_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
@@ -436,7 +436,7 @@ pub(crate) fn render_keyboard_shell(
     Ok(())
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
 

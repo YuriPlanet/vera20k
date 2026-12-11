@@ -2869,13 +2869,11 @@ impl App {
                         .then_some(PresentedShell::Campaign)
                     }
                     ScreenPage::LanLobby => {
-                        skirmish::render_lan_lobby(
+                        crate::app::frontend::online_shell_render::render_lan_lobby(
                             &mut state.platform,
                             &mut state.renderer,
                             &state.shell_art,
                             &mut state.frontend,
-                            &state.movie_player,
-                            &state.movies,
                             &mut state.dialogs,
                             &state.shell_layout,
                             &mut state.match_state,
@@ -2883,7 +2881,6 @@ impl App {
                             &state.shell_rules,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             cursor_ctx,
                             encoder,
                             texture,
@@ -2899,7 +2896,7 @@ impl App {
                         {
                             Self::render_skirmish_page(state, encoder, texture)?;
                         } else {
-                            skirmish::render_multiplayer_setup(
+                            crate::app::frontend::online_shell_render::render_multiplayer_setup(
                                 &mut state.platform,
                                 &state.config,
                                 &mut state.renderer,
@@ -2908,15 +2905,12 @@ impl App {
                                 &mut state.dialogs,
                                 &state.shell_layout,
                                 &mut state.maps,
-                                &state.movie_player,
-                                &state.movies,
                                 &mut state.match_state,
                                 rules_source,
                                 &state.shell_rules,
                                 &state.process_assets,
                                 &state.strings,
                                 &state.settings,
-                                &state.saved_games,
                                 cursor_ctx,
                                 encoder,
                                 texture,
@@ -2935,15 +2929,12 @@ impl App {
                             &mut state.dialogs,
                             &state.shell_layout,
                             &state.maps,
-                            &state.movie_player,
-                            &state.movies,
                             &mut state.match_state,
                             rules_source,
                             &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             &state.audio,
                             cursor_ctx,
                             slide_running,
@@ -3510,7 +3501,7 @@ impl App {
                             &state.settings,
                             &state.saved_games,
                         );
-                        crate::app::frontend::skirmish_shell_render::render_coop_score(
+                        crate::app::frontend::online_shell_render::render_coop_score(
                             &mut state.platform,
                             &state.config,
                             &mut state.renderer,
@@ -3519,15 +3510,12 @@ impl App {
                             &mut state.dialogs,
                             &state.shell_layout,
                             &mut state.maps,
-                            &state.movie_player,
-                            &state.movies,
                             &mut state.match_state,
                             rules_source,
                             &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
-                            &state.saved_games,
                             cursor_ctx,
                             &mut encoder,
                             &output.texture,
@@ -4453,7 +4441,7 @@ fn render_game_with_surrender(
                 shell_rules,
                 match_state.sim_runtime.rules(),
             );
-            let (draw, texts) = crate::app::frontend::skirmish_shell_render::surrender_draw(
+            let (draw, texts) = crate::app::frontend::online_shell_render::surrender_draw(
                 &platform.ime,
                 renderer,
                 shell_art,

@@ -23,14 +23,14 @@ use crate::util::config::GameConfig;
 
 /// Teardown slide requested by the random-map setup dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RandomMapLeave {
+pub enum RandomMapLeave {
     Accept,
     Cancel,
 }
 
 /// Description the setup dialog stamps onto a randomized configuration; it also
 /// becomes the sentinel row's displayed name.
-pub(super) const RANDOM_MAP_DESCRIPTION_KEY: &str = "TXT_RANDOM_MAP_DESCRIPTION";
+pub const RANDOM_MAP_DESCRIPTION_KEY: &str = "TXT_RANDOM_MAP_DESCRIPTION";
 pub(super) const RANDOM_MAP_DESCRIPTION_FALLBACK: &str = "Random Map";
 /// Retail's `[General] CliffBackImpassability=`; the preview only needs it
 /// because terrain resolution takes it, not because cliffs affect the image.
@@ -71,14 +71,14 @@ impl RandomMapStorageKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RandomMapStorageDecision {
+pub struct RandomMapStorageDecision {
     key: RandomMapStorageKey,
     reinitialize: bool,
 }
 
 impl RandomMapStorageDecision {
-    #[cfg(test)]
-    pub(super) fn reinitializes(self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reinitializes(self) -> bool {
         self.reinitialize
     }
 
@@ -95,7 +95,7 @@ impl RandomMapStorageDecision {
 }
 
 /// Resolve one RMG preview without touching process-global MapClass state.
-fn build_random_map_preview_grid(
+pub fn build_random_map_preview_grid(
     map_file: &crate::map::map_file::MapFile,
     theater: Option<&crate::map::theater::TheaterData>,
     asset_manager: Option<&crate::assets::asset_manager::AssetManager>,
@@ -125,7 +125,7 @@ fn build_random_map_preview_grid(
     )
 }
 
-pub(super) use crate::app::rmg_prep::{
+pub use crate::app::rmg_prep::{
     PreparedRandomMapGeneration, RandomMapPreviewInputs, RandomMapPreviewRules,
     RandomMapRulesPreparation, prepare_random_map_generation,
 };
@@ -273,7 +273,7 @@ fn random_map_preview_cells(
 /// `main` is the Main cursor the terrain-variant selector's table draws from
 /// when `selector_cache` holds none yet: the process frontend's for the
 /// dialog, a seeded one for a headless export (`random_map_file`).
-pub(super) fn rasterise_random_map(
+pub fn rasterise_random_map(
     map_file: &crate::map::map_file::MapFile,
     markers: &[(u16, u16)],
     inputs: RandomMapPreviewInputs<'_>,
@@ -308,7 +308,7 @@ pub(super) fn rasterise_random_map(
 /// and therefore the asset manager, so the main thread rasterises everything the
 /// worker hands it. What matters is that the expensive part is off the UI
 /// thread — that is what lets frames render while it runs.
-pub(crate) struct RandomMapGenerationJob {
+pub struct RandomMapGenerationJob {
     receiver: std::sync::mpsc::Receiver<RandomMapUpdate>,
     /// Kept back from the worker because rasterising needs it: the resolver
     /// reads theater data to decide each cell's final tile.
@@ -323,14 +323,14 @@ pub(crate) struct RandomMapGenerationJob {
 /// Provenance-bearing copy of the Scenario start-staging cells written
 /// by the accepted random-map setup run.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct AcceptedRmgStartStaging {
+pub struct AcceptedRmgStartStaging {
     starts: Vec<crate::map::waypoints::Waypoint>,
 }
 
 impl AcceptedRmgStartStaging {
     /// A guest's staging: Full_Init copies the host's `'W'` cells into
     /// waypoints 0..7 for a random map (`0x006873E6..0x0068740E`).
-    pub(crate) fn from_scenario_staging(
+    pub fn from_scenario_staging(
         staging: &crate::map::preview::ScenarioStartStaging,
     ) -> Self {
         Self {
@@ -350,7 +350,7 @@ impl AcceptedRmgStartStaging {
     /// guest's launch and a Skirmish rematch after the accepted setup was
     /// consumed. `None` unless `RandMap.Sed` is selected and the
     /// shell holds a start.
-    pub(crate) fn from_retained_staging(
+    pub fn from_retained_staging(
         staging: &crate::map::preview::ScenarioStartStaging,
         selected_map_file: Option<&str>,
     ) -> Option<Self> {
@@ -360,7 +360,7 @@ impl AcceptedRmgStartStaging {
             .then(|| Self::from_scenario_staging(staging))
     }
 
-    pub(crate) fn into_waypoint_table(
+    pub fn into_waypoint_table(
         self,
     ) -> std::collections::HashMap<u32, crate::map::waypoints::Waypoint> {
         self.starts
@@ -371,7 +371,7 @@ impl AcceptedRmgStartStaging {
 
     /// Borrow-only fact projection used to validate the complete prefix before
     /// surrendering the unique accepted-staging token.
-    pub(crate) fn waypoint_table_for_admission(
+    pub fn waypoint_table_for_admission(
         &self,
     ) -> std::collections::HashMap<u32, crate::map::waypoints::Waypoint> {
         self.starts
@@ -386,13 +386,13 @@ impl AcceptedRmgStartStaging {
 /// generated map remains presentation-only; only `start_staging` may supply
 /// gameplay start cells.
 #[derive(Debug)]
-pub(crate) struct AcceptedRandomMapLaunch {
+pub struct AcceptedRandomMapLaunch {
     presentation_preview: crate::map::rmg::GeneratedMap,
     start_staging: AcceptedRmgStartStaging,
 }
 
 impl AcceptedRandomMapLaunch {
-    pub(crate) fn into_parts(self) -> (crate::map::rmg::GeneratedMap, AcceptedRmgStartStaging) {
+    pub fn into_parts(self) -> (crate::map::rmg::GeneratedMap, AcceptedRmgStartStaging) {
         (self.presentation_preview, self.start_staging)
     }
 }
@@ -406,7 +406,7 @@ impl AcceptedRandomMapLaunch {
 /// gamemd provenance: accepted caller 0x005E8590 persists `RandMap.Sed`, while
 /// Scenario read 0x00684620 unconditionally reaches the generator again.
 #[derive(Default)]
-pub(crate) struct RandomMapGenerationRetention {
+pub struct RandomMapGenerationRetention {
     candidate: Option<crate::map::rmg::GeneratedMap>,
     accepted_launch: Option<(String, AcceptedRandomMapLaunch)>,
     /// The native MapSeed+0x178 clone survives repeated Generate/OK work while
@@ -430,7 +430,7 @@ impl RandomMapGenerationRetention {
     /// Publish the completed generator's exact resident cursor before any
     /// preview choice or fallible load admission. Both dialog preview and
     /// launch-time .SED regeneration use this owner selection.
-    pub(crate) fn publish_mapgen_continuation(
+    pub fn publish_mapgen_continuation(
         &mut self,
         resident: Option<&mut crate::sim::world::Simulation>,
         continuation: crate::rng_continuation::MapGenRngContinuation,
@@ -452,7 +452,7 @@ impl RandomMapGenerationRetention {
     /// ReadScenario684620→ReadScenarioINI686730→Full_Init/Fill/postload.
     /// Later Engineer repairs draw through the live Simulation. Native
     /// evidence: tools/input_oracle/campaign_start.py and its meta coverage.
-    pub(crate) fn snapshot_mapgen_continuation_for_fresh_load(
+    pub fn snapshot_mapgen_continuation_for_fresh_load(
         &self,
         resident: Option<&crate::sim::world::Simulation>,
     ) -> Option<crate::rng_continuation::MapGenRngContinuation> {
@@ -474,11 +474,11 @@ impl RandomMapGenerationRetention {
     /// Retire cold transport only at successful incoming-Simulation install.
     /// Error/cancel and incoming-None fallback do not call this method. The
     /// app transports an outgoing resident cursor before dropping that owner.
-    pub(crate) fn discard_pending_mapgen_on_simulation_install(&mut self) {
+    pub fn discard_pending_mapgen_on_simulation_install(&mut self) {
         self.pending_process_mapgen = None;
     }
 
-    pub(super) fn map_storage_decision(
+    pub fn map_storage_decision(
         &self,
         options: &crate::map::rmg::RmgOptions,
     ) -> RandomMapStorageDecision {
@@ -489,7 +489,7 @@ impl RandomMapGenerationRetention {
         }
     }
 
-    pub(super) fn begin_map_storage_decision(
+    pub fn begin_map_storage_decision(
         &mut self,
         options: &crate::map::rmg::RmgOptions,
     ) -> RandomMapStorageDecision {
@@ -502,22 +502,22 @@ impl RandomMapGenerationRetention {
         decision
     }
 
-    pub(super) fn commit_map_storage_decision(&mut self, decision: RandomMapStorageDecision) {
+    pub fn commit_map_storage_decision(&mut self, decision: RandomMapStorageDecision) {
         self.map_storage_key = Some(decision.key);
     }
 
-    pub(super) fn destroy_map_storage(&mut self) {
+    pub fn destroy_map_storage(&mut self) {
         // RandomMapSetupDialog__Run @ 0x00595BC0 destroys DAT_00ABE150 and
         // nulls it at 0x00595CB2..0x00595CC2 whenever the modal returns.
         self.map_storage_key = None;
     }
 
-    pub(super) fn begin_generation(&mut self) {
+    pub fn begin_generation(&mut self) {
         self.candidate = None;
         self.accepted_launch = None;
     }
 
-    pub(super) fn finish_generation(&mut self, generated: crate::map::rmg::GeneratedMap) {
+    pub fn finish_generation(&mut self, generated: crate::map::rmg::GeneratedMap) {
         // RandomMapGenerator__CreateStartingPoints calls 0x0058B820 at
         // 0x00594EE3, inside the generate block.
         self.generated_header = crate::app::loading::composition::scenario_start_staging(
@@ -529,13 +529,13 @@ impl RandomMapGenerationRetention {
 
     /// VERA extension: the generated map the open setup dialog shows, for
     /// Export Map.
-    pub(super) fn candidate(&self) -> Option<&crate::map::rmg::GeneratedMap> {
+    pub fn candidate(&self) -> Option<&crate::map::rmg::GeneratedMap> {
         self.candidate.as_ref()
     }
 
     /// The last Generate's start header (`0x0058B820`'s globals), which a
     /// random map's preview numbers its starts from.
-    pub(crate) fn generated_header(&self) -> crate::map::preview::ScenarioStartStaging {
+    pub fn generated_header(&self) -> crate::map::preview::ScenarioStartStaging {
         self.generated_header
     }
 
@@ -544,7 +544,7 @@ impl RandomMapGenerationRetention {
         self.accepted_launch = None;
     }
 
-    pub(super) fn accept_setup(&mut self, selected_map_file: &str) {
+    pub fn accept_setup(&mut self, selected_map_file: &str) {
         self.accepted_launch = self.candidate.take().map(|generated| {
             let start_staging =
                 AcceptedRmgStartStaging::from_scenario_staging(&self.generated_header);
@@ -558,7 +558,7 @@ impl RandomMapGenerationRetention {
         });
     }
 
-    pub(super) fn select_map(&mut self, selected_map_file: &str) {
+    pub fn select_map(&mut self, selected_map_file: &str) {
         if self
             .accepted_launch
             .as_ref()
@@ -570,7 +570,7 @@ impl RandomMapGenerationRetention {
         }
     }
 
-    pub(super) fn take_acceptance_for_loading(
+    pub fn take_acceptance_for_loading(
         &mut self,
         selected_map_file: Option<&str>,
     ) -> Option<AcceptedRandomMapLaunch> {
@@ -583,8 +583,8 @@ impl RandomMapGenerationRetention {
     /// Presentation-only compatibility accessor used by lifecycle tests.
     /// Production transfers the complete accepted value so staging cannot be
     /// dropped or reconstructed from the preview.
-    #[cfg(test)]
-    pub(super) fn take_preview_for_loading(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_preview_for_loading(
         &mut self,
         selected_map_file: Option<&str>,
     ) -> Option<crate::map::rmg::GeneratedMap> {
@@ -594,7 +594,7 @@ impl RandomMapGenerationRetention {
 }
 
 /// What the generator worker sends back as it goes.
-pub(super) enum RandomMapUpdate {
+pub enum RandomMapUpdate {
     /// Cross-thread receipt emitted immediately before the worker enters the
     /// real generator. Unlike a test-thread counter, this follows the run that
     /// the production receiver actually owns.
@@ -609,7 +609,7 @@ pub(super) enum RandomMapUpdate {
 }
 
 /// What a generation worker may construct, owned so it can cross threads.
-pub(super) struct RandomMapObjects {
+pub struct RandomMapObjects {
     tech_types: Vec<crate::map::rmg::phases::tech_buildings::TechType>,
     /// Ares.dll is loaded for this generation: the game is read the Ares way.
     ares: bool,
@@ -624,7 +624,7 @@ pub(super) struct RandomMapObjects {
 
 impl RandomMapObjects {
     /// Tech buildings only.
-    pub(super) fn tech(
+    pub fn tech(
         tech_types: Vec<crate::map::rmg::phases::tech_buildings::TechType>,
         ares: bool,
     ) -> Self {
@@ -661,7 +661,7 @@ impl RandomMapObjects {
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(super) fn spawn_random_map_generation_worker(
+pub fn spawn_random_map_generation_worker(
     _options: crate::map::rmg::RmgOptions,
     _settings: crate::map::rmg::RmgSettings,
     _resolved_inputs: crate::map::rmg::build::ResolvedTheaterInputs,
@@ -677,7 +677,7 @@ pub(super) fn spawn_random_map_generation_worker(
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub(super) fn spawn_random_map_generation_worker(
+pub fn spawn_random_map_generation_worker(
     options: crate::map::rmg::RmgOptions,
     settings: crate::map::rmg::RmgSettings,
     resolved_inputs: crate::map::rmg::build::ResolvedTheaterInputs,
@@ -739,7 +739,7 @@ pub(super) fn spawn_random_map_generation_worker(
 
 /// Apply the finished worker receipt to the same shell owners the live poll
 /// mutates. The return value tells the caller whether deferred OK may now run.
-pub(super) fn finish_random_map_generation_owners(
+pub fn finish_random_map_generation_owners(
     resident_simulation: Option<&mut crate::sim::world::Simulation>,
     runtime: &mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
     retention: &mut RandomMapGenerationRetention,
@@ -775,7 +775,7 @@ pub(super) fn finish_random_map_generation_owners(
 /// The non-presentation state transition at each Generate/implicit-OK entry.
 /// It is shared by the live App entry and the retail lifecycle harness so a
 /// repeated run always invalidates the same candidate and accepted launch.
-pub(super) fn begin_random_map_generation_owners(
+pub fn begin_random_map_generation_owners(
     runtime: &mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
     retention: &mut RandomMapGenerationRetention,
     options: &crate::map::rmg::RmgOptions,
@@ -913,7 +913,7 @@ fn dismiss_random_map_setup_owners(
     retention.destroy_map_storage();
 }
 
-pub(super) fn cancel_random_map_setup_owners(
+pub fn cancel_random_map_setup_owners(
     runtime: &mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
     modal: &mut Option<crate::ui::skirmish_shell::RandomMapSetupModalState>,
     retention: &mut RandomMapGenerationRetention,
@@ -929,7 +929,7 @@ pub(super) fn cancel_random_map_setup_owners(
 
 /// Select the candidate, run common teardown, and return the normalized seed
 /// options that the accepted caller writes only afterward.
-pub(super) fn accept_random_map_setup_owners(
+pub fn accept_random_map_setup_owners(
     runtime: &mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
     modal: &mut Option<crate::ui::skirmish_shell::RandomMapSetupModalState>,
     retention: &mut RandomMapGenerationRetention,
@@ -1050,7 +1050,7 @@ fn export_generated_map(
 
 /// The Maps folder shared by the generator's working files and the
 /// Random Maps subfolder where the player saves seeds.
-pub(crate) fn random_map_dir(game_config: Option<&GameConfig>) -> Option<std::path::PathBuf> {
+pub fn random_map_dir(game_config: Option<&GameConfig>) -> Option<std::path::PathBuf> {
     game_config
         .map(|config| crate::map::source::random_map_dir(&config.paths.ra2_dir).to_path_buf())
 }
@@ -1059,7 +1059,7 @@ pub(crate) fn random_map_dir(game_config: Option<&GameConfig>) -> Option<std::pa
 ///
 /// Everything that needs the asset manager is done here, up front; only
 /// plain data crosses to the worker.
-pub(crate) fn start_random_map_generation(
+pub fn start_random_map_generation(
     chrome: &ShellChromeOwner,
     skirmish_shell: &SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
@@ -1205,7 +1205,7 @@ pub(crate) fn start_random_map_generation(
 /// dismiss the progress control before its intermediate fills are painted.
 /// Returns `(changed, should_accept_after_slide)`.
 #[must_use]
-pub(crate) fn poll_random_map_generation(
+pub fn poll_random_map_generation(
     skirmish_shell: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
     runtime: &mut MultiplayerShellRuntime,
@@ -1292,7 +1292,7 @@ pub(crate) fn poll_random_map_generation(
 
 /// Cancel the setup dialog, abandoning any generation and every retained
 /// result associated with this random-map selection.
-pub(crate) fn cancel_random_map_setup(
+pub fn cancel_random_map_setup(
     game_config: Option<&GameConfig>,
     skirmish_shell: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
@@ -1312,7 +1312,7 @@ pub(crate) fn cancel_random_map_setup(
 /// The random-map run has returned to the hidden chooser: unless its
 /// Use Map closed it or asks to eject AI players, it shows again and its
 /// first paint slides it in.
-pub(crate) fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShellState) {
+pub fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShellState) {
     if skirmish_shell.random_map_setup_modal().is_some() {
         return;
     }
@@ -1327,7 +1327,7 @@ pub(crate) fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShel
 /// when the caller should run `commit_choose_map_use` (not ejected and valid);
 /// always call [`show_choose_map_after_random_map`] afterwards.
 #[must_use]
-pub(crate) fn accept_random_map_setup(
+pub fn accept_random_map_setup(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1481,7 +1481,7 @@ fn random_map_pointer(
     activated
 }
 
-pub(crate) fn handle_random_map_setup_mouse_down(
+pub fn handle_random_map_setup_mouse_down(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -1515,7 +1515,7 @@ pub(crate) fn handle_random_map_setup_mouse_down(
     true
 }
 
-pub(crate) fn handle_random_map_setup_mouse_move(
+pub fn handle_random_map_setup_mouse_move(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1571,7 +1571,7 @@ fn update_random_map_status_help(
 /// A release on the random-map setup page: the released control acts. Returns
 /// the requested teardown slide if OK or Cancel ended the dialog immediately.
 #[must_use]
-pub(crate) fn handle_random_map_setup_mouse_up(
+pub fn handle_random_map_setup_mouse_up(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1822,11 +1822,11 @@ pub(crate) fn handle_random_map_setup_mouse_up(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 #[path = "shell_random_map_terrain_preview_tests.rs"]
 mod terrain_preview_tests;
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 
@@ -2030,7 +2030,7 @@ mod tests {
         };
         assert_eq!(entries, 1);
         let main_rng = crate::sim::rng::MainRng::new(0x0401_599d);
-        let mut main = crate::app::state::process_main_draws(&main_rng);
+        let mut main = crate::app::process_random::process_main_draws(&main_rng);
         let mut selector = crate::map::tile_variant_selector::TileVariantSelectorCache::default();
         let resolved = build_random_map_preview_grid(
             &generated.map_file,
@@ -2711,7 +2711,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(all(test, tests_app))]
-#[path = "random_map_ramp_end_tests.rs"]
-mod ramp_end_tests;

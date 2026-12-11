@@ -58,7 +58,7 @@ const SHADE_DEPTH: f32 = PARENT_BACKGROUND_DEPTH - 0.00001;
 /// A score dialog's kind-1 static `id` (`0x108`, `0x103`, `0xBC7`) as it
 /// reveals this recomposition: in its `0x498` colour, else the shell's
 /// yellow, trailing the white highlight; `None` while it is hidden.
-pub(crate) fn static_reveal(statics: &ScoreStatics, id: u16) -> Option<PathAReveal> {
+pub fn static_reveal(statics: &ScoreStatics, id: u16) -> Option<PathAReveal> {
     let (window, rgb) = statics.shown(id)?;
     Some(PathAReveal {
         count: window.count,
@@ -69,14 +69,14 @@ pub(crate) fn static_reveal(statics: &ScoreStatics, id: u16) -> Option<PathAReve
 }
 
 /// The heading `0x694` the proc sets (`0x005C9BEC..0x005C9C34`).
-pub(crate) fn score_title_text(score_page: Option<&ScorePage>, strings: &Strings) -> String {
+pub fn score_title_text(score_page: Option<&ScorePage>, strings: &Strings) -> String {
     score_page
         .map(|page| strings.text(page.model.title_key))
         .unwrap_or_default()
 }
 
 /// Paint dialog `0x108`. Returns `false` when its chrome or art is missing.
-pub(crate) fn render_score_page(
+pub fn render_score_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,

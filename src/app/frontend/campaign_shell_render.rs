@@ -44,7 +44,7 @@ use crate::ui::single_player_shell::SinglePlayerShellState;
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
 /// Frame counts of the emblems by slot; 0 where no emblem shows.
-pub(crate) fn emblem_frame_counts(campaign_art: Option<&CampaignShellArt>) -> [usize; 4] {
+pub fn emblem_frame_counts(campaign_art: Option<&CampaignShellArt>) -> [usize; 4] {
     campaign_art.map_or([0; 4], |art| art.emblems.each_ref().map(Vec::len))
 }
 
@@ -286,7 +286,7 @@ fn wide_grounds(
 }
 
 /// Paint dialog `0x94`. Returns `false` when its art is missing.
-pub(crate) fn render_campaign_page(
+pub fn render_campaign_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -673,7 +673,7 @@ fn render_catalog(
     true
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use crate::assets::asset_manager::MediaArchiveMode;

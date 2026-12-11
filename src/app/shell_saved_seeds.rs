@@ -49,7 +49,7 @@ fn saved_seed_layout(
     ))
 }
 
-pub(crate) fn open_saved_seed_browser(
+pub fn open_saved_seed_browser(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -226,7 +226,7 @@ fn show_saved_seed_error(skirmish_shell: &mut SkirmishShellState, strings: &Stri
 
 /// Load one saved seed. The chooser's Use Map generates it and then accepts
 /// it in the chosen mode; Load in the generator leaves its controls open.
-pub(crate) fn load_random_map_seed(
+pub fn load_random_map_seed(
     game_config: Option<&GameConfig>,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -445,7 +445,7 @@ fn apply_saved_seed_input(
     }
 }
 
-pub(crate) fn handle_saved_seed_browser_key(
+pub fn handle_saved_seed_browser_key(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -485,7 +485,7 @@ pub(crate) fn handle_saved_seed_browser_key(
 
 /// One pointer message on the browser (`down`: `None` moves); false
 /// when none is open.
-pub(crate) fn saved_seed_browser_pointer(
+pub fn saved_seed_browser_pointer(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -534,7 +534,7 @@ pub(crate) fn saved_seed_browser_pointer(
 
 /// Each frame, and on a pointer move: the scroll repeat, a held thumb
 /// and the edit's scroll.
-pub(crate) fn update_saved_seed_browser_scroll(
+pub fn update_saved_seed_browser_scroll(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,

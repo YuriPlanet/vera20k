@@ -52,14 +52,14 @@ use anyhow::Result;
 
 use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Value};
 
-pub(crate) enum MenuPageRenderResult {
+pub enum MenuPageRenderResult {
     Rendered,
     Fallback,
 }
 
 /// A family page whose buttons are `vera20k-gui` nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FamilyPage {
+pub enum FamilyPage {
     MainMenu,
     SinglePlayer,
     MoviesAndCredits,
@@ -68,7 +68,7 @@ pub(crate) enum FamilyPage {
 
 impl FamilyPage {
     /// Which RA2TS menu page owns the `MainMenu` screen, if any.
-    pub(crate) fn menu_page(
+    pub fn menu_page(
         screen: &GameScreen,
         shell_route: ShellRoute,
         movie_playing: bool,
@@ -88,7 +88,7 @@ impl FamilyPage {
         }
     }
 
-    pub(crate) fn spec(self) -> &'static MenuPageSpec {
+    pub fn spec(self) -> &'static MenuPageSpec {
         match self {
             Self::MainMenu => &crate::ui::main_menu_shell::MAIN_MENU_PAGE,
             Self::SinglePlayer => &crate::ui::single_player_shell::SINGLE_PLAYER_PAGE,
@@ -97,7 +97,7 @@ impl FamilyPage {
         }
     }
 
-    pub(crate) fn dialog(self) -> DialogResourceId {
+    pub fn dialog(self) -> DialogResourceId {
         self.spec().dialog
     }
 
@@ -131,7 +131,7 @@ impl FamilyPage {
 
     /// The page's nodes; the campaign page's are those of the `campaign`
     /// menu it opened with.
-    pub(crate) fn nodes(self, campaign: &CampaignMenu) -> vera20k_gui::NodeSpec {
+    pub fn nodes(self, campaign: &CampaignMenu) -> vera20k_gui::NodeSpec {
         match self {
             Self::MainMenu => crate::ui::main_menu_shell::nodes(crate::util::ra2_launch::enabled()),
             Self::Campaign => crate::ui::campaign_shell::nodes(campaign),
@@ -140,7 +140,7 @@ impl FamilyPage {
     }
 
     /// `wide_main_menu` is `[VERA] WideMainMenu=`.
-    pub(crate) fn layout(self, gpu: &GpuContext, wide_main_menu: bool) -> MenuPageLayout {
+    pub fn layout(self, gpu: &GpuContext, wide_main_menu: bool) -> MenuPageLayout {
         match self {
             Self::MainMenu => shell_layout::main_menu_layout(gpu, wide_main_menu).page(),
             Self::SinglePlayer | Self::MoviesAndCredits => {
@@ -153,7 +153,7 @@ impl FamilyPage {
     /// Controls the dialog proc runtime-disables: Single Player disables Load
     /// Saved Game on `0x497` when no loadable save exists; Ares's campaign
     /// list disables Load until it has a selection.
-    pub(crate) fn enabled(
+    pub fn enabled(
         self,
         single_player_shell_state: &SinglePlayerShellState,
         campaign: Option<&CampaignShellState>,
@@ -176,7 +176,7 @@ impl FamilyPage {
 
     /// Status help of the hovered control. Hover is enable-unfiltered, so a
     /// disabled button still writes its help.
-    pub(crate) fn status_key(self, shell_controller: &DialogController) -> Option<String> {
+    pub fn status_key(self, shell_controller: &DialogController) -> Option<String> {
         let controller = shell_controller;
         self.reads(controller)
             .then(|| menu_page::hovered_help(controller, self.dialog()))
@@ -184,7 +184,7 @@ impl FamilyPage {
     }
 
     /// The page's button tree ([`page_tree`]).
-    pub(crate) fn tree(
+    pub fn tree(
         self,
         gpu: &GpuContext,
         single_player_shell_state: &SinglePlayerShellState,
@@ -216,7 +216,7 @@ impl FamilyPage {
 /// overrides under `dialog`'s live instance (`None`), or, while it has none
 /// (before its first pointer message, or under a box that took the stack),
 /// a scratch tree of them, which paints released.
-pub(crate) fn page_tree(
+pub fn page_tree(
     shell_controller: &mut DialogController,
     dialog: DialogResourceId,
     nodes: impl FnOnce() -> NodeSpec,
@@ -241,22 +241,22 @@ pub(crate) fn page_tree(
 
 /// A family page frame's slide and statics.
 #[derive(Default)]
-pub(crate) struct PanelState {
+pub struct PanelState {
     /// The page's teardown slide-out runs.
-    pub(crate) leaving: bool,
+    pub leaving: bool,
     /// The slide engine's (or a shuttered backdrop's) tile column, drawn in
     /// place of the buttons and their captions (`0x006071E0`).
-    pub(crate) column: Option<Vec<ColumnDraw>>,
+    pub column: Option<Vec<ColumnDraw>>,
     /// The `0x71C` monitor frame.
-    pub(crate) monitor: Option<usize>,
+    pub monitor: Option<usize>,
     /// Heading `0x694`'s reveal.
-    pub(crate) title: Option<Kind1RevealWindow>,
+    pub title: Option<Kind1RevealWindow>,
     /// Status line `0x695`.
-    pub(crate) status: Option<PaintLabel<'static>>,
+    pub status: Option<PaintLabel<'static>>,
 }
 
 /// The CSF text of a status help key; empty off every control.
-pub(crate) fn help_text(strings: &Strings, key: Option<&str>) -> String {
+pub fn help_text(strings: &Strings, key: Option<&str>) -> String {
     key.map(|key| strings.text(key)).unwrap_or_default()
 }
 
@@ -265,7 +265,7 @@ pub(crate) fn help_text(strings: &Strings, key: Option<&str>) -> String {
 /// and status line with `status_key`'s help. The teardown starts with a full
 /// dialog repaint (`0x00622C4F`) and pumps no messages until it ends: the
 /// statics stay blank and the monitor window shows the right panel's own art.
-pub(crate) fn page_panel_state(
+pub fn page_panel_state(
     shell_art: &ShellArt,
     chrome: &mut ShellChromeOwner,
     exit_wave: Option<&ShellFrameWave>,
@@ -313,7 +313,7 @@ pub(crate) fn page_panel_state(
 /// pages' own trees are rebuilt as scratch trees while a page has no
 /// instance, and their rect tables know no statics; the panel's outlive the
 /// pages.
-pub(crate) struct PanelStatics {
+pub struct PanelStatics {
     gui: Gui,
     root: NodeId,
 }
@@ -340,16 +340,16 @@ impl Default for PanelStatics {
 
 /// A panel static as it shows this frame: its text, where and how it
 /// aligns, and its kind-1 reveal (unrevealed, the label colour).
-pub(crate) struct PanelStatic<'a> {
-    pub(crate) text: std::borrow::Cow<'a, str>,
-    pub(crate) rect: RectPx,
-    pub(crate) align: ShellAlign,
-    pub(crate) reveal: Option<crate::render::shell_text_reveal::PathAReveal>,
+pub struct PanelStatic<'a> {
+    pub text: std::borrow::Cow<'a, str>,
+    pub rect: RectPx,
+    pub align: ShellAlign,
+    pub reveal: Option<crate::render::shell_text_reveal::PathAReveal>,
 }
 
 impl<'a> PanelStatic<'a> {
     /// The heading revealing `window` of its text `text`.
-    pub(crate) fn title(
+    pub fn title(
         text: impl Into<std::borrow::Cow<'a, str>>,
         rect: RectPx,
         align: ShellAlign,
@@ -366,7 +366,7 @@ impl<'a> PanelStatic<'a> {
     }
 
     /// The status line [`paint_shell_status_line`] gives.
-    pub(crate) fn status(label: PaintLabel<'a>) -> Self {
+    pub fn status(label: PaintLabel<'a>) -> Self {
         Self {
             text: label.text,
             rect: label.rect,
@@ -378,7 +378,7 @@ impl<'a> PanelStatic<'a> {
 
 /// The heading and the status line (each when it shows) from the panel's
 /// widgets, in that order, at `scale`'s glyph size.
-pub(crate) fn paint_panel_statics(
+pub fn paint_panel_statics(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -439,7 +439,7 @@ pub(crate) fn paint_panel_statics(
     paint.texts
 }
 
-pub(crate) fn family_status_strip(
+pub fn family_status_strip(
     scale: crate::ui::shell::geom::ShellScale,
     width: i32,
     height: i32,
@@ -461,7 +461,7 @@ pub(crate) fn family_status_strip(
 /// Advance the showing family dialog's `0x71C` for this recomposition; the
 /// frame loop commits it after present. No timer reaches the static while the
 /// dialog's first-paint slide runs.
-pub(crate) fn paint_shell_monitor(
+pub fn paint_shell_monitor(
     shell_art: &ShellArt,
     chrome: &mut ShellChromeOwner,
     slide_running: bool,
@@ -475,7 +475,7 @@ pub(crate) fn paint_shell_monitor(
 /// Heading `0x694` for this recomposition: keep the static's reveal window
 /// matched to `text` so a live language or String Keys change never leaves a
 /// longer heading truncated or stuck highlighted under the old reveal count.
-pub(crate) fn paint_shell_page_title(
+pub fn paint_shell_page_title(
     shell_page_title: &mut PresentedKind1Static,
     text: &str,
     now: Instant,
@@ -488,7 +488,7 @@ pub(crate) fn paint_shell_page_title(
 /// (`0x4B2`, empty off every control) and return the label to draw, `None`
 /// while the static is hidden or blank. Kind-1 paint passes left alignment
 /// only (`0x00615A91`), so the text is top-left in the window.
-pub(crate) fn paint_shell_status_line(
+pub fn paint_shell_status_line(
     shell_status_line: &mut PresentedKind1Static,
     text: String,
     window: RectPx,
@@ -557,7 +557,7 @@ fn static_page_title_text(
 }
 
 /// Heading text of the menu page a first-paint slide belongs to.
-pub(crate) fn active_page_title_text(
+pub fn active_page_title_text(
     wol_login_policy: Option<crate::ui::wol_login::LoginPolicy>,
     options_title: Option<&str>,
     saved_games: &SavedGamesPage,
@@ -582,7 +582,7 @@ fn wol_login_title_key(policy: Option<crate::ui::wol_login::LoginPolicy>) -> &'s
 }
 
 /// Paint whichever RA2TS menu page the route selects.
-pub(crate) fn render_active_menu_page(
+pub fn render_active_menu_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -635,7 +635,7 @@ pub(crate) fn render_active_menu_page(
 
 /// Single Player `0x100` or Movies & Credits `0x101`: the RA2TS movie under
 /// the shared family shell.
-pub(crate) fn render_menu_page(
+pub fn render_menu_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -735,7 +735,7 @@ pub(crate) fn render_menu_page(
 
 /// Whether the family shell's art is ready: the right panel's, and the
 /// Skirmish family's that the pages' buttons and lists paint with.
-pub(crate) fn family_art_ready(
+pub fn family_art_ready(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     process_assets: &ProcessAssets,
@@ -751,43 +751,43 @@ pub(crate) fn family_art_ready(
 }
 
 /// One family page frame for [`encode_family_page`].
-pub(crate) struct FamilyFrame<'a> {
-    pub(crate) label: &'static str,
-    pub(crate) layout: &'a MenuPageLayout,
-    pub(crate) panel: PanelState,
+pub struct FamilyFrame<'a> {
+    pub label: &'static str,
+    pub layout: &'a MenuPageLayout,
+    pub panel: PanelState,
     /// Heading `0x694`'s CSF key, shown while `panel.title` reveals it.
-    pub(crate) title_key: &'static str,
+    pub title_key: &'static str,
     /// The tree whose nodes `ids` the column's buttons are (its root): the
     /// owner-draw type-1 buttons with their captions, in `style`.
-    pub(crate) buttons: Option<(&'a Gui, NodeId)>,
-    pub(crate) ids: Vec<u16>,
-    pub(crate) style: GuiStyle<'a>,
+    pub buttons: Option<(&'a Gui, NodeId)>,
+    pub ids: Vec<u16>,
+    pub style: GuiStyle<'a>,
     /// The family parent background ([`shell_parent_background_instances`])
     /// goes under everything.
-    pub(crate) backdrop: bool,
+    pub backdrop: bool,
     /// A VERA wide page: the art that fills it, behind the movie and the
     /// parent background where the page draws them, which stay in the 4:3
     /// page's place. None on a page that is not wide.
-    pub(crate) wide: Option<Vec<TexturedDraw<'a>>>,
+    pub wide: Option<Vec<TexturedDraw<'a>>>,
     /// Family list boxes over that background, each its window and, when it
     /// shows one, its scrollbar ([`push_family_list_backing`]).
-    pub(crate) list_boxes: Vec<(RectPx, Option<RectPx>)>,
+    pub list_boxes: Vec<(RectPx, Option<RectPx>)>,
     /// The page's own art under the right panel, in draw order.
-    pub(crate) under: Vec<TexturedDraw<'a>>,
+    pub under: Vec<TexturedDraw<'a>>,
     /// Other art over the panel, under the buttons (a score page's own).
-    pub(crate) over_panel_art: Vec<TexturedDraw<'a>>,
+    pub over_panel_art: Vec<TexturedDraw<'a>>,
     /// The page's own text, drawn before the heading and status line.
-    pub(crate) labels: Vec<PaintLabel<'a>>,
+    pub labels: Vec<PaintLabel<'a>>,
     /// Skirmish-atlas sprites over the buttons (a list, a prompt), with
     /// their text after all other text.
-    pub(crate) over: HudPaint,
+    pub over: HudPaint,
     /// Whether this pass draws the cursor (a box painted over the page next
     /// draws it instead).
-    pub(crate) cursor: bool,
+    pub cursor: bool,
 }
 
 impl<'a> FamilyFrame<'a> {
-    pub(crate) fn new(
+    pub fn new(
         label: &'static str,
         layout: &'a MenuPageLayout,
         panel: PanelState,
@@ -814,7 +814,7 @@ impl<'a> FamilyFrame<'a> {
 
     /// The column's buttons are `dialog`'s nodes on the shell controller,
     /// or `scratch`'s ([`page_tree`]).
-    pub(crate) fn on(
+    pub fn on(
         self,
         shell_controller: &'a DialogController,
         dialog: DialogResourceId,
@@ -835,7 +835,7 @@ impl<'a> FamilyFrame<'a> {
 /// strip with the monitor, the button column (owner-draw buttons with their
 /// captions, or the slide's tiles), the page's text, heading and status line,
 /// what it draws over them, and the cursor.
-pub(crate) fn encode_family_page(
+pub fn encode_family_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -1010,7 +1010,7 @@ pub(crate) fn encode_family_page(
     );
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use crate::ui::single_player_shell::SINGLE_PLAYER_PAGE;
@@ -1074,7 +1074,7 @@ mod tests {
             .expect("test module follows production renderer")
             .0;
         let renderer = &production[production
-            .find("pub(crate) fn render_menu_page")
+            .find("pub fn render_menu_page")
             .expect("production renderer")..];
         assert!(renderer.contains("destination: &wgpu::Texture"));
         let fallback_returns: Vec<_> = renderer

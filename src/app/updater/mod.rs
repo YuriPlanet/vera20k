@@ -22,7 +22,7 @@
 mod fetch;
 mod install;
 mod manifest;
-pub(crate) mod notes;
+pub mod notes;
 
 use std::process::Command;
 use std::sync::Arc;
@@ -61,7 +61,7 @@ const GITHUB_RELEASES: &str = "https://github.com/YuriPlanet/vera20k/releases";
 
 /// Host effect requested by [`poll`].
 #[derive(Clone, Copy)]
-pub(crate) enum UpdateEffect {
+pub enum UpdateEffect {
     /// Slide the main menu out and call [`open_offer`].
     LeaveMainMenuForOffer,
     /// Run the graceful quit cascade so the spawned updater helper restarts the app.
@@ -69,14 +69,14 @@ pub(crate) enum UpdateEffect {
 }
 
 /// Output of one updater poll tick.
-pub(crate) struct UpdatePoll {
-    pub(crate) next: Option<Instant>,
-    pub(crate) effect: Option<UpdateEffect>,
+pub struct UpdatePoll {
+    pub next: Option<Instant>,
+    pub effect: Option<UpdateEffect>,
 }
 
 /// The updater's single owner of its progress through one run of the game.
 #[derive(Default)]
-pub(crate) struct Updater {
+pub struct Updater {
     phase: Phase,
     /// The online lobby said this version is behind ([`lobby_outdated`]): a
     /// newer release waits for the idle main menu even when it was skipped.
@@ -91,7 +91,7 @@ impl Updater {
         self.phase = phase;
     }
 
-    pub(crate) fn holds_main_menu(&self) -> bool {
+    pub fn holds_main_menu(&self) -> bool {
         matches!(
             self.phase,
             Phase::Checking {
@@ -159,7 +159,7 @@ enum Phase {
 }
 
 /// Start the run's check as startup ends, before the shell's first frame.
-pub(crate) fn launch(updater: &mut Updater, external_launch: bool) {
+pub fn launch(updater: &mut Updater, external_launch: bool) {
     let phase = if external_launch {
         Phase::Finished
     } else {
@@ -170,7 +170,7 @@ pub(crate) fn launch(updater: &mut Updater, external_launch: bool) {
 
 /// Advance the updater; returns the next poll deadline and any host effect to
 /// apply.
-pub(crate) fn poll(
+pub fn poll(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -479,7 +479,7 @@ fn start(asked: bool) -> Result<Phase, &'static str> {
 const CHECK_FAILED: &str = "VERA:UpdateCheckFailed";
 
 /// Vera Options' Check for Updates, once its page has slid out.
-pub(crate) fn open_check(
+pub fn open_check(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -586,20 +586,20 @@ fn open_checking(
     );
 }
 
-pub(crate) fn cancel_check(updater: &mut Updater) {
+pub fn cancel_check(updater: &mut Updater) {
     if let Phase::Checking { asked, .. } = &mut updater.phase {
         *asked = false;
     }
 }
 
-pub(crate) fn lobby_outdated(updater: &mut Updater, external_launch: bool) {
+pub fn lobby_outdated(updater: &mut Updater, external_launch: bool) {
     if !external_launch {
         updater.lobby_outdated(|| start(false));
     }
 }
 
 /// Show the update offer message box over the empty shell backdrop.
-pub(crate) fn open_offer(
+pub fn open_offer(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -659,7 +659,7 @@ pub(crate) fn open_offer(
 
 /// The offer's answer: 0 Update (or Download), 2 Skip This Version, 1 (or
 /// Esc/Enter) Later.
-pub(crate) fn answer_offer(
+pub fn answer_offer(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -802,7 +802,7 @@ fn open_progress(
     );
 }
 
-pub(crate) fn cancel_download(
+pub fn cancel_download(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -949,7 +949,7 @@ fn show_notice(
     );
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 

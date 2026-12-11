@@ -124,7 +124,7 @@ fn mods_status_key(shell_controller: &DialogController) -> Option<&'static str> 
 }
 
 /// Paint the Mods page. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_mods_page(
+pub fn render_mods_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,

@@ -47,7 +47,7 @@ use vera20k_gui::Prop;
 
 /// Paint campaign dialog `0x103` or `0xBC7`. It needs the shared shell chrome,
 /// but no Skirmish score art: each template has its own static controls.
-pub(crate) fn render_campaign_score_page(
+pub fn render_campaign_score_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,

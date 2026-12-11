@@ -38,7 +38,7 @@ use crate::util::time::Instant;
 
 /// Reset typed-code flags and options profile state before a LAN or WOL
 /// session.
-pub(crate) fn clear_typed_codes_for_network_session(
+pub fn clear_typed_codes_for_network_session(
     main_menu_shell_state: &mut MainMenuShellState,
     settings: &mut RetailOptionsProfile,
 ) {
@@ -53,7 +53,7 @@ pub(crate) fn clear_typed_codes_for_network_session(
 /// `std::io::Error`'s own message is in the host's language, which need not
 /// be the player's. This walks the `anyhow` chain and states each I/O link
 /// from the language files, as our own context strings already are.
-pub(crate) fn describe_startup_error(err: &anyhow::Error) -> String {
+pub fn describe_startup_error(err: &anyhow::Error) -> String {
     use crate::assets::error::AssetError;
 
     let mut parts: Vec<String> = Vec::new();
@@ -98,7 +98,7 @@ fn describe_io_error(err: &std::io::Error) -> String {
 
 /// The startup error card's title and text, in the language in use: the card
 /// draws VERA's bundled fonts, so any script and any path shows as it is.
-pub(crate) fn shell_error_card(
+pub fn shell_error_card(
     windows: bool,
     files: &crate::app::startup::StartupFiles,
     menu_assets: bool,
@@ -177,7 +177,7 @@ pub(crate) fn shell_error_card(
 }
 
 /// What the card and the import dialog name as the game installation.
-pub(crate) fn game_installation_label(game_files: Option<&std::path::Path>) -> String {
+pub fn game_installation_label(game_files: Option<&std::path::Path>) -> String {
     game_files.map_or_else(
         || crate::i18n::tr("VERA:NoGameInstallation"),
         |path| {
@@ -204,20 +204,20 @@ fn campaign_score_wide(renderer: &RendererState, shell_layout: &ShellLayout) -> 
 
 /// Action produced by pointer input on the skirmish/multiplayer score page.
 #[derive(Clone, Copy)]
-pub(crate) enum ScoreShellAction {
+pub enum ScoreShellAction {
     WatchReplay,
     Continue,
 }
 
 /// Action produced by pointer input on the campaign score or campaign-end page.
 #[derive(Clone, Copy)]
-pub(crate) enum CampaignScoreAction {
+pub enum CampaignScoreAction {
     VictoryContinue,
     CampaignEndContinue,
 }
 
 /// Shared pre-dialog session read for Skirmish, LAN, and WOL.
-pub(crate) fn prepare_multiplayer_settings(
+pub fn prepare_multiplayer_settings(
     main_menu: &mut MainMenuOwner,
     skirmish_shell: &mut SkirmishShellState,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -262,7 +262,7 @@ pub(crate) fn prepare_multiplayer_settings(
 }
 
 /// Whether the skirmish/multiplayer score page owns the result screen.
-pub(crate) fn score_shell_active(
+pub fn score_shell_active(
     shell_art: &ShellArt,
     chrome: &ShellChromeOwner,
     scores: &ScorePagesOwner,
@@ -274,7 +274,7 @@ pub(crate) fn score_shell_active(
 }
 
 /// Whether the campaign score or campaign-end dialog owns the result screen.
-pub(crate) fn campaign_score_shell_active(
+pub fn campaign_score_shell_active(
     shell_art: &ShellArt,
     chrome: &ShellChromeOwner,
     scores: &ScorePagesOwner,
@@ -285,7 +285,7 @@ pub(crate) fn campaign_score_shell_active(
 }
 
 /// Open the skirmish/multiplayer score page after a match.
-pub(crate) fn open_score_page(
+pub fn open_score_page(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
@@ -356,7 +356,7 @@ pub(crate) fn open_score_page(
 }
 
 /// Open the campaign standalone score page from the campaign result projection.
-pub(crate) fn open_campaign_score_page(
+pub fn open_campaign_score_page(
     renderer: &RendererState,
     chrome: &mut ShellChromeOwner,
     scores: &mut ScorePagesOwner,
@@ -397,7 +397,7 @@ pub(crate) fn open_campaign_score_page(
 
 /// Prepare the active side's campaign score art for the standalone and
 /// Cooperative result pages.
-pub(crate) fn prepare_campaign_score_art(
+pub fn prepare_campaign_score_art(
     renderer: &RendererState,
     scores: &mut ScorePagesOwner,
     shell_layout: &ShellLayout,
@@ -419,7 +419,7 @@ pub(crate) fn prepare_campaign_score_art(
 }
 
 /// Rebuild campaign/co-op score art if the window switched between 4:3 and wide.
-pub(crate) fn sync_campaign_score_art(
+pub fn sync_campaign_score_art(
     renderer: &RendererState,
     scores: &mut ScorePagesOwner,
     shell_layout: &ShellLayout,
@@ -435,7 +435,7 @@ pub(crate) fn sync_campaign_score_art(
 }
 
 /// Open the Cooperative campaign-end score page.
-pub(crate) fn open_campaign_end_page(
+pub fn open_campaign_end_page(
     renderer: &RendererState,
     chrome: &mut ShellChromeOwner,
     scores: &mut ScorePagesOwner,
@@ -463,7 +463,7 @@ pub(crate) fn open_campaign_end_page(
 /// Handle pointer input on the skirmish/multiplayer score page; returns an
 /// action when Watch Replay or Continue is activated.
 #[must_use]
-pub(crate) fn handle_score_shell_mouse(
+pub fn handle_score_shell_mouse(
     gpu: &GpuContext,
     shell_layout: &ShellLayout,
     chrome: &mut ShellChromeOwner,
@@ -512,7 +512,7 @@ pub(crate) fn handle_score_shell_mouse(
 
 /// Handle pointer input on the campaign score or campaign-end page.
 #[must_use]
-pub(crate) fn handle_campaign_score_mouse(
+pub fn handle_campaign_score_mouse(
     gpu: &GpuContext,
     shell_layout: &ShellLayout,
     scores: &ScorePagesOwner,
@@ -562,7 +562,7 @@ pub(crate) fn handle_campaign_score_mouse(
 
 /// Ensure the main-menu chrome atlas is built, recording any startup error on
 /// failure.
-pub(crate) fn ensure_main_menu_shell_chrome(
+pub fn ensure_main_menu_shell_chrome(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     main_menu: &mut MainMenuOwner,
@@ -591,7 +591,7 @@ fn refresh_single_player_load_state(
     single_player_shell_state.load_saved_game_enabled = repository.has_browser_entry();
 }
 
-pub(crate) fn open_single_player_shell(
+pub fn open_single_player_shell(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     dialogs: &mut DialogController,
@@ -603,7 +603,7 @@ pub(crate) fn open_single_player_shell(
     refresh_single_player_load_state(main_menu.single_player_shell_state_mut(), repository);
 }
 
-pub(crate) fn close_single_player_shell(
+pub fn close_single_player_shell(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     dialogs: &mut DialogController,
@@ -614,7 +614,7 @@ pub(crate) fn close_single_player_shell(
 
 /// Open the Skirmish page from Single Player or on re-entry after a Skirmish
 /// match.
-pub(crate) fn enter_native_skirmish_from_single_player(
+pub fn enter_native_skirmish_from_single_player(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -680,7 +680,7 @@ pub(crate) fn enter_native_skirmish_from_single_player(
 
 /// Construct a fresh launcher Options dialog from current profile, window,
 /// string table, and audio availability.
-pub(crate) fn open_launcher_options_dialog(
+pub fn open_launcher_options_dialog(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -721,7 +721,7 @@ pub(crate) fn open_launcher_options_dialog(
 }
 
 /// Build Options dialog state from current values.
-pub(crate) fn launcher_options_from_state(
+pub fn launcher_options_from_state(
     platform: &PlatformState,
     performance_overlay: &PerformanceOverlay,
     shell_route: ShellRoute,
@@ -740,14 +740,14 @@ pub(crate) fn launcher_options_from_state(
 }
 
 /// The Options captions the string table names, in the language in use.
-pub(crate) fn launcher_options_labels(
+pub fn launcher_options_labels(
     shell_route: ShellRoute,
     strings: &Strings,
 ) -> crate::ui::main_menu_dialogs::options::LauncherOptionsLabels {
     crate::app::persistence::options::launcher::launcher_options_labels(shell_route, strings)
 }
 
-pub(crate) fn native_launcher_options_active(
+pub fn native_launcher_options_active(
     shell_art: &ShellArt,
     chrome: &ShellChromeOwner,
     main_menu: &MainMenuOwner,
@@ -759,7 +759,7 @@ pub(crate) fn native_launcher_options_active(
 
 /// One pointer message (`down`: `None` moves) on a family page, returning the
 /// activated control id.
-pub(crate) fn family_page_pointer(
+pub fn family_page_pointer(
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     main_menu: &MainMenuOwner,
@@ -789,7 +789,7 @@ pub(crate) fn family_page_pointer(
 
 /// Route a pointer message on the active screen's dialog and repaint the
 /// status line on hover.
-pub(crate) fn screen_page_pointer(
+pub fn screen_page_pointer(
     chrome: &mut ShellChromeOwner,
     dialogs: &mut DialogController,
     input: &MatchInputState,
@@ -811,7 +811,7 @@ pub(crate) fn screen_page_pointer(
 }
 
 /// One pointer message (`down`: `None` moves) on the top dialog `dialog`.
-pub(crate) fn page_pointer(
+pub fn page_pointer(
     dialogs: &mut DialogController,
     input: &MatchInputState,
     sounds: &mut UiSounds,
@@ -827,7 +827,7 @@ pub(crate) fn page_pointer(
 }
 
 /// Route any GUI input event on the top dialog `dialog`.
-pub(crate) fn page_input(
+pub fn page_input(
     dialogs: &mut DialogController,
     sounds: &mut UiSounds,
     dialog: crate::ui::shell::descriptor::DialogResourceId,
@@ -843,7 +843,7 @@ pub(crate) fn page_input(
 
 /// Route any GUI input event on `dialog`, optionally forwarding list-row clicks
 /// as generic click cues.
-pub(crate) fn page_input_cued(
+pub fn page_input_cued(
     dialogs: &mut DialogController,
     sounds: &mut UiSounds,
     dialog: crate::ui::shell::descriptor::DialogResourceId,
@@ -863,7 +863,7 @@ pub(crate) fn page_input_cued(
 }
 
 /// Drain the shell controller's events after extracting control cue sounds.
-pub(crate) fn shell_page_events(
+pub fn shell_page_events(
     dialogs: &mut DialogController,
     sounds: &mut UiSounds,
     list_click: bool,
@@ -875,7 +875,7 @@ pub(crate) fn shell_page_events(
 
 /// Move control cue sounds out of `events` into `sounds` and return remaining
 /// events.
-pub(crate) fn take_page_cues(
+pub fn take_page_cues(
     sounds: &mut UiSounds,
     events: Vec<crate::ui::shell::page::PageEvent>,
     list_click: bool,
@@ -884,7 +884,7 @@ pub(crate) fn take_page_cues(
 }
 
 /// Route a pointer message on an open shell message box.
-pub(crate) fn shell_box_pointer(
+pub fn shell_box_pointer(
     main_menu: &MainMenuOwner,
     dialogs: &mut DialogController,
     input: &MatchInputState,
@@ -899,7 +899,7 @@ pub(crate) fn shell_box_pointer(
 }
 
 /// Route any GUI input event on an open shell message box.
-pub(crate) fn shell_box_input(
+pub fn shell_box_input(
     main_menu: &MainMenuOwner,
     dialogs: &mut DialogController,
     sounds: &mut UiSounds,
@@ -919,7 +919,7 @@ pub(crate) fn shell_box_input(
     )
 }
 
-pub(crate) fn maintain_main_menu_intro<R>(
+pub fn maintain_main_menu_intro<R>(
     screen: &GameScreen,
     quit_cascade_active: bool,
     wol_active: bool,
@@ -961,7 +961,7 @@ pub(crate) fn maintain_main_menu_intro<R>(
 
 /// Feed a key event to the main menu's typed-code buffer when the bare main
 /// menu is showing. Returns `true` if the main menu owns the key.
-pub(crate) fn handle_main_menu_typed_code_key(
+pub fn handle_main_menu_typed_code_key(
     chrome: &ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     sounds: &mut UiSounds,
@@ -1011,7 +1011,7 @@ pub(crate) fn handle_main_menu_typed_code_key(
 /// Global handle index for the looping campaign score animation sound.
 const CAMPAIGN_SCORE_ANIM_HANDLE: u32 = 0;
 
-pub(crate) fn play_campaign_score_anim_sound(
+pub fn play_campaign_score_anim_sound(
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     sound_id: Option<&str>,
@@ -1031,7 +1031,7 @@ pub(crate) fn play_campaign_score_anim_sound(
     );
 }
 
-pub(crate) fn stop_campaign_score_anim_sound(sfx_player: &mut Option<SfxPlayer>) {
+pub fn stop_campaign_score_anim_sound(sfx_player: &mut Option<SfxPlayer>) {
     if let Some(sfx) = sfx_player.as_mut() {
         sfx.stop_animation_sound(crate::audio::arbiter::HandleOwner::Global(
             CAMPAIGN_SCORE_ANIM_HANDLE,
@@ -1040,7 +1040,7 @@ pub(crate) fn stop_campaign_score_anim_sound(sfx_player: &mut Option<SfxPlayer>)
 }
 
 /// Open the Exit-Game confirmation message box.
-pub(crate) fn open_exit_confirm(
+pub fn open_exit_confirm(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1065,7 +1065,7 @@ pub(crate) fn open_exit_confirm(
     );
 }
 
-pub(crate) fn open_terminal_confirm(
+pub fn open_terminal_confirm(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1099,7 +1099,7 @@ pub(crate) fn open_terminal_confirm(
 }
 
 /// Open a shell message box over the active shell or empty backdrop.
-pub(crate) fn open_shell_message_box(
+pub fn open_shell_message_box(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1123,7 +1123,7 @@ pub(crate) fn open_shell_message_box(
 }
 
 /// Open an OK notice box in place of any box already open.
-pub(crate) fn open_shell_notice(
+pub fn open_shell_notice(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1152,7 +1152,7 @@ pub(crate) fn open_shell_notice(
 }
 
 /// Put the open box on top of the controller stack.
-pub(crate) fn raise_shell_message_box(
+pub fn raise_shell_message_box(
     main_menu: &MainMenuOwner,
     dialogs: &mut DialogController,
 ) {
@@ -1167,7 +1167,7 @@ pub(crate) fn raise_shell_message_box(
 
 /// Dismiss the active shell message box and pop its modal instance from the
 /// controller stack.
-pub(crate) fn close_shell_message_box_from_controller(
+pub fn close_shell_message_box_from_controller(
     main_menu: &mut MainMenuOwner,
     dialogs: &mut DialogController,
 ) {
@@ -1182,7 +1182,7 @@ pub(crate) fn close_shell_message_box_from_controller(
     }
 }
 
-pub(crate) fn invalidate_main_menu_movie_if_base_changed(
+pub fn invalidate_main_menu_movie_if_base_changed(
     gpu: &GpuContext,
     main_menu: &mut MainMenuOwner,
 ) {
@@ -1202,7 +1202,7 @@ use crate::app::persistence::options::launcher::read_audio_outputs;
 /// Refresh the playback output device list once per second on open Options
 /// pages.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn follow_audio_outputs(
+pub fn follow_audio_outputs(
     main_menu: &mut MainMenuOwner,
     menus: &mut crate::app::input::menus_state::MatchMenusState,
     now_ms: u64,
@@ -1219,7 +1219,7 @@ pub(crate) fn follow_audio_outputs(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod status_error_tests {
     use super::shell_error_card;
     use crate::app::startup::{StartupFiles, StartupProblem};

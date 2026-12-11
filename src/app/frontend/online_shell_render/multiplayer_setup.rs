@@ -18,8 +18,6 @@ use super::{
     SHELL_CONTROL_DEPTH, SHELL_CONTROL_TEXT_DEPTH, SHELL_LABEL_TEXT_RGB, SHELL_LOWER_STRIP_DEPTH,
     SHELL_PARENT_BACKGROUND_DEPTH,
 };
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -29,7 +27,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::map::preview::PreviewSourceBounds;
@@ -46,7 +43,7 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
 
-pub(crate) fn render_multiplayer_setup<R>(
+pub(crate) fn render_multiplayer_setup(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
@@ -55,15 +52,12 @@ pub(crate) fn render_multiplayer_setup<R>(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &mut Maps,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
     cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,

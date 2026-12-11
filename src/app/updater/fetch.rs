@@ -221,7 +221,7 @@ fn save_to(
         .with_context(|| format!("cannot write {}", path.display()))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;

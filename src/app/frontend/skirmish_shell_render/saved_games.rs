@@ -90,7 +90,7 @@ fn row_cells<I>(
 /// slide blanks it), the description edit on its plain sunken plate, and
 /// the column's buttons in `buttons`' art. Without `atlas` only the texts
 /// paint.
-pub(crate) fn paint_saved_browser<I>(
+pub fn paint_saved_browser<I>(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -150,7 +150,7 @@ pub(crate) fn paint_saved_browser<I>(
 
 /// The browser's message box, when one is up: its art after `sprites`, its
 /// texts after `texts`, which give up the box's rect first.
-pub(crate) fn push_saved_browser_box<I>(
+pub fn push_saved_browser_box<I>(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -242,7 +242,7 @@ pub(super) fn seed_browser_paint<I>(
     paint
 }
 
-pub(crate) fn render_saved_game_shell(
+pub fn render_saved_game_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,

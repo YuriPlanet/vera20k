@@ -23,7 +23,7 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::abort::{AbortButton, QUESTION, QUESTION_LABEL};
 use crate::ui::shell::controller::DialogController;
 
-pub(crate) fn render_abort_shell(
+pub fn render_abort_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,

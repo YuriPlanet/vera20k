@@ -3888,6 +3888,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "ureq",
+ "vera20k-app-frontend",
  "vera20k-app-input",
  "vera20k-app-leaf",
  "vera20k-app-match",
@@ -3925,6 +3926,36 @@ dependencies = [
  "log",
  "ndk-context",
  "vera20k",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-app-frontend"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytemuck",
+ "getrandom 0.3.4",
+ "log",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "ureq",
+ "vera20k-app-input",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-app-menus",
+ "vera20k-app-presentation",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
+ "wgpu",
  "winit",
 ]
 

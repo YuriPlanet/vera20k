@@ -58,14 +58,14 @@ use crate::ui::shell::geom::{
 };
 use crate::ui::shell::pause_menu::PauseMenuButtonState;
 /// Modal popup draw depths above covered dialogs and below their controls.
-pub(crate) const POPUP_DEPTHS: ModalDepths = ModalDepths {
+pub const POPUP_DEPTHS: ModalDepths = ModalDepths {
     background: 0.00060,
     button: 0.00057,
     text: 0.00038,
 };
 
 /// Draws an icon entry from `art` centred vertically inside `rect`, offset `x` columns in.
-pub(crate) fn push_icon(
+pub fn push_icon(
     out: &mut Vec<SpriteInstance>,
     art: &WolPageArt,
     file: &str,
@@ -88,32 +88,32 @@ use vera20k_gui::shell::trackbar::value_text_rect;
 
 /// A list's rows as the host keeps them: each row's text and packed
 /// `00BBGGRR` colour (`u32::MAX` for the node's own).
-pub(crate) type HostRows = Vec<(String, u32)>;
+pub type HostRows = Vec<(String, u32)>;
 
 /// A multi-cell list row (`0x4A8`'s columns): texts and page-art pictures
 /// `x` base pixels into the row; a `filled` row shows the selection fill
 /// (a multi-select list's, `LBS_MULTIPLESEL`).
 #[derive(Default)]
-pub(crate) struct CellRow {
+pub struct CellRow {
     /// `(x, w, text, align, rgb)`; a `w` of 0 runs to the row's end, two short.
-    pub(crate) texts: Vec<(i32, i32, String, ShellAlign, [f32; 3])>,
+    pub texts: Vec<(i32, i32, String, ShellAlign, [f32; 3])>,
     /// `(x, PCX)`, centred vertically.
-    pub(crate) icons: Vec<(i32, &'static str)>,
-    pub(crate) filled: bool,
+    pub icons: Vec<(i32, &'static str)>,
+    pub filled: bool,
     /// The texts' `x` and `w` are window pixels into the row rather than
     /// base pixels grown with the page (the Mods list's).
-    pub(crate) window: bool,
+    pub window: bool,
 }
 
 impl CellRow {
-    pub(crate) fn text(&mut self, x: i32, w: i32, text: &str, align: ShellAlign, rgb: [f32; 3]) {
+    pub fn text(&mut self, x: i32, w: i32, text: &str, align: ShellAlign, rgb: [f32; 3]) {
         self.texts.push((x, w, text.to_owned(), align, rgb));
     }
 }
 
 /// How a dialog's buttons paint.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ButtonArt {
+pub enum ButtonArt {
     /// Not at all: the host paints them, or a slide's column covers them.
     Host,
     /// The right panel's owner-draw type-1 buttons (`0x00612B70`, SDBTNANM),
@@ -235,19 +235,19 @@ impl ButtonArt {
 /// The type-2 buttons' art for [`ButtonArt::Side`]: an in-game dialog's
 /// ([`super::in_game_shell::InGamePaint::side_buttons`]).
 #[derive(Clone, Copy)]
-pub(crate) struct SideButtons {
+pub struct SideButtons {
     /// SIDEBTTN released, pressed and lit (`InGameShellArt::buttons`).
-    pub(crate) frames: [Option<SidebarChromeEntry>; 3],
+    pub frames: [Option<SidebarChromeEntry>; 3],
     /// The side whose colour a disabled or lit caption takes.
-    pub(crate) theme: SidebarTheme,
+    pub theme: SidebarTheme,
     /// The art is cut to it: the shell's screen.
-    pub(crate) clip: RectPx,
+    pub clip: RectPx,
 }
 
 /// What a node paints as, by its `Id`, in place of its kind
 /// ([`GuiStyle::frame_of`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum FrameArt {
+pub enum FrameArt {
     /// A group box (`0x0061E700`): the bevel from half a font cell below the
     /// node's top, its caption (`Label`, `Text` or `text_of`) 10 px in and
     /// one cell tall, cut out of the top edge; the caption in its `Align`
@@ -289,7 +289,7 @@ pub(crate) enum FrameArt {
 
 /// How an edit paints in place of a NewEdit ([`GuiStyle::edit_face_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EditFace {
+pub enum EditFace {
     /// VERA's search line ([`push_search_line`]), on a framed edit
     /// (`TextInset`).
     SearchLine,
@@ -302,7 +302,7 @@ pub(crate) enum EditFace {
 
 /// How a dialog's combos paint their face.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ComboArt {
+pub enum ComboArt {
     /// The owner-draw face, arrow and caption.
     Plain,
     /// [`Self::Plain`] in the owner-draw two-pixel bevel, with a list of
@@ -328,7 +328,7 @@ pub(crate) enum ComboArt {
 /// from the shell art other than an `Art` flag, by the host's word
 /// ([`GuiStyle::picture_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Picture {
+pub enum Picture {
     /// A player's WOL badge, fitted to the node.
     Badge(&'static str),
     /// The LAN host or accepted icon (host first), clipped and centred;
@@ -368,129 +368,129 @@ fn right_panel_caption_rect(rect: RectPx, pressed: bool, scale: ShellScale) -> R
 
 /// What a dialog's widgets take from their host rather than their props.
 #[derive(Clone, Copy)]
-pub(crate) struct GuiStyle<'a> {
+pub struct GuiStyle<'a> {
     /// A focused edit shows the open IME composition.
-    pub(crate) ime: bool,
+    pub ime: bool,
     /// The buttons' art and caption.
-    pub(crate) buttons: ButtonArt,
+    pub buttons: ButtonArt,
     /// A button's own art by its `Id`, in place of `buttons`.
-    pub(crate) art_of: Option<&'a dyn Fn(i32) -> Option<ButtonArt>>,
+    pub art_of: Option<&'a dyn Fn(i32) -> Option<ButtonArt>>,
     /// The host's text for a node by its `Id` (a status, a name), in place
     /// of its `Label` or `Text`.
-    pub(crate) text_of: Option<&'a dyn Fn(i32) -> Option<String>>,
+    pub text_of: Option<&'a dyn Fn(i32) -> Option<String>>,
     /// The rows of a host-counted (`RowCount`) list by its `Id`; a list
     /// without paints nothing, its host paints it. A host-counted combo's
     /// open list shows them too.
-    pub(crate) rows_of: Option<&'a dyn Fn(i32) -> Option<HostRows>>,
+    pub rows_of: Option<&'a dyn Fn(i32) -> Option<HostRows>>,
     /// The multi-cell rows of a host-counted list by its `Id`, in place of
     /// `rows_of`'s, with their icons on `art`.
-    pub(crate) cells_of: Option<&'a dyn Fn(i32) -> Option<Vec<CellRow>>>,
-    pub(crate) art: Option<&'a WolPageArt>,
+    pub cells_of: Option<&'a dyn Fn(i32) -> Option<Vec<CellRow>>>,
+    pub art: Option<&'a WolPageArt>,
     /// The host's enable for a node by its `Id`, in place of its `Enabled`
     /// (a button the host greys while it still takes presses).
-    pub(crate) enabled_of: Option<&'a dyn Fn(i32) -> Option<bool>>,
+    pub enabled_of: Option<&'a dyn Fn(i32) -> Option<bool>>,
     /// Whether a button shows pushed by its `Id`, in place of its art's
     /// rule ([`ButtonArt::pushed`]): a host whose buttons keep the pushed
     /// look off the pointer, or lose it under a box.
-    pub(crate) pressed_of: Option<&'a dyn Fn(i32) -> Option<bool>>,
+    pub pressed_of: Option<&'a dyn Fn(i32) -> Option<bool>>,
     /// Lists paint as the shell dialogs' own ([`super::controls::list_view_controls`]:
     /// frame, selection, the control scrollbar) rather than as the WOL
     /// pages' over their art ([`super::list::paint_list`]).
-    pub(crate) control_lists: bool,
+    pub control_lists: bool,
     /// The combos' faces.
-    pub(crate) combos: ComboArt,
+    pub combos: ComboArt,
     /// The open lists are Skirmish `0x102`'s: a thumb as wide as its
     /// scrollbar, and rows cut short of it (`0x0060DF38`). The other pages'
     /// lists keep the thumb a pixel in from each side and their rows whole.
-    pub(crate) skirmish_lists: bool,
+    pub skirmish_lists: bool,
     /// An edit's caret shows (it has the focus, in its blink) by the host's
     /// word, for a tree the shell controller does not own.
-    pub(crate) caret_of: Option<&'a dyn Fn(NodeId) -> bool>,
+    pub caret_of: Option<&'a dyn Fn(NodeId) -> bool>,
     /// The fill behind a framed edit (`TextInset`), for one no art backs.
-    pub(crate) edit_fill: Option<[f32; 3]>,
+    pub edit_fill: Option<[f32; 3]>,
     /// The glyph scale of every caption, value and row, when not the
     /// `scale` the widgets paint at (VERA's room's smaller text).
-    pub(crate) text_factor: Option<f32>,
+    pub text_factor: Option<f32>,
     /// The glyph scale of a combo face's caption, when not the `scale` the
     /// widgets paint at (VERA's team bar lists' words at the roster's size,
     /// over open lists in `text_factor`'s).
-    pub(crate) face_factor: Option<f32>,
+    pub face_factor: Option<f32>,
     /// The colour of a text with no `Color` (VERA's room's green).
-    pub(crate) rgb: [f32; 3],
+    pub rgb: [f32; 3],
     /// [`ButtonArt::Side`]'s art.
-    pub(crate) side: Option<SideButtons>,
+    pub side: Option<SideButtons>,
     /// The statics belong to an active-game dialog.
-    pub(crate) in_game_menu: bool,
+    pub in_game_menu: bool,
     /// The bottom strip that backs a status static, in shell layout pixels.
-    pub(crate) status_strip: Option<RectPx>,
+    pub status_strip: Option<RectPx>,
     /// A node that paints as a frame by its `Id` ([`FrameArt`]).
-    pub(crate) frame_of: Option<&'a dyn Fn(i32) -> Option<FrameArt>>,
+    pub frame_of: Option<&'a dyn Fn(i32) -> Option<FrameArt>>,
     /// A disabled checkbox shows its face dimmed (`0x006163A0`); off, a
     /// checkbox's `Enabled` greys only its caption.
-    pub(crate) dim_disabled_checkboxes: bool,
+    pub dim_disabled_checkboxes: bool,
     /// A text that reveals as a kind-1 static does by its `Id` (a heading),
     /// in place of its colour.
-    pub(crate) reveal_of: Option<&'a dyn Fn(i32) -> Option<PathAReveal>>,
+    pub reveal_of: Option<&'a dyn Fn(i32) -> Option<PathAReveal>>,
     /// The host's colour for a text, or a [`ComboArt::Cell`], by its `Id`
     /// (a team's tint, a caption lit under the pointer), in place of its
     /// `Color`.
-    pub(crate) rgb_of: Option<&'a dyn Fn(i32) -> Option<[f32; 3]>>,
+    pub rgb_of: Option<&'a dyn Fn(i32) -> Option<[f32; 3]>>,
     /// The picture an `Image` node or an image button shows by its `Id`,
     /// in place of its `Art` flag.
-    pub(crate) picture_of: Option<&'a dyn Fn(i32) -> Option<Picture>>,
+    pub picture_of: Option<&'a dyn Fn(i32) -> Option<Picture>>,
     /// An edit has the focus by the host's word (its dialog's own focus,
     /// under a box over it too), in place of the gui's.
-    pub(crate) focus_of: Option<&'a dyn Fn(NodeId) -> bool>,
+    pub focus_of: Option<&'a dyn Fn(NodeId) -> bool>,
     /// The edits show this input-method target's composition, focused or
     /// not, in place of the open one in the focused edit.
-    pub(crate) ime_target: Option<crate::app::types::ImeTarget>,
+    pub ime_target: Option<crate::app::types::ImeTarget>,
     /// Combo faces show their caption whole in the arrow-reserved text
     /// rect, clipped there, rather than squeezed and cut (BC6's).
-    pub(crate) clipped_faces: bool,
+    pub clipped_faces: bool,
     /// Owner-draw combos, by id, whose face centres its caption left of the
     /// arrow. None on every page but VERA's wide Skirmish.
-    pub(crate) centred_faces: Option<&'a dyn Fn(i32) -> bool>,
+    pub centred_faces: Option<&'a dyn Fn(i32) -> bool>,
     /// A NewEdit paints this many base pixels inside its node's rect (in
     /// its one-pixel resource frame, BC6's chat); the node keeps the whole
     /// rect for its hits and its caret's scrolling.
-    pub(crate) edit_inset: Option<i32>,
+    pub edit_inset: Option<i32>,
     /// An edit's hint by its `Id` while it shows nothing (the host's word),
     /// with its left inset in base pixels: drawn in the edit's rect less
     /// that inset, vertically centred in the style's colour, after the
     /// edit's own paint (VERA's search boxes).
-    pub(crate) hint_of: Option<&'a dyn Fn(i32) -> Option<(String, i32)>>,
+    pub hint_of: Option<&'a dyn Fn(i32) -> Option<(String, i32)>>,
     /// An edit's face by its `Id`, in place of the NewEdit's ([`EditFace`]).
-    pub(crate) edit_face_of: Option<&'a dyn Fn(i32) -> Option<EditFace>>,
+    pub edit_face_of: Option<&'a dyn Fn(i32) -> Option<EditFace>>,
     /// A list's message by its `Id` while it holds no rows (why it is
     /// empty), wrapped down the list from its first row.
-    pub(crate) empty_of: Option<&'a dyn Fn(i32) -> Option<String>>,
+    pub empty_of: Option<&'a dyn Fn(i32) -> Option<String>>,
     /// The lists' rows and scrollbar track are backed with the panel
     /// colour, for lists no art backs ([`super::list::paint_list`]'s
     /// `solid_fill`).
-    pub(crate) solid_lists: bool,
+    pub solid_lists: bool,
     /// Where row `row` of a list (by its `Id`) starts its text, in base
     /// pixels into the row, in place of its `TextInset`: rounded once at
     /// the page's scale onto the row's left, and run to the list window's
     /// right edge (rows wrapped narrower than the list, such as hanging
     /// lines under a bullet).
-    pub(crate) indent_of: Option<&'a dyn Fn(i32, usize) -> Option<i32>>,
+    pub indent_of: Option<&'a dyn Fn(i32, usize) -> Option<i32>>,
     /// The picture an `Image` node shows from its page's own art by its
     /// `Id` ([`PageArt`]), onto [`Material::PageArt`], before `picture_of`.
-    pub(crate) page_art_of: Option<&'a dyn Fn(i32) -> Option<PageArt>>,
+    pub page_art_of: Option<&'a dyn Fn(i32) -> Option<PageArt>>,
     /// A message box's depths and greyed caption colour
     /// ([`ButtonArt::ModalBox`]); its body `Text` paints at its own depth.
-    pub(crate) shell_box: Option<BoxStyle>,
+    pub shell_box: Option<BoxStyle>,
 }
 
 /// What a message box's widgets take from the box ([`GuiStyle::shell_box`]).
 #[derive(Clone, Copy)]
-pub(crate) struct BoxStyle {
+pub struct BoxStyle {
     /// Its buttons' art (`button`) and captions (`text`).
-    pub(crate) depths: ModalDepths,
+    pub depths: ModalDepths,
     /// Its body's.
-    pub(crate) body_depth: f32,
+    pub body_depth: f32,
     /// A greyed button's caption colour.
-    pub(crate) disabled_rgb: [f32; 3],
+    pub disabled_rgb: [f32; 3],
 }
 
 impl Default for GuiStyle<'_> {
@@ -540,7 +540,7 @@ impl Default for GuiStyle<'_> {
 impl GuiStyle<'_> {
     /// The WOL and online boxes': MNBTTN buttons, the shell dialogs'
     /// lists, edits without the IME composition.
-    pub(crate) fn popup() -> Self {
+    pub fn popup() -> Self {
         GuiStyle {
             ime: false,
             buttons: ButtonArt::Modal,
@@ -773,7 +773,7 @@ fn noto_ink_line(
 }
 
 /// Fit the Noto status on one line and centre the ink in LSPACER's metal rail.
-pub(super) fn in_game_status_text(
+pub fn in_game_status_text(
     font: &BitFont,
     label: &str,
     strip: RectPx,
@@ -818,7 +818,7 @@ fn items(gui: &Gui, node: NodeId, prop: Prop) -> &[String] {
 }
 
 /// The widgets under `root`, in paint order. Invisible subtrees are skipped.
-pub(crate) fn paint_gui_children(
+pub fn paint_gui_children(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -848,7 +848,7 @@ pub(crate) fn paint_gui_children(
 /// paint with the widgets' sprites but before their text (an open list in
 /// a box): the captions of the nodes an overlay meets are left out, so they
 /// don't show through it.
-pub(crate) fn paint_gui_styled(
+pub fn paint_gui_styled(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -871,7 +871,7 @@ pub(crate) fn paint_gui_styled(
 
 /// [`paint_gui_styled`] appended to `paint`'s lanes; nothing without the
 /// shell control art.
-pub(crate) fn paint_gui_styled_into(
+pub fn paint_gui_styled_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
@@ -907,7 +907,7 @@ pub(crate) fn paint_gui_styled_into(
 /// The widgets of `ids` under `root` in that order rather than the tree's
 /// (a screen whose paint order is not its hit order), each with its own
 /// subtree.
-pub(crate) fn paint_gui_ids(
+pub fn paint_gui_ids(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -928,7 +928,7 @@ pub(crate) fn paint_gui_ids(
 }
 
 /// [`paint_gui_ids`] appended to `paint`'s lanes.
-pub(crate) fn paint_gui_ids_into(
+pub fn paint_gui_ids_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
@@ -965,7 +965,7 @@ pub(crate) fn paint_gui_ids_into(
 
 /// [`paint_gui_styled`] on `atlas`, for a renderer that already has the
 /// shell chrome in hand (the Skirmish family's).
-pub(crate) fn paint_gui_with(
+pub fn paint_gui_with(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -1005,7 +1005,7 @@ pub(crate) fn paint_gui_with(
 /// paints: [`ButtonArt::Side`] and [`ButtonArt::Column`] buttons, captions
 /// and texts.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_gui_into(
+pub fn paint_gui_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
@@ -1832,16 +1832,16 @@ pub(crate) fn paint_gui_into(
 
 /// A text's alignment, glyph scale and colour.
 #[derive(Clone, Copy)]
-pub(crate) struct TextLook {
-    pub(crate) align: ShellAlign,
-    pub(crate) glyph: f32,
-    pub(crate) rgb: [f32; 3],
+pub struct TextLook {
+    pub align: ShellAlign,
+    pub glyph: f32,
+    pub rgb: [f32; 3],
 }
 
 /// A checkbox node's face: dual-state (message 0x4E5) when it carries its
 /// partner flag (0x4E6) in `Selected`, 0 or 1 ([`CheckboxFace::dual_state`]),
 /// else checked or not by `Checked`.
-pub(crate) fn checkbox_face(gui: &Gui, node: NodeId) -> CheckboxFace {
+pub fn checkbox_face(gui: &Gui, node: NodeId) -> CheckboxFace {
     let checked = flag(gui, node, Prop::Checked, false);
     match gui.get(node, Prop::Selected).ok().flatten() {
         Some(Value::Int(partner)) => CheckboxFace::dual_state(checked, *partner != 0),
@@ -1852,11 +1852,11 @@ pub(crate) fn checkbox_face(gui: &Gui, node: NodeId) -> CheckboxFace {
 
 /// Type2 chooses released0 / pressed1 / timer-highlight2 (612EE8..612F5B).
 /// Disabled buttons retain their SHP frame;612F5F changes their text color only.
-pub(crate) fn button_frame(state: PauseMenuButtonState) -> usize {
+pub fn button_frame(state: PauseMenuButtonState) -> usize {
     vera20k_gui::shell::button::owner_button_frame(state.pressed, state.highlighted)
 }
 
-pub(crate) fn button_text_rgb(theme: SidebarTheme, enabled: bool) -> [f32; 3] {
+pub fn button_text_rgb(theme: SidebarTheme, enabled: bool) -> [f32; 3] {
     if enabled {
         return SHELL_LABEL_TEXT_RGB;
     }
@@ -1870,7 +1870,7 @@ pub(crate) fn button_text_rgb(theme: SidebarTheme, enabled: bool) -> [f32; 3] {
     rgb.map(|value| value as f32 / 255.0)
 }
 
-pub(crate) fn button_text_rect(rect: RectPx, pressed: bool) -> RectPx {
+pub fn button_text_rect(rect: RectPx, pressed: bool) -> RectPx {
     // Common native type2 text tail61358D..6135EE: fixed right/bottom, and
     // the pressed state moves left/top by2/4 within that same rectangle.
     let dx = if pressed { 2 } else { 0 };
@@ -1887,7 +1887,7 @@ pub(crate) fn button_text_rect(rect: RectPx, pressed: bool) -> RectPx {
 /// it) at its canvas size on `rect`, cut to the clip, then the caption, if
 /// any, centred in the type-2 rect in the type-2 colour.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn push_side_button(
+pub fn push_side_button(
     art: &mut Vec<SpriteInstance>,
     texts: &mut Vec<ShellTextDraw>,
     font: &BitFont,
@@ -1923,7 +1923,7 @@ pub(crate) fn push_side_button(
 /// A [`FrameArt`] on `rect`, and a group's caption when it has one and it
 /// shows (`caption.1`); the caption's width cuts the frame either way.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn push_frame(
+pub fn push_frame(
     controls: &mut Vec<SpriteInstance>,
     texts: &mut Vec<ShellTextDraw>,
     font: &BitFont,
@@ -1985,7 +1985,9 @@ pub(crate) fn push_frame(
             percent,
         } => {
             if let Some(white) = white {
-                use crate::app::loading::pump::{LoadingProgressState, push_progress_meter};
+                use crate::app::loading::{
+                    progress_state::LoadingProgressState, render::push_progress_meter,
+                };
                 let mut progress = LoadingProgressState::standard_skirmish();
                 progress.advance_progress(u32::from(percent));
                 let inset = (3.0 * scale.factor()).round();
@@ -2012,7 +2014,7 @@ pub(crate) fn push_frame(
 
 /// VERA's download boxes show how much has arrived: `track` outlined in
 /// `rgb`, filled two pixels in for `done` of `total` of its inner width.
-pub(crate) fn push_progress(
+pub fn push_progress(
     out: &mut Vec<SpriteInstance>,
     white: Option<SkirmishShellChromeEntry>,
     track: RectPx,
@@ -2106,7 +2108,7 @@ fn push_picture(
 /// `Image` node shows ([`GuiStyle::page_art_of`]); the host draws
 /// [`Material::PageArt`] with that art's texture.
 #[derive(Clone, Copy)]
-pub(crate) enum PageArt {
+pub enum PageArt {
     /// A PCX static (`0x108`'s band bars): at its native size
     /// centred in its window on the 800x600 page, then grown with the page.
     Pcx(MainMenuShellChromeEntry),
@@ -2153,15 +2155,15 @@ fn push_page_icon(
 
 /// A `Bar` node's fill share (0..=100) and colours.
 #[derive(Clone, Copy)]
-pub(crate) struct BarLook {
-    pub(crate) percent: i32,
-    pub(crate) outline: [f32; 3],
-    pub(crate) fill: [f32; 3],
+pub struct BarLook {
+    pub percent: i32,
+    pub outline: [f32; 3],
+    pub fill: [f32; 3],
 }
 
 /// 0x0064A7B0's bar on `rect`: the one-pixel outline, then the fill
 /// ([`bar::fill_rect`]) just over it.
-pub(crate) fn push_bar(
+pub fn push_bar(
     out: &mut Vec<SpriteInstance>,
     white: Option<SkirmishShellChromeEntry>,
     rect: RectPx,
@@ -2174,23 +2176,23 @@ pub(crate) fn push_bar(
 }
 
 /// A search line's caret width, in base pixels, as a NewEdit's.
-pub(crate) const SEARCH_CARET_W: i32 = 2;
+pub const SEARCH_CARET_W: i32 = 2;
 
 /// A search line ([`EditFace::SearchLine`]): its rect, its `TextInset`
 /// (base pixels), the fill no art backs and its text's look.
 #[derive(Clone, Copy)]
-pub(crate) struct SearchLine {
-    pub(crate) rect: RectPx,
-    pub(crate) inset: RectPx,
-    pub(crate) fill: Option<[f32; 3]>,
-    pub(crate) look: TextLook,
+pub struct SearchLine {
+    pub rect: RectPx,
+    pub inset: RectPx,
+    pub fill: Option<[f32; 3]>,
+    pub look: TextLook,
 }
 
 /// The end of `shown` a search line on `rect` (less `inset`, base pixels)
 /// shows with the caret after it, and the caret's rect on the window: a
 /// long text scrolls its start out of the field. Widths are 800x600
 /// numbers.
-pub(crate) fn search_line_tail<'a>(
+pub fn search_line_tail<'a>(
     font: &BitFont,
     shown: &'a str,
     rect: RectPx,
@@ -2662,7 +2664,7 @@ fn paint_combo(
     }
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use crate::ui::shell::geom::RETAIL_SCALE;

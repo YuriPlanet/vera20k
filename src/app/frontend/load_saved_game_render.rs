@@ -32,7 +32,7 @@ use crate::ui::skirmish_shell::saved_seed_browser::BROWSER_DIALOG;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 /// Paint `0xB7`. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_load_saved_game_page(
+pub fn render_load_saved_game_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,

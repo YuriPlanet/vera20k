@@ -33,7 +33,7 @@ use crate::ui::shell::diplomacy::{
 use crate::ui::shell::paging;
 use crate::ui::skirmish_shell::SkirmishShellState;
 
-pub(crate) fn render_diplomacy_shell(
+pub fn render_diplomacy_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,

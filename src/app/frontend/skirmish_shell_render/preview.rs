@@ -12,7 +12,7 @@ use crate::app::mods::Mods;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::app::input::state::MatchInputState;
-use crate::app::loading::init::MapMenuEntry;
+use crate::map::scenario_menu::MapMenuEntry;
 use crate::app::maps::Maps;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -45,7 +45,7 @@ const ZOOM_DEPTH: f32 = 0.00020;
 
 /// A LAN guest whose map did not verify shows the host's `Preview.bin`, or
 /// nothing until it arrives (`0x005E1D3B` skips a null preview).
-pub(crate) fn ensure_received_preview_texture(
+pub fn ensure_received_preview_texture(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     received: Option<(u32, &crate::map::preview::DecodedPreview)>,
@@ -53,7 +53,7 @@ pub(crate) fn ensure_received_preview_texture(
     shell_art.show_received_preview(renderer, received);
 }
 
-pub(super) fn push_start_marker_sprites(
+pub fn push_start_marker_sprites(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     projected_positions: &[(i32, i32)],
@@ -71,7 +71,7 @@ pub(super) fn push_start_marker_sprites(
 
 /// The marker is authored to sit on its projected anchor; a stretched preview
 /// grows the art and the offset together, so it stays centred on the same point.
-pub(super) fn start_marker_top_left(anchor_x: i32, anchor_y: i32, scale: ShellScale) -> (i32, i32) {
+pub fn start_marker_top_left(anchor_x: i32, anchor_y: i32, scale: ShellScale) -> (i32, i32) {
     (
         anchor_x + (START_MARKER_OFFSET_X as f32 * scale.factor()).round() as i32,
         anchor_y + (START_MARKER_OFFSET_Y as f32 * scale.factor()).round() as i32,
@@ -81,17 +81,17 @@ pub(super) fn start_marker_top_left(anchor_x: i32, anchor_y: i32, scale: ShellSc
 /// One start marker as `DrawStartPositions 0x00640710` draws it at retail
 /// scale, for pictures of a map drawn outside the shell: RGBA, with the anchor
 /// at `origin`.
-pub(crate) struct StartMarkerPicture {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) origin: (i32, i32),
-    pub(crate) rgba: Vec<u8>,
+pub struct StartMarkerPicture {
+    pub width: u32,
+    pub height: u32,
+    pub origin: (i32, i32),
+    pub rgba: Vec<u8>,
 }
 
 /// `art` (STARTBUT.SHP) at the marker offset, then `label` in `font` at the
 /// number's offset and colour, its glyphs advanced as `BitFont::build_text`
 /// advances them. None when `font` lacks one of the label's glyphs.
-pub(crate) fn start_marker_picture(
+pub fn start_marker_picture(
     art: &crate::render::chrome_atlas::ChromePiece,
     font: &crate::assets::fnt_file::FntFile,
     label: &str,
@@ -143,7 +143,7 @@ pub(crate) fn start_marker_picture(
     })
 }
 
-pub(super) fn project_preview_start_positions(
+pub fn project_preview_start_positions(
     bounds: &PreviewSourceBounds,
     fitted_preview_rect: RectPx,
 ) -> Vec<(i32, i32)> {
@@ -178,7 +178,7 @@ pub(super) fn project_preview_start_positions(
         .unwrap_or_default()
 }
 
-pub(super) fn selected_preview_texture_is_current(
+pub fn selected_preview_texture_is_current(
     platform: &PlatformState,
     preview: Option<&SkirmishPreviewTexture>,
     settings: &RetailOptionsProfile,
@@ -207,18 +207,18 @@ fn drawing_picture(maps: &Maps, map: usize) -> bool {
     })
 }
 
-pub(super) fn is_random_map_sentinel_file_name(file_name: &str) -> bool {
+pub fn is_random_map_sentinel_file_name(file_name: &str) -> bool {
     // Map names can carry the game's own `\` separators, so split on both `\`
     // and `/` on every host (`Path::file_name` only knows the host's).
     let name = file_name.rsplit(['\\', '/']).next().unwrap_or(file_name);
     name.eq_ignore_ascii_case(crate::map::skirmish_scenarios::RANDMAP_SED)
 }
 
-pub(crate) fn is_random_map_sentinel_entry(entry: &MapMenuEntry) -> bool {
+pub fn is_random_map_sentinel_entry(entry: &MapMenuEntry) -> bool {
     is_random_map_sentinel_file_name(&entry.file_name)
 }
 
-pub(super) fn decode_randmap_preview_from_runtime_file()
+pub fn decode_randmap_preview_from_runtime_file()
 -> Option<crate::map::preview::DecodedPreview> {
     let config = crate::util::config::GameConfig::load().ok()?;
     let preview_path = crate::map::source::random_map_dir(&config.paths.ra2_dir)
@@ -251,7 +251,7 @@ pub(super) fn decode_randmap_preview_from_runtime_file()
     })
 }
 
-pub(super) fn decode_preview_for_map_entry(
+pub fn decode_preview_for_map_entry(
     entry: &MapMenuEntry,
     ra2_dir: Option<&Path>,
     assets: Option<&AssetManager>,
@@ -288,7 +288,7 @@ pub(super) fn decode_preview_for_map_entry(
     None
 }
 
-pub(super) fn decode_preview_from_map_bytes(bytes: &[u8], source: &str) -> Option<DecodedPreview> {
+pub fn decode_preview_from_map_bytes(bytes: &[u8], source: &str) -> Option<DecodedPreview> {
     let ini = match IniFile::from_bytes(bytes) {
         Ok(ini) => ini,
         Err(err) => {
@@ -299,7 +299,7 @@ pub(super) fn decode_preview_from_map_bytes(bytes: &[u8], source: &str) -> Optio
     decode_preview_from_ini(&ini, source)
 }
 
-pub(super) fn decode_preview_from_ini(ini: &IniFile, source: &str) -> Option<DecodedPreview> {
+pub fn decode_preview_from_ini(ini: &IniFile, source: &str) -> Option<DecodedPreview> {
     match crate::map::preview::decode_preview_image_from_ini(ini) {
         Ok(preview) => preview,
         Err(err) => {
@@ -315,7 +315,7 @@ pub(super) fn decode_preview_from_ini(ini: &IniFile, source: &str) -> Option<Dec
 /// chooser's own texture handling. While the dialog is up the box shows the
 /// generated map and nothing else — before the first generate it stays empty
 /// rather than borrowing whatever the chooser underneath had selected.
-pub(super) fn ensure_random_map_setup_preview_texture(
+pub fn ensure_random_map_setup_preview_texture(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     shell: &SkirmishShellState,
@@ -336,7 +336,7 @@ pub(super) fn ensure_random_map_setup_preview_texture(
 /// [`crate::app::maps::Maps::picture_for_map`] asks the picture for. The
 /// chooser's selection when it is up, the setup page's otherwise, both
 /// through the same index ([`preview_map_idx`]).
-pub(super) fn selected_record_file_name<'a>(
+pub fn selected_record_file_name<'a>(
     shell: &SkirmishShellState,
     maps: &'a Maps,
 ) -> Option<&'a str> {
@@ -349,7 +349,7 @@ pub(super) fn selected_record_file_name<'a>(
 
 /// The map the preview shows: while Choose Map shows, its highlighted map;
 /// otherwise the committed one.
-pub(super) fn preview_map_idx(shell: &SkirmishShellState, maps: &Maps) -> Option<usize> {
+pub fn preview_map_idx(shell: &SkirmishShellState, maps: &Maps) -> Option<usize> {
     let chooser = shell
         .choose_map_modal()
         .filter(|_| shell.random_map_setup_modal().is_none() && shell.saved_seed_browser().is_none());
@@ -369,7 +369,7 @@ pub(super) fn preview_map_idx(shell: &SkirmishShellState, maps: &Maps) -> Option
         .or(Some(shell.selected_map_idx()))
 }
 
-pub(super) fn ensure_selected_preview_texture(
+pub fn ensure_selected_preview_texture(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -408,7 +408,7 @@ pub(super) fn ensure_selected_preview_texture(
 
 /// Shared map preview cache used by offline and network setup/chooser pages,
 /// for a preview drawn in `preview_box`.
-pub(crate) fn ensure_map_preview_texture(
+pub fn ensure_map_preview_texture(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -450,7 +450,7 @@ pub(crate) fn ensure_map_preview_texture(
     {
         return;
     }
-    let ra2_dir = crate::app::state::ra2_dir(config, process_assets);
+    let ra2_dir = crate::app::config::ra2_dir(config, process_assets);
     let decoded = selected_entry
         .as_ref()
         .and_then(|entry| decode_preview_for_map_entry(entry, ra2_dir, process_assets.manager()))
@@ -538,7 +538,7 @@ const BRIEFING_MAX_WIDTH: f32 = 560.0;
 const BRIEFING_CUT: &str = "...";
 
 /// Where the enlarged preview's parts go, in window pixels.
-pub(super) struct ZoomLayout {
+pub struct ZoomLayout {
     /// The rectangle the picture fills.
     picture: RectPx,
     /// The map's briefing over the picture, while it shows.
@@ -606,7 +606,7 @@ fn briefing_box(picture: RectPx, text: &str, font: &BitFont, scale: f32) -> Opti
 /// Keep the enlarged preview's texture made for the window while it shows,
 /// and close it once the box it enlarges is no longer `shown` or holds no
 /// picture. Where its parts go, while it shows.
-pub(crate) fn ensure_zoom_texture(
+pub fn ensure_zoom_texture(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -675,13 +675,13 @@ pub(crate) fn ensure_zoom_texture(
 /// behind a framed picture, with the box's start markers placed over it as
 /// the box places them, and over them the map's briefing in a darkened,
 /// framed box.
-pub(super) struct ZoomDraws(Vec<(ZoomTexture, Vec<SpriteInstance>)>);
+pub struct ZoomDraws(Vec<(ZoomTexture, Vec<SpriteInstance>)>);
 
-pub(super) struct ZoomBuffers(Vec<(ZoomTexture, Option<(wgpu::Buffer, u32)>)>);
+pub struct ZoomBuffers(Vec<(ZoomTexture, Option<(wgpu::Buffer, u32)>)>);
 
 /// The texture a layer of the enlarged preview draws from.
 #[derive(Clone, Copy)]
-pub(super) enum ZoomTexture {
+pub enum ZoomTexture {
     Atlas,
     Picture,
     Font,
@@ -689,7 +689,7 @@ pub(super) enum ZoomTexture {
 
 /// The enlarged preview as `layout` places it, with the start markers of
 /// `bounds` when the box draws them.
-pub(super) fn zoom_draws(
+pub fn zoom_draws(
     renderer: &RendererState,
     screen: &GameScreen,
     atlas: &SkirmishShellChromeAtlas,
@@ -777,7 +777,7 @@ pub(super) fn zoom_draws(
 }
 
 impl ZoomDraws {
-    pub(super) fn buffers(&self, renderer: &RendererState) -> ZoomBuffers {
+    pub fn buffers(&self, renderer: &RendererState) -> ZoomBuffers {
         let (batch, gpu) = (&renderer.batch_renderer, &renderer.gpu);
         let layers = self.0.iter();
         ZoomBuffers(
@@ -790,7 +790,7 @@ impl ZoomDraws {
 
 /// Draw the enlarged preview over everything but the cursor; the caller's
 /// scissor must cover the window.
-pub(super) fn draw_zoom<'a>(
+pub fn draw_zoom<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     renderer: &'a RendererState,
     preview: Option<&'a SkirmishPreviewTexture>,
@@ -813,7 +813,7 @@ pub(super) fn draw_zoom<'a>(
     }
 }
 
-pub(super) fn should_draw_start_marker_overlays(
+pub fn should_draw_start_marker_overlays(
     fitted_preview_rect: Option<RectPx>,
     projected_start_positions: &[(i32, i32)],
 ) -> bool {
@@ -824,7 +824,7 @@ pub(super) fn should_draw_start_marker_overlays(
 /// a random map's preview takes the last Generate's (`generated`, the
 /// `0x0058B820` globals), drawn only when `1 <= count <= 8`; any other map
 /// its own.
-pub(in crate::app::frontend) fn start_marker_bounds(
+pub fn start_marker_bounds(
     generated: Option<crate::map::preview::ScenarioStartStaging>,
     own: Option<&PreviewSourceBounds>,
 ) -> Option<PreviewSourceBounds> {
@@ -841,7 +841,7 @@ fn same_shape(own: (u32, u32), picture: (u32, u32)) -> bool {
     cross(own.0, picture.1).abs_diff(cross(own.1, picture.0)) <= u64::from(own.0) + u64::from(own.1)
 }
 
-pub(super) fn aspect_fit_rect(dst: RectPx, src_w: u32, src_h: u32) -> RectPx {
+pub fn aspect_fit_rect(dst: RectPx, src_w: u32, src_h: u32) -> RectPx {
     if dst.w <= 0 || dst.h <= 0 || src_w == 0 || src_h == 0 {
         return RectPx::new(dst.x, dst.y, 0, 0);
     }
@@ -861,7 +861,7 @@ pub(super) fn aspect_fit_rect(dst: RectPx, src_w: u32, src_h: u32) -> RectPx {
     )
 }
 
-pub(super) fn build_preview_surface_instance(
+pub fn build_preview_surface_instance(
     dst: RectPx,
     preview_width: u32,
     preview_height: u32,
@@ -884,7 +884,7 @@ fn picture_instance(rect: RectPx, depth: f32) -> SpriteInstance {
     }
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
 

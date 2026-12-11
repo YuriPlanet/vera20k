@@ -33,21 +33,21 @@ use crate::ui::shell::controller::DialogController;
 use winit::keyboard::ModifiersState;
 
 /// The Sneak Peeks movie.
-pub(crate) const SNEAK_PEEK_MOVIE: &str = "RENEGADE.BIK";
+pub const SNEAK_PEEK_MOVIE: &str = "RENEGADE.BIK";
 const CREDITS_FILE: &str = "CREDITSMD.TXT";
 const CREDITS_THEME: &str = "CREDITS";
 const CREDITS_SILENT_SCORE_VOLUME: f32 = 0.4;
 
 /// Host effect requested by the Movies & Credits menu.
 #[derive(Clone, Copy)]
-pub(crate) enum MoviesCreditsEffect {
+pub enum MoviesCreditsEffect {
     SneakPeeks,
     ViewCredits,
 }
 
 /// Action produced by pointer input on the Movie List page.
 #[derive(Clone, Copy)]
-pub(crate) enum MovieListAction {
+pub enum MovieListAction {
     /// Slide out and play the currently selected movie.
     PlaySelected,
     /// Slide out and return to Movies & Credits.
@@ -56,20 +56,20 @@ pub(crate) enum MovieListAction {
 
 /// Action produced by pointer input on the Replays page.
 #[derive(Clone, Copy)]
-pub(crate) enum ReplaysAction {
+pub enum ReplaysAction {
     WatchReplay,
     CloseReplays,
 }
 
 /// Host effect requested when the credits roll ends on the campaign-end route.
 #[derive(Clone, Copy)]
-pub(crate) enum CreditsReturnAction {
+pub enum CreditsReturnAction {
     ResumeShellAfterMatch,
 }
 
 /// Destroy the outgoing shell dialog before creating the next dialog or
 /// presentation.
-pub(crate) fn destroy_current_shell_dialog(
+pub fn destroy_current_shell_dialog(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     dialogs: &mut DialogController,
@@ -79,7 +79,7 @@ pub(crate) fn destroy_current_shell_dialog(
 }
 
 /// Make `route` the active route with `dialog` as the sole dialog.
-pub(crate) fn show_shell_page(
+pub fn show_shell_page(
     chrome: &mut ShellChromeOwner,
     dialogs: &mut DialogController,
     route: ShellRoute,
@@ -90,7 +90,7 @@ pub(crate) fn show_shell_page(
 }
 
 /// Open the Movies & Credits menu.
-pub(crate) fn open_movies_credits_page(
+pub fn open_movies_credits_page(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     movies: &mut MoviesPage,
@@ -105,7 +105,7 @@ pub(crate) fn open_movies_credits_page(
 /// Handle a Movies & Credits button press; returns an effect when Sneak Peeks
 /// or View Credits needs the host driver to start playback.
 #[must_use]
-pub(crate) fn handle_movies_credits_action(
+pub fn handle_movies_credits_action(
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
@@ -130,7 +130,7 @@ pub(crate) fn handle_movies_credits_action(
 }
 
 /// Open the movie list with unlocked rows and the retained selection.
-pub(crate) fn open_movie_list(
+pub fn open_movie_list(
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
@@ -164,7 +164,7 @@ fn movie_list_sync(
     layout
 }
 
-pub(crate) fn sync_family_list(
+pub fn sync_family_list(
     dialogs: &mut DialogController,
     dialog: crate::ui::shell::descriptor::DialogResourceId,
     layout: &crate::ui::movies_credits_shell::MovieListLayout,
@@ -190,7 +190,7 @@ pub(crate) fn sync_family_list(
 
 /// The movie or Mods list's scrollbar arrow repeat while its page shows;
 /// returns the next wake deadline.
-pub(crate) fn poll_family_list(
+pub fn poll_family_list(
     window: &crate::app::state::PlatformWindow,
     controller: &mut DialogController,
 ) -> Option<Instant> {
@@ -199,7 +199,7 @@ pub(crate) fn poll_family_list(
 
 /// One pointer message on the movie list (`down`: `None` moves).
 #[must_use]
-pub(crate) fn handle_movie_list_mouse(
+pub fn handle_movie_list_mouse(
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     movies: &mut MoviesPage,
@@ -239,7 +239,7 @@ pub(crate) fn handle_movie_list_mouse(
 
 /// Record the selected movie and return its filename, if a row is selected.
 #[must_use]
-pub(crate) fn play_selected_movie(
+pub fn play_selected_movie(
     controller: &DialogController,
     movies: &mut MoviesPage,
 ) -> Option<&'static str> {
@@ -251,7 +251,7 @@ pub(crate) fn play_selected_movie(
 /// End fullscreen movie playback, releasing movie audio hold and returning the
 /// caller's continuation token.
 #[must_use]
-pub(crate) fn finish_fullscreen_movie<R>(
+pub fn finish_fullscreen_movie<R>(
     movie_player: &mut MoviePlayer<R>,
     audio: &mut AppAudioRuntime,
 ) -> Option<R> {
@@ -264,7 +264,7 @@ pub(crate) fn finish_fullscreen_movie<R>(
 /// Step fullscreen movie video and soundtrack; returns the caller's
 /// continuation token once playback finishes or errors.
 #[must_use]
-pub(crate) fn advance_fullscreen_movie<R>(
+pub fn advance_fullscreen_movie<R>(
     gpu: &GpuContext,
     movie_player: &mut MoviePlayer<R>,
     audio: &mut AppAudioRuntime,
@@ -289,7 +289,7 @@ pub(crate) fn advance_fullscreen_movie<R>(
 
 /// Per-frame credits roll service on its 16 ms bucket schedule.
 #[must_use]
-pub(crate) fn advance_credits_roll(
+pub fn advance_credits_roll(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     movies: &mut MoviesPage,
@@ -306,7 +306,7 @@ pub(crate) fn advance_credits_roll(
 }
 
 /// Only a bare Escape release aborts a fullscreen movie.
-pub(crate) fn fullscreen_movie_key<R>(
+pub fn fullscreen_movie_key<R>(
     live_modifiers: ModifiersState,
     movie_player: &mut MoviePlayer<R>,
     code: winit::keyboard::KeyCode,
@@ -322,7 +322,7 @@ pub(crate) fn fullscreen_movie_key<R>(
 /// Start the credits roll; returns a return action immediately if the credits
 /// text file is not installed and the return route is the main menu.
 #[must_use]
-pub(crate) fn start_credits_roll(
+pub fn start_credits_roll(
     renderer: &RendererState,
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
@@ -376,7 +376,7 @@ pub(crate) fn start_credits_roll(
 /// End the credits roll, restore the saved score volume, queue `INTRO`, and
 /// return to the caller's screen.
 #[must_use]
-pub(crate) fn finish_credits_roll(
+pub fn finish_credits_roll(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     movies: &mut MoviesPage,
@@ -419,7 +419,7 @@ fn finish_credits_roll_return(
     }
 }
 
-pub(crate) fn open_replays(
+pub fn open_replays(
     renderer: &RendererState,
     shell_layout: &ShellLayout,
     chrome: &mut ShellChromeOwner,
@@ -452,7 +452,7 @@ fn sync_replays_list(
 }
 
 #[must_use]
-pub(crate) fn handle_replays_mouse(
+pub fn handle_replays_mouse(
     renderer: &RendererState,
     shell_layout: &ShellLayout,
     chrome: &mut ShellChromeOwner,
@@ -491,7 +491,7 @@ pub(crate) fn handle_replays_mouse(
     }
 }
 
-pub(crate) fn handle_replays_wheel(
+pub fn handle_replays_wheel(
     renderer: &RendererState,
     shell_layout: &ShellLayout,
     replays: &ReplayPage,
@@ -507,7 +507,7 @@ pub(crate) fn handle_replays_wheel(
     }
 }
 
-pub(crate) fn replay_error(
+pub fn replay_error(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -534,7 +534,7 @@ pub(crate) fn replay_error(
     );
 }
 
-#[cfg(all(test, tests_app, not(target_arch = "wasm32")))]
+#[cfg(all(test, tests_app_frontend_pages, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::app::frontend::fullscreen_movie::FullscreenMovie;

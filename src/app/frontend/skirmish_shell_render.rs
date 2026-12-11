@@ -22,48 +22,48 @@ use crate::app::strings::Strings;
 use crate::app::types::ImeState;
 use crate::ui::shell::controller::DialogController;
 
-mod chrome;
-mod controls;
-mod draw_order;
+pub mod chrome;
+pub mod controls;
+pub mod draw_order;
 mod game_options;
 mod superweapons;
-pub(crate) mod gui_paint;
+pub mod gui_paint;
 #[cfg(test)]
 use draw_order::{
     SkirmishShellDrawRole, choose_map_modal_semantic_draw_order,
     random_map_setup_semantic_draw_order, skirmish_shell_semantic_draw_order,
     validation_modal_semantic_draw_order,
 };
-mod in_game_shell;
-pub(crate) use in_game_shell::{
+pub mod in_game_shell;
+pub use in_game_shell::{
     current_in_game_shell_layout, in_game_shell_cursor, in_game_shell_size,
     native_in_game_shell_active, prepare_in_game_pictures,
 };
 mod pause_menu;
-pub(crate) use pause_menu::render_pause_menu_shell;
+pub use pause_menu::render_pause_menu_shell;
 mod saved_games;
-pub(crate) use saved_games::{
+pub use saved_games::{
     paint_saved_browser, push_saved_browser_box, render_saved_game_shell,
 };
-mod launcher_options;
-pub(crate) use launcher_options::{paint_options_settings, render_launcher_options};
-mod modals;
+pub mod launcher_options;
+pub use launcher_options::{paint_options_settings, render_launcher_options};
+pub mod modals;
 mod network_failure;
-pub(crate) use modals::render_saved_game_loading;
-pub(crate) use network_failure::render_network_failure;
-mod preview;
-mod text;
+pub use modals::render_saved_game_loading;
+pub use network_failure::render_network_failure;
+pub mod preview;
+pub mod text;
 
-pub(crate) use preview::{is_random_map_sentinel_entry, start_marker_picture};
+pub use preview::{is_random_map_sentinel_entry, start_marker_picture};
 pub(super) use text::text_covered_by_overlay;
 
-pub(crate) use text::{
+pub use text::{
     combo_item_label, skirmish_labels, skirmish_right_panel_label_strings,
     skirmish_selected_map_name,
 };
 
 /// The IME candidate anchor follows the search text and any active preedit.
-pub(crate) fn choose_map_search_ime_area(
+pub fn choose_map_search_ime_area(
     ime: &ImeState,
     bit_font: &BitFont,
     layout: &ChooseMapModalLayout,
@@ -100,12 +100,12 @@ const PRESSED_BUTTON_CONTENT_OFFSET_Y: i32 = 2;
 const START_MARKER_OFFSET_X: i32 = -9;
 const START_MARKER_OFFSET_Y: i32 = -6;
 const BUTTON_DISABLED_ALPHA: f32 = 0x80 as f32 / 255.0;
-const SHELL_PARENT_BACKGROUND_DEPTH: f32 = 0.00090;
-const SHELL_LOWER_STRIP_DEPTH: f32 = 0.00077;
+pub const SHELL_PARENT_BACKGROUND_DEPTH: f32 = 0.00090;
+pub const SHELL_LOWER_STRIP_DEPTH: f32 = 0.00077;
 const SHELL_PREVIEW_BACKDROP_DEPTH: f32 = 0.00059;
 const SHELL_PREVIEW_SURFACE_DEPTH: f32 = 0.00058;
-const SHELL_CONTROL_DEPTH: f32 = 0.00055;
-const SHELL_CONTROL_TEXT_DEPTH: f32 = 0.00039;
+pub const SHELL_CONTROL_DEPTH: f32 = 0.00055;
+pub const SHELL_CONTROL_TEXT_DEPTH: f32 = 0.00039;
 const SHELL_SWATCH_DEPTH: f32 = 0.00054;
 const SHELL_EDIT_FRAME_DEPTH: f32 = 0.00053;
 const SHELL_EDIT_SELECTION_DEPTH: f32 = 0.00040;
@@ -115,7 +115,7 @@ const SHELL_DROPDOWN_TEXT_DEPTH: f32 = 0.00029;
 /// Software cursor draws on top of everything else on the shell (smallest
 /// depth). The original hides the OS cursor and blits the cursor SHP last.
 const SHELL_CURSOR_DEPTH: f32 = 0.00001;
-const SHELL_LABEL_TEXT_RGB: [f32; 3] = [1.0, 1.0, 0.0];
+pub const SHELL_LABEL_TEXT_RGB: [f32; 3] = [1.0, 1.0, 0.0];
 const SHELL_DISABLED_TEXT_RGB_FROM_PACKED_0000009F: [f32; 3] = [0x9F as f32 / 255.0, 0.0, 0.0];
 const COMBODROPWIN_TEXT_INSET_X: i32 = 3;
 const COMBODROPWIN_TEXT_TRUNCATION_SCROLLBAR_RESERVE_PX: i32 = 20;
@@ -137,11 +137,11 @@ const SHELL_SCROLLBAR_TRACK_RGB_PENDING_SCROLLBAR_SOURCE_CAPTURE: [f32; 3] = [0.
 const SHELL_MODAL_BG_RGB: [f32; 3] = [0.020, 0.032, 0.025];
 const SHELL_MODAL_PANEL_RGB: [f32; 3] = [0.050, 0.060, 0.044];
 
-pub(crate) fn side_item_data_for_country(country: LaunchCountry) -> i32 {
+pub fn side_item_data_for_country(country: LaunchCountry) -> i32 {
     i32::from(country.raw_index())
 }
 
-pub(crate) use crate::app::frontend::shell_layout::flag_pcx_for_side_item_data;
+pub use crate::app::frontend::shell_layout::flag_pcx_for_side_item_data;
 
 fn flag_name_for_country(country: LaunchCountry) -> Option<&'static str> {
     flag_pcx_for_side_item_data(side_item_data_for_country(country))
@@ -393,7 +393,7 @@ fn build_skirmish_shell_instances(
     instances
 }
 
-pub(crate) fn render_skirmish_shell(
+pub fn render_skirmish_shell(
     platform: &mut PlatformState,
     config: &Config,
     renderer: &RendererState,
@@ -452,7 +452,7 @@ pub(crate) fn render_skirmish_shell(
     Ok(action)
 }
 
-pub(crate) fn render_skirmish_shell_to_target(
+pub fn render_skirmish_shell_to_target(
     platform: &mut PlatformState,
     config: &Config,
     renderer: &RendererState,
@@ -1326,7 +1326,7 @@ fn paint_map_dialog_statics(
     )
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
     use crate::ui::skirmish_shell::compute_layout;
@@ -1491,36 +1491,31 @@ mod tests {
     }
 }
 mod abort;
-pub(crate) use abort::render_abort_shell;
+pub use abort::render_abort_shell;
 mod diplomacy;
-pub(crate) use diplomacy::render_diplomacy_shell;
+pub use diplomacy::render_diplomacy_shell;
 mod restate;
-pub(crate) use restate::render_restate_shell;
+pub use restate::render_restate_shell;
 mod connection;
-pub(crate) use connection::{connection_shell_drawable, render_connection_shell};
+pub use connection::{connection_shell_drawable, render_connection_shell};
 
 mod list;
-pub(crate) use list::paint_list_frame;
+pub use list::paint_list_frame;
 
 mod sound;
-pub(crate) use sound::render_sound_shell;
+pub use sound::render_sound_shell;
 
-pub(crate) use chrome::type3_button_frames;
+pub use chrome::type3_button_frames;
 #[cfg(target_os = "android")]
-pub(crate) use controls::push_new_edit;
+pub use controls::push_new_edit;
 
 mod keyboard;
-mod lan_lobby;
-mod shell_box;
-pub(crate) use shell_box::{BoxLook, controller_tree, paint_shell_box};
-mod wol_buddy;
-mod wol_lobby;
-mod wol_login;
-mod wol_page;
-mod wol_quick_match;
+pub mod shell_box;
+pub use shell_box::{BoxLook, controller_tree, paint_shell_box};
+
 /// VERA's send key in `rect`, drawn with the online room's emote button art
 /// (`0x3ED`'s released image, as `Picture::Emote` draws it).
-fn push_chat_send_key(
+pub fn push_chat_send_key(
     controls: &mut Vec<crate::render::batch::SpriteInstance>,
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
     scale: crate::ui::shell::geom::ShellScale,
@@ -1546,20 +1541,4 @@ fn push_chat_send_key(
     );
 }
 
-pub(crate) use lan_lobby::render_lan_lobby;
-pub(crate) use wol_buddy::paint_wol_buddy_children;
-pub(crate) use wol_lobby::{
-    WolLobbyPaint, paint_wol_card_countries, paint_wol_lobby_children, paint_wol_lobby_popup,
-    paint_wol_player_card,
-};
-pub(crate) use wol_login::{paint_wol_account_form, paint_wol_login_children};
-pub(crate) use wol_page::{
-    paint_wol_add_buddy, paint_wol_page_dialog, paint_wol_page_received, paint_wol_verify,
-    surrender_draw,
-};
-pub(crate) use wol_quick_match::paint_wol_quick_match_children;
-mod coop_score;
-mod multiplayer_setup;
-pub(crate) use coop_score::render_coop_score;
-pub(crate) use keyboard::render_keyboard_shell;
-pub(crate) use multiplayer_setup::render_multiplayer_setup;
+pub use keyboard::render_keyboard_shell;

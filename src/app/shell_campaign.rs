@@ -31,7 +31,7 @@ use vera20k_gui::Key;
 const CAMPAIGN_VOICE_OWNER: u64 = 0xFFFF_FFFF_0000_0094;
 
 #[derive(Clone, Copy)]
-pub(crate) enum CampaignSelection {
+pub enum CampaignSelection {
     /// The emblem in this slot.
     Emblem(usize),
     /// A client catalog's row.
@@ -42,7 +42,7 @@ pub(crate) enum CampaignSelection {
 
 /// High-level action produced by pointer input on the Campaign selection page.
 #[derive(Clone, Copy)]
-pub(crate) enum CampaignAction {
+pub enum CampaignAction {
     Back,
     Select(CampaignSelection),
 }
@@ -50,7 +50,7 @@ pub(crate) enum CampaignAction {
 /// Create the Campaign page after destroying the outgoing shell dialog, once an
 /// empty campaign array has been read again. Starts the difficulty slider at
 /// the saved profile difficulty.
-pub(crate) fn open_campaign_page(
+pub fn open_campaign_page(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     campaign_shell: &mut CampaignShellOwner,
@@ -103,7 +103,7 @@ fn campaign_menu(
 }
 
 /// Back's teardown has run: free campaign art and reopen Single Player.
-pub(crate) fn commit_campaign_back(
+pub fn commit_campaign_back(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     campaign_shell: &mut CampaignShellOwner,
@@ -116,7 +116,7 @@ pub(crate) fn commit_campaign_back(
 }
 
 /// Load the dialog's art for the current screen width.
-pub(crate) fn ensure_campaign_art(
+pub fn ensure_campaign_art(
     renderer: &RendererState,
     campaign_shell: &mut CampaignShellOwner,
     shell_layout: &ShellLayout,
@@ -271,7 +271,7 @@ fn campaign_emblem_hovered(controller: &DialogController) -> Option<usize> {
 
 /// A move: the slider holding the mouse follows it, and no control sees it
 /// then; with no press held, the dialog's hit test animates the emblem under it.
-pub(crate) fn handle_campaign_mouse_move(
+pub fn handle_campaign_mouse_move(
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     campaign_shell: &mut CampaignShellOwner,
@@ -303,7 +303,7 @@ pub(crate) fn handle_campaign_mouse_move(
 }
 
 /// A press: an emblem captures it, the slider holds the mouse, Back takes its own.
-pub(crate) fn handle_campaign_mouse_down(
+pub fn handle_campaign_mouse_down(
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     campaign_shell: &mut CampaignShellOwner,
@@ -331,7 +331,7 @@ pub(crate) fn handle_campaign_mouse_down(
 /// Pointer release on the Campaign page; returns a leave action if Back or a
 /// campaign was chosen.
 #[must_use]
-pub(crate) fn handle_campaign_mouse_up(
+pub fn handle_campaign_mouse_up(
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     campaign_shell: &mut CampaignShellOwner,
@@ -401,7 +401,7 @@ pub(crate) fn handle_campaign_mouse_up(
 
 /// The selected row's campaign: a catalog's enabled row, or what Ares's list
 /// holds for it.
-pub(crate) fn selected_mission(
+pub fn selected_mission(
     dialogs: &DialogController,
     campaign_shell: &CampaignShellOwner,
     process_assets: &ProcessAssets,
@@ -420,7 +420,7 @@ pub(crate) fn selected_mission(
 }
 
 #[must_use]
-pub(crate) fn campaign_catalog_key(
+pub fn campaign_catalog_key(
     gpu: &GpuContext,
     shell_layout: &ShellLayout,
     campaign_shell: &mut CampaignShellOwner,
@@ -455,7 +455,7 @@ pub(crate) fn campaign_catalog_key(
     }
 }
 
-pub(crate) fn campaign_catalog_wheel(dialogs: &mut DialogController, lines: f32) {
+pub fn campaign_catalog_wheel(dialogs: &mut DialogController, lines: f32) {
     if let Some(node) = find_family_list(dialogs, CAMPAIGN_DIALOG) {
         let now = dialogs.now();
         dialogs
@@ -466,7 +466,7 @@ pub(crate) fn campaign_catalog_wheel(dialogs: &mut DialogController, lines: f32)
 }
 
 /// A press is no longer held (the window lost focus): release the slider.
-pub(crate) fn release_campaign_slider(controller: &mut DialogController) {
+pub fn release_campaign_slider(controller: &mut DialogController) {
     if campaign_captured(controller) == Some(DIFFICULTY_SLIDER) {
         controller.gui_mut().cancel_pointer();
     }
@@ -475,7 +475,7 @@ pub(crate) fn release_campaign_slider(controller: &mut DialogController) {
 /// Record the selected difficulty, rearm initial campaign save (except Ares's
 /// Load), and play the queued emblem voice if any. Returns `true` when the
 /// selection is active and should proceed into its leave slide.
-pub(crate) fn prepare_campaign_selection(
+pub fn prepare_campaign_selection(
     campaign_shell: &mut CampaignShellOwner,
     persistence: &mut crate::app::persistence::PersistenceState,
     settings: &mut RetailOptionsProfile,
@@ -500,7 +500,7 @@ pub(crate) fn prepare_campaign_selection(
 }
 
 /// Prepare startup metadata for the chosen campaign selection.
-pub(crate) fn prepare_campaign_startup(
+pub fn prepare_campaign_startup(
     campaign_shell: &CampaignShellOwner,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -563,7 +563,7 @@ fn play_campaign_voice(
 }
 
 /// Whether the campaign voice still plays.
-pub(crate) fn campaign_voice_playing(sfx_player: &mut Option<SfxPlayer>) -> bool {
+pub fn campaign_voice_playing(sfx_player: &mut Option<SfxPlayer>) -> bool {
     sfx_player
         .as_mut()
         .is_some_and(|sfx| sfx.owner_sound_live(CAMPAIGN_VOICE_OWNER))
@@ -571,7 +571,7 @@ pub(crate) fn campaign_voice_playing(sfx_player: &mut Option<SfxPlayer>) -> bool
 
 /// Advance the dialog loop's hover voice and emblem timers while the page
 /// shows. Returns the next wake deadline.
-pub(crate) fn poll_campaign(
+pub fn poll_campaign(
     campaign_shell: &mut CampaignShellOwner,
     slide_running: bool,
     process_assets: &ProcessAssets,

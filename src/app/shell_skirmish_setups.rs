@@ -32,7 +32,7 @@ fn description(text: &str) -> SeedDescription {
 
 /// The Setups button: open the page on the saved setups, newest first,
 /// with a new row whose name is the selected map's.
-pub(crate) fn open_skirmish_setups(
+pub fn open_skirmish_setups(
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -88,7 +88,7 @@ fn close_skirmish_setups(skirmish_shell: &mut SkirmishShellState) {
 /// The box's own button keeps its flow (the Saved notice leaves there); a
 /// confirmation answers No, so BACK never saves or deletes by itself.
 #[cfg(target_os = "android")]
-pub(crate) fn dismiss_skirmish_setups_prompt(
+pub fn dismiss_skirmish_setups_prompt(
     window: &crate::app::state::PlatformWindow,
     skirmish_shell: &mut SkirmishShellState,
 ) {
@@ -279,7 +279,7 @@ fn apply_skirmish_setups_input(
     window.request_redraw();
 }
 
-pub(crate) fn handle_skirmish_setups_key(
+pub fn handle_skirmish_setups_key(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -330,7 +330,7 @@ pub(crate) fn handle_skirmish_setups_key(
 
 /// Each frame, and on a pointer move: the scroll repeat, a held thumb
 /// and the edit's scroll.
-pub(crate) fn update_skirmish_setups_scroll(
+pub fn update_skirmish_setups_scroll(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -376,7 +376,7 @@ pub(crate) fn update_skirmish_setups_scroll(
     }
 }
 
-pub(crate) fn skirmish_setups_pointer(
+pub fn skirmish_setups_pointer(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,

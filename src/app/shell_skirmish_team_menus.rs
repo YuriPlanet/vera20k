@@ -14,7 +14,7 @@ use crate::ui::team_tools::{SeatAction, TeamTool};
 use crate::util::config::GameConfig;
 
 /// Carries out the item last picked from the page's two lists, if any.
-pub(crate) fn run_skirmish_menu_pick(
+pub fn run_skirmish_menu_pick(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
@@ -108,7 +108,7 @@ fn skirmish_seat_action(skirmish_shell: &mut SkirmishShellState, maps: &Maps, ac
 
 /// A difficulty drawn from the OS for Fill with AI's random choice; Normal
 /// where the OS gives no randomness.
-pub(crate) fn random_difficulty() -> crate::skirmish_launch::AiDifficulty {
+pub fn random_difficulty() -> crate::skirmish_launch::AiDifficulty {
     let mut bits = [0u8; 1];
     match getrandom::fill(&mut bits) {
         Ok(()) => crate::ui::team_tools::drawn_difficulty(bits[0]),

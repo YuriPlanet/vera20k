@@ -13,10 +13,8 @@ use anyhow::Result;
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::shell_capture::PresentedShell;
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_cursor::{ShellCursorContext, shell_cursor_sprite};
@@ -24,7 +22,7 @@ use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass,
 };
 use crate::app::frontend::shell_transition::ShellSlideKind;
-use crate::app::frontend::skirmish_shell_render::WolLobbyPaint;
+use crate::app::frontend::online_shell_render::WolLobbyPaint;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{
     ButtonArt, FrameArt, GuiStyle, Picture, paint_gui_ids, paint_gui_into, paint_gui_styled,
 };
@@ -36,7 +34,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::WolVisit;
 use crate::app::state::PlatformState;
@@ -88,7 +85,7 @@ pub(crate) fn page_dialogs_paint(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> Option<(RectPx, WolLobbyPaint)> {
-    use crate::app::frontend::skirmish_shell_render::{
+    use crate::app::frontend::online_shell_render::{
         paint_wol_page_dialog, paint_wol_page_received,
     };
     use crate::app::shell_wol::page;
@@ -378,7 +375,7 @@ fn painted(
 }
 
 /// Paint the visit's page. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_wol_page<R>(
+pub(crate) fn render_wol_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -386,15 +383,12 @@ pub(crate) fn render_wol_page<R>(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
     audio: &AppAudioRuntime,
     cursor_ctx: ShellCursorContext,
     slide_running: bool,
@@ -687,7 +681,7 @@ pub(crate) fn render_wol_page<R>(
     let buddy_page = crate::app::shell_wol::buddy::page(frontend.wol.as_ref());
     let buddy_children = match (shown, buddy_page) {
         (Some(Body::Buddy(layout)), Some(dialog)) => Some(
-            crate::app::frontend::skirmish_shell_render::paint_wol_buddy_children(
+            crate::app::frontend::online_shell_render::paint_wol_buddy_children(
                 &platform.ime,
                 &renderer.bit_font,
                 shell_art,
@@ -708,7 +702,7 @@ pub(crate) fn render_wol_page<R>(
     let add_buddy = buddy_page
         .and_then(|dialog| dialog.ui.add.as_ref())
         .map(|_| {
-            crate::app::frontend::skirmish_shell_render::paint_wol_add_buddy(
+            crate::app::frontend::online_shell_render::paint_wol_add_buddy(
                 &platform.ime,
                 &renderer.bit_font,
                 shell_art,
@@ -754,7 +748,7 @@ pub(crate) fn render_wol_page<R>(
     let login = frontend.wol.as_ref().and_then(|visit| visit.login());
     let login_children = match (shown, login) {
         (Some(Body::Login(layout)), Some(login)) => Some(
-            crate::app::frontend::skirmish_shell_render::paint_wol_login_children(
+            crate::app::frontend::online_shell_render::paint_wol_login_children(
                 &platform.ime,
                 &renderer.bit_font,
                 shell_art,
@@ -779,7 +773,7 @@ pub(crate) fn render_wol_page<R>(
                 |rects| {
                     (
                         rects.dialog,
-                        crate::app::frontend::skirmish_shell_render::paint_wol_account_form(
+                        crate::app::frontend::online_shell_render::paint_wol_account_form(
                             &platform.ime,
                             &renderer.bit_font,
                             shell_art,
@@ -806,7 +800,7 @@ pub(crate) fn render_wol_page<R>(
             let base_names =
                 crate::app::shell_wol::lobby::base_names(frontend.wol.as_ref(), strings);
             Some(
-                crate::app::frontend::skirmish_shell_render::paint_wol_lobby_children(
+                crate::app::frontend::online_shell_render::paint_wol_lobby_children(
                     &platform.ime,
                     &renderer.bit_font,
                     shell_art,
@@ -833,7 +827,7 @@ pub(crate) fn render_wol_page<R>(
                 let scale = layout.page.scale.centred();
                 (
                     view.layout.dialog,
-                    crate::app::frontend::skirmish_shell_render::paint_wol_player_card(
+                    crate::app::frontend::online_shell_render::paint_wol_player_card(
                         &platform.ime,
                         &renderer.bit_font,
                         shell_art,
@@ -851,7 +845,7 @@ pub(crate) fn render_wol_page<R>(
                     view.countries.as_ref().map(|list| {
                         (
                             list.popup.rect,
-                            crate::app::frontend::skirmish_shell_render::paint_wol_card_countries(
+                            crate::app::frontend::online_shell_render::paint_wol_card_countries(
                                 &platform.ime,
                                 &renderer.bit_font,
                                 shell_art,
@@ -880,7 +874,7 @@ pub(crate) fn render_wol_page<R>(
             String::new()
         };
         Some(
-            crate::app::frontend::skirmish_shell_render::paint_wol_lobby_popup(
+            crate::app::frontend::online_shell_render::paint_wol_lobby_popup(
                 &platform.ime,
                 &renderer.bit_font,
                 shell_art,
@@ -903,7 +897,7 @@ pub(crate) fn render_wol_page<R>(
     let quick_match_page = crate::app::shell_wol::quick_match::dialog(frontend.wol.as_ref());
     let quick_match_children = match (shown, quick_match_page) {
         (Some(Body::QuickMatch(layout)), Some(dialog)) => Some(
-            crate::app::frontend::skirmish_shell_render::paint_wol_quick_match_children(
+            crate::app::frontend::online_shell_render::paint_wol_quick_match_children(
                 &platform.ime,
                 &renderer.bit_font,
                 shell_art,
@@ -927,7 +921,7 @@ pub(crate) fn render_wol_page<R>(
             crate::app::shell_network_setup::quick_match(frontend.network_setup_protocol.as_ref())
         })
         .map(|verify| {
-            crate::app::frontend::skirmish_shell_render::paint_wol_verify(
+            crate::app::frontend::online_shell_render::paint_wol_verify(
                 &platform.ime,
                 renderer,
                 shell_art,

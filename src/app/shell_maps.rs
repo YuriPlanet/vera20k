@@ -24,7 +24,7 @@ use crate::util::time::Instant;
 /// Starts the library's reads once the player is online, then takes the
 /// catalog and a finished download. An external launch (`online == false`)
 /// reads no library.
-pub(crate) fn poll(
+pub fn poll(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
@@ -74,14 +74,14 @@ pub(crate) fn poll(
 
 /// Whether map pictures are drawn on the screen showing: only the menus draw
 /// them, not a match, its loading or its score page.
-pub(crate) fn menus_draw_pictures(screen: &GameScreen) -> bool {
+pub fn menus_draw_pictures(screen: &GameScreen) -> bool {
     *screen == GameScreen::MainMenu
 }
 
 /// Takes a finished picture run and starts the next while the menus show.
 /// A new picture replaces the black, or the map's own preview, on the screen
 /// showing it.
-pub(crate) fn poll_pictures(
+pub fn poll_pictures(
     platform: &crate::app::PlatformState,
     shell_art: &mut ShellArt,
     screen: &GameScreen,
@@ -121,7 +121,7 @@ fn refresh_choose_map(
 /// The library's rows join a rebuilt catalog (VeraX map hot reload); a star
 /// that moved to a local row is kept.
 #[cfg(feature = "verax")]
-pub(crate) fn append_online_records(
+pub fn append_online_records(
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
     maps: &mut Maps,
@@ -135,7 +135,7 @@ pub(crate) fn append_online_records(
 /// Whether this Choose Map shows the Online Maps row: online game rooms
 /// only, which are network setup routes of a Westwood Online session, in a
 /// build that can read the library.
-pub(crate) fn listed_in_choose_map(shell_route: ShellRoute, session_mode: SessionMode) -> bool {
+pub fn listed_in_choose_map(shell_route: ShellRoute, session_mode: SessionMode) -> bool {
     crate::app::worker::THREADS
         && shell_route == ShellRoute::NetworkSetup
         && session_mode == SessionMode::Wol
@@ -143,7 +143,7 @@ pub(crate) fn listed_in_choose_map(shell_route: ShellRoute, session_mode: Sessio
 
 /// Star or unstar a map, and keep the stars for later runs. The library
 /// owns the stars; an open Choose Map gets a fresh copy.
-pub(crate) fn set_favorite(
+pub fn set_favorite(
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
     maps: &mut Maps,
@@ -167,7 +167,7 @@ fn save_favorites(
 
 /// Use Map on an Online row: ask to download it first. False for a map
 /// already saved.
-pub(crate) fn prompt_download(
+pub fn prompt_download(
     platform: &crate::app::PlatformState,
     skirmish_shell: &mut SkirmishShellState,
     maps: &Maps,
@@ -189,7 +189,7 @@ pub(crate) fn prompt_download(
 }
 
 /// Download in the box: fetch the map while the box waits.
-pub(crate) fn start_download(
+pub fn start_download(
     platform: &crate::app::PlatformState,
     skirmish_shell: &mut SkirmishShellState,
     maps: &mut Maps,
@@ -315,7 +315,7 @@ fn keep_download(
 /// ([`Maps::keep_map`]) and lists it in Choose Map: the library row for
 /// these bytes becomes the kept file's row, and a file that no row names yet
 /// gets one. Returns the kept file's path.
-pub(crate) fn keep_map(
+pub fn keep_map(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
@@ -448,7 +448,7 @@ fn remap_catalog_rows(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
     use crate::map::skirmish_scenarios::SkirmishScenarioSource;

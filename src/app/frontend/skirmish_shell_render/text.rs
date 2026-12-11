@@ -32,7 +32,7 @@ use crate::render::hud_paint::HudPaint;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 
-pub(super) fn checkbox_label(id: SkirmishCheckboxId) -> (&'static str, &'static str) {
+pub fn checkbox_label(id: SkirmishCheckboxId) -> (&'static str, &'static str) {
     match id {
         SkirmishCheckboxId::ShortGame0x54e => ("GUI:ShortGame", "Short Game"),
         SkirmishCheckboxId::McvRepacks0x693 => ("GUI:MCVRepacks", "MCV Repacks"),
@@ -52,7 +52,7 @@ fn team_label_spec(team: i32) -> (&'static str, &'static str) {
     }
 }
 
-pub(super) fn team_label(strings: &Strings, team: i32) -> String {
+pub fn team_label(strings: &Strings, team: i32) -> String {
     room_team_label(team).unwrap_or_else(|| {
         let (key, fallback) = team_label_spec(team);
         strings.label(key, fallback)
@@ -72,7 +72,7 @@ fn room_team_label(team: i32) -> Option<String> {
     )
 }
 
-pub(crate) fn combo_item_label(
+pub fn combo_item_label(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     item: SkirmishComboItem,
@@ -116,7 +116,7 @@ pub(crate) fn combo_item_label(
 /// Country UIName from the retained HouseType reader (511850), resolved by
 /// the fixed CSF catalog as native4E3A00 uses it. A missing raw UIName remains
 /// empty; the country catalog decides whether that row is eligible.
-pub(super) fn country_label(
+pub fn country_label(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     csf: Option<&CsfFile>,
     country: LaunchCountry,
@@ -137,7 +137,7 @@ pub(super) fn country_label(
 /// Retail provenance: disabled `OwnerDraw_Button_00612B70` replaces the normal
 /// yellow label with its disabled color at `0x00612F5F`
 /// ([`crate::render::shell_paint::SHELL_TEXT_RGB_DISABLED`]).
-pub(super) fn button_label_color_for_disabled(disabled: bool) -> [f32; 3] {
+pub fn button_label_color_for_disabled(disabled: bool) -> [f32; 3] {
     if disabled {
         crate::render::shell_paint::SHELL_TEXT_RGB_DISABLED
     } else {
@@ -145,7 +145,7 @@ pub(super) fn button_label_color_for_disabled(disabled: bool) -> [f32; 3] {
     }
 }
 
-pub(super) fn combo_face_text_color(disabled: bool) -> [f32; 3] {
+pub fn combo_face_text_color(disabled: bool) -> [f32; 3] {
     if disabled {
         SHELL_DISABLED_TEXT_RGB_FROM_PACKED_0000009F
     } else {
@@ -156,18 +156,18 @@ pub(super) fn combo_face_text_color(disabled: bool) -> [f32; 3] {
 /// The owner-draw button's caption rect: the `0x612B70` type-1 offsets stay
 /// authored, so `scale` maps the button's device rect back for them and stretches
 /// the result. `RETAIL_SCALE` reproduces the plain offsets.
-pub(super) fn button_label_rect_px(rect: RectPx, pressed: bool, scale: ShellScale) -> RectPx {
+pub fn button_label_rect_px(rect: RectPx, pressed: bool, scale: ShellScale) -> RectPx {
     scale.derive_rect(rect, |rect| {
         crate::app::frontend::shell_pass::owner_draw_button_label_rect(rect, pressed)
     })
 }
 
 /// [`TextRect::of`], under the name `gui_paint` calls it by.
-pub(super) fn rect_to_text_rect(rect: RectPx) -> TextRect {
+pub fn rect_to_text_rect(rect: RectPx) -> TextRect {
     TextRect::of(rect)
 }
 
-pub(super) fn combo_dropdown_text_fit_width(content: RectPx, scale: ShellScale) -> u32 {
+pub fn combo_dropdown_text_fit_width(content: RectPx, scale: ShellScale) -> u32 {
     // As on the combo face: the truncation test runs on gamemd's glyph metrics,
     // so the stretched row's width goes back to the units the caption draws in.
     let reserve =
@@ -177,14 +177,14 @@ pub(super) fn combo_dropdown_text_fit_width(content: RectPx, scale: ShellScale) 
         .max(0.0) as u32
 }
 
-pub(super) fn combo_face_text_fit_width(rect: RectPx, scale: ShellScale) -> u32 {
+pub fn combo_face_text_fit_width(rect: RectPx, scale: ShellScale) -> u32 {
     // The truncation test runs on gamemd's glyph metrics, so the stretched face's
     // width is taken back to the units the caption is centred in.
     let text = combo_text_rect(rect, scale);
     (text.w as f32 / scale.factor()).round().max(0.0) as u32
 }
 
-pub(super) fn combo_face_text_draw_rect(rect: RectPx, scale: ShellScale) -> RectPx {
+pub fn combo_face_text_draw_rect(rect: RectPx, scale: ShellScale) -> RectPx {
     scale.derive_rect(rect, |rect| {
         RectPx::new(
             rect.x + COMBO_TEXT_LEFT_INSET,
@@ -198,7 +198,7 @@ pub(super) fn combo_face_text_draw_rect(rect: RectPx, scale: ShellScale) -> Rect
 /// An owner-drawn label in `fit_width`: squeezed until it fits
 /// ([`BitFont::fit_line`]) and cut only as far as the tightest squeeze still
 /// leaves over. `draw` gets the text while the font draws at that squeeze.
-pub(super) fn fit_owner_draw_label<R>(
+pub fn fit_owner_draw_label<R>(
     font: &BitFont,
     label: &str,
     fit_width: u32,
@@ -229,7 +229,7 @@ pub(in crate::app::frontend) fn text_covered_by_overlay(rect: RectPx, overlays: 
 /// The texts `0x102` holds for its heading, game type and map name statics
 /// (`0x006AEC86`, `0x006AEC8D`; again after Use Map, `0x006ADA99`); its SHOW
 /// completion hands them to [`crate::ui::skirmish_shell::SkirmishStatics`].
-pub(crate) fn skirmish_right_panel_label_strings(
+pub fn skirmish_right_panel_label_strings(
     shell: &SkirmishShellState,
     maps: &Maps,
     strings: &Strings,
@@ -245,7 +245,7 @@ pub(crate) fn skirmish_right_panel_label_strings(
     (title, game_type, map_label)
 }
 
-pub(crate) fn skirmish_selected_map_name<'a>(
+pub fn skirmish_selected_map_name<'a>(
     shell: &SkirmishShellState,
     maps: &'a Maps,
 ) -> Option<&'a str> {
@@ -258,7 +258,7 @@ pub(crate) fn skirmish_selected_map_name<'a>(
 /// A kind-1 static's label: the Path-A reveal of its text in its window
 /// (kind-1 paint passes the window's horizontal alignment only,
 /// `0x00615A81`).
-pub(super) fn static_label(
+pub fn static_label(
     shown: StaticPaint<'_>,
     rect: RectPx,
     align: ShellAlign,
@@ -274,7 +274,7 @@ pub(super) fn static_label(
 
 /// A status line's label, top-left in its window and running on along the
 /// bar (`status_text_rect`); nothing while it is hidden or blank.
-pub(super) fn status_line_label(
+pub fn status_line_label(
     shown: Option<StaticPaint<'_>>,
     window: RectPx,
 ) -> Option<PaintLabel<'static>> {
@@ -287,7 +287,7 @@ pub(super) fn status_line_label(
 /// Paint `0x102`'s kind-1 statics for this recomposition. While a slide runs
 /// it blits the top panel over the heading, game type and map name; the
 /// status line keeps what it painted when the dialog showed.
-pub(super) fn paint_skirmish_statics(
+pub fn paint_skirmish_statics(
     skirmish_shell_state: &mut SkirmishShellState,
     layout: &SkirmishShellLayout,
     sliding: bool,
@@ -309,7 +309,7 @@ pub(super) fn paint_skirmish_statics(
 
 /// A family dialog's heading and status line for this recomposition
 /// ([`crate::ui::shell::static_reveal::DialogStatics::paint`]).
-pub(super) fn dialog_statics_labels(
+pub fn dialog_statics_labels(
     statics: &mut crate::ui::shell::static_reveal::DialogStatics,
     title: RectPx,
     status_line: RectPx,
@@ -327,7 +327,7 @@ pub(super) fn dialog_statics_labels(
 /// The dialog's text: the kind-1 statics (`statics`, from
 /// [`paint_skirmish_statics`]) and the widgets' texts, the name box's among
 /// them (`widgets`, [`super::gui_paint`]).
-pub(super) fn build_shell_text_draws(
+pub fn build_shell_text_draws(
     bit_font: &BitFont,
     layout: &SkirmishShellLayout,
     statics: &[PaintLabel<'_>],
@@ -392,7 +392,7 @@ fn bot_label(shell: &crate::ui::skirmish_shell::SkirmishShellState, n: u8) -> St
 }
 
 /// The words `0x102`'s widgets show ([`crate::ui::skirmish_shell::page::sync`]).
-pub(crate) fn skirmish_labels(
+pub fn skirmish_labels(
     shell: &SkirmishShellState,
     maps: &Maps,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -460,7 +460,7 @@ pub(crate) fn skirmish_labels(
 /// The random-map dialog `0x105`'s widgets
 /// ([`crate::ui::skirmish_shell::random_map_page`]) with their words, an
 /// open list over the dialog, then its heading and status line.
-pub(super) fn random_map_paint(
+pub fn random_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -616,7 +616,7 @@ pub(super) fn random_map_paint(
 /// Choose Map `0x6B`'s widgets
 /// ([`crate::ui::skirmish_shell::choose_map_page`]) with their words and
 /// rows, the search box's text, then its heading and status line.
-pub(super) fn choose_map_paint(
+pub fn choose_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -813,7 +813,7 @@ fn choose_map_empty_text(
 
 /// The committed query plus the currently composed IME text, for display
 /// only; filtering still uses the committed query.
-pub(super) fn map_search_display(ime: &ImeState, search: &str) -> String {
+pub fn map_search_display(ime: &ImeState, search: &str) -> String {
     #[cfg(not(target_os = "android"))]
     let composition = ime.composition(crate::app::types::ImeTarget::ChooseMapSearch);
     // Android: the search line is the focused GUI edit (`ImeTarget::Gui`).
@@ -827,7 +827,7 @@ pub(super) fn map_search_display(ime: &ImeState, search: &str) -> String {
 
 /// Where the search caret goes: after the text, inside the box. `None`
 /// while the box is empty and shows its hint.
-pub(super) fn map_search_caret_rect(
+pub fn map_search_caret_rect(
     font: &BitFont,
     search: &str,
     map_search: RectPx,
@@ -840,7 +840,7 @@ pub(super) fn map_search_caret_rect(
     Some(super::gui_paint::search_line_tail(font, search, map_search, inset, scale).1)
 }
 
-pub(super) fn push_start_marker_labels(
+pub fn push_start_marker_labels(
     out: &mut Vec<SpriteInstance>,
     bit_font: &BitFont,
     projected_positions: &[(i32, i32)],
@@ -868,7 +868,7 @@ const START_MARKER_LABEL_OFFSET_Y: i32 = -6;
 
 /// The number sits on the marker's authored offset and draws at the preview's
 /// glyph scale, so it stays with the marker it labels.
-pub(super) fn start_marker_label_origin(
+pub fn start_marker_label_origin(
     anchor_x: i32,
     anchor_y: i32,
     scale: ShellScale,
@@ -883,7 +883,7 @@ pub(super) fn start_marker_label_origin(
 /// rectangle out of the text already queued so it cannot paint through the
 /// box's panel. Both `dialog` and every queued `ShellTextDraw::scissor` must
 /// share the same `raster` pixel space (`ScissorRect::of`).
-pub(super) fn exclude_text_under(out: &mut Vec<ShellTextDraw>, dialog: RectPx, raster: TextRaster) {
+pub fn exclude_text_under(out: &mut Vec<ShellTextDraw>, dialog: RectPx, raster: TextRaster) {
     if dialog.w <= 0 || dialog.h <= 0 {
         return;
     }
@@ -937,7 +937,7 @@ pub(super) fn exclude_text_under(out: &mut Vec<ShellTextDraw>, dialog: RectPx, r
 
 /// The body and first button of Use Map's box. The download and random-map
 /// failure texts are VERA's own; the retail string table has none.
-pub(super) fn choose_map_prompt_labels(
+pub fn choose_map_prompt_labels(
     maps: &Maps,
     strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
@@ -993,7 +993,7 @@ pub(super) fn choose_map_prompt_labels(
     (body, ok)
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
 

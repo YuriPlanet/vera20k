@@ -32,7 +32,7 @@ use crate::util::time::Instant;
 
 /// Host effect requested by the Mods page.
 #[derive(Clone, Copy)]
-pub(crate) enum ModsAction {
+pub enum ModsAction {
     /// Slide the Mods page out, close it, and reopen launcher Options.
     BackToOptions,
 }
@@ -44,7 +44,7 @@ fn installed_mods(game_config: Option<&GameConfig>) -> Vec<crate::app::mods::Lis
 }
 
 /// Open the Mods page with what `Mods` holds now and the in-use row selected.
-pub(crate) fn open_mods_page(
+pub fn open_mods_page(
     game_config: Option<&GameConfig>,
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
@@ -60,13 +60,13 @@ pub(crate) fn open_mods_page(
 }
 
 /// The row the page's list has selected.
-pub(crate) fn mods_selected(controller: &DialogController) -> Option<usize> {
+pub fn mods_selected(controller: &DialogController) -> Option<usize> {
     family_list_selected(controller, mods_shell::DIALOG)
 }
 
 /// Refresh the Mods list when returning to the window or after installing/
 /// renaming/deleting a mod while on the Mods page.
-pub(crate) fn refresh_mods_page(
+pub fn refresh_mods_page(
     game_config: Option<&GameConfig>,
     on_mods_page: bool,
     mods: &mut Mods,
@@ -156,7 +156,7 @@ fn mods_sync(
     layout
 }
 
-pub(crate) fn handle_mods_wheel(
+pub fn handle_mods_wheel(
     gpu: &GpuContext,
     mods: &Mods,
     dialogs: &mut DialogController,
@@ -181,7 +181,7 @@ pub(crate) fn handle_mods_wheel(
 /// Handle one pointer message on the Mods page; returns an action when Back is
 /// activated.
 #[must_use]
-pub(crate) fn handle_mods_mouse(
+pub fn handle_mods_mouse(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -481,7 +481,7 @@ fn ask_delete_picked_mod(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn answer_mod_delete(
+pub fn answer_mod_delete(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -583,7 +583,7 @@ fn ask_export_picked_mod(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn answer_mod_export(
+pub fn answer_mod_export(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -656,7 +656,7 @@ fn pin_picked_mod(
 }
 
 /// Open Mods Folder; if no file manager starts, display where the folder is.
-pub(crate) fn open_mods_folder(
+pub fn open_mods_folder(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -826,7 +826,7 @@ fn check_picked_mod(
     }
 }
 
-pub(crate) fn poll_mod_files(
+pub fn poll_mod_files(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -932,7 +932,7 @@ pub(crate) fn poll_mod_files(
     None
 }
 
-pub(crate) fn answer_mod_files(
+pub fn answer_mod_files(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1118,7 +1118,7 @@ fn name_dialog_parts(gpu: &GpuContext, shell_art: &ShellArt) -> mods_shell::Name
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn sync_name_dialog(
+pub fn sync_name_dialog(
     gpu: &GpuContext,
     shell_art: &ShellArt,
     mods: &Mods,
@@ -1184,7 +1184,7 @@ fn ask_add_or_append(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn name_dialog_key(
+pub fn name_dialog_key(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1222,7 +1222,7 @@ pub(crate) fn name_dialog_key(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn name_dialog_input(
+pub fn name_dialog_input(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1281,7 +1281,7 @@ pub(crate) fn name_dialog_input(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn answer_name_dialog(
+pub fn answer_name_dialog(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1421,7 +1421,7 @@ fn rename_mod(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn draw_name_dialog_over(
+pub fn draw_name_dialog_over(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -1569,7 +1569,7 @@ pub(crate) fn draw_name_dialog_over(
     );
 }
 
-pub(crate) fn select_installed_mod(
+pub fn select_installed_mod(
     game_config: Option<&GameConfig>,
     on_mods_page: bool,
     mods: &mut Mods,
@@ -1583,7 +1583,7 @@ pub(crate) fn select_installed_mod(
     update_mods_list(mods, dialogs, selected, true);
 }
 
-pub(crate) fn answer_mod_made(
+pub fn answer_mod_made(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1610,7 +1610,7 @@ pub(crate) fn answer_mod_made(
     }
 }
 
-pub(crate) fn close_mods_page(
+pub fn close_mods_page(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     mods: &mut Mods,
@@ -1718,7 +1718,7 @@ fn keep_mod_choice(
 /// Apply the restart-for-mod confirmation. Returns `true` when the caller
 /// should run the graceful quit cascade (`confirm_quit`).
 #[must_use]
-pub(crate) fn answer_mod_restart(
+pub fn answer_mod_restart(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,

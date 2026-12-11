@@ -12,16 +12,16 @@ use crate::rules::color_scheme::{
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
 use crate::skirmish_launch::LaunchCountry;
 
-pub(crate) const STANDARD_SKIRMISH_PROGRESS_MAX: f64 = 100.0;
-pub(crate) const PROGRESS_PERCENT_SCALE: f64 = 0.01;
-pub(crate) const PERCENT_DISPLAY_SCALE: f64 = 100.0;
-pub(crate) const FTOL_EPSILON: f64 = 0.000_001;
+pub const STANDARD_SKIRMISH_PROGRESS_MAX: f64 = 100.0;
+pub const PROGRESS_PERCENT_SCALE: f64 = 0.01;
+pub const PERCENT_DISPLAY_SCALE: f64 = 100.0;
+pub const FTOL_EPSILON: f64 = 0.000_001;
 
 /// Static loading colors used only when rules `[Colors]` are unavailable
 /// (missing assets / headless); replaced by `resolve_player_colors` once rules
 /// load.
-pub(crate) const FALLBACK_BACKING_RGB: [f32; 3] = [0.22, 0.22, 0.22];
-pub(crate) const FALLBACK_PROGRESS_RAMP: [Color; 16] = [Color::rgb(180, 180, 180); 16];
+pub const FALLBACK_BACKING_RGB: [f32; 3] = [0.22, 0.22, 0.22];
+pub const FALLBACK_PROGRESS_RAMP: [Color; 16] = [Color::rgb(180, 180, 180); 16];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadingProgressState {
@@ -55,7 +55,7 @@ impl LoadingProgressState {
         self.set_percent(requested)
     }
 
-    pub(crate) fn set_percent(&mut self, percent: f64) -> bool {
+    pub fn set_percent(&mut self, percent: f64) -> bool {
         let mut new_value = self.max_value * PROGRESS_PERCENT_SCALE * percent;
         if new_value > self.max_value {
             new_value = self.max_value;
@@ -77,13 +77,13 @@ impl LoadingProgressState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NativeLoadingProgressCadence {
+pub enum NativeLoadingProgressCadence {
     SelectedMap,
     RandomMapHalved,
 }
 
 impl NativeLoadingProgressCadence {
-    pub(crate) fn for_selected_map_file(selected_map_file: &str) -> Self {
+    pub fn for_selected_map_file(selected_map_file: &str) -> Self {
         if crate::map::rmg::is_seed_selection(selected_map_file) {
             Self::RandomMapHalved
         } else {
@@ -91,21 +91,21 @@ impl NativeLoadingProgressCadence {
         }
     }
 
-    pub(crate) fn effective_percent(self, raw_percent: u32) -> u32 {
+    pub fn effective_percent(self, raw_percent: u32) -> u32 {
         match self {
             Self::SelectedMap => raw_percent,
             Self::RandomMapHalved => raw_percent / 2,
         }
     }
 
-    pub(crate) fn terminal_raw_percent(self) -> u32 {
+    pub fn terminal_raw_percent(self) -> u32 {
         match self {
             Self::SelectedMap => 100,
             Self::RandomMapHalved => 200,
         }
     }
 
-    pub(crate) fn prepares_scenario_before_first_frame(self) -> bool {
+    pub fn prepares_scenario_before_first_frame(self) -> bool {
         match self {
             Self::SelectedMap | Self::RandomMapHalved => true,
         }
@@ -113,25 +113,25 @@ impl NativeLoadingProgressCadence {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NativeLoadingArt {
+pub enum NativeLoadingArt {
     StockOffline(Option<LoadingArtVariant>),
     Campaign,
 }
 
 /// Early country loading palette and text color observation captured before
 /// full scenario initialization.
-pub(crate) struct EarlyCountryLoading {
-    pub(crate) country: crate::rules::ruleset::CountryIdx,
-    pub(crate) palette_name: String,
-    pub(crate) palette: Option<crate::assets::pal_file::Palette>,
-    pub(crate) text_rgb: Option<[f32; 3]>,
+pub struct EarlyCountryLoading {
+    pub country: crate::rules::ruleset::CountryIdx,
+    pub palette_name: String,
+    pub palette: Option<crate::assets::pal_file::Palette>,
+    pub text_rgb: Option<[f32; 3]>,
 }
 
-pub(crate) struct NativeLoadingScreenState {
+pub struct NativeLoadingScreenState {
     pub variant: NativeLoadingArt,
-    pub(crate) local_side_index: i32,
-    pub(crate) early_country_loading: Option<EarlyCountryLoading>,
-    pub(crate) late_country_loading: Option<crate::rules::country_loading::AresCountryLoading>,
+    pub local_side_index: i32,
+    pub early_country_loading: Option<EarlyCountryLoading>,
+    pub late_country_loading: Option<crate::rules::country_loading::AresCountryLoading>,
     pub color_index: HouseColorIndex,
     pub backing_rgb: [f32; 3],
     pub text_rgb: [f32; 3],
@@ -141,13 +141,13 @@ pub(crate) struct NativeLoadingScreenState {
     pub atlas: Option<LoadingScreenAtlas>,
     pub composition: Option<LoadingCompositionSnapshot>,
     pub campaign_presentation: Option<CampaignLoadingPresentation>,
-    pub(crate) campaign_names: Option<crate::rules::campaign_loading::CampaignScenarioNames>,
-    pub(crate) runtime_color_scheme_count: usize,
-    pub(crate) progress_cadence: NativeLoadingProgressCadence,
+    pub campaign_names: Option<crate::rules::campaign_loading::CampaignScenarioNames>,
+    pub runtime_color_scheme_count: usize,
+    pub progress_cadence: NativeLoadingProgressCadence,
 }
 
 impl NativeLoadingScreenState {
-    pub(crate) fn standard_skirmish(
+    pub fn standard_skirmish(
         variant: Option<LoadingArtVariant>,
         local_side_index: i32,
         color_index: HouseColorIndex,
@@ -174,7 +174,7 @@ impl NativeLoadingScreenState {
         }
     }
 
-    pub(crate) fn campaign(cd: i32) -> Self {
+    pub fn campaign(cd: i32) -> Self {
         Self {
             variant: NativeLoadingArt::Campaign,
             local_side_index: cd,
@@ -195,14 +195,14 @@ impl NativeLoadingScreenState {
         }
     }
 
-    pub(crate) fn suppresses_chrome(&self) -> bool {
+    pub fn suppresses_chrome(&self) -> bool {
         self.campaign_presentation
             .as_ref()
             .is_some_and(|presentation| presentation.background_name.is_empty())
     }
 
     /// Resolve backing fill, text color, and progress ramp from rules `[Colors]`.
-    pub(crate) fn resolve_player_colors(
+    pub fn resolve_player_colors(
         &mut self,
         schemes: &[ColorSchemeEntry],
         ramps: &HouseColorRamps,
@@ -244,7 +244,7 @@ impl NativeLoadingScreenState {
     }
 }
 
-pub(crate) fn loading_art_variant_from_launch_country(
+pub fn loading_art_variant_from_launch_country(
     country: LaunchCountry,
 ) -> Option<LoadingArtVariant> {
     Some(match country.raw_index() {
@@ -263,7 +263,7 @@ pub(crate) fn loading_art_variant_from_launch_country(
 }
 
 /// Normalize an 8-bit RGB triple to 0..1.
-pub(crate) fn normalize_rgb(rgb: [u8; 3]) -> [f32; 3] {
+pub fn normalize_rgb(rgb: [u8; 3]) -> [f32; 3] {
     [
         rgb[0] as f32 / 255.0,
         rgb[1] as f32 / 255.0,
@@ -271,7 +271,7 @@ pub(crate) fn normalize_rgb(rgb: [u8; 3]) -> [f32; 3] {
     ]
 }
 
-pub(crate) fn gamemd_ftol_positive_domain(value: f64) -> i32 {
+pub fn gamemd_ftol_positive_domain(value: f64) -> i32 {
     debug_assert!(value >= 0.0);
     let nearest = value.round();
     if (value - nearest).abs() <= FTOL_EPSILON {

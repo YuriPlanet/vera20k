@@ -23,7 +23,7 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::restate::RestateControl;
 
-pub(crate) fn render_restate_shell(
+pub fn render_restate_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,

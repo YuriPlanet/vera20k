@@ -36,7 +36,7 @@ const VALIDATION_BOX: crate::ui::shell::descriptor::DialogResourceId =
     crate::ui::shell::descriptor::DialogResourceId(0x00CE);
 
 /// Slide-out or host effect requested by Choose Map.
-pub(crate) enum ChooseMapLeave {
+pub enum ChooseMapLeave {
     /// Slide Choose Map out, open Random Map, and load/generate the saved seed.
     UseSavedSeed(SavedSeedFile),
     /// Slide Choose Map out and commit the selection stored in `modal.use_selection`.
@@ -48,7 +48,7 @@ pub(crate) enum ChooseMapLeave {
 }
 
 /// Slide-out or host effect requested by the Skirmish page.
-pub(crate) enum SkirmishLeave {
+pub enum SkirmishLeave {
     /// Slide Skirmish out and start the packed skirmish session.
     Start(SkirmishLaunchSession),
     /// Slide Skirmish out and return to Single Player.
@@ -60,7 +60,7 @@ pub(crate) enum SkirmishLeave {
 }
 
 /// Ensure the Skirmish shell chrome texture atlas matches the active profile.
-pub(crate) fn ensure_skirmish_shell_chrome(
+pub fn ensure_skirmish_shell_chrome(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     process_assets: &ProcessAssets,
@@ -128,7 +128,7 @@ fn chooser(skirmish_shell: &mut SkirmishShellState) -> Option<&mut ChooseMapModa
 
 /// Build Choose Map's cooperative campaign rows when `mode_id` is Cooperative
 /// and a network setup dialog is open.
-pub(crate) fn cooperative_chooser_rows(
+pub fn cooperative_chooser_rows(
     runtime: &mut MultiplayerShellRuntime,
     maps: &Maps,
     session: &MatchSession,
@@ -198,7 +198,7 @@ pub(crate) fn cooperative_chooser_rows(
 }
 
 /// Start cells of shell map `map` by start index.
-pub(crate) fn map_start_cells(
+pub fn map_start_cells(
     skirmish_aux: &SkirmishAuxOwner,
     maps: &Maps,
     map: usize,
@@ -228,7 +228,7 @@ pub(crate) fn map_start_cells(
 }
 
 /// Ground drive distances between shell map `map`'s `starts`, by start index.
-pub(crate) fn map_drive_distances(
+pub fn map_drive_distances(
     game_config: Option<&GameConfig>,
     scenario_catalog: &ScenarioCatalog,
     process_assets: &mut ProcessAssets,
@@ -279,7 +279,7 @@ pub(crate) fn map_drive_distances(
 
 /// The Choose Map search line takes keys only while its page is active.
 /// Its visible rectangle also anchors the platform's IME candidate UI.
-pub(crate) fn choose_map_search_ime_rect(
+pub fn choose_map_search_ime_rect(
     platform: &PlatformState,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -305,7 +305,7 @@ pub(crate) fn choose_map_search_ime_rect(
 
 /// Apply committed input-method text to Choose Map's search line; control
 /// characters are dropped.
-pub(crate) fn choose_map_search_text(
+pub fn choose_map_search_text(
     platform: &PlatformState,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -330,7 +330,7 @@ pub(crate) fn choose_map_search_text(
 
 /// Typed text or Backspace for the search line of a Choose Map that takes keys;
 /// false when none does.
-pub(crate) fn choose_map_search_input(
+pub fn choose_map_search_input(
     platform: &PlatformState,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -368,7 +368,7 @@ pub(crate) fn choose_map_search_input(
 
 /// The page selected another map: the random-map retention follows it
 /// and the preview is drawn again.
-pub(crate) fn note_selected_shell_map(
+pub fn note_selected_shell_map(
     shell_art: &mut ShellArt,
     skirmish_aux: &mut SkirmishAuxOwner,
     file_name: &str,
@@ -378,7 +378,7 @@ pub(crate) fn note_selected_shell_map(
 }
 
 /// Pack and close the Skirmish shell transaction before sliding Back out.
-pub(crate) fn prepare_skirmish_back(
+pub fn prepare_skirmish_back(
     skirmish_shell: &SkirmishShellState,
     runtime: &mut MultiplayerShellRuntime,
     maps: &Maps,
@@ -407,7 +407,7 @@ pub(crate) fn prepare_skirmish_back(
 
 /// Skirmish Back after the teardown slide: persist session fields, tear down
 /// Skirmish, and reopen Single Player.
-pub(crate) fn commit_skirmish_back(
+pub fn commit_skirmish_back(
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
@@ -423,7 +423,7 @@ pub(crate) fn commit_skirmish_back(
 
 /// Close the Skirmish page and its sub-modals, clearing map preview and player
 /// name edit focus.
-pub(crate) fn teardown_skirmish_shell(
+pub fn teardown_skirmish_shell(
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -443,7 +443,7 @@ pub(crate) fn teardown_skirmish_shell(
 
 /// Handle a Skirmish page button action; returns any slide-out or host effect.
 #[must_use]
-pub(crate) fn handle_skirmish_shell_action(
+pub fn handle_skirmish_shell_action(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -495,7 +495,7 @@ pub(crate) fn handle_skirmish_shell_action(
 }
 
 /// Toggle the wide Skirmish map preview layout and persist it to VERA.INI.
-pub(crate) fn switch_skirmish_layout(
+pub fn switch_skirmish_layout(
     window: &crate::app::state::PlatformWindow,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -537,7 +537,7 @@ fn open_skirmish_game_options(
 }
 
 /// Close the Game Options box and persist its rules to the profile and VERA.INI.
-pub(crate) fn close_skirmish_game_options(
+pub fn close_skirmish_game_options(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
@@ -583,7 +583,7 @@ pub(crate) fn close_skirmish_game_options(
 }
 
 /// Handle a fresh Enter or Escape over the Game Options or Superweapons box.
-pub(crate) fn skirmish_game_options_key(
+pub fn skirmish_game_options_key(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -654,7 +654,7 @@ fn open_skirmish_superweapons(
 }
 
 /// Close the Superweapons page and persist its limits.
-pub(crate) fn close_skirmish_superweapons(
+pub fn close_skirmish_superweapons(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
@@ -678,7 +678,7 @@ pub(crate) fn close_skirmish_superweapons(
     platform.window.request_redraw();
 }
 
-pub(crate) fn route_game_options_mouse(
+pub fn route_game_options_mouse(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -779,7 +779,7 @@ pub(crate) fn route_game_options_mouse(
 /// Validate and pack the Skirmish launch session; returns the session when
 /// valid so the caller can slide out Skirmish and launch the match.
 #[must_use]
-pub(crate) fn start_game_from_shell(
+pub fn start_game_from_shell(
     window: &crate::app::state::PlatformWindow,
     skirmish_shell: &mut SkirmishShellState,
     runtime: &mut MultiplayerShellRuntime,
@@ -855,7 +855,7 @@ fn show_skirmish_validation_box(
 }
 
 /// Open Choose Map from Skirmish on its current mode and map.
-pub(crate) fn open_choose_map_from_skirmish(
+pub fn open_choose_map_from_skirmish(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -891,7 +891,7 @@ pub(crate) fn open_choose_map_from_skirmish(
 
 /// Opens the shared chooser on the caller's current mode and map.
 #[cfg_attr(not(feature = "verax"), allow(unused_variables, reason = "process_assets is only used for VeraX map rescan"))]
-pub(crate) fn open_choose_map_modal(
+pub fn open_choose_map_modal(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -969,7 +969,7 @@ pub(crate) fn open_choose_map_modal(
 }
 
 /// Refresh saved random-map rows when the Random Maps folder is selected.
-pub(crate) fn refresh_saved_random_maps(
+pub fn refresh_saved_random_maps(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1093,7 +1093,7 @@ fn note_skirmish_scenario(
     runtime.set_scenario_index(index);
 }
 
-pub(crate) fn current_choose_map_record_index(
+pub fn current_choose_map_record_index(
     skirmish_shell: &SkirmishShellState,
     maps: &Maps,
 ) -> Option<usize> {
@@ -1105,7 +1105,7 @@ pub(crate) fn current_choose_map_record_index(
         .position(|record| record.file_name.eq_ignore_ascii_case(&map.file_name))
 }
 
-pub(crate) fn close_choose_map_modal(
+pub fn close_choose_map_modal(
     skirmish_shell: &mut SkirmishShellState,
     dialogs: &mut DialogController,
 ) {
@@ -1114,7 +1114,7 @@ pub(crate) fn close_choose_map_modal(
 }
 
 /// Resolve a Choose Map selection to `(shell_map_index, file_name)`.
-pub(crate) fn resolve_choose_map_record(
+pub fn resolve_choose_map_record(
     maps: &Maps,
     selection: ChooseMapSelection,
 ) -> Option<(usize, String)> {
@@ -1136,7 +1136,7 @@ pub(crate) fn resolve_choose_map_record(
 }
 
 /// Commit a Choose Map selection on the offline Skirmish route.
-pub(crate) fn commit_choose_map_skirmish_selection(
+pub fn commit_choose_map_skirmish_selection(
     shell_art: &mut ShellArt,
     skirmish_shell: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
@@ -1156,7 +1156,7 @@ pub(crate) fn commit_choose_map_skirmish_selection(
 
 /// A press on Choose Map: returns `(chooser_was_open, requested_leave)`.
 #[must_use]
-pub(crate) fn handle_choose_map_modal_mouse_down(
+pub fn handle_choose_map_modal_mouse_down(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1207,7 +1207,7 @@ pub(crate) fn handle_choose_map_modal_mouse_down(
 
 /// Route a pointer message on Choose Map's widgets; returns any requested leave.
 #[must_use]
-pub(crate) fn choose_map_pointer(
+pub fn choose_map_pointer(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1269,7 +1269,7 @@ pub(crate) fn choose_map_pointer(
 }
 
 /// Scrollbar arrow auto-repeat on Choose Map's lists; returns the next wake deadline.
-pub(crate) fn poll_choose_map_scroll(
+pub fn poll_choose_map_scroll(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1287,7 +1287,7 @@ pub(crate) fn poll_choose_map_scroll(
 
 /// Arrow repeat on VERA's scrollbar beside the Skirmish computer rows;
 /// returns the next wake deadline.
-pub(crate) fn poll_skirmish_opponent_scroll(
+pub fn poll_skirmish_opponent_scroll(
     window: &crate::app::state::PlatformWindow,
     skirmish_shell: &mut SkirmishShellState,
     dialogs: &mut DialogController,
@@ -1305,7 +1305,7 @@ pub(crate) fn poll_skirmish_opponent_scroll(
 
 /// A release on Choose Map: returns any requested leave.
 #[must_use]
-pub(crate) fn handle_choose_map_modal_mouse_up(
+pub fn handle_choose_map_modal_mouse_up(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1392,7 +1392,7 @@ fn choose_map_button(
 
 /// Show the AI-eject confirmation box when occupied AI rows exceed the map's
 /// player capacity.
-pub(crate) fn prompt_choose_map_eject(
+pub fn prompt_choose_map_eject(
     window: &crate::app::state::PlatformWindow,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -1477,7 +1477,7 @@ fn sync_choose_map_prompt(
 }
 
 /// Push Use Map's box `dialog` to the top of the controller stack.
-pub(crate) fn raise_choose_map_prompt(
+pub fn raise_choose_map_prompt(
     controller: &mut DialogController,
     dialog: crate::ui::shell::descriptor::DialogResourceId,
 ) {
@@ -1500,7 +1500,7 @@ fn drop_choose_map_prompt(
 /// Process a pointer event on Choose Map's prompt box.
 /// Returns `(box_was_open, requested_leave, button_answered)`.
 #[must_use]
-pub(crate) fn choose_map_prompt_pointer_step(
+pub fn choose_map_prompt_pointer_step(
     platform: &PlatformState,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1592,7 +1592,7 @@ fn answer_choose_map_prompt(
 }
 
 /// A printable key or Backspace while Choose Map shows edits its search line.
-pub(crate) fn choose_map_search_key(
+pub fn choose_map_search_key(
     platform: &PlatformState,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1633,7 +1633,7 @@ pub(crate) fn choose_map_search_key(
 }
 
 /// Whether the Skirmish page leaves Escape free for VERA's shell menu.
-pub(crate) fn skirmish_leaves_escape(skirmish_shell: &SkirmishShellState) -> bool {
+pub fn skirmish_leaves_escape(skirmish_shell: &SkirmishShellState) -> bool {
     skirmish_shell.saved_seed_browser().is_none()
         && skirmish_shell.setups_browser().is_none()
         && skirmish_shell.validation_modal().is_none()
@@ -1650,7 +1650,7 @@ pub(crate) fn skirmish_leaves_escape(skirmish_shell: &SkirmishShellState) -> boo
 
 /// Enter or Escape on Use Map's box; returns `(box_was_open, requested_leave)`.
 #[must_use]
-pub(crate) fn answer_choose_map_prompt_key_step(
+pub fn answer_choose_map_prompt_key_step(
     platform: &PlatformState,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1702,7 +1702,7 @@ fn leave_choose_map_for_use(
 }
 
 /// Hide Choose Map and open the Random Map setup dialog after Choose Map slid out.
-pub(crate) fn commit_choose_map_random_map(
+pub fn commit_choose_map_random_map(
     game_config: Option<&GameConfig>,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -1738,12 +1738,12 @@ pub(crate) fn commit_choose_map_random_map(
 }
 
 /// Remove keyboard focus from the Skirmish player name edit control.
-pub(crate) fn blur_player_name(controller: &mut DialogController) {
+pub fn blur_player_name(controller: &mut DialogController) {
     let page = crate::ui::skirmish_shell::page::DIALOG;
     controller.focus_control(page, None);
 }
 
-pub(crate) fn update_skirmish_shell_status_help(
+pub fn update_skirmish_shell_status_help(
     window: &crate::app::state::PlatformWindow,
     shell_art: &ShellArt,
     skirmish_shell: &mut SkirmishShellState,
@@ -1782,7 +1782,7 @@ fn status_help(shell_art: &ShellArt, strings: &Strings, key: Option<&str>, previ
     }
 }
 
-pub(crate) fn update_choose_map_modal_status_help(
+pub fn update_choose_map_modal_status_help(
     window: &crate::app::state::PlatformWindow,
     shell_art: &ShellArt,
     skirmish_shell: &mut SkirmishShellState,
@@ -1819,7 +1819,7 @@ pub(crate) fn update_choose_map_modal_status_help(
     }
 }
 
-pub(crate) fn handle_skirmish_shell_key_input(
+pub fn handle_skirmish_shell_key_input(
     platform: &PlatformState,
     bit_font: &BitFont,
     skirmish_shell: &mut SkirmishShellState,
@@ -1839,7 +1839,7 @@ pub(crate) fn handle_skirmish_shell_key_input(
     focused
 }
 
-pub(crate) fn close_validation_modal_from_controller(
+pub fn close_validation_modal_from_controller(
     skirmish_shell: &mut SkirmishShellState,
     dialogs: &mut DialogController,
 ) {
@@ -1849,7 +1849,7 @@ pub(crate) fn close_validation_modal_from_controller(
     }
 }
 
-pub(crate) fn route_validation_modal_key(
+pub fn route_validation_modal_key(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1882,7 +1882,7 @@ pub(crate) fn route_validation_modal_key(
     true
 }
 
-pub(crate) fn route_validation_modal_mouse(
+pub fn route_validation_modal_mouse(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1920,7 +1920,7 @@ pub(crate) fn route_validation_modal_mouse(
 }
 
 /// Synchronize the Skirmish page's widgets under the shell controller.
-pub(crate) fn sync_skirmish_page(
+pub fn sync_skirmish_page(
     renderer: &RendererState,
     screen: &GameScreen,
     skirmish_shell_state: &SkirmishShellState,
@@ -1947,7 +1947,7 @@ pub(crate) fn sync_skirmish_page(
 
 /// Route a pointer message to the Skirmish page's widgets; returns any requested leave.
 #[must_use]
-pub(crate) fn skirmish_page_pointer(
+pub fn skirmish_page_pointer(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -2012,17 +2012,17 @@ pub(crate) fn skirmish_page_pointer(
 }
 
 /// Whether the Skirmish page's widgets have an open dropdown list.
-pub(crate) fn skirmish_list_open(controller: &DialogController) -> bool {
+pub fn skirmish_list_open(controller: &DialogController) -> bool {
     controller.top_id() == Some(crate::ui::skirmish_shell::page::DIALOG)
         && controller.gui().popup().is_some()
 }
 
 /// Closes the page's open list, without a cue.
-pub(crate) fn close_skirmish_list(controller: &mut DialogController) -> bool {
+pub fn close_skirmish_list(controller: &mut DialogController) -> bool {
     skirmish_list_open(controller) && controller.gui_mut().close_popup()
 }
 
-pub(crate) fn handle_skirmish_shell_mouse_wheel(
+pub fn handle_skirmish_shell_mouse_wheel(
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -2057,7 +2057,7 @@ pub(crate) fn handle_skirmish_shell_mouse_wheel(
     )
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     #[cfg(feature = "verax")]
     use super::*;

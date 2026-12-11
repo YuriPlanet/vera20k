@@ -20,7 +20,7 @@ use crate::ui::shell::warning_monitor::WarningMonitor;
 /// Why an external network launch (docs/en/spawn.md) is at the main menu. It
 /// shows the empty menu backdrop there and takes no shell input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExternalMenuWait {
+pub enum ExternalMenuWait {
     /// Admission, before the match first reaches the screen.
     Joining,
     /// The match ran; the launch is reporting it.
@@ -31,7 +31,7 @@ pub(crate) enum ExternalMenuWait {
 /// dialog slides on its own first paint; this identifies the one currently
 /// showing so the trigger can detect entry edges and look up its slide column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShellSlideKind {
+pub enum ShellSlideKind {
     MainMenu,
     SinglePlayer,
     MoviesAndCredits,
@@ -65,7 +65,7 @@ pub(crate) enum ShellSlideKind {
 
 impl ShellSlideKind {
     /// The slide kind for a campaign score dialog variant.
-    pub(crate) fn campaign_score(
+    pub fn campaign_score(
         dialog: crate::ui::campaign_score_shell::CampaignScoreDialog,
     ) -> Self {
         match dialog {
@@ -75,7 +75,7 @@ impl ShellSlideKind {
     }
 
     /// Dialog resource id used to look up the slide column definition.
-    pub(crate) fn dialog_id(self) -> DialogResourceId {
+    pub fn dialog_id(self) -> DialogResourceId {
         DialogResourceId(match self {
             ShellSlideKind::MainMenu => 0x00E2,
             ShellSlideKind::SinglePlayer => 0x0100,
@@ -110,7 +110,7 @@ impl ShellSlideKind {
     }
 
     /// Slide column for this dialog with `rows` right-panel tile rows.
-    pub(crate) fn column(self, rows: u32, page: Option<&MenuPageSpec>) -> SlideColumn {
+    pub fn column(self, rows: u32, page: Option<&MenuPageSpec>) -> SlideColumn {
         let spec = crate::ui::shell::slide::slide_spec_for(self.dialog_id())
             .expect("rendered shell dialog must have a slide column");
         let page = page.filter(|page| page.dialog == self.dialog_id());
@@ -149,7 +149,7 @@ impl ShellSlideKind {
 
 /// Closed owner of active screen/route, shell slide state, and right-panel
 /// statics (warning monitor, heading, status line, and their widget tree).
-pub(crate) struct ShellChromeOwner {
+pub struct ShellChromeOwner {
     screen: GameScreen,
     shell_route: ShellRoute,
     first_paint_slide: Option<ShellFrameWave>,
@@ -161,7 +161,7 @@ pub(crate) struct ShellChromeOwner {
 }
 
 impl ShellChromeOwner {
-    pub(crate) fn new(screen: GameScreen, shell_route: ShellRoute) -> Self {
+    pub fn new(screen: GameScreen, shell_route: ShellRoute) -> Self {
         Self {
             screen,
             shell_route,
@@ -174,89 +174,89 @@ impl ShellChromeOwner {
         }
     }
 
-    pub(crate) fn screen(&self) -> &GameScreen {
+    pub fn screen(&self) -> &GameScreen {
         &self.screen
     }
 
-    pub(crate) fn screen_mut(&mut self) -> &mut GameScreen {
+    pub fn screen_mut(&mut self) -> &mut GameScreen {
         &mut self.screen
     }
 
-    pub(crate) fn set_screen(&mut self, screen: GameScreen) {
+    pub fn set_screen(&mut self, screen: GameScreen) {
         self.screen = screen;
     }
 
-    pub(crate) fn shell_route(&self) -> ShellRoute {
+    pub fn shell_route(&self) -> ShellRoute {
         self.shell_route
     }
 
-    pub(crate) fn set_shell_route(&mut self, route: ShellRoute) {
+    pub fn set_shell_route(&mut self, route: ShellRoute) {
         self.shell_route = route;
     }
 
-    pub(crate) fn rules_source(&self) -> RulesSource {
+    pub fn rules_source(&self) -> RulesSource {
         RulesSource::of(self.shell_route, &self.screen)
     }
 
-    pub(crate) fn first_paint_slide(&self) -> Option<&ShellFrameWave> {
+    pub fn first_paint_slide(&self) -> Option<&ShellFrameWave> {
         self.first_paint_slide.as_ref()
     }
 
-    pub(crate) fn first_paint_slide_mut(&mut self) -> Option<&mut ShellFrameWave> {
+    pub fn first_paint_slide_mut(&mut self) -> Option<&mut ShellFrameWave> {
         self.first_paint_slide.as_mut()
     }
 
-    pub(crate) fn set_first_paint_slide(&mut self, wave: Option<ShellFrameWave>) {
+    pub fn set_first_paint_slide(&mut self, wave: Option<ShellFrameWave>) {
         self.first_paint_slide = wave;
     }
 
-    pub(crate) fn slide_active_shell(&self) -> Option<ShellSlideKind> {
+    pub fn slide_active_shell(&self) -> Option<ShellSlideKind> {
         self.slide_active_shell
     }
 
-    pub(crate) fn set_slide_active_shell(&mut self, kind: Option<ShellSlideKind>) {
+    pub fn set_slide_active_shell(&mut self, kind: Option<ShellSlideKind>) {
         self.slide_active_shell = kind;
     }
 
-    pub(crate) fn monitor(&self) -> &WarningMonitor {
+    pub fn monitor(&self) -> &WarningMonitor {
         &self.monitor
     }
 
-    pub(crate) fn monitor_mut(&mut self) -> &mut WarningMonitor {
+    pub fn monitor_mut(&mut self) -> &mut WarningMonitor {
         &mut self.monitor
     }
 
-    pub(crate) fn reset_monitor(&mut self) {
+    pub fn reset_monitor(&mut self) {
         self.monitor = WarningMonitor::default();
     }
 
-    pub(crate) fn page_title(&self) -> &PresentedKind1Static {
+    pub fn page_title(&self) -> &PresentedKind1Static {
         &self.page_title
     }
 
-    pub(crate) fn page_title_mut(&mut self) -> &mut PresentedKind1Static {
+    pub fn page_title_mut(&mut self) -> &mut PresentedKind1Static {
         &mut self.page_title
     }
 
-    pub(crate) fn status_line(&self) -> &PresentedKind1Static {
+    pub fn status_line(&self) -> &PresentedKind1Static {
         &self.status_line
     }
 
-    pub(crate) fn status_line_mut(&mut self) -> &mut PresentedKind1Static {
+    pub fn status_line_mut(&mut self) -> &mut PresentedKind1Static {
         &mut self.status_line
     }
 
-    pub(crate) fn panel_statics_mut(&mut self) -> &mut PanelStatics {
+    pub fn panel_statics_mut(&mut self) -> &mut PanelStatics {
         &mut self.panel_statics
     }
 
-    pub(crate) fn reset_dialog_statics(&mut self) {
+    pub fn reset_dialog_statics(&mut self) {
         self.monitor = WarningMonitor::default();
         self.page_title.reset();
         self.status_line.reset();
     }
 
-    pub(crate) fn invalidate_dialog_instance(&mut self) {
+    pub fn invalidate_dialog_instance(&mut self) {
         self.slide_active_shell = None;
         self.first_paint_slide = None;
     }
@@ -266,7 +266,7 @@ impl ShellChromeOwner {
 /// boundary, even when the destination never reaches a paint, so a collapsed
 /// 0xE2 -> 0x100 -> Back round trip makes a fresh 0xE2 entry edge (new
 /// statics, new slide) instead of inheriting the old terminal title.
-pub(crate) fn invalidate_main_menu_dialog_instance(
+pub fn invalidate_main_menu_dialog_instance(
     chrome: &mut ShellChromeOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
 ) {

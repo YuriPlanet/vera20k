@@ -3438,8 +3438,6 @@ pub(crate) fn present_saved_game_loading(
     renderer: &mut crate::app::renderer_state::RendererState,
     shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
-    movies: &MoviesPage,
     dialogs: &crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut crate::app::match_runtime::state::MatchState,

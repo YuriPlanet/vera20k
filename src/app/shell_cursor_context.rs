@@ -132,7 +132,7 @@ pub(crate) fn cursor_context<R>(
     }
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, any(tests_app, tests_app_frontend)))]
 mod tests {
     use super::*;
 

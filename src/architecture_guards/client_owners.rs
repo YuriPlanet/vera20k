@@ -56,7 +56,7 @@ use super::{
 /// those of the crates split from it (`vera20k-i18n`, `vera20k-ui`,
 /// `vera20k-audio`, `vera20k-render`, `vera20k-app-leaf`, `vera20k-app-match`,
 /// `vera20k-app-services`, `vera20k-app-input`, `vera20k-app-presentation`,
-/// `vera20k-app-menus`, `vera20k-asset-tools`), which keep its layering.
+/// `vera20k-app-menus`, `vera20k-app-frontend`, `vera20k-asset-tools`), which keep its layering.
 const CLIENT: &[&str] = &[
     "app/",
     "asset_tools/",
@@ -82,6 +82,7 @@ const CLIENT: &[&str] = &[
 /// fixtures and the rules' and the maps' tests that need the engine), the build scripts (of
 /// core and of the crates split from it) and these guards.
 const OTHER_SOURCES: &[&str] = &[
+    "app_frontend_build.rs",
     "app_input_build.rs",
     "app_leaf_build.rs",
     "app_match_build.rs",

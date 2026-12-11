@@ -33,7 +33,7 @@ use crate::ui::shell::pause_menu::{
 /// statics paint from its `vera20k-gui` nodes ([`super::gui_paint`]), made
 /// current first every frame. The Options page's column buttons are its
 /// own dialog's nodes, painted as the menu's on the side's art.
-pub(crate) fn render_pause_menu_shell(
+pub fn render_pause_menu_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,

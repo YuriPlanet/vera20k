@@ -13,7 +13,7 @@ use crate::rules::ini_parser::IniFile;
 const MAP_SELECT_VALUE_CAPACITY: usize = 0x400;
 
 /// Resolves the `[Basic] Win=` movie for a campaign victory exit destination.
-pub(crate) fn win_movie<'a>(
+pub fn win_movie<'a>(
     destination: &crate::app::match_runtime::scenario_exit::ScenarioExitDestination,
     basic: &crate::map::basic::BasicSection,
     movies: &'a crate::rules::movies::MovieRegistry,
@@ -31,14 +31,14 @@ pub(crate) fn win_movie<'a>(
 
 /// What a won campaign mission does once its score dialog returns.
 #[derive(Debug)]
-pub(crate) struct CampaignVictory {
+pub struct CampaignVictory {
     /// Fullscreen movies still to play in order.
-    pub(crate) movies: VecDeque<String>,
-    pub(crate) then: VictoryEnd,
+    pub movies: VecDeque<String>,
+    pub then: VictoryEnd,
 }
 
 #[derive(Debug)]
-pub(crate) enum VictoryEnd {
+pub enum VictoryEnd {
     /// OneTimeOnly, or a map that cannot continue: return to the shell.
     Shell,
     /// EndOfGame: show credits, then return to the shell.
@@ -54,7 +54,7 @@ pub(crate) enum VictoryEnd {
 
 /// MapSelect's result for the next scenario filename.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum MapSelectPick {
+pub enum MapSelectPick {
     /// The chosen stage's `Scenario=` replaces the map.
     Next { scenario: String, stage: u16 },
     /// Keep and replay the current map.
@@ -79,7 +79,7 @@ fn map_select_stages(mapsel: &IniFile, side: &str) -> Vec<String> {
 }
 
 /// Index of `side`'s MAPSELMD stage whose `Scenario=` matches `scenario`.
-pub(crate) fn map_select_stage_of(mapsel: &IniFile, side: &str, scenario: &str) -> Option<u16> {
+pub fn map_select_stage_of(mapsel: &IniFile, side: &str, scenario: &str) -> Option<u16> {
     map_select_stages(mapsel, side)
         .iter()
         .position(|stage| {
@@ -96,7 +96,7 @@ fn map_select_value(mapsel: &IniFile, section: &str, key: &str) -> String {
 }
 
 /// Resolve the next campaign scenario from `mapsel` for `side` and `current`.
-pub(crate) fn map_select(
+pub fn map_select(
     mapsel: Option<&IniFile>,
     side: Option<&str>,
     current: &str,
@@ -157,7 +157,7 @@ pub(crate) fn map_select(
 
 /// Branch taken after a campaign mission's victory score returns.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum VictoryBranch {
+pub enum VictoryBranch {
     /// `[Basic] OneTimeOnly=yes`.
     Shell,
     /// `[Basic] EndOfGame=yes`.
@@ -167,7 +167,7 @@ pub(crate) enum VictoryBranch {
 }
 
 /// Resolves the movie queue and post-movie branch from `[Basic]`.
-pub(crate) fn victory_plan(
+pub fn victory_plan(
     basic: &crate::map::basic::BasicSection,
     movie: impl Fn(&str) -> Option<String>,
     final_movie: Option<String>,
@@ -189,7 +189,7 @@ pub(crate) fn victory_plan(
 
 /// With `[Basic] SkipMapSelect=yes`, global variable 1 selects
 /// `AltNextScenario`, otherwise `NextScenario`.
-pub(crate) fn skip_map_select_destination<'a>(
+pub fn skip_map_select_destination<'a>(
     basic: &'a crate::map::basic::BasicSection,
     globals: &[bool; crate::sim::trigger_runtime::SCENARIO_GLOBAL_COUNT],
 ) -> &'a str {
@@ -201,7 +201,7 @@ pub(crate) fn skip_map_select_destination<'a>(
     .unwrap_or("")
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 

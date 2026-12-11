@@ -40,7 +40,7 @@ use vera20k_gui::shell::list::ShellListGeometry;
 
 /// The family page `dialog`'s list as its `List` node shows it, with its
 /// geometry on the node's window.
-pub(crate) fn family_list_view(
+pub fn family_list_view(
     shell_controller: &DialogController,
     dialog: crate::ui::shell::descriptor::DialogResourceId,
 ) -> Option<(ShellListGeometry, ListView)> {
@@ -51,7 +51,7 @@ pub(crate) fn family_list_view(
 
 /// Whether the pointer is over the family page `dialog`'s list, its status
 /// help's hover target. The page is the top dialog.
-pub(crate) fn family_list_hovered(
+pub fn family_list_hovered(
     shell_controller: &DialogController,
     dialog: crate::ui::shell::descriptor::DialogResourceId,
 ) -> bool {
@@ -76,7 +76,7 @@ fn movie_list_status_key(shell_controller: &DialogController) -> Option<&'static
 }
 
 /// The movie and replay pickers share a list and a playback button.
-pub(crate) fn render_playback_list(
+pub fn render_playback_list(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -276,7 +276,7 @@ pub(crate) fn render_playback_list(
 
 /// A cleared black frame: Play_Movie's closing clear (`arg1 == 1`) and the
 /// end of Show_Credits, shown for the frame on which the presentation ends.
-pub(crate) fn render_fullscreen_black(
+pub fn render_fullscreen_black(
     renderer: &RendererState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -291,7 +291,7 @@ pub(crate) fn render_fullscreen_black(
 }
 
 /// Paint the active full-screen movie on black, without a cursor.
-pub(crate) fn render_fullscreen_movie<R>(
+pub fn render_fullscreen_movie<R>(
     renderer: &RendererState,
     movie_player: &MoviePlayer<R>,
     encoder: &mut wgpu::CommandEncoder,
@@ -328,7 +328,7 @@ pub(crate) fn render_fullscreen_movie<R>(
 }
 
 /// Paint the credits roll on black with the 16-bit band fade, no cursor.
-pub(crate) fn render_credits_roll(
+pub fn render_credits_roll(
     window_active: bool,
     renderer: &RendererState,
     movies: &mut MoviesPage,
@@ -362,7 +362,7 @@ pub(crate) fn render_credits_roll(
     Ok(())
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use crate::ui::main_menu_shell::RectPx;
     use vera20k_gui::shell::list::{ListMetrics, list_box_geometry};

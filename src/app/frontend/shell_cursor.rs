@@ -6,14 +6,14 @@ use crate::render::batch::{BatchTexture, SpriteInstance};
 
 /// Precomputed shell cursor scale and message-box suppression flag.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ShellCursorContext {
-    pub(crate) scale: f32,
-    pub(crate) suppressed_by_message_box: bool,
+pub struct ShellCursorContext {
+    pub scale: f32,
+    pub suppressed_by_message_box: bool,
 }
 
 /// Software cursor sprite using a precomputed [`ShellCursorContext`], without
 /// requiring `FrontendState` or `MatchState`.
-pub(crate) fn shell_cursor_sprite<'a>(
+pub fn shell_cursor_sprite<'a>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     screen: &crate::ui::game_screen::GameScreen,

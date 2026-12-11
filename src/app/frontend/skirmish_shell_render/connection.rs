@@ -29,7 +29,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::paging;
 
 /// 0xEA can be drawn: it needs the same art as every active-game page.
-pub(crate) fn connection_shell_drawable(
+pub fn connection_shell_drawable(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -63,7 +63,7 @@ pub(crate) fn connection_shell_drawable(
         .is_some()
 }
 
-pub(crate) fn render_connection_shell(
+pub fn render_connection_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
@@ -202,7 +202,7 @@ pub(crate) fn render_connection_shell(
     )
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::super::chrome::{push_rect_outline_px, push_solid_rect_px};
     use super::super::gui_paint::{BarLook, push_bar};

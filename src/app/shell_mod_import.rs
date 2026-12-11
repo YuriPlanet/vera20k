@@ -38,14 +38,14 @@ use vera20k_gui::shell::list::ROW_HEIGHT;
 use vera20k_gui::{NodeId, NodeKind, Prop, Value};
 
 #[derive(Debug)]
-pub(crate) enum Dialog {
+pub enum Dialog {
     Select(Selection),
     Preparing(Preparation),
     Notice,
 }
 
 #[derive(Debug)]
-pub(crate) struct Selection {
+pub struct Selection {
     plan: Option<ModImport>,
     // The plan owns the parts. These labels give the scrollable preview their order.
     rows: Vec<String>,
@@ -263,12 +263,12 @@ fn import_box(shell_box: ShellBox, list: bool) -> ShellBox {
 
 /// Whether `id` is one of the preview's own buttons, which act inside the
 /// box ([`App::activate_mod_import_button`]).
-pub(crate) fn is_preview_button(id: u16) -> bool {
+pub fn is_preview_button(id: u16) -> bool {
     matches!(id, ADD_MORE | MOVE_UP | MOVE_DOWN)
 }
 
 #[derive(Debug)]
-pub(crate) struct Preparation {
+pub struct Preparation {
     play: bool,
     stop: Arc<AtomicBool>,
     result: Receiver<anyhow::Result<Prepared>>,
@@ -361,10 +361,10 @@ fn list_node(controller: &DialogController, dialog: DialogResourceId) -> Option<
 /// The parts list's host id: past the box's 16-bit control ids, so the
 /// box's rect sync leaves its window alone and no press names it (the
 /// update offer's list is `0x1_0001`).
-pub(crate) const LIST_ID: i32 = 0x1_0002;
+pub const LIST_ID: i32 = 0x1_0002;
 
 /// The open preview's parts list node, if built.
-pub(crate) fn node(
+pub fn node(
     gpu: &GpuContext,
     main_menu: &crate::app::frontend::frontend_owners::MainMenuOwner,
     dialogs: &DialogController,
@@ -377,7 +377,7 @@ pub(crate) fn node(
 /// buttons (its id counts as built), from the selection's rows, selected
 /// row and top, the selected row in view; keeps it on its rect and its
 /// rows' text cut to the row.
-pub(crate) fn sync(
+pub fn sync(
     renderer: &RendererState,
     main_menu: &mut crate::app::frontend::frontend_owners::MainMenuOwner,
     dialogs: &mut DialogController,
@@ -501,7 +501,7 @@ fn push_selection(
 /// After an input on the open preview: the selection keeps the list's
 /// selected row and top, and the reorder buttons grey where they have
 /// nothing to move.
-pub(crate) fn follow_list(
+pub fn follow_list(
     gpu: &GpuContext,
     main_menu: &mut crate::app::frontend::frontend_owners::MainMenuOwner,
     dialogs: &DialogController,
@@ -533,7 +533,7 @@ pub(crate) fn follow_list(
 
 /// The box's own input reaches the parts list through the gui; this only
 /// makes sure the list is there first. Never takes the press itself.
-pub(crate) fn pointer_button(
+pub fn pointer_button(
     renderer: &RendererState,
     main_menu: &mut MainMenuOwner,
     dialogs: &mut DialogController,
@@ -544,7 +544,7 @@ pub(crate) fn pointer_button(
 }
 
 /// The cursor drags a captured thumb and moves on or off a held arrow.
-pub(crate) fn cursor_moved(
+pub fn cursor_moved(
     renderer: &RendererState,
     main_menu: &mut MainMenuOwner,
     dialogs: &mut DialogController,
@@ -569,7 +569,7 @@ pub(crate) fn cursor_moved(
 }
 
 /// Three rows a wheel notch.
-pub(crate) fn wheel(
+pub fn wheel(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     main_menu: &mut MainMenuOwner,
@@ -603,7 +603,7 @@ fn poll_scroll(
 }
 
 /// Keep Enter from cancelling Add Mod or accidentally cancelling a running import.
-pub(crate) fn enter(message_box: Option<&ShellMessageBox>) -> Option<bool> {
+pub fn enter(message_box: Option<&ShellMessageBox>) -> Option<bool> {
     let ShellMessageBoxPurpose::ModImport(dialog) = &message_box?.purpose else {
         return None;
     };
@@ -613,7 +613,7 @@ pub(crate) fn enter(message_box: Option<&ShellMessageBox>) -> Option<bool> {
     })
 }
 
-pub(crate) fn open_add_mod(
+pub fn open_add_mod(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -638,7 +638,7 @@ pub(crate) fn open_add_mod(
 /// first when a mod is selected, since a file manager cannot extend a mod
 /// inside the app's own storage on Android and a desktop mod's folder is
 /// the same operation.
-pub(crate) fn open_append_import(
+pub fn open_append_import(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -767,7 +767,7 @@ fn show_import_box(
     );
 }
 
-pub(crate) fn mod_import_drop(
+pub fn mod_import_drop(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -814,7 +814,7 @@ pub(crate) fn mod_import_drop(
     window.request_redraw();
 }
 
-pub(crate) fn activate_mod_import_button(
+pub fn activate_mod_import_button(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -874,7 +874,7 @@ pub(crate) fn activate_mod_import_button(
 
 /// The box's answer: 0 its first button, 1 Cancel (and Enter or
 /// Escape), 2 the third.
-pub(crate) fn answer_mod_import(
+pub fn answer_mod_import(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1115,7 +1115,7 @@ fn prepare_mod_import(
 
 /// Poll a running mod import or list scroll repeat. Returns `(next_deadline, should_confirm_quit)`.
 #[must_use]
-pub(crate) fn poll_mod_import(
+pub fn poll_mod_import(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,

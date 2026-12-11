@@ -34,12 +34,12 @@ use crate::ui::shell::in_game_shell::InGameShellLayout;
 use crate::ui::sidebar::command_bar::spacer_pieces;
 use crate::ui::sidebar::{ArtKey, SidebarPart};
 
-pub(crate) use crate::app::input::in_game_shell_layout::{
+pub use crate::app::input::in_game_shell_layout::{
     InGameShellGeometry, current_in_game_shell_layout, in_game_shell_cursor, in_game_shell_size,
 };
 
 /// Shared active-game art gate for the implemented full-screen modals.
-pub(crate) fn native_in_game_shell_active(
+pub fn native_in_game_shell_active(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -87,7 +87,7 @@ pub(crate) fn native_in_game_shell_active(
 
 /// Native blit at canvas size, with an optional source-preserving clip. Only
 /// the background and LSPACER are stretched ([`push_art_scaled`]).
-pub(super) fn push_art(
+pub fn push_art(
     out: &mut Vec<SpriteInstance>,
     entry: SidebarChromeEntry,
     rect: RectPx,
@@ -98,19 +98,19 @@ pub(super) fn push_art(
 }
 
 /// What an in-game shell dialog draws over the shell art, in order.
-pub(super) struct InGamePaint<'a> {
-    pub(super) atlas: &'a SidebarChromeAtlas,
-    pub(super) shell: InGameShellGeometry,
+pub struct InGamePaint<'a> {
+    pub atlas: &'a SidebarChromeAtlas,
+    pub shell: InGameShellGeometry,
     /// The side whose colours the buttons' captions take.
-    pub(super) theme: crate::ui::sidebar::SidebarTheme,
-    pub(super) art: Vec<SpriteInstance>,
-    pub(super) controls: Vec<SpriteInstance>,
-    pub(super) texts: Vec<crate::render::shell_text::ShellTextDraw>,
+    pub theme: crate::ui::sidebar::SidebarTheme,
+    pub art: Vec<SpriteInstance>,
+    pub controls: Vec<SpriteInstance>,
+    pub texts: Vec<crate::render::shell_text::ShellTextDraw>,
 }
 
 impl<'a> InGamePaint<'a> {
     /// The active-game shell's art, nothing over it yet.
-    pub(super) fn new(
+    pub fn new(
         platform: &PlatformState,
         renderer: &RendererState,
         shell_art: &ShellArt,
@@ -162,7 +162,7 @@ impl<'a> InGamePaint<'a> {
         }
     }
 
-    pub(super) fn finish(self, label: &'static str) -> InGameShellFrame {
+    pub fn finish(self, label: &'static str) -> InGameShellFrame {
         InGameShellFrame {
             art: self.art,
             controls: self.controls,
@@ -171,12 +171,12 @@ impl<'a> InGamePaint<'a> {
         }
     }
 
-    pub(super) fn screen(&self) -> RectPx {
+    pub fn screen(&self) -> RectPx {
         RectPx::new(0, 0, self.shell.width, self.shell.height)
     }
 
     /// This shell's type-2 button art for [`super::gui_paint::ButtonArt::Side`].
-    pub(super) fn side_buttons(&self) -> super::gui_paint::SideButtons {
+    pub fn side_buttons(&self) -> super::gui_paint::SideButtons {
         super::gui_paint::SideButtons {
             frames: self.atlas.in_game_shell.buttons,
             theme: self.theme,
@@ -190,7 +190,7 @@ impl<'a> InGamePaint<'a> {
     /// rest on `controls` and `texts`. A missing id paints nothing. The
     /// nodes must be current this frame
     /// ([`crate::app::input::dialog_page::InGameDialog::sync`]).
-    pub(super) fn nodes(
+    pub fn nodes(
         &mut self,
         ime: &ImeState,
         bit_font: &BitFont,
@@ -220,7 +220,7 @@ impl<'a> InGamePaint<'a> {
 
     /// [`Self::nodes`] of the dialog rooted at `root` in `gui`, which may lie
     /// under another.
-    pub(super) fn nodes_in(
+    pub fn nodes_in(
         &mut self,
         ime: &ImeState,
         bit_font: &BitFont,
@@ -281,7 +281,7 @@ impl<'a> InGamePaint<'a> {
 /// status line 0x695 with the help of the control under the pointer
 /// ([`crate::app::input::dialog_page::help`]), each from its node. The
 /// caller draws the frame ([`render_in_game_shell_frame`]).
-pub(super) fn paint_dialog(
+pub fn paint_dialog(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -430,7 +430,7 @@ fn wide_picture<'a>(
 /// `[VERA] WideMainMenu=` has as the match starts, with the local side's
 /// read at once: the match's start decodes it, not its first Esc, which
 /// builds the Skirmish shell's art again for the frame it opens in.
-pub(crate) fn prepare_in_game_pictures(
+pub fn prepare_in_game_pictures(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     shell_layout: &ShellLayout,
@@ -452,7 +452,7 @@ pub(crate) fn prepare_in_game_pictures(
 
 /// The active-game shell's art; its background only where the compositor
 /// does not draw the player's picture first ([`wide_picture`]).
-pub(super) fn background_instances(
+pub fn background_instances(
     renderer: &RendererState,
     shell_art: &ShellArt,
     shell_layout: &ShellLayout,
@@ -548,7 +548,7 @@ fn shell_art_instances(
     out
 }
 
-pub(super) struct InGameShellFrame {
+pub struct InGameShellFrame {
     pub art: Vec<SpriteInstance>,
     pub controls: Vec<SpriteInstance>,
     pub texts: Vec<crate::render::shell_text::ShellTextDraw>,
@@ -557,7 +557,7 @@ pub(super) struct InGameShellFrame {
 
 /// One compositor for active-game shells: sidebar art, optional generic
 /// controls, individually clipped text and the software cursor, in native order.
-pub(super) fn render_in_game_shell_frame(
+pub fn render_in_game_shell_frame(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
@@ -597,7 +597,7 @@ pub(super) fn render_in_game_shell_frame(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ShellFrameArt {
+pub enum ShellFrameArt {
     Sidebar,
     Launcher,
     /// Original mode-2 overlays preserve the already composed backing.
@@ -609,13 +609,13 @@ pub(super) enum ShellFrameArt {
 /// Static native progress dialogs suppress the pointer while their caller
 /// blocks; ordinary interactive shell frames paint it last.
 #[derive(Clone, Copy)]
-pub(super) enum ShellFrameCursor {
+pub enum ShellFrameCursor {
     Visible(ShellCursorContext),
     Hidden,
 }
 
 #[derive(Default)]
-pub(super) struct ShellFrameOverlay {
+pub struct ShellFrameOverlay {
     /// A dialog background from the score art's atlas (`SCRBK` under
     /// BC6), drawn before the parent art.
     pub score_backdrop: Option<SpriteInstance>,
@@ -649,7 +649,7 @@ pub(super) struct ShellFrameOverlay {
 /// ([`crate::render::bit_font::BitFont::raster`], set by the caller through
 /// `window_ui::shell_raster`) are drawn there after that, with the popups
 /// and the cursor over them (`app::presentation::window_ui`).
-pub(super) fn render_shell_frame(
+pub fn render_shell_frame(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
@@ -1068,7 +1068,7 @@ fn begin_shell_pass<'e>(
     })
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
 

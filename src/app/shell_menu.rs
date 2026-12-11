@@ -20,7 +20,7 @@ use crate::ui::main_menu_dialogs::options::LauncherOptionsFrameOutput;
 use crate::ui::main_menu_dialogs::{OptionsDialogState, shell_menu};
 use crate::ui::shell::controller::DialogController;
 
-pub(crate) fn open_shell_menu(
+pub fn open_shell_menu(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -66,7 +66,7 @@ pub(crate) fn open_shell_menu(
 
 /// Route a pointer message over the Esc menu's embedded settings controls.
 /// Returns `(took_open_list_press, drained_output)`.
-pub(crate) fn shell_menu_pointer_output(
+pub fn shell_menu_pointer_output(
     gpu: &GpuContext,
     bit_font: &BitFont,
     main_menu: &mut MainMenuOwner,
@@ -94,7 +94,7 @@ pub(crate) fn shell_menu_pointer_output(
 
 /// Close an open dropdown inside the Esc menu, returning its drained output if
 /// a list was open.
-pub(crate) fn close_shell_menu_list_output(
+pub fn close_shell_menu_list_output(
     main_menu: &mut MainMenuOwner,
 ) -> Option<LauncherOptionsFrameOutput> {
     let dialog = shell_menu_settings(main_menu.shell_message_box_mut())?;
@@ -105,7 +105,7 @@ pub(crate) fn close_shell_menu_list_output(
 }
 
 /// Refresh the Esc menu box and embedded option labels after a language change.
-pub(crate) fn refresh_shell_menu_labels(
+pub fn refresh_shell_menu_labels(
     chrome: &ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     strings: &Strings,
@@ -129,7 +129,7 @@ fn shell_menu_settings(
 }
 
 /// Sync the Esc menu's Full Screen toggle after the window changes state.
-pub(crate) fn shell_menu_follow_full_screen(
+pub fn shell_menu_follow_full_screen(
     config: &crate::app::config::Config,
     shell_message_box: Option<&mut ShellMessageBox>,
     options_profile: &RetailOptionsProfile,
@@ -146,7 +146,7 @@ pub(crate) fn shell_menu_follow_full_screen(
 }
 
 /// Sync the Esc menu's Performance Stats toggle after the stats hotkey fires.
-pub(crate) fn shell_menu_follow_performance_stats(
+pub fn shell_menu_follow_performance_stats(
     message_box: Option<&mut ShellMessageBox>,
     shown: bool,
 ) {

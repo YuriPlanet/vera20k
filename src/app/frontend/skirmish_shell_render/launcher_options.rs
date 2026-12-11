@@ -34,7 +34,7 @@ use crate::util::time::Instant;
 
 /// How the page's right-hand column buttons paint ([`paint_page`]).
 #[derive(Clone, Copy)]
-pub(crate) enum ColumnArt {
+pub enum ColumnArt {
     /// Not at all: a slide's column covers them, or the box has none.
     Hidden,
     /// On the launcher panel's art, the page that shows lit (612B70
@@ -51,7 +51,7 @@ pub(crate) enum ColumnArt {
 /// 3, MNBTTN centred on the control; the right-hand column's in `column`.
 /// Captions under `covered` are left out: a box draws all its art before its
 /// text, so that text would otherwise show through the list.
-pub(crate) fn paint_page(
+pub fn paint_page(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -113,7 +113,7 @@ pub(crate) fn paint_page(
 
 /// Options' controls on another box's art: VERA's Esc menu shows a few of
 /// them. They paint in submission order, after the box and its buttons.
-pub(crate) fn paint_options_settings(
+pub fn paint_options_settings(
     draw: &mut crate::render::shell_paint::ModalDraw,
     ime: &ImeState,
     bit_font: &BitFont,
@@ -145,7 +145,7 @@ pub(crate) fn paint_options_settings(
 
 /// Shared mode1 launcher frame,60CF00 default background and621E90 composition.
 /// Resource-specific children (such as D5 warning71C) remain with their owner.
-pub(super) fn launcher_background_instances(
+pub fn launcher_background_instances(
     atlas: &SkirmishShellChromeAtlas,
     width: u32,
     height: u32,
@@ -177,7 +177,7 @@ pub(super) fn launcher_background_instances(
 
 /// A wide page's panel and lower strip, over the background the compositor
 /// draws first ([`wide_background`]).
-pub(super) fn wide_panel_instances(
+pub fn wide_panel_instances(
     atlas: &SkirmishShellChromeAtlas,
     common: &SkirmishShellLayout,
 ) -> Vec<SpriteInstance> {
@@ -189,7 +189,7 @@ pub(super) fn wide_panel_instances(
 
 /// Wide `page`'s entry in [`super::in_game_shell::ShellFrameOverlay`], on
 /// `common`'s panel.
-pub(super) fn wide_background(
+pub fn wide_background(
     page: WidePage,
     common: &SkirmishShellLayout,
 ) -> (WidePage, [RectPx; 2]) {
@@ -211,7 +211,7 @@ fn wide_options_instances(
     out
 }
 
-pub(crate) fn render_launcher_options(
+pub fn render_launcher_options(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
@@ -402,7 +402,7 @@ pub(crate) fn render_launcher_options(
     Ok(())
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use crate::ui::main_menu_dialogs::options::{Zoom, zoom_label};
 

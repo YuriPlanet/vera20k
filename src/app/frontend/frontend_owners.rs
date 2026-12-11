@@ -23,7 +23,7 @@ use crate::ui::single_player_shell::SinglePlayerShellState;
 /// terminal shell errors, and top-level shell modals (message box, options,
 /// keyboard).
 #[derive(Default)]
-pub(crate) struct MainMenuOwner {
+pub struct MainMenuOwner {
     main_menu_shell_state: MainMenuShellState,
     single_player_shell_state: SinglePlayerShellState,
     movie: Option<BinkMovieSurface>,
@@ -37,58 +37,58 @@ pub(crate) struct MainMenuOwner {
 }
 
 impl MainMenuOwner {
-    pub(crate) fn new(shell_error: Option<String>) -> Self {
+    pub fn new(shell_error: Option<String>) -> Self {
         Self {
             shell_error,
             ..Self::default()
         }
     }
 
-    pub(crate) fn main_menu_shell_state(&self) -> &MainMenuShellState {
+    pub fn main_menu_shell_state(&self) -> &MainMenuShellState {
         &self.main_menu_shell_state
     }
 
-    pub(crate) fn main_menu_shell_state_mut(&mut self) -> &mut MainMenuShellState {
+    pub fn main_menu_shell_state_mut(&mut self) -> &mut MainMenuShellState {
         &mut self.main_menu_shell_state
     }
 
-    pub(crate) fn single_player_shell_state(&self) -> &SinglePlayerShellState {
+    pub fn single_player_shell_state(&self) -> &SinglePlayerShellState {
         &self.single_player_shell_state
     }
 
-    pub(crate) fn single_player_shell_state_mut(&mut self) -> &mut SinglePlayerShellState {
+    pub fn single_player_shell_state_mut(&mut self) -> &mut SinglePlayerShellState {
         &mut self.single_player_shell_state
     }
 
-    pub(crate) fn movie(&self) -> Option<&BinkMovieSurface> {
+    pub fn movie(&self) -> Option<&BinkMovieSurface> {
         self.movie.as_ref()
     }
 
-    pub(crate) fn movie_mut(&mut self) -> Option<&mut BinkMovieSurface> {
+    pub fn movie_mut(&mut self) -> Option<&mut BinkMovieSurface> {
         self.movie.as_mut()
     }
 
-    pub(crate) fn set_movie(&mut self, movie: Option<BinkMovieSurface>) {
+    pub fn set_movie(&mut self, movie: Option<BinkMovieSurface>) {
         self.movie = movie;
     }
 
-    pub(crate) fn movie_identity(&self) -> Option<&Ra2tsMovieSessionIdentity> {
+    pub fn movie_identity(&self) -> Option<&Ra2tsMovieSessionIdentity> {
         self.movie_identity.as_ref()
     }
 
-    pub(crate) fn set_movie_identity(&mut self, identity: Option<Ra2tsMovieSessionIdentity>) {
+    pub fn set_movie_identity(&mut self, identity: Option<Ra2tsMovieSessionIdentity>) {
         self.movie_identity = identity;
     }
 
-    pub(crate) fn movie_clock(&self) -> &MenuMovieClock {
+    pub fn movie_clock(&self) -> &MenuMovieClock {
         &self.movie_clock
     }
 
-    pub(crate) fn movie_clock_mut(&mut self) -> &mut MenuMovieClock {
+    pub fn movie_clock_mut(&mut self) -> &mut MenuMovieClock {
         &mut self.movie_clock
     }
 
-    pub(crate) fn movie_parts_mut(
+    pub fn movie_parts_mut(
         &mut self,
     ) -> (
         &mut Option<BinkMovieSurface>,
@@ -98,88 +98,88 @@ impl MainMenuOwner {
         (&mut self.movie, &mut self.movie_identity, &mut self.movie_clock)
     }
 
-    pub(crate) fn shell_error(&self) -> Option<&str> {
+    pub fn shell_error(&self) -> Option<&str> {
         self.shell_error.as_deref()
     }
 
-    pub(crate) fn ensure_shell_error(&mut self, message: impl FnOnce() -> String) -> &str {
+    pub fn ensure_shell_error(&mut self, message: impl FnOnce() -> String) -> &str {
         self.shell_error.get_or_insert_with(message).as_str()
     }
 
-    pub(crate) fn set_shell_error(&mut self, error: Option<String>) {
+    pub fn set_shell_error(&mut self, error: Option<String>) {
         self.shell_error = error;
     }
 
-    pub(crate) fn take_shell_error(&mut self) -> Option<String> {
+    pub fn take_shell_error(&mut self) -> Option<String> {
         self.shell_error.take()
     }
 
-    pub(crate) fn shell_message_box(&self) -> Option<&ShellMessageBox> {
+    pub fn shell_message_box(&self) -> Option<&ShellMessageBox> {
         self.shell_message_box.as_ref()
     }
 
-    pub(crate) fn shell_message_box_mut(&mut self) -> Option<&mut ShellMessageBox> {
+    pub fn shell_message_box_mut(&mut self) -> Option<&mut ShellMessageBox> {
         self.shell_message_box.as_mut()
     }
 
-    pub(crate) fn set_shell_message_box(&mut self, message_box: Option<ShellMessageBox>) {
+    pub fn set_shell_message_box(&mut self, message_box: Option<ShellMessageBox>) {
         self.shell_message_box = message_box;
     }
 
-    pub(crate) fn take_shell_message_box(&mut self) -> Option<ShellMessageBox> {
+    pub fn take_shell_message_box(&mut self) -> Option<ShellMessageBox> {
         self.shell_message_box.take()
     }
 
-    pub(crate) fn options_dialog(&self) -> Option<&OptionsDialogState> {
+    pub fn options_dialog(&self) -> Option<&OptionsDialogState> {
         self.options_dialog.as_ref()
     }
 
-    pub(crate) fn options_dialog_mut(&mut self) -> Option<&mut OptionsDialogState> {
+    pub fn options_dialog_mut(&mut self) -> Option<&mut OptionsDialogState> {
         self.options_dialog.as_mut()
     }
 
-    pub(crate) fn set_options_dialog(&mut self, dialog: Option<OptionsDialogState>) {
+    pub fn set_options_dialog(&mut self, dialog: Option<OptionsDialogState>) {
         self.options_dialog = dialog;
     }
 
-    pub(crate) fn take_options_dialog(&mut self) -> Option<OptionsDialogState> {
+    pub fn take_options_dialog(&mut self) -> Option<OptionsDialogState> {
         self.options_dialog.take()
     }
 
-    pub(crate) fn options_reopen_at(&self) -> Option<Category> {
+    pub fn options_reopen_at(&self) -> Option<Category> {
         self.options_reopen_at
     }
 
-    pub(crate) fn set_options_reopen_at(&mut self, category: Option<Category>) {
+    pub fn set_options_reopen_at(&mut self, category: Option<Category>) {
         self.options_reopen_at = category;
     }
 
-    pub(crate) fn take_options_reopen_at(&mut self) -> Option<Category> {
+    pub fn take_options_reopen_at(&mut self) -> Option<Category> {
         self.options_reopen_at.take()
     }
 
-    pub(crate) fn keyboard_dialog(&self) -> Option<&KeyboardState> {
+    pub fn keyboard_dialog(&self) -> Option<&KeyboardState> {
         self.keyboard_dialog.as_ref()
     }
 
-    pub(crate) fn keyboard_dialog_mut(&mut self) -> Option<&mut KeyboardState> {
+    pub fn keyboard_dialog_mut(&mut self) -> Option<&mut KeyboardState> {
         self.keyboard_dialog.as_mut()
     }
 
-    pub(crate) fn keyboard_dialog_slot_mut(&mut self) -> &mut Option<KeyboardState> {
+    pub fn keyboard_dialog_slot_mut(&mut self) -> &mut Option<KeyboardState> {
         &mut self.keyboard_dialog
     }
 
-    pub(crate) fn set_keyboard_dialog(&mut self, dialog: Option<KeyboardState>) {
+    pub fn set_keyboard_dialog(&mut self, dialog: Option<KeyboardState>) {
         self.keyboard_dialog = dialog;
     }
 
-    pub(crate) fn take_keyboard_dialog(&mut self) -> Option<KeyboardState> {
+    pub fn take_keyboard_dialog(&mut self) -> Option<KeyboardState> {
         self.keyboard_dialog.take()
     }
 
     /// Whether any main-menu modal dialog (message box, options, keyboard) is open.
-    pub(crate) fn dialog_open(&self) -> bool {
+    pub fn dialog_open(&self) -> bool {
         self.shell_message_box.is_some()
             || self.options_dialog.is_some()
             || self.keyboard_dialog.is_some()
@@ -188,37 +188,37 @@ impl MainMenuOwner {
 
 /// Closed owner for the campaign selection page and its loaded art.
 #[derive(Default)]
-pub(crate) struct CampaignShellOwner {
+pub struct CampaignShellOwner {
     state: Option<CampaignShellState>,
     art: Option<CampaignShellArt>,
 }
 
 impl CampaignShellOwner {
-    pub(crate) fn state(&self) -> Option<&CampaignShellState> {
+    pub fn state(&self) -> Option<&CampaignShellState> {
         self.state.as_ref()
     }
 
-    pub(crate) fn state_mut(&mut self) -> Option<&mut CampaignShellState> {
+    pub fn state_mut(&mut self) -> Option<&mut CampaignShellState> {
         self.state.as_mut()
     }
 
-    pub(crate) fn set_state(&mut self, state: Option<CampaignShellState>) {
+    pub fn set_state(&mut self, state: Option<CampaignShellState>) {
         self.state = state;
     }
 
-    pub(crate) fn take_state(&mut self) -> Option<CampaignShellState> {
+    pub fn take_state(&mut self) -> Option<CampaignShellState> {
         self.state.take()
     }
 
-    pub(crate) fn art(&self) -> Option<&CampaignShellArt> {
+    pub fn art(&self) -> Option<&CampaignShellArt> {
         self.art.as_ref()
     }
 
-    pub(crate) fn set_art(&mut self, art: Option<CampaignShellArt>) {
+    pub fn set_art(&mut self, art: Option<CampaignShellArt>) {
         self.art = art;
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.state = None;
         self.art = None;
     }
@@ -226,7 +226,7 @@ impl CampaignShellOwner {
 
 /// Closed owner for post-match score pages and their loaded art.
 #[derive(Default)]
-pub(crate) struct ScorePagesOwner {
+pub struct ScorePagesOwner {
     score_page: Option<ScorePage>,
     score_art: Option<ScoreArt>,
     campaign_score_page: Option<CampaignScorePage>,
@@ -235,67 +235,67 @@ pub(crate) struct ScorePagesOwner {
 }
 
 impl ScorePagesOwner {
-    pub(crate) fn score_page(&self) -> Option<&ScorePage> {
+    pub fn score_page(&self) -> Option<&ScorePage> {
         self.score_page.as_ref()
     }
 
-    pub(crate) fn score_page_mut(&mut self) -> Option<&mut ScorePage> {
+    pub fn score_page_mut(&mut self) -> Option<&mut ScorePage> {
         self.score_page.as_mut()
     }
 
-    pub(crate) fn set_score_page(&mut self, page: Option<ScorePage>) {
+    pub fn set_score_page(&mut self, page: Option<ScorePage>) {
         self.score_page = page;
     }
 
-    pub(crate) fn take_score_page(&mut self) -> Option<ScorePage> {
+    pub fn take_score_page(&mut self) -> Option<ScorePage> {
         self.score_page.take()
     }
 
-    pub(crate) fn score_art(&self) -> Option<&ScoreArt> {
+    pub fn score_art(&self) -> Option<&ScoreArt> {
         self.score_art.as_ref()
     }
 
-    pub(crate) fn set_score_art(&mut self, art: Option<ScoreArt>) {
+    pub fn set_score_art(&mut self, art: Option<ScoreArt>) {
         self.score_art = art;
     }
 
-    pub(crate) fn campaign_score_page(&self) -> Option<&CampaignScorePage> {
+    pub fn campaign_score_page(&self) -> Option<&CampaignScorePage> {
         self.campaign_score_page.as_ref()
     }
 
-    pub(crate) fn campaign_score_page_mut(&mut self) -> Option<&mut CampaignScorePage> {
+    pub fn campaign_score_page_mut(&mut self) -> Option<&mut CampaignScorePage> {
         self.campaign_score_page.as_mut()
     }
 
-    pub(crate) fn set_campaign_score_page(&mut self, page: Option<CampaignScorePage>) {
+    pub fn set_campaign_score_page(&mut self, page: Option<CampaignScorePage>) {
         self.campaign_score_page = page;
     }
 
-    pub(crate) fn take_campaign_score_page(&mut self) -> Option<CampaignScorePage> {
+    pub fn take_campaign_score_page(&mut self) -> Option<CampaignScorePage> {
         self.campaign_score_page.take()
     }
 
-    pub(crate) fn campaign_score_art(&self) -> Option<&CampaignScoreArt> {
+    pub fn campaign_score_art(&self) -> Option<&CampaignScoreArt> {
         self.campaign_score_art.as_ref()
     }
 
-    pub(crate) fn set_campaign_score_art(&mut self, art: Option<CampaignScoreArt>) {
+    pub fn set_campaign_score_art(&mut self, art: Option<CampaignScoreArt>) {
         self.campaign_score_art = art;
     }
 
-    pub(crate) fn coop_score_page(&self) -> Option<&CoopScorePage> {
+    pub fn coop_score_page(&self) -> Option<&CoopScorePage> {
         self.coop_score_page.as_ref()
     }
 
-    pub(crate) fn coop_score_page_mut(&mut self) -> Option<&mut CoopScorePage> {
+    pub fn coop_score_page_mut(&mut self) -> Option<&mut CoopScorePage> {
         self.coop_score_page.as_mut()
     }
 
-    pub(crate) fn set_coop_score_page(&mut self, page: Option<CoopScorePage>) {
+    pub fn set_coop_score_page(&mut self, page: Option<CoopScorePage>) {
         self.coop_score_page = page;
     }
 
-    pub(crate) fn take_coop_score_page(&mut self) -> Option<CoopScorePage> {
+    pub fn take_coop_score_page(&mut self) -> Option<CoopScorePage> {
         self.coop_score_page.take()
     }
 }
@@ -303,7 +303,7 @@ impl ScorePagesOwner {
 /// Closed owner for auxiliary skirmish / map-chooser state (last clicked mode
 /// row, background random-map worker/retention, enlarged preview overlay).
 #[derive(Default)]
-pub(crate) struct SkirmishAuxOwner {
+pub struct SkirmishAuxOwner {
     choose_map_last_mode_row: Option<usize>,
     random_map_generation: Option<RandomMapGenerationJob>,
     random_map_retention: RandomMapGenerationRetention,
@@ -311,66 +311,66 @@ pub(crate) struct SkirmishAuxOwner {
 }
 
 impl SkirmishAuxOwner {
-    pub(crate) fn choose_map_last_mode_row(&self) -> Option<usize> {
+    pub fn choose_map_last_mode_row(&self) -> Option<usize> {
         self.choose_map_last_mode_row
     }
 
-    pub(crate) fn set_choose_map_last_mode_row(&mut self, row: Option<usize>) {
+    pub fn set_choose_map_last_mode_row(&mut self, row: Option<usize>) {
         self.choose_map_last_mode_row = row;
     }
 
-    pub(crate) fn random_map_generation(&self) -> Option<&RandomMapGenerationJob> {
+    pub fn random_map_generation(&self) -> Option<&RandomMapGenerationJob> {
         self.random_map_generation.as_ref()
     }
 
-    pub(crate) fn random_map_generation_mut(&mut self) -> Option<&mut RandomMapGenerationJob> {
+    pub fn random_map_generation_mut(&mut self) -> Option<&mut RandomMapGenerationJob> {
         self.random_map_generation.as_mut()
     }
 
-    pub(crate) fn set_random_map_generation(&mut self, job: Option<RandomMapGenerationJob>) {
+    pub fn set_random_map_generation(&mut self, job: Option<RandomMapGenerationJob>) {
         self.random_map_generation = job;
     }
 
-    pub(crate) fn take_random_map_generation(&mut self) -> Option<RandomMapGenerationJob> {
+    pub fn take_random_map_generation(&mut self) -> Option<RandomMapGenerationJob> {
         self.random_map_generation.take()
     }
 
-    pub(crate) fn random_map_retention(&self) -> &RandomMapGenerationRetention {
+    pub fn random_map_retention(&self) -> &RandomMapGenerationRetention {
         &self.random_map_retention
     }
 
-    pub(crate) fn random_map_retention_mut(&mut self) -> &mut RandomMapGenerationRetention {
+    pub fn random_map_retention_mut(&mut self) -> &mut RandomMapGenerationRetention {
         &mut self.random_map_retention
     }
 
-    pub(crate) fn preview_zoom(&self) -> Option<&PreviewZoom> {
+    pub fn preview_zoom(&self) -> Option<&PreviewZoom> {
         self.preview_zoom.as_ref()
     }
 
-    pub(crate) fn preview_zoom_mut(&mut self) -> Option<&mut PreviewZoom> {
+    pub fn preview_zoom_mut(&mut self) -> Option<&mut PreviewZoom> {
         self.preview_zoom.as_mut()
     }
 
-    pub(crate) fn set_preview_zoom(&mut self, zoom: Option<PreviewZoom>) {
+    pub fn set_preview_zoom(&mut self, zoom: Option<PreviewZoom>) {
         self.preview_zoom = zoom;
     }
 
-    pub(crate) fn take_preview_zoom(&mut self) -> Option<PreviewZoom> {
+    pub fn take_preview_zoom(&mut self) -> Option<PreviewZoom> {
         self.preview_zoom.take()
     }
 }
 
 /// One open shell message box and the caller its result returns to.
 #[derive(Debug)]
-pub(crate) struct ShellMessageBox {
-    pub(crate) shell_box: crate::ui::shell::modal::ShellBox,
-    pub(crate) purpose: ShellMessageBoxPurpose,
+pub struct ShellMessageBox {
+    pub shell_box: crate::ui::shell::modal::ShellBox,
+    pub purpose: ShellMessageBoxPurpose,
 }
 
 impl ShellMessageBox {
     /// Whether this box overlays the showing page rather than replacing it over
     /// the empty backdrop.
-    pub(crate) fn keeps_page(&self) -> bool {
+    pub fn keeps_page(&self) -> bool {
         matches!(
             self.purpose,
             ShellMessageBoxPurpose::ShellMenu(_)
@@ -391,7 +391,7 @@ impl ShellMessageBox {
         false
     }
 
-    pub(crate) fn is_mod_import(&self) -> bool {
+    pub fn is_mod_import(&self) -> bool {
         #[cfg(any(
             windows,
             target_os = "macos",
@@ -411,7 +411,7 @@ impl ShellMessageBox {
         false
     }
 
-    pub(crate) fn menu_settings(
+    pub fn menu_settings(
         &self,
     ) -> Option<&crate::ui::main_menu_dialogs::OptionsDialogState> {
         match &self.purpose {
@@ -420,7 +420,7 @@ impl ShellMessageBox {
         }
     }
 
-    pub(crate) fn menu_settings_mut(
+    pub fn menu_settings_mut(
         &mut self,
     ) -> Option<&mut crate::ui::main_menu_dialogs::OptionsDialogState> {
         match &mut self.purpose {
@@ -431,7 +431,7 @@ impl ShellMessageBox {
 }
 
 #[derive(Debug)]
-pub(crate) enum ShellMessageBoxPurpose {
+pub enum ShellMessageBoxPurpose {
     ShellMenu(Box<crate::ui::main_menu_dialogs::OptionsDialogState>),
     ExitGame,
     SwitchEdition { ra2: bool },
@@ -473,7 +473,7 @@ pub(crate) enum ShellMessageBoxPurpose {
 
 /// The boxes of the Mods page's Check Files, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ModFilesBox {
+pub enum ModFilesBox {
     Reading,
     Found,
     Offer,
