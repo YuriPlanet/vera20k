@@ -95,9 +95,9 @@ impl MapPresentationProfile {
         camera::ease_zoom_to_centre(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &mut state.match_state.input,
-            &state.match_state.match_presentation.sidebar_layout_spec,
+            state.match_state.match_presentation.sidebar_layout_spec(),
             &state.settings,
             target,
         );
@@ -109,7 +109,7 @@ impl MapPresentationProfile {
             camera::animate_zoom(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 input,
                 world,
                 &state.settings,

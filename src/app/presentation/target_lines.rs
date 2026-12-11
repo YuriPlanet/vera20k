@@ -7,7 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer - reads sim state but never mutates it.
 
-pub(crate) use crate::app::match_runtime::tactical_queries::TargetLineState;
+pub use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
@@ -75,7 +75,7 @@ struct ProjectedActionLine {
 /// `OptionsClass__ApplyFromInGameDialog @ 0x004E1DE0` reapplies accepted
 /// controls at the dialog boundary. Tooltip enablement is the Rust-native
 /// consumer of the same retained `ToolTips` field.
-pub(crate) fn apply_presentation_option_gates(
+pub fn apply_presentation_option_gates(
     target_lines: &mut TargetLineState,
     tooltips: &mut crate::ui::tooltips::TooltipService,
     options: &crate::ui::shell::in_game_options_state::InGameOptionsState,

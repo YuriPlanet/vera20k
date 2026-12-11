@@ -150,7 +150,7 @@ pub fn mouse_parts(
     button: MouseButton,
     pressed: bool,
 ) -> WatchMouseAction {
-    input.tactical_mouse.record_viewer_button(button, pressed);
+    input.tactical_mouse_mut().record_viewer_button(button, pressed);
     if !pressed {
         return WatchMouseAction::None;
     }
@@ -162,9 +162,9 @@ pub fn mouse_parts(
         };
     }
     match button {
-        MouseButton::Right if over_battlefield && input.tactical_mouse.press_may_arm() => {
+        MouseButton::Right if over_battlefield && input.tactical_mouse().press_may_arm() => {
             let cursor = (input.cursor_x(), input.cursor_y());
-            input.tactical_mouse.begin_right_drag(cursor);
+            input.tactical_mouse_mut().begin_right_drag(cursor);
             WatchMouseAction::None
         }
         MouseButton::Middle => WatchMouseAction::ResetViewDistance,

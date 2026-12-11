@@ -30,7 +30,7 @@ pub(crate) fn apply_deferred_effects(
         match effect {
             DeferredEffect::TacticalRadar(available) => {
                 crate::app::presentation::building_anim::set_local_tactical_radar(
-                    match_state,
+                    &mut match_state.presentation_mut(),
                     sfx_player,
                     available,
                 );
@@ -42,18 +42,18 @@ pub(crate) fn apply_deferred_effects(
                     .map(|rt| &rt.resources.rules);
                 // The tick already issued the PLANCOMMIT; without a world
                 // this leaves the mode and queues EndPlanningModeSound only.
-                let input = &mut match_state.input;
-                let _ = input.planning.set_active(
+                let (planning, selection_state) = match_state.input.planning_and_selection_mut();
+                let _ = planning.set_active(
                     false,
                     None,
                     rules,
-                    &mut input.selection_state,
-                    &mut match_state.match_audio.sound_events,
+                    selection_state,
+                    match_state.match_audio.sound_events_mut(),
                 );
             }
             DeferredEffect::ProductionRequestCleared(type_id) => match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .clear_production_request(type_id),
             // Recorded only when the sim emits Ares bounty text, so this runs in every game.
@@ -61,8 +61,7 @@ pub(crate) fn apply_deferred_effects(
                 if let Some(rt) = match_state.sim_runtime.runtime() {
                     match_state
                         .match_presentation
-                        .flying_credits
-                        .borrow_mut()
+                        .flying_credits_mut()
                         .admit(rt.simulation.client_world(), &rt.resources.rules, text);
                 }
             }

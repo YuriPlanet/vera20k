@@ -4,49 +4,62 @@
 use super::in_game_shell::{
     InGameShellFrame, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay, render_shell_frame,
 };
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
+use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::network_failure::{labels, vera_body};
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::session::SessionMode;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::input::menus_state::MatchMenusState;
+use crate::app::mods::Mods;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 
-pub(crate) fn render_network_failure<R>(
+pub fn render_network_failure(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    screen: &GameScreen,
+    mods: &Mods,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &SimHost,
+    session_mode: SessionMode,
+    frame_stopped: bool,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
     external_launch: bool,
+    cursor_ctx: ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let (width, height) = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(screen),
+        renderer.window_chrome_height(screen),
     );
-    let (body, button) = labels(&match_state.sim_runtime);
+    let (body, button) = labels(sim_runtime);
     let shell_box = crate::ui::shell::modal::ShellBox::notice(
-        vera_body(frontend, match_state, process_assets, external_launch)
-            .unwrap_or_else(|| strings.label(body.0, body.1)),
+        vera_body(
+            mods,
+            sim_runtime,
+            session_mode,
+            frame_stopped,
+            process_assets,
+            external_launch,
+        )
+        .unwrap_or_else(|| strings.label(body.0, body.1)),
         strings.label(button.0, button.1),
     )
     .on_screen();
@@ -87,7 +100,7 @@ pub(crate) fn render_network_failure<R>(
         &renderer.bit_font,
         shell_art,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        rules,
         strings,
         atlas,
         tree,
@@ -102,15 +115,15 @@ pub(crate) fn render_network_failure<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        screen,
+        None,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -121,6 +134,6 @@ pub(crate) fn render_network_failure<R>(
         },
         frame_art,
         ShellFrameOverlay::default(),
-        ShellFrameCursor::Visible,
+        ShellFrameCursor::Visible(cursor_ctx),
     )
 }

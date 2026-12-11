@@ -64,7 +64,6 @@ pub(crate) mod building_upgrades;
 pub(crate) mod c4_plant;
 pub mod campaign_carry_over; // the record 0x008A38E0 one campaign mission hands to the next start
 pub mod capture_manager;
-#[cfg(feature = "debug-tools")]
 pub mod cheats;
 pub mod cloak_disguise;
 pub mod command;
@@ -206,6 +205,7 @@ pub mod rocking;
 pub(crate) mod terrain_fire; // Ares terrain fire (Catch_Fire 0x71C5B0, 1004F530)
 pub mod terrain_object;
 pub mod terrain_spawn;
+pub mod veinhole; // Phobos Veinholes & Weeds: TS monster growth, shrink, attack anim
 pub mod tiberium;
 mod tiberium_germinate;
 

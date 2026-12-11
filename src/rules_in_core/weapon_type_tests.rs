@@ -327,6 +327,89 @@ fn weapon_fire_flags_keep_read_bool_defaults_across_rules_passes() {
 }
 
 #[test]
+fn authored_phobos_gravity_changes_the_rules_digest() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+
+    let digest = |gravity: &str| {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[Projectiles]\n0=SHELL\n[SHELL]\nGravity={gravity}\n"
+        )))
+        .process()
+        .unwrap();
+        RuleSet::from_processed_rules(&processed)
+            .unwrap()
+            .simulation_config_hash()
+    };
+    assert_ne!(
+        digest("6.5"),
+        digest("<default>"),
+        "a per-projectile Gravity= changes the multiplayer rules identity"
+    );
+    assert_ne!(
+        digest("1e39"),
+        digest("<default>"),
+        "an authored binary32 infinity is still a distinct configuration"
+    );
+}
+
+#[test]
+fn authored_phobos_target_and_laser_flags_change_the_rules_digest() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+
+    let digest = |body: &str| {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[WeaponTypes]\n0=W\n[W]\nDamage=10\n{body}"
+        )))
+        .process()
+        .unwrap();
+        RuleSet::from_processed_rules(&processed)
+            .unwrap()
+            .simulation_config_hash()
+    };
+    assert_ne!(
+        digest(""),
+        digest("CanTarget.DriverKilled=no\n"),
+        "a disabled driver-killed target changes the multiplayer rules identity"
+    );
+    assert_ne!(
+        digest(""),
+        digest("LaserPositionUpdate=target\n"),
+        "a laser position update changes the multiplayer rules identity"
+    );
+    assert_ne!(
+        digest(""),
+        digest("LaserPositionUpdate=target\nLaserPositionUpdate.StopOnFirerConvert=yes\n"),
+        "the per-weapon stop flag changes the multiplayer rules identity"
+    );
+}
+
+#[test]
+fn skip_weapon_picking_is_derived_from_every_target_filter() {
+    let weapon = |body: &str| {
+        let ini = IniFile::from_str(&format!("[W]\nDamage=10\n{body}"));
+        WeaponType::from_ini_section("W", ini.section("W").unwrap())
+    };
+    assert!(
+        weapon("").skip_weapon_picking(),
+        "constructor defaults skip weapon picking"
+    );
+    assert!(!weapon("CanTarget=units\n").skip_weapon_picking());
+    assert!(!weapon("CanTargetHouses=allies\n").skip_weapon_picking());
+    assert!(!weapon("CanTarget.MinHealth=.5\n").skip_weapon_picking());
+    assert!(!weapon("CanTargetVeterancy=veteran\n").skip_weapon_picking());
+    assert!(
+        !weapon("AttachEffect.RequiredTypes=AE\n").skip_weapon_picking(),
+        "an AttachEffect list is part of the derivation"
+    );
+    assert!(
+        !weapon("CanTarget.DriverKilled=no\n").skip_weapon_picking(),
+        "a disabled driver-killed target is part of the derivation"
+    );
+}
+
+#[test]
 #[ignore = "slow; CI runs it"]
 fn weapon_fire_flags_retail_battle_defaults_and_map_overrides() {
     let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {

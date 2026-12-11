@@ -25,9 +25,6 @@ use crate::audio::sfx::SfxPlayer;
 use crate::util::time::{Duration, Instant};
 
 use crate::app::AppState;
-use crate::ui::shell::descriptor::DialogResourceId;
-use crate::ui::shell::menu_page::MenuPageSpec;
-
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -35,164 +32,8 @@ use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
-pub(crate) use crate::ui::shell::slide::{
-    ColumnDraw, PanelArt, ShellFrameWave, SlideColumn, WaveDirection,
-};
-
-/// Which shell dialog a first-paint slide belongs to. Every allow-listed shell
-/// dialog slides on its own first paint; this identifies the one currently
-/// showing so the trigger can detect entry edges and look up its slide column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShellSlideKind {
-    /// Dialog 0xE2 — main menu.
-    MainMenu,
-    /// Dialog 0x100 — single-player page.
-    SinglePlayer,
-    /// Dialog 0x101 — Movies & Credits page.
-    MoviesAndCredits,
-    /// Dialog 0x129 — movie list (Play Movie and Back).
-    MovieList,
-    Replays,
-    /// VERA's Mods page, from the Mods button of Options.
-    Mods,
-    /// Dialog 0x102 — offline skirmish setup.
-    Skirmish,
-    /// Dialog 0x94 — campaign selection.
-    Campaign,
-    /// Dialog 0xB7 — Single Player's Load Saved Game.
-    LoadSavedGame,
-    /// Dialog 0xD5 — launcher Options.
-    Options,
-    /// Dialog 0x10E — Westwood Online welcome.
-    WolWelcome,
-    /// Dialog 0x10F — Westwood Online login.
-    WolLogin,
-    /// Dialog 0x113 — Westwood Online custom-match lobby.
-    WolLobby,
-    /// Dialog 0x2BC — Westwood Online Options, over the hidden lobby.
-    WolOptions,
-    /// Dialog 0xD6 — the shell's Sound Options, run from WOL Options.
-    WolSoundOptions,
-    /// Dialog 0x112 — the WOL auto-login query after a dialog login.
-    WolAutoLoginQuery,
-    /// Dialog 0xFE — the WOL locale page during the connect.
-    WolLocale,
-    /// Dialog 0x114 — WOL My Information.
-    WolMyInformation,
-    /// Dialog 0x116 — the WOL Buddy List.
-    WolBuddyList,
-    /// Dialog 0x117 — WOL Quick Match's status page.
-    WolQuickMatch,
-    /// Dialog 0x122 — WOL Quick Match's postmatch add-buddy query.
-    WolAddBuddyQuery,
-    /// Dialog 0xA3 — Options' Keyboard page (front-end parent only).
-    Keyboard,
-    LanLobby,
-    /// BC/BD (LAN) or C2/C9 (WOL) network setup.
-    NetworkSetup(crate::ui::multiplayer_setup::SetupDialog),
-    /// Dialog 0x6B — Skirmish's Choose Map, a family page of its own.
-    ChooseMap,
-    /// Dialog 0x108 — the score screen after a skirmish game.
-    Score,
-    /// Dialog 0x103 — campaign victory StandaloneScore.
-    CampaignScore,
-    /// Dialog 0xBC7 — the LAN Cooperative campaign end.
-    CampaignEnd,
-    /// Dialog 0x105 — Choose Map's random-map dialog.
-    RandomMap,
-}
-
-impl ShellSlideKind {
-    /// The shell of a campaign score page's dialog.
-    pub(crate) fn campaign_score(
-        dialog: crate::ui::campaign_score_shell::CampaignScoreDialog,
-    ) -> Self {
-        match dialog {
-            crate::ui::campaign_score_shell::CampaignScoreDialog::Victory => Self::CampaignScore,
-            crate::ui::campaign_score_shell::CampaignScoreDialog::CampaignEnd => Self::CampaignEnd,
-        }
-    }
-
-    /// The Win32 dialog resource id this shell maps to. The slide's column is
-    /// looked up from this id in the data-driven `slide` table.
-    pub(crate) fn dialog_id(self) -> DialogResourceId {
-        DialogResourceId(match self {
-            ShellSlideKind::MainMenu => 0x00E2,
-            ShellSlideKind::SinglePlayer => 0x0100,
-            ShellSlideKind::MoviesAndCredits => 0x0101,
-            ShellSlideKind::MovieList => 0x0129,
-            ShellSlideKind::Replays => crate::ui::replays_shell::DIALOG.0,
-            ShellSlideKind::Mods => crate::ui::mods_shell::DIALOG.0,
-            ShellSlideKind::Skirmish => 0x0102,
-            ShellSlideKind::Campaign => 0x0094,
-            ShellSlideKind::LoadSavedGame => 0x00B7,
-            ShellSlideKind::Options => 0x00D5,
-            ShellSlideKind::WolWelcome => 0x010E,
-            ShellSlideKind::WolLogin => 0x010F,
-            ShellSlideKind::WolLobby => 0x0113,
-            ShellSlideKind::WolOptions => 0x02BC,
-            ShellSlideKind::WolSoundOptions => 0x00D6,
-            ShellSlideKind::WolAutoLoginQuery => 0x0112,
-            ShellSlideKind::WolLocale => 0x00FE,
-            ShellSlideKind::WolMyInformation => 0x0114,
-            ShellSlideKind::WolBuddyList => 0x0116,
-            ShellSlideKind::WolQuickMatch => 0x0117,
-            ShellSlideKind::WolAddBuddyQuery => 0x0122,
-            ShellSlideKind::Keyboard => 0x00A3,
-            ShellSlideKind::LanLobby => 0xBB,
-            ShellSlideKind::NetworkSetup(dialog) => dialog.page().dialog.0,
-            ShellSlideKind::ChooseMap => 0x006B,
-            ShellSlideKind::Score => 0x0108,
-            ShellSlideKind::CampaignScore => 0x0103,
-            ShellSlideKind::CampaignEnd => 0x0BC7,
-            ShellSlideKind::RandomMap => 0x0105,
-        })
-    }
-
-    /// The dialog's slide column with the panel's `rows` tile rows. Every
-    /// rendered shell has a `slide` table entry, so a miss is a programming
-    /// error. Options slides VERA's page buttons and its Mods button under
-    /// retail's Keyboard.
-    /// Skirmish slides VERA's Game Options and Setups under Start Game and
-    /// Choose Map.
-    pub(crate) fn column(self, rows: u32, page: Option<&MenuPageSpec>) -> SlideColumn {
-        let spec = crate::ui::shell::slide::slide_spec_for(self.dialog_id())
-            .expect("rendered shell dialog must have a slide column");
-        let page = page.filter(|page| page.dialog == self.dialog_id());
-        // WOL's simplified pages must slide only their visible buttons too.
-        let top_buttons = page.map_or_else(
-            || match self {
-                ShellSlideKind::MainMenu => {
-                    crate::ui::main_menu_shell::MAIN_MENU_PAGE.stacked.len() as u32
-                }
-                ShellSlideKind::Options => {
-                    crate::ui::main_menu_dialogs::options::shell::OPTIONS_PAGE
-                        .stacked
-                        .len() as u32
-                }
-                ShellSlideKind::Skirmish => spec.top_buttons + 2,
-                ShellSlideKind::LoadSavedGame => {
-                    crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE
-                        .stacked
-                        .len() as u32
-                }
-                _ => spec.top_buttons,
-            },
-            |page| page.stacked.len() as u32,
-        );
-        let mut column = crate::ui::shell::slide::SlideDialogSpec {
-            top_buttons,
-            // The online lobby keeps the warning monitor for its top panel.
-            top_panel: spec.top_panel && page.is_none_or(crate::ui::wol_lobby::keeps_top_panel),
-            ..spec
-        }
-        .column(rows);
-        if self == Self::MainMenu {
-            column.button_above_back = crate::ui::main_menu_shell::HAS_EDITION_SWITCH;
-        }
-        column
-    }
-}
+pub(crate) use crate::app::frontend::shell_chrome::ShellSlideKind;
+pub(crate) use crate::ui::shell::slide::{ColumnDraw, PanelArt, ShellFrameWave, WaveDirection};
 
 /// A new wave of `kind` in `direction`, on the right-panel tile rows of the
 /// current surface (`[0x00B0FA20]`).
@@ -228,7 +69,7 @@ fn new_wave(
     let page = match kind {
         // Ares's campaign list shows Load, which the column counts
         // (`0x0060A180` counts the visible buttons).
-        ShellSlideKind::Campaign => (frontend.campaign.as_ref())
+        ShellSlideKind::Campaign => (frontend.campaign_shell.state())
             .and_then(|campaign| campaign.menu().list())
             .map(|_| &crate::ui::campaign_shell::ares_list::PAGE),
         _ => frontend.wol.as_ref().and_then(|visit| match kind {
@@ -247,7 +88,7 @@ fn new_wave(
         column.top_buttons += 1;
     }
     if kind == ShellSlideKind::Options
-        && let Some(dialog) = frontend.options_dialog.as_ref()
+        && let Some(dialog) = frontend.main_menu.options_dialog()
         && let Some((top_buttons, button_above_back)) =
             crate::ui::main_menu_dialogs::options::shell::launcher_slide_column(dialog.category())
     {
@@ -326,8 +167,8 @@ pub(crate) fn begin_shell_exit<R>(
         shell_layout,
         match_state,
     ) != Some(kind)
-        || frontend.shell_slide_active_shell != Some(kind)
-        || frontend.shell_first_paint_slide.is_some()
+        || frontend.chrome.slide_active_shell() != Some(kind)
+        || frontend.chrome.first_paint_slide().is_some()
     {
         return ShellExitStart::Immediate(then);
     }
@@ -393,7 +234,7 @@ pub(crate) fn advance_shell_exit<R>(
         // The last slide-out frame stays on screen while the voice plays.
         let completed_at = *exit.completed_at.get_or_insert(now);
         if now < completed_at + CAMPAIGN_VOICE_WAIT
-            && crate::app::App::campaign_voice_playing(sfx_player)
+            && crate::app::shell_campaign::campaign_voice_playing(sfx_player)
         {
             return None;
         }
@@ -427,7 +268,7 @@ pub(crate) fn hold_shell_exit_for_capture(
 /// Both slides belong to the showing dialog: an entry slide is armed for the
 /// current target and an exit is dropped once its dialog stops showing.
 pub(crate) fn shell_slide_running(frontend: &FrontendState) -> bool {
-    frontend.shell_first_paint_slide.is_some() || frontend.shell_exit.is_some()
+    frontend.chrome.first_paint_slide().is_some() || frontend.shell_exit.is_some()
 }
 
 /// Forget the destroyed/recreated 0xE2 dialog instance at an actual route
@@ -438,13 +279,10 @@ pub(crate) fn invalidate_main_menu_dialog_instance(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
 ) {
-    frontend.shell_slide_active_shell = None;
-    frontend.shell_first_paint_slide = None;
-    // A new 0xE2 starts with no press or hover: its status line stays empty
-    // until a hover message arrives from the real cursor position. The
-    // controller's 0xE2 instance is cleared wherever it sits, under a message
-    // box included.
-    dialogs.restart_instance(crate::ui::main_menu_shell::MAIN_MENU_DIALOG);
+    crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(
+        &mut frontend.chrome,
+        dialogs,
+    );
 }
 
 /// Drive the entry slide before the frame is drawn: a newly showing dialog
@@ -477,18 +315,18 @@ pub(crate) fn drive_shell_entry<R>(
         shell_layout,
         match_state,
     );
-    let previous = frontend.shell_slide_active_shell;
+    let previous = frontend.chrome.slide_active_shell();
     if target != previous {
-        frontend.shell_slide_active_shell = target;
-        frontend.shell_first_paint_slide = None;
+        frontend.chrome.set_slide_active_shell(target);
+        frontend.chrome.set_first_paint_slide(None);
         if let Some(kind) = target {
             // A new dialog instance creates new statics: 0x71C at frame 0
             // with its timer unarmed (0x0060A982), hidden 0x694 and 0x695.
-            frontend.shell_monitor = Default::default();
-            frontend.shell_page_title.reset();
-            frontend.shell_status_line.reset();
+            frontend.chrome.reset_monitor();
+            frontend.chrome.page_title_mut().reset();
+            frontend.chrome.status_line_mut().reset();
             let wave = new_wave(&renderer.gpu, frontend, kind, WaveDirection::SlideIn);
-            frontend.shell_first_paint_slide = Some(wave);
+            frontend.chrome.set_first_paint_slide(Some(wave));
             // The first-paint slide-in cue ([AudioVisual] GUIMoveInSound,
             // stock `MenuSlideIn`), once at the start of each allow-listed
             // shell dialog's controls-reveal slide; silent while the key is
@@ -502,12 +340,12 @@ pub(crate) fn drive_shell_entry<R>(
         }
     }
     let kind = target?;
-    let wave = frontend.shell_first_paint_slide.as_mut()?;
+    let wave = frontend.chrome.first_paint_slide_mut()?;
     wave.advance(now);
     if !wave.is_complete() {
         return None;
     }
-    frontend.shell_first_paint_slide = None;
+    frontend.chrome.set_first_paint_slide(None);
     // The slide-in's end cue precedes its SHOW completion (`0x00607F59`):
     // `ShellButtonSlideSound`, which the slide engine `0x006071E0` plays as
     // a slide-in ends, before the dialog's SHOW completion `0x4EC`
@@ -574,25 +412,35 @@ fn show_completion(
         ShellSlideKind::Skirmish => {
             let (title, game_type, map_label) =
                 crate::app::frontend::skirmish_shell_render::skirmish_right_panel_label_strings(
-                    frontend, maps, strings,
+                    &frontend.skirmish_shell_state,
+                    maps,
+                    strings,
                 );
-            let statics = &mut frontend.skirmish_shell_state.statics;
+            let statics = frontend.skirmish_shell_state.statics_mut();
             return statics.show(&title, &game_type, &map_label, now);
         }
         // Choose Map `0x6B`, whose statics outlive the random-map dialog, and
         // `0x105`, whose statics outlive the seed browser.
         ShellSlideKind::ChooseMap | ShellSlideKind::RandomMap => {
-            let title = active_page_title_text(frontend, saved_games, strings, kind);
+            let wol_policy = frontend
+                .wol
+                .as_ref()
+                .and_then(|visit| visit.login())
+                .map(|login| login.policy);
+            let options_title = frontend
+                .main_menu
+                .options_dialog()
+                .map(|dialog| dialog.shell_title_text());
+            let title =
+                active_page_title_text(wol_policy, options_title, saved_games, strings, kind);
             let shell = &mut frontend.skirmish_shell_state;
             let statics = if kind == ShellSlideKind::ChooseMap {
                 shell
-                    .choose_map_modal
-                    .as_mut()
+                    .choose_map_modal_mut()
                     .map(|modal| &mut modal.statics)
             } else {
                 shell
-                    .random_map_setup_modal
-                    .as_mut()
+                    .random_map_setup_modal_mut()
                     .map(|setup| &mut setup.statics)
             };
             if let Some(statics) = statics {
@@ -605,19 +453,18 @@ fn show_completion(
         // 0xBC7's (`0x00470D30`) plays no sound.
         ShellSlideKind::CampaignScore | ShellSlideKind::CampaignEnd => {
             let frames = frontend
-                .campaign_score_art
-                .as_ref()
+                .scores.campaign_score_art()
                 .and_then(|art| art.scra.as_ref())
                 .map_or(0, |strip| strip.frames.len());
             let sound = rules
                 .filter(|_| kind == ShellSlideKind::CampaignScore)
                 .and_then(|rules| rules.general.score_anim_sound())
                 .map(str::to_owned);
-            if let Some(page) = frontend.campaign_score_page.as_mut() {
+            if let Some(page) = frontend.scores.campaign_score_page_mut() {
                 page.start_presentation(frames, now);
             }
             if let Some(sound) = sound {
-                crate::app::App::play_campaign_score_anim_sound(
+                crate::app::shell_main_menu::play_campaign_score_anim_sound(
                     process_assets,
                     sfx_player,
                     Some(&sound),
@@ -628,23 +475,34 @@ fn show_completion(
         // 0x108's SHOW completion starts every kind-1 static at once: the
         // heading, the status line and the 47 table texts.
         ShellSlideKind::Score => {
-            if let Some(page) = frontend.score_page.as_mut() {
+            if let Some(page) = frontend.scores.score_page_mut() {
                 page.statics.start(now);
             }
             crate::app::frontend::score_shell_render::score_title_text(
-                &frontend.score_page,
+                frontend.scores.score_page(),
                 strings,
             )
         }
         ShellSlideKind::MainMenu => {
             crate::app::frontend::main_menu_shell_render::main_menu_title_text(strings).into_owned()
         }
-        _ => active_page_title_text(frontend, saved_games, strings, kind),
+        _ => {
+            let wol_policy = frontend
+                .wol
+                .as_ref()
+                .and_then(|visit| visit.login())
+                .map(|login| login.policy);
+            let options_title = frontend
+                .main_menu
+                .options_dialog()
+                .map(|dialog| dialog.shell_title_text());
+            active_page_title_text(wol_policy, options_title, saved_games, strings, kind)
+        }
     };
     // The family pages' heading 0x694 and status line 0x695.
-    frontend.shell_page_title.set_text(&heading, now);
-    frontend.shell_page_title.start(now);
-    frontend.shell_status_line.start(now);
+    frontend.chrome.page_title_mut().set_text(&heading, now);
+    frontend.chrome.page_title_mut().start(now);
+    frontend.chrome.status_line_mut().start(now);
 }
 
 pub(crate) fn blocks_shell_input(
@@ -672,23 +530,15 @@ pub(crate) fn update_check_holds_main_menu(frontend: &FrontendState) -> bool {
     // The browser build has no updater.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     let held = false;
-    held && frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-        && frontend.shell_route == crate::app::shell_route::ShellRoute::MainMenu
+    held && *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
+        && frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::MainMenu
 }
 
-/// Why an external network launch (docs/en/spawn.md) is at the main menu. It
-/// shows the empty menu backdrop there and takes no shell input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExternalMenuWait {
-    /// Admission, before the match first reaches the screen.
-    Joining,
-    /// The match ran; the launch is reporting it.
-    Reporting,
-}
+pub(crate) use crate::app::frontend::shell_chrome::ExternalMenuWait;
 
 /// An external network launch is at the main menu ([`ExternalMenuWait`]).
 fn external_waits_at_main_menu(frontend: &FrontendState) -> bool {
-    frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
+    *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
         && (crate::app::shell_wol::spawned_visit(frontend.wol.as_ref())
             || crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref()))
 }
@@ -721,21 +571,28 @@ pub(crate) fn current_shell_slide_target<R>(
 ) -> Option<ShellSlideKind> {
     use crate::ui::game_screen::GameScreen;
     // The score dialog runs after the game, before the shell resumes.
-    if matches!(frontend.screen, GameScreen::MissionResult { .. }) {
-        if crate::app::App::score_shell_active(shell_art, frontend) {
+    if matches!(frontend.chrome.screen(), GameScreen::MissionResult { .. }) {
+        if crate::app::shell_main_menu::score_shell_active(
+            shell_art,
+            &frontend.chrome,
+            &frontend.scores,
+        ) {
             return Some(ShellSlideKind::Score);
         }
-        if crate::app::App::campaign_score_shell_active(shell_art, frontend) {
+        if crate::app::shell_main_menu::campaign_score_shell_active(
+            shell_art,
+            &frontend.chrome,
+            &frontend.scores,
+        ) {
             return Some(ShellSlideKind::campaign_score(
                 frontend
-                    .campaign_score_page
-                    .as_ref()
+                    .scores.campaign_score_page()
                     .map_or_else(Default::default, |page| page.dialog),
             ));
         }
         return None;
     }
-    if frontend.screen != GameScreen::MainMenu {
+    if *frontend.chrome.screen() != GameScreen::MainMenu {
         return None;
     }
     // Play_Movie and Show_Credits run after their source dialog is destroyed
@@ -749,31 +606,34 @@ pub(crate) fn current_shell_slide_target<R>(
     // slides like it. The Exit confirmation (state 6) and the quit after it
     // (state 7) run without a family dialog. VERA's Esc menu asks over the
     // showing dialog, which stays the target.
-    if let Some(dialog) = frontend.keyboard_dialog.as_ref() {
+    if let Some(dialog) = frontend.main_menu.keyboard_dialog() {
         return (dialog.parent == crate::ui::shell::keyboard::KeyboardParent::Launcher)
             .then_some(ShellSlideKind::Keyboard);
     }
     if frontend
-        .shell_message_box
-        .as_ref()
+        .main_menu.shell_message_box()
         .is_some_and(|message_box| !message_box.keeps_page())
         || frontend.quit_cascade.is_some()
     {
         return None;
     }
     // Only the native page slides; the assetless fallback does not.
-    if frontend.options_dialog.is_some() {
-        return crate::app::App::native_launcher_options_active(shell_art, frontend)
+    if frontend.main_menu.options_dialog().is_some() {
+        return crate::app::shell_main_menu::native_launcher_options_active(
+            shell_art,
+            &frontend.chrome,
+            &frontend.main_menu,
+        )
             .then_some(ShellSlideKind::Options);
     }
     use crate::app::shell_route::ShellRoute;
     use crate::app::shell_wol::WolPage;
     let shell = &frontend.skirmish_shell_state;
     let wol_page = frontend.wol.as_ref().map(|visit| &visit.page);
-    Some(match frontend.shell_route {
+    Some(match frontend.chrome.shell_route() {
         ShellRoute::Skirmish => skirmish_slide_target(shell)?,
         ShellRoute::LanLobby => ShellSlideKind::LanLobby,
-        ShellRoute::NetworkSetup if shell.choose_map_modal.is_some() => {
+        ShellRoute::NetworkSetup if shell.choose_map_modal().is_some() => {
             skirmish_slide_target(shell)?
         }
         ShellRoute::NetworkSetup => ShellSlideKind::NetworkSetup(
@@ -815,7 +675,7 @@ pub(crate) fn current_shell_slide_target<R>(
             _ => ShellSlideKind::WolLobby,
         },
         ShellRoute::MainMenu
-            if frontend.main_menu_shell_error.is_none()
+            if frontend.main_menu.shell_error().is_none()
                 && !update_check_holds_main_menu(frontend) =>
         {
             ShellSlideKind::MainMenu
@@ -843,6 +703,7 @@ pub(crate) fn skirmish_slide_target(
 #[cfg(all(test, tests_app_frontend))]
 mod tests {
     use super::*;
+    use crate::ui::shell::descriptor::DialogResourceId;
     use std::time::Duration;
 
     #[test]
@@ -867,7 +728,7 @@ mod tests {
             Some(ShellSlideKind::Skirmish)
         );
         let chooser = compute_choose_map_modal_layout(800, 600);
-        shell.choose_map_modal = Some(ChooseMapModalState::open(
+        *shell.choose_map_modal_slot_mut() = Some(ChooseMapModalState::open(
             crate::ui::skirmish_shell::ChooseMapContext::Skirmish,
             1,
             None,
@@ -880,12 +741,12 @@ mod tests {
             Some(ShellSlideKind::ChooseMap)
         );
         // Create Random Map hides the chooser while `0x105` runs.
-        shell.choose_map_modal.as_mut().unwrap().hide();
+        shell.choose_map_modal_mut().unwrap().hide();
         let options = crate::map::rmg::options::RmgOptions {
             seed: 1,
             ..Default::default()
         };
-        shell.random_map_setup_modal = Some(RandomMapSetupModalState::open(options, None, false));
+        shell.set_random_map_setup_modal(Some(RandomMapSetupModalState::open(options, None, false)));
         assert_eq!(
             skirmish_slide_target(&shell),
             Some(ShellSlideKind::RandomMap)
@@ -893,7 +754,7 @@ mod tests {
         // Load, Save and Delete Map run the browser over `0x105` without
         // hiding it (`0x0059693F` -> `0x00558DD0`): no target change, so
         // closing the browser starts no entry slide.
-        shell.saved_seed_browser = Some(SavedSeedBrowserState::open(
+        *shell.saved_seed_browser_slot_mut() = Some(SavedSeedBrowserState::open(
             SavedSeedMode::Load,
             Vec::new(),
             "".into(),
@@ -905,12 +766,12 @@ mod tests {
             skirmish_slide_target(&shell),
             Some(ShellSlideKind::RandomMap)
         );
-        shell.saved_seed_browser = None;
+        shell.set_saved_seed_browser(None);
         // Use Map closes `0x105`, and the hidden chooser's Use Map asks to
         // eject AI players (`0x005E6B2F`): no dialog shows, so none slides,
         // and OK closes the chooser at once.
-        shell.random_map_setup_modal = None;
-        let chooser = shell.choose_map_modal.as_mut().unwrap();
+        shell.set_random_map_setup_modal(None);
+        let chooser = shell.choose_map_modal_mut().unwrap();
         chooser.message_box = Some(ChooseMapPrompt {
             selection: ChooseMapSelection {
                 mode: 1.into(),
@@ -921,7 +782,7 @@ mod tests {
         assert_eq!(skirmish_slide_target(&shell), None);
         // Cancel shows the chooser again; its first paint slides it in
         // (`0x005E6B47`, `0x005E6B51`).
-        assert!(shell.choose_map_modal.as_mut().unwrap().close_prompt());
+        assert!(shell.choose_map_modal_mut().unwrap().close_prompt());
         assert_eq!(
             skirmish_slide_target(&shell),
             Some(ShellSlideKind::ChooseMap)

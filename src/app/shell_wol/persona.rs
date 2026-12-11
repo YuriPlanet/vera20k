@@ -18,7 +18,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::wol_profile::{WolInfoFile, WolPersona};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -328,8 +328,8 @@ pub(super) fn open_add_buddy_query(
     visit.page = WolPage::AddBuddyQuery(Box::new(AddBuddyQuery {
         opponent: opponent.to_owned(),
     }));
-    frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::Wol);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     dialogs.reset_to(ADD_BUDDY_DIALOG);
     let question = add_buddy_text(frontend.wol.as_ref(), strings).unwrap_or_default();
     if let Some(root) = sync(frontend, dialogs, renderer) {
@@ -456,8 +456,8 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),

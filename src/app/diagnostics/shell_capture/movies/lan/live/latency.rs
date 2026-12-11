@@ -408,8 +408,8 @@ impl LatencyCapture {
                         viewport: crate::app::input::camera::tactical_viewport_px(
                             &state.platform,
                             &state.renderer,
-                            &state.frontend.screen,
-                            &state.match_state.match_presentation.sidebar_layout_spec,
+                            state.frontend.chrome.screen(),
+                            state.match_state.match_presentation.sidebar_layout_spec(),
                             &state.settings,
                         ),
                         first_draw: None,
@@ -461,8 +461,8 @@ impl LatencyCapture {
                         != crate::app::input::camera::tactical_viewport_px(
                             &state.platform,
                             &state.renderer,
-                            &state.frontend.screen,
-                            &state.match_state.match_presentation.sidebar_layout_spec,
+                            state.frontend.chrome.screen(),
+                            state.match_state.match_presentation.sidebar_layout_spec(),
                             &state.settings,
                         ))
             {

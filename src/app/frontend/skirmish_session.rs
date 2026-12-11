@@ -1084,12 +1084,12 @@ impl MultiplayerShellRuntime {
             .as_ref()
             .and_then(|last| Some((local_map_index(records, &last.map)?, last)));
         if let Some((index, _)) = last {
-            state.selected_map_idx = index;
+            state.set_selected_map_idx(index);
         } else if records
-            .get(state.selected_map_idx)
+            .get(state.selected_map_idx())
             .is_some_and(|record| record.is_online())
         {
-            state.selected_map_idx = catalog.first_local_index().unwrap_or(records.len());
+            state.set_selected_map_idx(catalog.first_local_index().unwrap_or(records.len()));
         }
         align_client_map_mode(state, records, modes);
         crate::ui::skirmish_shell::repair_teams_for_selected_mode(state, modes);
@@ -1141,13 +1141,13 @@ impl MultiplayerShellRuntime {
         state: &SkirmishShellState,
         maps: &[MapMenuEntry],
     ) {
-        let Some(map) = maps.get(state.selected_map_idx) else {
+        let Some(map) = maps.get(state.selected_map_idx()) else {
             return;
         };
         let setup = saved_setups::NamedSetup {
             name: name.trim().to_owned(),
             map: saved_setups::map_key(&map.file_name),
-            mode: Some(state.selected_mode.id),
+            mode: Some(state.selected_mode().id),
             saved,
             setup: SkirmishSavedSetup::capture(state, maps),
         };
@@ -1184,9 +1184,9 @@ impl MultiplayerShellRuntime {
         let index =
             local_map_index(catalog.records(), &named.map).filter(|index| *index < maps.len())?;
         if let Some(mode) = named.mode.and_then(|id| mode_by_id(modes, id)) {
-            state.selected_mode = mode.id.into();
+            state.set_selected_mode(mode.id.into());
         }
-        state.selected_map_idx = index;
+        state.set_selected_map_idx(index);
         align_client_map_mode(state, catalog.records(), modes);
         crate::ui::skirmish_shell::repair_teams_for_selected_mode(state, modes);
         crate::ui::skirmish_shell::initialize_rows_for_selected_map(state, maps);
@@ -1203,55 +1203,64 @@ impl MultiplayerShellRuntime {
         modes: &[SkirmishGameMode],
     ) {
         // VERA: the bots each computer row may pick (RFC 0001 6j).
-        state.bots = crate::ui::skirmish_shell::BotChoices::read();
+        state.set_bots(crate::ui::skirmish_shell::BotChoices::read());
         // SkirmishDialog__OnSetup reads Session+0x18C (`[0xA8B3C4]`,
         // 0x006AEAC5), the `[Skirmish] GameMode` 0x00697F10 stores there
         // (called at 0x00698451), not `[MultiPlayer] GameMode` (Session+4).
-        state.selected_mode = mode_by_id(modes, self.snapshot.game_mode)
+        let selected_mode = mode_by_id(modes, self.snapshot.game_mode)
             .or_else(|| modes.first())
-            .map_or(state.selected_mode, |mode| mode.id.into());
-        state.selected_map_idx = usize::try_from(self.snapshot.scenario_index)
-            .ok()
-            .filter(|index| *index < maps.len())
-            .unwrap_or(0);
+            .map_or(state.selected_mode(), |mode| mode.id.into());
+        state.set_selected_mode(selected_mode);
+        state.set_selected_map_idx(
+            usize::try_from(self.snapshot.scenario_index)
+                .ok()
+                .filter(|index| *index < maps.len())
+                .unwrap_or(0),
+        );
 
         // `SkirmishDialog__OnSetup497` hands each saved value to its fresh
         // slider through `TBM_SETRANGE` and `TBM_SETPOS`.
-        let bounds = state.trackbar_bounds;
+        let bounds = state.trackbar_bounds();
         let speed = bounds.range(SkirmishTrackbarId::GameSpeed0x529);
         let units = bounds.range(SkirmishTrackbarId::UnitCount0x50c);
-        state.game_speed = crate::ui::shell::game_speed::SpeedContext::Offline.stored_speed(
-            speed.set_up(
-                crate::ui::shell::game_speed::SpeedContext::Offline
-                    .visual_position(self.snapshot.game_speed),
+        state.set_game_speed(
+            crate::ui::shell::game_speed::SpeedContext::Offline.stored_speed(
+                speed.set_up(
+                    crate::ui::shell::game_speed::SpeedContext::Offline
+                        .visual_position(self.snapshot.game_speed),
+                ),
             ),
         );
-        state.starting_credits = bounds.set_up_credits(self.snapshot.credits);
-        state.unit_count = units.set_up(self.snapshot.unit_count);
-        state.short_game = self.snapshot.short_game;
-        state.super_weapons = self.snapshot.super_weapons_allowed;
-        state.build_off_ally = self.snapshot.build_off_ally;
-        state.mcv_redeploy = self.snapshot.mcv_repacks;
-        state.crates = self.snapshot.crates_appear;
+        state.set_starting_credits(bounds.set_up_credits(self.snapshot.credits));
+        state.set_unit_count(units.set_up(self.snapshot.unit_count));
+        state.set_short_game(self.snapshot.short_game);
+        state.set_super_weapons(self.snapshot.super_weapons_allowed);
+        state.set_build_off_ally(self.snapshot.build_off_ally);
+        state.set_mcv_redeploy(self.snapshot.mcv_repacks);
+        state.set_crates(self.snapshot.crates_appear);
         if let Some(session) = self.snapshot.session {
-            state.session = crate::skirmish_launch::SessionOptions {
-                tech_level: crate::ui::skirmish_shell::game_options::admitted_tech_level(
-                    session.tech_level,
-                )
-                .unwrap_or(state.session.tech_level),
+            let tech_level = crate::ui::skirmish_shell::game_options::admitted_tech_level(
+                session.tech_level,
+            )
+            .unwrap_or(state.session().tech_level);
+            state.set_session(crate::skirmish_launch::SessionOptions {
+                tech_level,
                 ..session
-            };
+            });
         }
 
-        state.player_name = player_name_from_profile(&self.handle_text());
+        state.set_player_name(player_name_from_profile(&self.handle_text()));
         // VERA: the page opens with the player seated; only the last setup
         // puts them back on Observer.
-        state.player_observer = false;
-        state.player_country =
-            LaunchCountry::from_country_index(self.local_preferences.side.max(0) as u32);
-        state.player_country_random = self.local_preferences.side_ex == RANDOM_ITEM_DATA;
-        state.player_color_index = usize::try_from(self.local_preferences.color_index).unwrap_or(0);
-        state.player_color_claimed = self.local_preferences.color_ex != RANDOM_ITEM_DATA;
+        state.set_player_observer(false);
+        state.set_player_country(LaunchCountry::from_country_index(
+            self.local_preferences.side.max(0) as u32,
+        ));
+        state.set_player_country_random(self.local_preferences.side_ex == RANDOM_ITEM_DATA);
+        state.set_player_color_index(
+            usize::try_from(self.local_preferences.color_index).unwrap_or(0),
+        );
+        state.set_player_color_claimed(self.local_preferences.color_ex != RANDOM_ITEM_DATA);
         // A saved extra colour these rules do not list (another mod's, say)
         // would stop Start; it comes back as Random instead. Values gamemd
         // could save keep its handling.
@@ -1261,11 +1270,13 @@ impl MultiplayerShellRuntime {
                 .lobby_colors()
                 .is_lobby_priority(self.local_preferences.color_index)
         {
-            state.player_color_index = 0;
-            state.player_color_claimed = false;
+            state.set_player_color_index(0);
+            state.set_player_color_claimed(false);
         }
 
-        for (opponent, persisted) in state.opponents.iter_mut().zip(self.snapshot.slots.iter()) {
+        let lobby_colors = state.lobby_colors();
+        for (opponent, persisted) in state.opponents_mut().iter_mut().zip(self.snapshot.slots.iter())
+        {
             opponent.row_type = ai_row_type_from_persisted(persisted.row_type);
             opponent.enabled = opponent.row_type.is_active();
             if let Some(difficulty) = opponent.row_type.difficulty() {
@@ -1278,7 +1289,7 @@ impl MultiplayerShellRuntime {
                 opponent.country_random = false;
             }
 
-            opponent.color_claimed = state.lobby_colors.is_lobby_priority(persisted.colour);
+            opponent.color_claimed = lobby_colors.is_lobby_priority(persisted.colour);
             if opponent.color_claimed {
                 opponent.color_index = persisted.colour as usize;
             }
@@ -1366,9 +1377,9 @@ impl MultiplayerShellRuntime {
         // the unconditional writer at 0x006990A0. Keep the resolved concrete
         // values behind the raw -1/-2 markers so reopening the shell can show
         // Random without discarding the value selected for this launch.
-        let handle_bytes = self.handle_bytes_for(&state.player_name);
+        let handle_bytes = self.handle_bytes_for(state.player_name());
         let previous = &self.local_preferences;
-        self.local_preferences = if state.player_observer {
+        self.local_preferences = if state.player_observer() {
             // VERA: an observer plays no side or colour; the ones the
             // player last played with stay for when they play again.
             LocalMultiplayerPreferences {
@@ -1383,13 +1394,13 @@ impl MultiplayerShellRuntime {
                 handle_bytes,
                 handle_source: HandleSource::Native,
                 side: menu_country_item_data(resolved.local_slot().country),
-                side_ex: if state.player_country_random {
+                side_ex: if state.player_country_random() {
                     RANDOM_ITEM_DATA
                 } else {
                     CONCRETE_ITEM_DATA
                 },
                 color_index: i32::from(resolved.local_slot().color_index),
-                color_ex: if state.player_color_claimed {
+                color_ex: if state.player_color_claimed() {
                     CONCRETE_ITEM_DATA
                 } else {
                     RANDOM_ITEM_DATA
@@ -1415,22 +1426,22 @@ impl MultiplayerShellRuntime {
         pack_snapshot_selection(&mut self.snapshot, state, maps, modes);
         pack_snapshot_slots(&mut self.snapshot, state);
         pack_snapshot_options(&mut self.snapshot, state);
-        self.local_preferences.handle_bytes = self.handle_bytes_for(&state.player_name);
+        self.local_preferences.handle_bytes = self.handle_bytes_for(state.player_name());
         self.local_preferences.handle_source = HandleSource::Native;
         self.local_preferences.game_mode = self.snapshot.game_mode;
         // VERA: Observer keeps the side and colour the player last chose;
         // the last setup remembers that they watched.
-        if state.player_observer {
+        if state.player_observer() {
             return;
         }
-        if state.player_country_random {
+        if state.player_country_random() {
             self.local_preferences.side_ex = RANDOM_ITEM_DATA;
         } else {
-            self.local_preferences.side = menu_country_item_data(state.player_country);
+            self.local_preferences.side = menu_country_item_data(state.player_country());
             self.local_preferences.side_ex = CONCRETE_ITEM_DATA;
         }
-        if state.player_color_claimed {
-            self.local_preferences.color_index = i32::try_from(state.player_color_index)
+        if state.player_color_claimed() {
+            self.local_preferences.color_index = i32::try_from(state.player_color_index())
                 .unwrap_or(self.local_preferences.color_index);
             self.local_preferences.color_ex = CONCRETE_ITEM_DATA;
         } else {
@@ -1675,7 +1686,7 @@ impl MultiplayerShellRuntime {
 
     /// VERA: keep the page as shown for the next visit to its map.
     fn remember_last_setup(&mut self, state: &SkirmishShellState, maps: &[MapMenuEntry]) {
-        if let Some(map) = maps.get(state.selected_map_idx) {
+        if let Some(map) = maps.get(state.selected_map_idx()) {
             self.last_setup = Some(saved_setups::LastSetup {
                 map: saved_setups::map_key(&map.file_name),
                 ra2: crate::util::ra2_launch::enabled(),
@@ -1875,14 +1886,13 @@ fn pack_snapshot_selection(
     maps: &[MapMenuEntry],
     modes: &[SkirmishGameMode],
 ) {
-    snapshot.game_mode = state
-        .selected_mode
+    snapshot.game_mode = state.selected_mode()
         .resolve(modes)
         .or_else(|| modes.first())
         .map(|mode| mode.id)
         .unwrap_or(0);
-    snapshot.scenario_index = if state.selected_map_idx < maps.len() {
-        i32::try_from(state.selected_map_idx).unwrap_or(0)
+    snapshot.scenario_index = if state.selected_map_idx() < maps.len() {
+        i32::try_from(state.selected_map_idx()).unwrap_or(0)
     } else {
         0
     };
@@ -1890,7 +1900,7 @@ fn pack_snapshot_selection(
 
 fn pack_snapshot_slots(snapshot: &mut MultiplayerSetupSnapshot, state: &SkirmishShellState) {
     for (index, destination) in snapshot.slots.iter_mut().enumerate() {
-        let Some(opponent) = state.opponents.get(index) else {
+        let Some(opponent) = state.opponents().get(index) else {
             *destination = SkirmishPersistedSlot {
                 row_type: 1,
                 country: RANDOM_ITEM_DATA,
@@ -1915,30 +1925,30 @@ fn pack_snapshot_slots(snapshot: &mut MultiplayerSetupSnapshot, state: &Skirmish
 }
 
 fn pack_snapshot_options(snapshot: &mut MultiplayerSetupSnapshot, state: &SkirmishShellState) {
-    snapshot.game_speed = state.game_speed;
+    snapshot.game_speed = state.game_speed();
     snapshot.credits = state.credits();
-    snapshot.unit_count = state.unit_count;
-    snapshot.short_game = state.short_game;
-    snapshot.super_weapons_allowed = state.super_weapons;
-    snapshot.build_off_ally = state.build_off_ally;
-    snapshot.mcv_repacks = state.mcv_redeploy;
-    snapshot.crates_appear = state.crates;
-    snapshot.session = Some(state.session);
+    snapshot.unit_count = state.unit_count();
+    snapshot.short_game = state.short_game();
+    snapshot.super_weapons_allowed = state.super_weapons();
+    snapshot.build_off_ally = state.build_off_ally();
+    snapshot.mcv_repacks = state.mcv_redeploy();
+    snapshot.crates_appear = state.crates();
+    snapshot.session = Some(*state.session());
 }
 
 pub fn skirmish_global_defaults(state: &SkirmishShellState) -> SkirmishGlobalDefaults {
     SkirmishGlobalDefaults {
-        game_mode: state.selected_mode.id,
-        scenario_index: i32::try_from(state.selected_map_idx).unwrap_or(0),
-        game_speed: state.game_speed,
+        game_mode: state.selected_mode().id,
+        scenario_index: i32::try_from(state.selected_map_idx()).unwrap_or(0),
+        game_speed: state.game_speed(),
         credits: state.credits(),
-        unit_count: state.unit_count,
-        short_game: state.short_game,
-        super_weapons_allowed: state.super_weapons,
-        build_off_ally: state.build_off_ally,
-        mcv_repacks: state.mcv_redeploy,
-        crates_appear: state.crates,
-        session: state.session,
+        unit_count: state.unit_count(),
+        short_game: state.short_game(),
+        super_weapons_allowed: state.super_weapons(),
+        build_off_ally: state.build_off_ally(),
+        mcv_repacks: state.mcv_redeploy(),
+        crates_appear: state.crates(),
+        session: *state.session(),
     }
 }
 
@@ -2229,17 +2239,17 @@ fn align_client_map_mode(
     modes: &[SkirmishGameMode],
 ) {
     let Some(record) = records
-        .get(state.selected_map_idx)
+        .get(state.selected_map_idx())
         .filter(|record| record.source == SkirmishScenarioSource::ClientCatalog)
     else {
         return;
     };
     let supports = |mode: &SkirmishGameMode| record_matches_mode(record, mode);
-    if !state.selected_mode.resolve(modes).is_some_and(supports)
+    if !state.selected_mode().resolve(modes).is_some_and(supports)
         && let Some(index) = modes.iter().position(supports)
         && let Some(selection) = SkirmishModeSelection::for_skirmish_row(index, modes)
     {
-        state.selected_mode = selection;
+        state.set_selected_mode(selection);
     }
 }
 
@@ -2842,17 +2852,15 @@ mod tests {
             snapshot.unit_count = units;
             snapshot.game_speed = speed;
             let mut runtime = runtime(snapshot, 7);
-            let mut shell = SkirmishShellState {
-                trackbar_bounds: bounds,
-                ..Default::default()
-            };
+            let mut shell = SkirmishShellState::default();
+            shell.set_trackbar_bounds(bounds);
             runtime.hydrate_shell(&mut shell, &[map()], &[mode()]);
             assert_eq!(
                 (
-                    shell.starting_credits,
+                    shell.starting_credits(),
                     shell.credits(),
-                    shell.unit_count,
-                    shell.game_speed
+                    shell.unit_count(),
+                    shell.game_speed()
                 ),
                 expected,
                 "saved {credits} {units} {speed}"
@@ -3056,13 +3064,11 @@ WOLTaunts=junk
             MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
             0x5678,
         );
-        let shell = SkirmishShellState {
-            player_country: LaunchCountry::Yuri,
-            player_country_random: false,
-            player_color_index: 7,
-            player_color_claimed: true,
-            ..Default::default()
-        };
+        let mut shell = SkirmishShellState::default();
+        shell.set_player_country(LaunchCountry::Yuri);
+        shell.set_player_country_random(false);
+        shell.set_player_color_index(7);
+        shell.set_player_color_claimed(true);
         let mut session = random_session();
         session.local_slot_mut().country = LaunchCountry::Yuri;
         session.local_slot_mut().country_random = false;
@@ -3094,10 +3100,10 @@ WOLTaunts=junk
         reopened.local_preferences = read_local_multiplayer_preferences(&bytes);
         let mut reopened_shell = SkirmishShellState::default();
         reopened.hydrate_shell(&mut reopened_shell, &[map()], &[mode()]);
-        assert_eq!(reopened_shell.player_country, LaunchCountry::Yuri);
-        assert!(!reopened_shell.player_country_random);
-        assert_eq!(reopened_shell.player_color_index, 7);
-        assert!(reopened_shell.player_color_claimed);
+        assert_eq!(reopened_shell.player_country(), LaunchCountry::Yuri);
+        assert!(!reopened_shell.player_country_random());
+        assert_eq!(reopened_shell.player_color_index(), 7);
+        assert!(reopened_shell.player_color_claimed());
     }
 
     #[test]
@@ -3187,11 +3193,9 @@ WOLTaunts=junk
             MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish);
         let runtime = runtime(snapshot.clone(), 0x5678);
         let rng_before = runtime.scenario_rng_state();
-        let mut shell = SkirmishShellState {
-            selected_mode: mode().id.into(),
-            ..Default::default()
-        };
-        for opponent in &mut shell.opponents {
+        let mut shell = SkirmishShellState::default();
+        shell.set_selected_mode(mode().id.into());
+        for opponent in shell.opponents_mut() {
             opponent.row_type = SkirmishAiRowType::None;
             opponent.enabled = false;
         }
@@ -3234,15 +3238,15 @@ WOLTaunts=junk
         runtime.open_skirmish_page(&mut shell, &catalog, &[mode()]);
 
         assert!(
-            shell.player_country_random,
+            shell.player_country_random(),
             "a removed mod country is Random"
         );
         assert!(
-            shell.opponents[0].country_random,
+            shell.opponents()[0].country_random,
             "a hidden country is Random"
         );
-        assert!(!shell.opponents[1].country_random);
-        assert_eq!(shell.opponents[1].country.raw_index(), 2);
+        assert!(!shell.opponents()[1].country_random);
+        assert_eq!(shell.opponents()[1].country.raw_index(), 2);
         assert_eq!(
             runtime.local_preferences.side, 3,
             "projection keeps the raw cache"

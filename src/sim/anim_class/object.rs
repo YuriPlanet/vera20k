@@ -29,6 +29,12 @@ pub struct AnimRuntime {
     /// Anim+19E, pause/resume425260/425270. The absolute frame timer keeps running.
     #[serde(default)]
     pub paused: bool,
+    /// `AnimTypeClass::IsVeins`: Phobos' `VeinAttackAI` runs for this anim and
+    /// `AnimClass::Limbo` clears the cell's `IsAnimAttached` bit when it ends.
+    /// Native reads the type flag; VERA stores the resolved bit with the
+    /// instance so Limbo does not need the rules or an interned-name lookup.
+    #[serde(default)]
+    pub is_veins: bool,
     /// Anim+11A: a building's Temporal erase freezes its slot anims
     /// ([`AnimObject::set_temporal_erase`], [`AnimObject::temporal_pause`]).
     /// AI stops on it just as on +19E (`0x004244A9`); the frame timer keeps

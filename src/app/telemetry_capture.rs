@@ -103,7 +103,7 @@ pub fn capture_snapshot(
     // with, so the dashboard shows each player's real team colour instead of a
     // dashboard-invented palette.
     let schemes = &runtime.resources.rules.color_schemes;
-    let house_colors = &match_state.match_presentation.house_color_map;
+    let house_colors = match_state.match_presentation.house_color_map();
     for house in &mut snapshot.houses {
         house.color = house_colors
             .get(&house.name)
@@ -160,8 +160,8 @@ pub fn capture_snapshot(
             .and_then(|owner| sim.ready_outcome_for_owner(owner))
             .map(|outcome| outcome.kind),
         build_stamp: BUILD_STAMP.to_owned(),
-        held: match_state.spectate_hold,
-        paused: match_state.spectate_pause,
+        held: match_state.control.spectate_hold(),
+        paused: match_state.control.spectate_pause(),
         world_paused: match_state.paused(),
         // InGame is the match on screen. `started` alone outlives the match:
         // the runtime is retained past the score page, so the screen is what
@@ -258,8 +258,7 @@ fn sprite_atlas_bytes(
     presentation: &crate::app::presentation::state::MatchPresentationState,
 ) -> u64 {
     presentation
-        .sprite_atlas
-        .as_ref()
+        .atlases().sprite_atlas()
         .map(|atlas| {
             atlas
                 .pages
@@ -272,8 +271,7 @@ fn sprite_atlas_bytes(
 
 fn unit_atlas_bytes(presentation: &crate::app::presentation::state::MatchPresentationState) -> u64 {
     presentation
-        .unit_atlas
-        .as_ref()
+        .atlases().unit_atlas()
         .map(|atlas| {
             atlas
                 .pages
@@ -299,11 +297,11 @@ pub(crate) fn service_match_start(state: &mut crate::app::state::AppState) {
     if !requested {
         return;
     }
-    if !state.match_state.spectate_hold {
+    if !state.match_state.control.spectate_hold() {
         log::info!("Dashboard start ignored: the match is not held");
         return;
     }
-    state.match_state.spectate_hold = false;
+    state.match_state.control.set_spectate_hold(false);
     // The held span must not buy a catch-up frame or a burst of ticks.
     state.platform.frame_pacer.reset_for_immediate_frame();
     state.platform.window.request_redraw();
@@ -327,14 +325,14 @@ pub(crate) fn service_match_pause(state: &mut crate::app::state::AppState) {
     else {
         return;
     };
-    if state.match_state.spectate_hold {
+    if state.match_state.control.spectate_hold() {
         log::info!("Dashboard pause ignored: the match is still waiting to start");
         return;
     }
-    if state.match_state.spectate_pause == pause {
+    if state.match_state.control.spectate_pause() == pause {
         return;
     }
-    state.match_state.spectate_pause = pause;
+    state.match_state.control.set_spectate_pause(pause);
     // Neither edge may buy a catch-up frame or a burst of ticks on resume.
     state.platform.frame_pacer.reset_for_immediate_frame();
     state.platform.window.request_redraw();
@@ -371,8 +369,8 @@ pub(crate) fn service_match_end(state: &mut crate::app::state::AppState) {
     }
     log::info!("Dashboard end: leaving the match through the Abort outcome");
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     crate::app::App::apply_in_game_modal_outcome(
         &mut state.platform,
@@ -627,8 +625,7 @@ fn capture_debug(
         active_speed_type: active_speed_type.name().to_string(),
         vxl_sprites: match_state
             .match_presentation
-            .unit_atlas
-            .as_ref()
+            .atlases().unit_atlas()
             .map(|atlas| u32::try_from(atlas.sprite_count()).unwrap_or(u32::MAX)),
         entities_at_cursor,
         footprint,
@@ -637,7 +634,7 @@ fn capture_debug(
             terrain_costs: overlays.shows(DebugOverlay::TerrainCosts),
             heightmap: overlays.shows(DebugOverlay::Heightmap),
             cell_grid: overlays.shows(DebugOverlay::CellGrid),
-            fog: !match_state.sandbox_full_visibility,
+            fog: !match_state.control.sandbox_full_visibility(),
             foot_path: overlays.shows(DebugOverlay::FootPath),
             paused: match_state.paused(),
             #[cfg(feature = "debug-tools")]

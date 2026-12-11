@@ -10,73 +10,87 @@
 
 use super::gui_paint::{ButtonArt, GuiStyle, HostRows};
 use super::in_game_shell;
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::connection::DIALOG;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::menus_state::MatchMenusState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::network_match::NetworkMatchWait;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::connection::{CONNECTION_ROWS, ConnectionControl, PAINT_ORDER};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::paging;
 
 /// 0xEA can be drawn: it needs the same art as every active-game page.
-pub(crate) fn connection_shell_drawable(
+pub fn connection_shell_drawable(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    match_presentation: &MatchPresentationState,
+    network_wait: &NetworkMatchWait,
+    menus: &MatchMenusState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    frontend.screen == crate::app::GameScreen::InGame
-        && match_state.network_wait.dialog_open()
+    *screen == GameScreen::InGame
+        && network_wait.dialog_open()
         && shell_art.skirmish_chrome().is_some()
-        && crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
-            .is_some_and(|atlas| atlas.in_game_shell.panel_tile.is_some())
+        && crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
+            sim_runtime,
+            match_presentation,
+            rules,
+        )
+        .is_some_and(|atlas| atlas.in_game_shell.panel_tile.is_some())
         && in_game_shell::current_in_game_shell_layout(
             platform,
             renderer,
-            frontend,
-            match_state,
+            screen,
+            sim_runtime,
+            match_presentation,
+            menus,
             rules,
             settings,
         )
         .is_some()
 }
 
-pub(crate) fn render_connection_shell<R>(
+pub fn render_connection_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    screen: &GameScreen,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    network_wait: &mut NetworkMatchWait,
+    menus: &mut MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    cursor_ctx: ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     crate::app::input::connection::sync(
         platform,
         renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
+        screen,
+        sim_runtime,
+        match_presentation,
+        network_wait,
+        menus,
+        rules,
         settings,
     )
     .expect("active 0xEA geometry");
@@ -84,17 +98,20 @@ pub(crate) fn render_connection_shell<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
+        screen,
         dialogs,
         shell_layout,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         strings,
         settings,
         &DIALOG,
         |paint, ui| {
             let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
-            let page = match_state.network_wait.page().expect("open 0xEA");
+            let page = network_wait.page().expect("open 0xEA");
             // Paging, shown only where there is more than one page, paints on the
             // side art and the texts only: before the captions, as it always did.
             let counter = |id: i32| {
@@ -114,11 +131,7 @@ pub(crate) fn render_connection_shell<R>(
                 bit_font,
                 shell_art,
                 dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                rules,
                 strings,
                 ui,
                 &[paging::PREVIOUS, paging::NEXT, paging::COUNTER],
@@ -162,11 +175,7 @@ pub(crate) fn render_connection_shell<R>(
                 bit_font,
                 shell_art,
                 dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                rules,
                 strings,
                 ui,
                 &PAINT_ORDER,
@@ -178,22 +187,22 @@ pub(crate) fn render_connection_shell<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        screen,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         settings,
-        saved_games,
+        cursor_ctx,
         encoder,
         destination,
         frame,
     )
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::super::chrome::{push_rect_outline_px, push_solid_rect_px};
     use super::super::gui_paint::{BarLook, push_bar};

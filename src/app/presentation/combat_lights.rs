@@ -29,7 +29,7 @@ const STAGE_SCALE: [u8; 90] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CombatLight {
+pub struct CombatLight {
     pub coord: ProjectileCoord,
     pub stage: u8,
     pub base_size: i32,
@@ -116,7 +116,7 @@ fn system_light_base_size(
 }
 
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct CombatLightObservation {
+pub struct CombatLightObservation {
     coord: [i32; 3],
     stage: u8,
     base_size: i32,
@@ -127,12 +127,12 @@ pub(crate) struct CombatLightObservation {
 pub(crate) use crate::render::combat_light::CombatLightDrawRecord;
 
 #[derive(Debug, Default)]
-pub(crate) struct CombatLightRuntime {
+pub struct CombatLightRuntime {
     entries: Vec<CombatLight>,
 }
 
 impl CombatLightRuntime {
-    pub(crate) fn observations(&self) -> impl Iterator<Item = CombatLightObservation> + '_ {
+    pub fn observations(&self) -> impl Iterator<Item = CombatLightObservation> + '_ {
         self.entries.iter().map(|entry| CombatLightObservation {
             coord: [entry.coord.x, entry.coord.y, entry.coord.z],
             stage: entry.stage,
@@ -156,7 +156,7 @@ impl CombatLightRuntime {
     /// 0x0055B5BE, after the trigger events and the team/DiskLaser loops, so a
     /// light those create is aged once and first draws at stage 8, one frame
     /// shorter. Here every new light first draws at stage 0.
-    pub(crate) fn commit_frame(&mut self, new_entries: impl IntoIterator<Item = CombatLight>) {
+    pub fn commit_frame(&mut self, new_entries: impl IntoIterator<Item = CombatLight>) {
         for entry in &mut self.entries {
             entry.stage = entry.stage.saturating_add(STAGE_STEP);
         }
@@ -180,7 +180,7 @@ impl CombatLightRuntime {
 /// Materialize current-frame receiver records into the final native light-vector
 /// fields. Helper-only provenance (target, warhead, damage) intentionally stops
 /// at this boundary.
-pub(crate) fn materialize_combat_lights(
+pub fn materialize_combat_lights(
     impacts: Vec<CombatLightRequest>,
     rules: Option<&RuleSet>,
     interner: &StringInterner,

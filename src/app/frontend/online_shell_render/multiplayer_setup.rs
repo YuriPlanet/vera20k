@@ -18,8 +18,6 @@ use super::{
     SHELL_CONTROL_DEPTH, SHELL_CONTROL_TEXT_DEPTH, SHELL_LABEL_TEXT_RGB, SHELL_LOWER_STRIP_DEPTH,
     SHELL_PARENT_BACKGROUND_DEPTH,
 };
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -29,7 +27,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::map::preview::PreviewSourceBounds;
@@ -46,7 +43,7 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
 
-pub(crate) fn render_multiplayer_setup<R>(
+pub(crate) fn render_multiplayer_setup(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
@@ -55,15 +52,13 @@ pub(crate) fn render_multiplayer_setup<R>(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &mut Maps,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -78,7 +73,11 @@ pub(crate) fn render_multiplayer_setup<R>(
         process_assets,
         strings,
     ) else {
-        crate::app::frontend::preview_zoom::close(&platform.window, frontend, dialogs);
+        crate::app::frontend::preview_zoom::close(
+            &platform.window,
+            &mut frontend.skirmish_aux,
+            dialogs,
+        );
         return Ok(());
     };
     crate::app::input::multiplayer_setup::update_geometry(
@@ -108,7 +107,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     )
     .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
-    let screen_size = renderer.window_chrome_size(&frontend.screen);
+    let screen_size = renderer.window_chrome_size(frontend.chrome.screen());
     let (width, height) = screen_size;
     // The notice on its widgets before it paints.
     let notice_parts = (frontend.multiplayer_setup.as_ref())
@@ -133,7 +132,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     )
     .cloned();
     let leaving = exit.is_some();
-    let wave = exit.or_else(|| frontend.shell_first_paint_slide.clone());
+    let wave = exit.or_else(|| frontend.chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
     if let Some(index) = view.selected_map_index {
         ensure_map_preview_texture(
@@ -141,7 +140,9 @@ pub(crate) fn render_multiplayer_setup<R>(
             config,
             renderer,
             shell_art,
-            frontend,
+            frontend.chrome.screen(),
+            &mut frontend.multiplayer_shell_runtime,
+            &frontend.mods,
             maps,
             process_assets,
             settings,
@@ -149,7 +150,11 @@ pub(crate) fn render_multiplayer_setup<R>(
             layout.map_preview,
         );
     } else if !view.dialog.host {
-        super::preview::ensure_received_preview_texture(renderer, shell_art, frontend);
+        let received = frontend
+            .network_setup_protocol
+            .as_ref()
+            .and_then(|protocol| protocol.received_preview());
+        super::preview::ensure_received_preview_texture(renderer, shell_art, received);
     } else {
         shell_art.clear_map_preview();
     }
@@ -158,7 +163,8 @@ pub(crate) fn render_multiplayer_setup<R>(
         config,
         renderer,
         shell_art,
-        frontend,
+        frontend.chrome.screen(),
+        &mut frontend.skirmish_aux,
         dialogs,
         maps,
         &match_state.input,
@@ -642,7 +648,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                 let own_bounds = super::preview::start_marker_bounds(
                     entry
                         .is_some_and(super::preview::is_random_map_sentinel_entry)
-                        .then(|| frontend.random_map_retention.generated_header()),
+                        .then(|| frontend.skirmish_aux.random_map_retention().generated_header()),
                     entry.and_then(|entry| entry.preview_source_bounds.as_ref()),
                 );
                 let bounds = frontend
@@ -654,7 +660,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                 overlay.zoom = zoom_layout.as_ref().map(|zoom_layout| {
                     zoom_draws(
                         renderer,
-                        &frontend.screen,
+                        frontend.chrome.screen(),
                         atlas,
                         zoom_layout,
                         bounds,
@@ -897,19 +903,24 @@ pub(crate) fn render_multiplayer_setup<R>(
     if !leaving && let Some(rect) = layout.chat_send(view.dialog) {
         super::push_chat_send_key(&mut overlay.controls, atlas, scale, rect);
     }
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     in_game_shell::render_shell_frame(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        frontend.chrome.screen(),
+        frontend.scores.campaign_score_art(),
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &match_state.sim_runtime,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        &match_state.menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -925,7 +936,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         },
         ShellFrameArt::Launcher,
         overlay,
-        ShellFrameCursor::Visible,
+        ShellFrameCursor::Visible(cursor_ctx),
     )?;
     platform.window.request_redraw();
     Ok(())
@@ -1168,7 +1179,7 @@ fn widget_text(
             context.value_text(context.stored_speed(bar.value))
         }
         CREDITS => skirmish_shell_state
-            .trackbar_bounds
+            .trackbar_bounds()
             .credits_from_visual_position(bar.value)
             .to_string(),
         // 1 is Teams Off.

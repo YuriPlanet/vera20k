@@ -17,13 +17,13 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
+use crate::ui::game_screen::GameScreen;
 
 /// `MeasureText(.., 200)` (`0x004303CE`) and DrawText's width (`0x0043054E`).
 const WRAP_PX: u32 = 200;
@@ -101,8 +101,8 @@ pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> (
@@ -119,7 +119,7 @@ pub(crate) fn instances(
     let Some(offset) = family(Mark::BeaconLabel) else {
         return (fills, outlines, texts);
     };
-    let presentation = &match_state.match_presentation;
+    let presentation = match_state.match_presentation;
     let editing = match_state.messages.editing();
     let now_ms = crate::app::input::tooltips::now_ms(diag, match_state);
     let font = &renderer.bit_font;
@@ -128,13 +128,13 @@ pub(crate) fn instances(
     let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        screen,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let bounds = [left as i32, top as i32, width as i32, height as i32];
     let rgb565 = crate::render::native_surface_format::RGB565;
-    for (house, _, beacon) in presentation.beacons.iter() {
+    for (house, _, beacon) in presentation.beacons().iter() {
         // 0x004302FB..0x00430309: a record with no label draws no box.
         if beacon.label().is_empty()
             || !crate::app::match_runtime::beacons::visible_to_player(
@@ -173,7 +173,7 @@ pub(crate) fn instances(
         };
         let rgb = crate::app::input::messages::player_line_rgb(
             &match_state.sim_runtime,
-            &match_state.match_presentation.house_color_map,
+            match_state.match_presentation.house_color_map(),
             rules,
             owner,
         )

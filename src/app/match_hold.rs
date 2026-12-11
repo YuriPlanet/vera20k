@@ -87,7 +87,7 @@ pub(crate) fn arm(state: &mut crate::app::AppState) {
     if !at_first_frame {
         return;
     }
-    state.match_state.spectate_hold = true;
+    state.match_state.control.set_spectate_hold(true);
     log::info!("Match held at its first frame: the dashboard starts it (vera-match.start)");
 }
 

@@ -1272,10 +1272,14 @@ pub enum LauncherCheckboxId {
     /// superweapon slots in the Left Support Powers bar
     /// (`[VERA] LeftSupportPowerNumbers=`), default off.
     LeftSupportPowerNumbers,
+    /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
+    /// Cheat Panel in offline Skirmish and Campaign. Default off; never
+    /// admitted in online matches or replays.
+    AllowCheats,
 }
 
 impl LauncherCheckboxId {
-    pub const COUNT: usize = Self::LeftSupportPowerNumbers as usize + 1;
+    pub const COUNT: usize = Self::AllowCheats as usize + 1;
 
     /// Whether the box is an experimental feature under `ExperimentalMaster`.
     pub const fn is_experimental(self) -> bool {
@@ -1425,6 +1429,12 @@ pub const ROWS: &[Row] = {
         row!(Gameplay, Checkbox(CustomEndGameScore), "CustomEndGameScore"),
         row!(Gameplay, Checkbox(CustomEndGameMovie), "CustomEndGameMovie"),
         row!(Gameplay, Checkbox(CommanderFeedback), "CommanderFeedback"),
+        row!(
+            Gameplay,
+            Checkbox(AllowCheats),
+            "VERA:SkirmishCheats",
+            "VERA:SkirmishCheatsHelp"
+        ),
         row!(Interface, List(Sidebar), "Sidebar"),
         row!(Interface, List(SidebarColumns), "SidebarColumns"),
         row!(Interface, Checkbox(HdRadar), "HdRadar"),

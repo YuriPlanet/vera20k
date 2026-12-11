@@ -6,30 +6,30 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::PlatformState;
 use crate::app::input::commands::preferred_local_owner_name;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::audio::sfx::SfxPlayer;
 use crate::sim::production;
 use crate::ui::game_screen::GameScreen;
 
 /// The tactical listener shared by inline and frame-tail sound consumption.
-pub(crate) fn sound_listener(
+pub fn sound_listener(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> crate::audio::sfx::SpatialListener {
     let (tactical_width, tactical_height) = crate::app::input::camera::tactical_viewport_size(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     // The listener sits at the battlefield's corner, which a layout may set
@@ -39,7 +39,7 @@ pub(crate) fn sound_listener(
         renderer,
         screen,
         &match_state.input,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     crate::audio::sfx::SpatialListener {
@@ -53,11 +53,11 @@ pub(crate) fn sound_listener(
 
 /// Refresh retained750E20 sources using the same spatial decision owner
 /// as inline delivery, before the common audio pump (including paused frames).
-pub(crate) fn refresh_coordinate_sound_gains(
+pub fn refresh_coordinate_sound_gains(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
@@ -93,10 +93,10 @@ fn shroud_cell_silences(
 
 /// Borrowed process sources and listener for one synchronous sound delivery.
 /// The simulation is supplied only for the duration of `consume`.
-pub(crate) struct SoundPlaybackInputs<'a> {
-    pub(crate) assets: &'a crate::assets::asset_manager::AssetManager,
-    pub(crate) catalog: &'a crate::app::process_assets::ProcessAudioCatalog,
-    pub(crate) listener: crate::audio::sfx::SpatialListener,
+pub struct SoundPlaybackInputs<'a> {
+    pub assets: &'a crate::assets::asset_manager::AssetManager,
+    pub catalog: &'a crate::app::process_assets::ProcessAudioCatalog,
+    pub listener: crate::audio::sfx::SpatialListener,
 }
 
 struct SoundSpatialContext<'a> {
@@ -173,7 +173,7 @@ impl SoundPlaybackInputs<'_> {
 
     /// Foot4DADF0 reaches750D40 before Scatter and later callbacks. Use
     /// that coordinate and the existing handle, including a kept sound.
-    pub(crate) fn update_looping_sound(
+    pub fn update_looping_sound(
         &self,
         sfx: &mut crate::audio::sfx::SfxPlayer,
         sim: crate::sim::world::ClientWorld<'_>,
@@ -193,7 +193,7 @@ impl SoundPlaybackInputs<'_> {
 
     /// Consume ordered requests through the sole SFX owner. Periodic voice,
     /// positional-owner and bomb maintenance stay in the frame-tail drain.
-    pub(crate) fn consume(
+    pub fn consume(
         &self,
         sfx: &mut crate::audio::sfx::SfxPlayer,
         events: &[crate::audio::events::GameSoundEvent],
@@ -421,11 +421,11 @@ impl SoundPlaybackInputs<'_> {
 
 /// Run the power bar's AnimationTick 63FEA0 for each of this pass's Sidebar
 /// Action `visits` ([`super::sidebar_gadgets::sidebar_action_visits`]).
-pub(crate) fn update_power_bar_anim(
+pub fn update_power_bar_anim(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     settings: &RetailOptionsProfile,
     wall_ms: u64,
     visits: u64,
@@ -446,7 +446,7 @@ pub(crate) fn update_power_bar_anim(
     let frame = match_state
         .match_presentation
         .frame(&match_state.sim_runtime);
-    let anim = &mut match_state.match_presentation.power_bar_anim;
+    let anim = match_state.match_presentation.sidebar_mut().power_bar_anim_mut();
     match (
         match_state.sim_runtime.presentation(),
         frame.as_deref(),
@@ -479,7 +479,7 @@ pub(crate) fn update_power_bar_anim(
 
 /// Current Sidebar geometry, shared by ordinary AI and saved NoInit before
 /// its first draw. The retained native band counts are never clamped to it.
-pub(crate) fn power_bar_budget_px(
+pub fn power_bar_budget_px(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -517,8 +517,8 @@ fn radar_availability_sound(
 }
 
 /// Whether the local player's House has the tactical radar.
-pub(crate) fn local_has_radar(
-    match_state: &MatchState,
+pub fn local_has_radar(
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
     crate::app::match_runtime::tactical_queries::local_has_radar_for(
@@ -535,7 +535,7 @@ pub(crate) fn local_has_radar(
 /// one-shot comes back for the caller to play in its own sound order. The
 /// housing's equality guard (`0x00656DF8..0x00656E02`) returns nothing for
 /// an availability already delivered.
-pub(crate) fn set_tactical_radar(
+pub fn set_tactical_radar(
     has_radar: &mut bool,
     radar_anim: Option<&mut crate::render::radar::anim::RadarAnimState>,
     sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
@@ -553,8 +553,8 @@ pub(crate) fn set_tactical_radar(
 /// [`set_tactical_radar`] on the app's own owners, with the cue queued for
 /// the pass's sound drain: a threaded frame's recorded change, and a
 /// watcher's new view, whose House's radar no House update reports.
-pub(crate) fn set_local_tactical_radar(
-    match_state: &mut MatchState,
+pub fn set_local_tactical_radar(
+    match_state: &mut PresentationMatchMut<'_>,
     sfx_player: &mut Option<SfxPlayer>,
     available: bool,
 ) {
@@ -563,14 +563,15 @@ pub(crate) fn set_local_tactical_radar(
     };
     let available = available || rt.simulation.session().replay_observer();
     let presentation = &mut match_state.match_presentation;
+    let (has_radar, radar_anim) = presentation.radar_mut().tactical_radar_parts_mut();
     if let Some(sound) = set_tactical_radar(
-        &mut presentation.has_radar,
-        presentation.radar_anim.as_mut(),
+        has_radar,
+        radar_anim,
         sfx_player.as_mut(),
         &rt.resources.rules,
         available,
     ) {
-        match_state.match_audio.sound_events.push(sound);
+        match_state.match_audio.sound_events_mut().push(sound);
     }
 }
 
@@ -593,11 +594,11 @@ pub(crate) fn set_local_tactical_radar(
 /// and `SpatialListener::view_extent` converts the rect into the world frame
 /// the positions already use — see that method for why the world frame is the
 /// side that is scaled.
-pub(crate) fn drain_sound_events(
+pub fn drain_sound_events(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
@@ -616,11 +617,11 @@ pub(crate) fn drain_sound_events(
 
 /// Admit pending input effects before the frame's derived voice-interest
 /// view. This does not redrive positional owners.
-pub(crate) fn drain_pending_sound_events(
+pub fn drain_pending_sound_events(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
@@ -641,7 +642,7 @@ fn drain_sound_events_inner(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &mut MatchState,
+    match_state: &mut PresentationMatchMut<'_>,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
@@ -649,14 +650,14 @@ fn drain_sound_events_inner(
 ) {
     use crate::audio::sfx::{SpatialSource, spatial_gain};
 
-    let events = match_state.match_audio.sound_events.drain();
-    let listener = sound_listener(platform, renderer, screen, match_state, settings);
-    let local_owner = preferred_local_owner_name(&match_state.sim_runtime);
+    let events = match_state.match_audio.sound_events_mut().drain();
+    let listener = sound_listener(platform, renderer, screen, match_state.as_view(), settings);
+    let local_owner = preferred_local_owner_name(match_state.sim_runtime);
     // The bombs' and owners' coordinates are the frame's
     // (`presentation::frame`).
     match_state
         .match_presentation
-        .ensure_frame(&mut match_state.sim_runtime);
+        .ensure_frame(match_state.sim_runtime);
     let runtime = match_state.sim_runtime.presentation();
     let sim = runtime.map(|rt| rt.simulation.client_world());
     // The queue's sounds name the match rules' table: every producer runs

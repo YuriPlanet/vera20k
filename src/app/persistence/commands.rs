@@ -275,7 +275,7 @@ fn prepare_save<'a>(
         .runtime()
         .ok_or(SaveCommandError::MissingSimulation)?;
     let map_hash = match_state
-        .loaded_map_hash
+        .map_meta.hash()
         .ok_or(SaveCommandError::MissingMapHash)?;
     let sim = &runtime.simulation;
     let now = crate::util::time::SystemTime::now()
@@ -284,14 +284,13 @@ fn prepare_save<'a>(
         .unwrap_or(0);
     let mut sinking_waterlines = match_state
         .match_presentation
-        .sinking_waterlines
-        .borrow()
+        .sinking_waterlines()
         .saved();
     sinking_waterlines.retain(|(id, _)| sim.entities().contains(*id));
     let presentation = &match_state.match_presentation;
-    let active_tab = saved_active_tab(presentation.active_sidebar_tab);
+    let active_tab = saved_active_tab(presentation.sidebar().active_tab());
     let sidebar_order = presentation
-        .sidebar_projection
+        .sidebar().projection()
         .model
         .saved_order()
         .map(|order| order.with_active_tab(active_tab));
@@ -300,7 +299,7 @@ fn prepare_save<'a>(
         renderer,
         screen,
         &match_state.input,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let rules_owner = rules_owner.ok_or(SaveCommandError::MissingResources("process rules"))?;
@@ -317,29 +316,27 @@ fn prepare_save<'a>(
         .ok_or(SaveCommandError::MissingResources("terrain template"))?
         .capture_saved_template()?;
     let source = match_state
-        .loaded_map_source
-        .as_ref()
+        .map_meta.source()
         .ok_or(SaveCommandError::MissingResources("map source"))?;
     let presentation = &match_state.match_presentation;
     let mut local_view = match_state.input.capture_saved_local_view(
         sim,
         &runtime.resources.rules,
-        &presentation.sidebar_gadget_state,
+        presentation.sidebar().gadgets(),
     )?;
-    local_view.set_power_bar(presentation.power_bar_anim.saved());
+    local_view.set_power_bar(presentation.sidebar().power_bar_anim().saved());
     local_view.set_radar_housing(
         presentation
-            .radar_anim
-            .as_ref()
+            .radar().radar_anim()
             .map(crate::render::radar::anim::RadarAnimState::saved_housing),
     );
     local_view.set_credits_counter(match_state.local_player_owner().and_then(|owner| {
         presentation
-            .sidebar_projection
+            .sidebar().projection()
             .model
             .saved_credits_counter(owner)
     }));
-    local_view.set_radar_events(presentation.minimap.as_ref().map_or_else(
+    local_view.set_radar_events(presentation.radar().minimap().map_or_else(
         Default::default,
         crate::render::radar::minimap::MinimapRenderer::saved_radar_events,
     ));
@@ -349,22 +346,22 @@ fn prepare_save<'a>(
             diag,
             match_state.sim_runtime.committed_tick(),
         ),
-        presentation.power_bar_anim,
+        presentation.sidebar().power_bar_anim(),
     );
     let map = crate::sim::snapshot::scenario_resources::SavedMapMetadata::capture(
         map_hash,
         source,
-        &match_state.map_basic,
-        &match_state.map_ranking,
+        match_state.map_meta.basic(),
+        match_state.map_meta.ranking(),
         &match_state.campaign_names,
-        &presentation.terrain_objects,
-        &presentation.house_roster,
-        &presentation.house_color_map,
-        presentation.lighting.saved_config(),
+        presentation.map_view().terrain_objects(),
+        presentation.colors().house_roster(),
+        presentation.house_color_map(),
+        presentation.effects().lighting().saved_config(),
         0, // Patched from the authoritative clock at the actual save boundary.
         match_state.session.local_player_name(),
         audio.theme.saved_slots(),
-        presentation.radar_movies.scenario_hold(),
+        presentation.radar().radar_movies().scenario_hold(),
     )
     // Save_Game's VocClass::SaveStaticSounds (`0x00751620`): the map's
     // retained coordinate sounds, so a load can restart its ambient loops.
@@ -391,7 +388,7 @@ fn prepare_save<'a>(
         sanitized,
         timestamp: now,
         sinking_waterlines,
-        lighting: presentation.lighting.clone(),
+        lighting: presentation.effects().lighting().clone(),
         sidebar_order,
         tactical_view,
         local_view,
@@ -552,53 +549,19 @@ pub(crate) fn poll_autosave(
         .mark_saved(crate::util::time::Instant::now(), frame);
 }
 
-/// The GameSpeed part of `OptionsClass__ApplyFromInGameDialog @ 0x004E1DE0`:
-/// in a match, the accepted `in_game_options.game_speed` becomes the local
-/// house's speed event, and the frame pacer reads the simulation's speed once
-/// that executes. The in-game menu's Game Controls page applies its slider
-/// through this too.
-pub(crate) fn apply_in_game_speed(match_state: &mut crate::app::match_runtime::state::MatchState) {
-    if match_state.sim_runtime.is_installed() {
-        let owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
-        let speed = u8::try_from(match_state.match_presentation.in_game_options.game_speed).ok();
-        let command = speed.and_then(|speed| {
-            super::options::in_game_speed_command(
-                &match_state.sim_runtime.runtime().unwrap().simulation,
-                speed,
-            )
-        });
-        if let Some(command) = command
-            && owner
-                .as_deref()
-                .and_then(|owner| match_state.try_schedule_command(owner, command))
-                .is_none()
-        {
-            log::warn!(
-                "In-game Options could not queue GameSpeed={} for the local house",
-                match_state.match_presentation.in_game_options.game_speed
-            );
-        }
-        // Native network Options retains the old speed when its OutList
-        // insertion fails. Reflect only the accepted pending/current value.
-        crate::app::loading::transitions::sync_in_game_options_speed_from_sim(match_state);
-    }
-}
-
 /// Called before ordinary frame service; the retained browser owns failure UI.
 pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     let mut pending = state.persistence.pending_load.take()?;
     let Some(path) = pending.advance(|| {
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         match crate::app::loading::pump::present_saved_game_loading(
             &mut state.platform,
             &mut state.renderer,
             &mut state.shell_art,
             &mut state.frontend,
-            &state.movie_player,
-            &state.movies,
             &state.dialogs,
             &state.shell_layout,
             &mut state.match_state,
@@ -623,26 +586,22 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
         state.platform.window.request_redraw();
         return Some(presented);
     };
-    let from_menu = state.frontend.screen == crate::ui::game_screen::GameScreen::MainMenu;
-    let from_browser = state
-        .match_state
-        .match_presentation
-        .saved_game_browser
-        .is_some();
+    let from_menu = *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu;
+    let from_browser = state.match_state.menus.saved_game_browser().is_some();
     let result = restore_save_file(state, path);
     if from_menu {
-        crate::app::App::finish_load_saved_game_from_menu(
-            &state.frontend.screen,
+        crate::app::shell_load_saved_game::finish_load_saved_game_from_menu(
+            state.frontend.chrome.screen(),
             &mut state.saved_games,
-            &mut state.match_state.match_presentation,
+            &mut state.match_state.menus,
             &state.strings,
             path,
             result,
         );
     } else if from_browser {
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         crate::app::App::finish_saved_game_load(
             &mut state.platform,
@@ -682,16 +641,14 @@ pub(crate) fn try_load_save_file(
     path: &Path,
 ) -> Result<(), crate::app::persistence::PreparedLoadError> {
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     if let Err(error) = crate::app::loading::pump::present_saved_game_loading(
         &mut state.platform,
         &mut state.renderer,
         &mut state.shell_art,
         &mut state.frontend,
-        &state.movie_player,
-        &state.movies,
         &state.dialogs,
         &state.shell_layout,
         &mut state.match_state,
@@ -725,13 +682,13 @@ fn restore_save_file(
         wall_ms,
     );
     crate::app::chrono_screen::retire(
-        &state.frontend.screen,
-        &mut state.match_state,
+        state.frontend.chrome.screen(),
+        &mut state.match_state.presentation_mut(),
         &mut state.audio,
         wall_ms,
     );
     use crate::app::persistence::{PreparedLoadError, PreparedSavedGame, SavedGamePreparationView};
-    let from_menu = state.frontend.screen == crate::ui::game_screen::GameScreen::MainMenu;
+    let from_menu = *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu;
     let Some(mut assets) = state.process_assets.lease_for_loading() else {
         return Err(PreparedLoadError::Resources(
             "retail assets are unavailable".into(),
@@ -758,7 +715,7 @@ fn restore_save_file(
                 frontend_main: state.random.main(),
                 rules_owner,
                 tile_cache: &state.process_assets.tile_variant_selector_cache,
-                lighting: &state.match_state.match_presentation.lighting,
+                lighting: state.match_state.match_presentation.effects().lighting(),
                 load_clock: &load_clock,
             },
             &mut assets,
@@ -768,7 +725,7 @@ fn restore_save_file(
             state
                 .match_state
                 .match_presentation
-                .in_game_options
+                .in_game_options()
                 .detail_level,
         )
     })();

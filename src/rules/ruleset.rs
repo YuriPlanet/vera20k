@@ -53,14 +53,14 @@ mod lookup;
 pub mod sections;
 pub mod sound_names;
 
+pub use general::DEFAULT_MISSING_CAMEO;
 pub use general::GeneralRules;
+pub(crate) use general::default_missing_cameo;
 pub use general::{
     DEFAULT_AMBIENT_CHANGE_RATE, DEFAULT_AMBIENT_CHANGE_STEP, DEFAULT_MAXIMUM_CHEER_RATE,
     DEFAULT_SURVIVOR_DIVISORS, ambient_change_terms, default_fog_rate, default_shroud_rate,
     read_cliff_back_impassability,
 };
-#[cfg(feature = "phobos")]
-pub use general::{DEFAULT_MISSING_CAMEO, default_missing_cameo};
 pub use sections::{
     BridgeRules, DetailRules, DifficultyRules, ElevationModel, GarrisonRules, GeneralBuildingTypes,
     ParadropList, PrismSupportRules, ProductionRules, RadiationRules,
@@ -869,6 +869,9 @@ pub struct RuleSet {
     side_extensions: Vec<crate::rules::ares_side_extension::AresSideExtension>,
     /// Uppercase side identity -> source-order index.
     side_indices: HashMap<String, SideIdx>,
+    /// Phobos `[SOME SIDE] Sidebar.WeedsCounter.*`, in `[Sides]` order: the
+    /// offset and single nullable colour of the sidebar weed total.
+    side_weeds_counter: Vec<crate::rules::phobos_weeds_counter::WeedsCounterSideSettings>,
     /// Phobos `[SOMESIDE] Sidebar.GDIPositions=`, in `[Sides]` order.
     /// The first side defaults to GDI positions; all others default to the
     /// NOD table. Unlike SideExt+88 this is read in stock games too.
@@ -890,8 +893,9 @@ pub struct RuleSet {
     pub power_plant_enhancer: crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals,
     /// Phobos `[CombatDamage]` airburst/splits defaults, consumed by the
     /// projectile emitter's nullable type keys.
-    #[cfg(feature = "phobos")]
     pub phobos_airburst: crate::rules::phobos_airburst::PhobosAirburstGlobals,
+    /// Phobos `[CombatDamage]` shrapnel defaults.
+    pub phobos_globals: crate::rules::phobos_globals::PhobosGlobals,
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` names, in `[Sides]` order.
     side_sw_sidebar_art: Vec<crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt>,
     /// Effective side for each country after `[Sides]` membership and the

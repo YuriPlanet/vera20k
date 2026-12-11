@@ -137,7 +137,7 @@ struct Presented {
 
 fn new_presentation(gpu: &Gpu, scene: &HeadlessScenario, format: wgpu::TextureFormat) -> Presented {
     let overlay_colors = HashMap::new();
-    let overlay_data = crate::app::loading::transitions::build_minimap_overlay_data(
+    let overlay_data = crate::app::presentation::overlay_index::build_minimap_overlay_data(
         &scene.map.overlays,
         &scene.map.terrain_objects,
         Some(scene.runtime.resources.rules.overlay_registry()),

@@ -12,7 +12,7 @@ use crate::sim::timer::CdTimer;
 
 /// One owner for the native process globals, retained across scenario loads.
 #[derive(Debug)]
-pub(crate) struct DetailState {
+pub struct DetailState {
     logic_visits: u32,
     frame_rate: u32,
     total_logic_visits: u32,
@@ -27,7 +27,7 @@ pub(crate) struct DetailState {
 /// Immutable diagnostics; `minimum` is the selected global, not a query of
 /// the mutative hysteresis function.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-pub(crate) struct DetailObservation {
+pub struct DetailObservation {
     frame_rate: u32,
     minimum: u32,
     buffer: u32,
@@ -78,7 +78,7 @@ impl DetailState {
 
     /// Logic55AFB3..55AFD3 increments ABCD40 before the Logic body runs.
     /// A visit counts even when that body exits without committing a frame.
-    pub(crate) fn record_logic_visit(&mut self) {
+    pub fn record_logic_visit(&mut self) {
         self.logic_visits = self.logic_visits.wrapping_add(1);
     }
 
@@ -86,7 +86,7 @@ impl DetailState {
     /// The caller supplies its existing app clock at this boundary, including
     /// passes that did not admit Logic. Native 6C8C40 wraps milliseconds before
     /// shifting; its signed timer consequently retains the clock-wrap delay.
-    pub(crate) fn throttle_tail(&mut self, wall_ms: u64) {
+    pub fn throttle_tail(&mut self, wall_ms: u64) {
         let bucket = ((wall_ms as u32) >> 4) as i32;
         if !self.initialized {
             self.initialized = true;
@@ -108,7 +108,7 @@ impl DetailState {
     }
 
     /// The last published Logic count (ABCD44), without averaging or catch-up.
-    pub(crate) fn frame_rate(&self) -> u32 {
+    pub fn frame_rate(&self) -> u32 {
         self.frame_rate
     }
 
@@ -127,11 +127,11 @@ impl DetailState {
     /// Whether minimum + buffer wraps (signed INI values). Each
     /// [`Self::minimum_frame_rate`] query can then flip the latch, so two
     /// draws with the same inputs need not agree.
-    pub(crate) fn threshold_wraps(&self) -> bool {
+    pub fn threshold_wraps(&self) -> bool {
         self.minimum.checked_add(self.buffer).is_none()
     }
 
-    pub(crate) fn observation(&self) -> DetailObservation {
+    pub fn observation(&self) -> DetailObservation {
         DetailObservation {
             frame_rate: self.frame_rate,
             minimum: self.minimum,

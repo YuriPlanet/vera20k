@@ -474,7 +474,7 @@ impl TacticalCaptureSession {
             radiation_beams: (profile.observe_radiation_beams == Some(true))
                 .then(|| {
                     MapRadiationBeamObservation::capture(
-                        &match_state.match_presentation.radiation_beams,
+                        match_state.match_presentation.effects().radiation_beams(),
                     )
                 })
                 .transpose()?,
@@ -560,7 +560,7 @@ impl TacticalCaptureSession {
         let radiation = (profile.observe_radiation_beams == Some(true))
             .then(|| {
                 MapRadiationBeamObservation::capture(
-                    &match_state.match_presentation.radiation_beams,
+                    match_state.match_presentation.effects().radiation_beams(),
                 )
             })
             .transpose()?;
@@ -689,7 +689,7 @@ impl TacticalCaptureSession {
             ),
             process_assets,
         )?;
-        let unit_atlas = unit_atlas_statistics(match_state.match_presentation.unit_atlas.as_ref())?;
+        let unit_atlas = unit_atlas_statistics(match_state.match_presentation.atlases().unit_atlas())?;
         let sidebar_drawn = output
             .drawn_sidebar_view(&match_state.match_presentation)
             .is_some();
@@ -701,20 +701,33 @@ impl TacticalCaptureSession {
             && !diag.overlays.shows(DebugOverlay::Heightmap)
             && self.focus_violations == 0
             && self.input_violations == 0;
-        let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(
+        let software_cursor_active = crate::app::state::use_software_cursor(
             platform,
-            config,
             renderer,
             shell_art,
             frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
+            settings,
+        );
+        let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(
+            platform,
+            config,
+            renderer,
+            software_cursor_active,
+            frontend.chrome.screen(),
+            &mut match_state.presentation_mut_for_cursor(renderer, frontend.chrome.screen()),
             rules_source,
             shell_rules,
             settings,
         );
         let camera_input_idle = crate::app::input::camera::camera_input_idle(
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &match_state.input,
         );
         let cursor_position = [match_state.input.cursor_x(), match_state.input.cursor_y()];
@@ -767,7 +780,7 @@ impl TacticalCaptureSession {
         );
         let mut render = json!({"ready": ready, "sidebar_view_present": sidebar_drawn,
             "instance_counts": super::super::super::evidence::RenderInstanceCountEvidence::from_counts(output.instance_counts)?,
-            "internal_extent": [renderer.render_width(&frontend.screen), renderer.render_height(&frontend.screen)],
+            "internal_extent": [renderer.render_width(frontend.chrome.screen()), renderer.render_height(frontend.chrome.screen())],
             "surface_extent": [renderer.gpu.config().width, renderer.gpu.config().height],
             "gpu": super::super::super::evidence::GpuAdapterEvidence::from_observation(renderer.gpu.capture_adapter_observation()),
             "unit_atlas": unit_atlas,

@@ -466,12 +466,11 @@ impl App {
 
     pub(super) fn start_spawn_session(state: &mut AppState, request: SpawnRequest) -> Result<()> {
         ensure!(
-            state.frontend.main_menu_shell_error.is_none(),
+            state.frontend.main_menu.shell_error().is_none(),
             "retail assets are unavailable: {}",
             state
                 .frontend
-                .main_menu_shell_error
-                .as_deref()
+                .main_menu.shell_error()
                 .unwrap_or_default()
         );
         request.check_room_read()?;
@@ -559,8 +558,12 @@ impl App {
         }
         state.external_launch.begin(progress);
         state.settings.choose_game_speed(request.game_speed);
-        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-        state.frontend.shell_first_paint_slide = None;
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
+            &mut state.dialogs,
+        );
+        state.frontend.chrome.set_first_paint_slide(None);
         let mut clock = SpawnSeedClock { seed: request.seed };
         match request.game {
             SpawnGame::Skirmish(session) => {
@@ -586,7 +589,7 @@ impl App {
                 let campaign_id = campaign.campaign_id;
                 let startup = campaign.prepare_startup(catalog, request.game_speed, &mut clock)?;
                 state.settings.choose_difficulty(startup.difficulty());
-                state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
+                state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
                 log::info!(
                     "CnCNet campaign: scenario={}, side={}, difficulty={}, client_campaign_id={}",
                     startup.scenario(),
@@ -832,7 +835,11 @@ impl App {
             state.match_state.session.leave_network();
         }
         state.frontend.network_setup_protocol = None;
-        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
+        super::shell_movies_credits::destroy_current_shell_dialog(
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
+            &mut state.dialogs,
+        );
         state.exit.begin_browser_exit();
     }
 
@@ -859,7 +866,7 @@ impl App {
                     .and_then(|value| value.trim().parse().ok())
             });
             let on_score = matches!(
-                state.frontend.screen,
+                state.frontend.chrome.screen(),
                 crate::ui::game_screen::GameScreen::MissionResult { .. }
             );
             if let Some(leave_at) = leave_at {
@@ -916,15 +923,16 @@ impl App {
     fn apply_spawn_action(state: &mut AppState, action: SpawnAction) -> bool {
         use crate::ui::game_screen::GameScreen;
         use crate::ui::shell::abort::{AbortButton, AbortSecondary};
-        match &state.frontend.screen {
+        match &state.frontend.chrome.screen() {
             GameScreen::InGame => {
                 if !state.match_state.sim_runtime.is_installed()
                     || state.match_state.scenario_exit.is_some()
                     || state.match_state.scenario_outcome.is_some()
                     || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                     || crate::app::match_runtime::network_failure::pending(
-                        &state.frontend.screen,
-                        &state.match_state,
+                        state.frontend.chrome.screen(),
+                        state.match_state.control.frame_stopped(),
+                        &state.match_state.sim_runtime,
                     )
                 {
                     return false;
@@ -932,8 +940,8 @@ impl App {
                 // The player's route: open the abort box (its init picks
                 // Observe/Leave from the live match), then press a button.
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 Self::enter_in_game_menu_state(
                     &mut state.platform,
@@ -953,17 +961,17 @@ impl App {
                     &mut state.settings,
                     crate::ui::pause_menu::InGameMenuState::AbortConfirm,
                 );
-                let secondary = state.match_state.match_presentation.abort_secondary;
+                let secondary = state.match_state.menus.abort_secondary();
                 match action {
                     SpawnAction::Leave => {
                         log::info!(
                             "Spawn action: pressing Leave (abort box secondary {secondary:?})"
                         );
                         let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         );
-                        crate::app::input::abort::activate(
+                        crate::app::menus_driver::activate_abort(
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
@@ -986,10 +994,10 @@ impl App {
                     SpawnAction::Resign if secondary == AbortSecondary::Observe => {
                         log::info!("Spawn action: resigning through the abort box's Observe");
                         let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         );
-                        crate::app::input::abort::activate(
+                        crate::app::menus_driver::activate_abort(
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
@@ -1014,8 +1022,8 @@ impl App {
                             "Spawn action: resign unavailable (abort box secondary {secondary:?}); nothing pressed"
                         );
                         let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         );
                         Self::enter_in_game_menu_state(
                             &mut state.platform,
@@ -1042,7 +1050,11 @@ impl App {
             GameScreen::MissionResult { .. } => {
                 if action == SpawnAction::Leave {
                     log::info!("Spawn action: pressing Continue on the score screen");
-                    if Self::score_shell_active(&state.shell_art, &state.frontend) {
+                    if super::shell_main_menu::score_shell_active(
+                        &state.shell_art,
+                        &state.frontend.chrome,
+                        &state.frontend.scores,
+                    ) {
                         Self::leave_shell_dialog(
                             state,
                             crate::app::frontend::shell_transition::ShellSlideKind::Score,

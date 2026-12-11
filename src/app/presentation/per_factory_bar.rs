@@ -42,7 +42,7 @@ const DOUBLE_CLICK_MS: u64 = 400;
 
 /// Retained client state, geometry and drawing lanes of the bottom bar.
 #[derive(Default)]
-pub(crate) struct PerFactoryBarState {
+pub struct PerFactoryBarState {
     layout: BarLayout,
     huds: BarHuds,
     /// Last non-lent factory snapshot, kept for frames whose cache is empty
@@ -75,7 +75,7 @@ impl PerFactoryBarState {
     /// button's release wherever it lands; a release whose press began
     /// elsewhere goes on to its owner. `tab` is the sidebar's, `now` the wall
     /// clock in ms for double clicks.
-    pub(crate) fn press(
+    pub fn press(
         &mut self,
         (x, y): (f32, f32),
         left: bool,
@@ -265,7 +265,7 @@ fn scaled(color: [f32; 3], by: f32) -> [f32; 3] {
 fn bar_slots(parts: &BarParts<'_>) -> Vec<PlayerFactorySlotView> {
     let slots = per_factory::factory_slots(parts.sim);
     if slots.is_empty() && parts.sim.is_lent() && per_factory::is_enabled(parts.sim) {
-        return parts.presentation.per_factory_bar.cached_slots.clone();
+        return parts.presentation.sidebar().per_factory_bar().cached_slots.clone();
     }
     slots
 }
@@ -303,7 +303,7 @@ fn placement(parts: &BarParts<'_>) -> (BarPlacement, Option<BarPlacement>, f32) 
     let scale = frame.scale();
     // Tall enough for a narrow tile's number above its progress column.
     let compact_h = (30.0 * scale).round();
-    let closed = parts.presentation.sidebar_gadget_state.command_bar_closed;
+    let closed = parts.presentation.sidebar().gadgets().command_bar_closed;
     match &parts.command_bar {
         Some((bar, slots)) if !closed && bar.tile_count > 0 => {
             let used = slots.len().min(bar.tile_count);
@@ -362,7 +362,7 @@ fn follow_selection_tab(
     slots: &[PlayerFactorySlotView],
     selected: &[u64],
 ) {
-    let bar = &mut presentation.per_factory_bar;
+    let bar = presentation.sidebar_mut().per_factory_bar_mut();
     if bar.last_selection == selected {
         return;
     }
@@ -375,7 +375,7 @@ fn follow_selection_tab(
         return;
     };
     let tabs = tabs_for_category(first.queue_category, six_tabs);
-    if tabs.contains(&presentation.active_sidebar_tab) {
+    if tabs.contains(&presentation.sidebar().active_tab()) {
         return;
     }
     let Some(view) = current_sidebar_view(presentation) else {
@@ -386,7 +386,7 @@ fn follow_selection_tab(
             .get(tab.tab_index())
             .is_some_and(|button| !button.disabled)
     }) {
-        presentation.active_sidebar_tab = tab;
+        presentation.sidebar_mut().set_active_tab(tab);
     }
 }
 
@@ -426,12 +426,12 @@ fn hovered_cameo_type(presentation: &MatchPresentationState) -> Option<String> {
 fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
     let slots = bar_slots(parts);
     if slots.is_empty() || current_sidebar_view(parts.presentation).is_none() {
-        let bar = &mut parts.presentation.per_factory_bar;
+        let bar = parts.presentation.sidebar_mut().per_factory_bar_mut();
         bar.layout = BarLayout::default();
         bar.cached_slots.clear();
         parts
             .presentation
-            .sidebar_projection
+            .sidebar_mut().projection_mut()
             .model
             .set_factory_scope(Vec::new());
         return;
@@ -449,7 +449,7 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
     });
     let six_tabs = parts.six_tabs;
     follow_selection_tab(parts.presentation, six_tabs, &slots, &selected_order);
-    let tab = parts.presentation.active_sidebar_tab;
+    let tab = parts.presentation.sidebar().active_tab();
     let refs: Vec<&PlayerFactorySlotView> = slots.iter().collect();
     let selected = selected_scope(&refs, &selected_order);
     let categories = [
@@ -467,7 +467,7 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
         .collect();
     parts
         .presentation
-        .sidebar_projection
+        .sidebar_mut().projection_mut()
         .model
         .set_factory_scope(cameo_scope);
 
@@ -536,7 +536,7 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
     let measure = |text: &str| font.text_width(text) as f32;
     let kind_icon =
         parts.tab_arts[tab.tab_index()].map(|art| art.pixel_size[0] / art.pixel_size[1].max(1.0));
-    let bar = &mut parts.presentation.per_factory_bar;
+    let bar = parts.presentation.sidebar_mut().per_factory_bar_mut();
     let key = (tab, scope.clone());
     if bar.scroll_key.as_ref() != Some(&key) {
         bar.scroll = 0;
@@ -988,23 +988,23 @@ pub(crate) fn build_instances(
 ) -> PerFactoryBarInstances {
     refresh_layout(renderer, &mut parts);
 
-    let mut huds = std::mem::take(&mut parts.presentation.per_factory_bar.huds);
+    let mut huds = std::mem::take(&mut parts.presentation.sidebar_mut().per_factory_bar_mut().huds);
     huds.base.begin();
     huds.art.begin();
     huds.cameo.begin();
     huds.over.begin();
     huds.card.begin();
     huds.card_cameo.begin();
-    let layout = &parts.presentation.per_factory_bar.layout;
+    let layout = &parts.presentation.sidebar().per_factory_bar().layout;
     if layout.visible {
         // Screen-fixed UI drawn with `ui_camera_bind_group()` adds back the
         // rounded world camera position that `batch_shader.wgsl` subtracts.
         let camera = [parts.input.camera_x().round(), parts.input.camera_y().round()];
         let font = &renderer.bit_font;
         let six_tabs = parts.six_tabs;
-        let tab = parts.presentation.active_sidebar_tab;
+        let tab = parts.presentation.sidebar().active_tab();
         let presentation = parts.sim.presentation();
-        let status_texts = &parts.presentation.status_texts;
+        let status_texts = parts.presentation.sidebar().status_texts();
         let paint = Paint {
             font,
             camera,
@@ -1012,8 +1012,8 @@ pub(crate) fn build_instances(
             line: font.cell_height(),
             side: parts
                 .extra_side_accent
-                .unwrap_or_else(|| side_color(parts.presentation.sidebar_layout_spec.theme)),
-            atlas: parts.presentation.sidebar_cameo_atlas.as_ref(),
+                .unwrap_or_else(|| side_color(parts.presentation.sidebar_layout_spec().theme)),
+            atlas: parts.presentation.atlases().sidebar_cameo_atlas(),
             tab_art: parts.tab_arts[tab.tab_index()],
             interner: presentation.map(|rt| rt.simulation.interner()),
             ready: &status_texts.ready,
@@ -1076,7 +1076,8 @@ pub(crate) fn build_instances(
             let categories = tab_queue_categories(tab, six_tabs);
             let queued = parts
                 .presentation
-                .per_factory_bar
+                .sidebar()
+                .per_factory_bar()
                 .cached_slots
                 .iter()
                 .find(|slot| {
@@ -1110,7 +1111,7 @@ pub(crate) fn build_instances(
         card_cameo: huds.card_cameo.finish().to_vec(),
         card_text: huds.card.glyphs().copied().collect(),
     };
-    parts.presentation.per_factory_bar.huds = huds;
+    parts.presentation.sidebar_mut().per_factory_bar_mut().huds = huds;
     instances
 }
 
@@ -1948,7 +1949,7 @@ fn draw_tab_badge(
     let Some(view) = current_sidebar_view(presentation) else {
         return;
     };
-    let tab = presentation.active_sidebar_tab;
+    let tab = presentation.sidebar().active_tab();
     let Some(button) = view.tabs.iter().find(|button| button.tab == tab) else {
         return;
     };

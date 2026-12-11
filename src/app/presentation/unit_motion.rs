@@ -268,7 +268,7 @@ impl Picture {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct UnitMotion {
+pub struct UnitMotion {
     presented: Picture,
     /// Last presented anchors by stable id, rebuilt on `commit_presented` /
     /// `clear` so `Layer::Input` pickers read plain coordinates without naming
@@ -280,13 +280,13 @@ pub(crate) struct UnitMotion {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct IntermediateKinds {
-    pub(crate) jumpjet: bool,
-    pub(crate) fly: bool,
-    pub(crate) infantry: bool,
-    pub(crate) ship: bool,
-    pub(crate) hover: bool,
-    pub(crate) shp_drive: bool,
+pub struct IntermediateKinds {
+    pub jumpjet: bool,
+    pub fly: bool,
+    pub infantry: bool,
+    pub ship: bool,
+    pub hover: bool,
+    pub shp_drive: bool,
 }
 
 impl UnitMotion {
@@ -296,7 +296,7 @@ impl UnitMotion {
         self.drawing.get_mut().begin(0, None, 1.0);
     }
 
-    pub(crate) fn begin_draw(&mut self, frame: u32, fraction: Option<f32>, zoom: f32) {
+    pub fn begin_draw(&mut self, frame: u32, fraction: Option<f32>, zoom: f32) {
         self.drawing.get_mut().begin(frame, fraction, zoom);
     }
 
@@ -304,7 +304,7 @@ impl UnitMotion {
         self.drawing.borrow().fraction.is_some()
     }
 
-    pub(crate) fn commit_presented(&mut self) {
+    pub fn commit_presented(&mut self) {
         std::mem::swap(&mut self.presented, self.drawing.get_mut());
         self.painted_anchors.clear();
         self.painted_anchors.reserve(self.presented.units.len());
@@ -317,7 +317,7 @@ impl UnitMotion {
         }
     }
 
-    pub(crate) fn needs_redraw(&self, frame: u32, fraction: Option<f32>) -> bool {
+    pub fn needs_redraw(&self, frame: u32, fraction: Option<f32>) -> bool {
         let fraction = fraction
             .filter(|f| f.is_finite())
             .unwrap_or(1.0)
@@ -332,7 +332,7 @@ impl UnitMotion {
 
     /// Visible units with distinct endpoints on the last intermediate
     /// present, including independent voxel hull and turret turns.
-    pub(crate) fn intermediate_units(&self) -> usize {
+    pub fn intermediate_units(&self) -> usize {
         if self.presented.fraction.is_some_and(|f| f > 0.0 && f < 1.0) {
             self.presented.moving
         } else {
@@ -343,7 +343,7 @@ impl UnitMotion {
     /// For the spawn benchmark. Translation witnesses require a displayed
     /// anchor distinct from both endpoints: a 1 px step at native zoom
     /// often leaves no in-between pixel.
-    pub(crate) fn intermediate_kinds(&self) -> IntermediateKinds {
+    pub fn intermediate_kinds(&self) -> IntermediateKinds {
         let mut kinds = IntermediateKinds::default();
         if self.intermediate_units() != 0 {
             for row in self.presented.units.values() {
@@ -589,7 +589,7 @@ impl UnitMotion {
         self.painted_anchors.get(&id).copied()
     }
 
-    pub(crate) fn painted_anchors(&self) -> &crate::app::types::PaintedAnchors {
+    pub fn painted_anchors(&self) -> &crate::app::types::PaintedAnchors {
         &self.painted_anchors
     }
 }

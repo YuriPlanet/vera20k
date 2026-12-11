@@ -5,7 +5,9 @@
 //! RampBase/ABC1D8 separately supplies the stepped edge. Native reader and
 //! publication evidence lives in tools/rules_oracle/theater_general_reader.*.
 
-use super::*;
+use crate::app::shell_random_map::{
+    PreparedRandomMapGeneration, build_random_map_preview_grid, prepare_random_map_generation,
+};
 use crate::map::map_file::MapCell;
 use crate::map::rmg::build::{GenerationPoint, generate_map_observed};
 use crate::map::rmg::phases::shore::TileBlocks;
@@ -232,7 +234,7 @@ fn generated_connector_uses_native_slope_piece_tileset() {
         })
         .expect("a generated native ramp end survives later stages into the emitted playable map");
     let main_rng = crate::sim::rng::MainRng::new(0x0401_599d);
-    let mut main = crate::app::state::process_main_draws(&main_rng);
+    let mut main = crate::app::process_random::process_main_draws(&main_rng);
     let mut selector = crate::map::tile_variant_selector::TileVariantSelectorCache::default();
     let resolved = build_random_map_preview_grid(
         &generated.map_file,

@@ -22,14 +22,14 @@ const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
 /// A stable release version, `MAJOR.MINOR.PATCH` exactly as the publisher's
 /// tag check accepts it (no leading zeros, at most nine digits each).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Version {
+pub struct Version {
     major: u32,
     minor: u32,
     patch: u32,
 }
 
 impl Version {
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         let mut parts = text.split('.');
         let mut part = || -> Option<u32> {
             let digits = parts.next()?;
@@ -49,9 +49,9 @@ impl Version {
     }
 
     /// This program's version.
-    pub(crate) fn current() -> Self {
-        Self::parse(env!("CARGO_PKG_VERSION"))
-            .expect("Cargo.toml holds a MAJOR.MINOR.PATCH version")
+    pub fn current() -> Self {
+        Self::parse(crate::util::version::GAME_VERSION)
+            .expect("root Cargo.toml holds a MAJOR.MINOR.PATCH version")
     }
 }
 
@@ -66,7 +66,7 @@ impl std::fmt::Display for Version {
 /// image), `macos-x64` (Intel Mac disk image), `linux` (x64 AppImage) or
 /// `linux-arm64` (ARM64 AppImage). Releases before the Intel Mac image have no
 /// `macos-x64` installer, and those before the ARM64 AppImage no `linux-arm64` one.
-pub(crate) fn platform() -> Option<&'static str> {
+pub fn platform() -> Option<&'static str> {
     if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         Some("windows")
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -129,7 +129,7 @@ fn header(manifest: &[u8]) -> Result<(Header, Version)> {
 }
 
 /// The unverified version and tag `latest.json` names.
-pub(crate) fn pointer(latest: &[u8]) -> Result<(Version, String)> {
+pub fn pointer(latest: &[u8]) -> Result<(Version, String)> {
     let (header, version) = header(latest).context("latest.json is not valid")?;
     Ok((version, header.tag))
 }
@@ -150,7 +150,7 @@ struct ManifestFile {
 
 /// One platform's installer in a verified release.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Release {
+pub struct Release {
     pub version: Version,
     /// The object key below the download base, `releases/<tag>/<name>`.
     pub key: String,
@@ -164,7 +164,7 @@ pub(crate) struct Release {
 
 /// What this program can do about a newer release.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Offer {
+pub enum Offer {
     /// Install this platform's installer.
     Update(Release),
     /// It needs a newer updater: point the player to vera20k.org.
@@ -181,7 +181,7 @@ pub(crate) enum Offer {
 }
 
 impl Offer {
-    pub(crate) fn version(&self) -> Version {
+    pub fn version(&self) -> Version {
         match self {
             Self::Update(release) => release.version,
             Self::Manual { version, .. } | Self::NewKey { version } => *version,
@@ -193,7 +193,7 @@ impl Offer {
 /// (base64), an Ed25519 signature of exactly these bytes. Signed by
 /// `public_key`, it is the release's installer, or [`Offer::Manual`] when it
 /// needs a newer updater; signed by the key it names, [`Offer::NewKey`].
-pub(crate) fn offer(
+pub fn offer(
     manifest: &[u8],
     signature: &[u8],
     public_key: &[u8; 32],
@@ -269,7 +269,7 @@ fn release(
 }
 
 /// A base64 Ed25519 public key, as `update-key.pub` holds it.
-pub(crate) fn decode_key(text: &str) -> Option<[u8; 32]> {
+pub fn decode_key(text: &str) -> Option<[u8; 32]> {
     base64::engine::general_purpose::STANDARD
         .decode(text.trim())
         .ok()?
@@ -278,7 +278,7 @@ pub(crate) fn decode_key(text: &str) -> Option<[u8; 32]> {
 }
 
 /// Where the publisher stores one version's files below the download base.
-pub(crate) fn release_folder(version: Version) -> String {
+pub fn release_folder(version: Version) -> String {
     format!("releases/v{version}")
 }
 
@@ -299,7 +299,7 @@ fn decode_sha256(text: &str) -> Option<[u8; 32]> {
     Some(digest)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 
@@ -407,5 +407,25 @@ mod tests {
         ] {
             assert_eq!(Version::parse(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn current_version_matches_game_package_version_for_update_comparisons() {
+        let current = Version::current();
+        assert_eq!(current.to_string(), crate::util::version::GAME_VERSION);
+        let equal = Version::parse(crate::util::version::GAME_VERSION).unwrap();
+        let older = Version {
+            major: 0,
+            minor: 0,
+            patch: 1,
+        };
+        let newer = Version {
+            major: current.major,
+            minor: current.minor,
+            patch: current.patch + 1,
+        };
+        assert!(equal <= current);
+        assert!(older <= current);
+        assert!(newer > current);
     }
 }

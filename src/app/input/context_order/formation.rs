@@ -116,7 +116,7 @@ pub fn queue_formation_line(
         input.selection_order(),
         input.selection_order_pending(),
     );
-    if input.planning.active() {
+    if input.planning().active() {
         return false;
     }
     let (queued, speaker_id) = {
@@ -240,7 +240,7 @@ pub fn toggle_formation_lock(
             rt.resources.rules.ares(),
         );
         let ids: Vec<u64> = units.iter().map(|&(id, _)| id).collect();
-        let locks = &mut input.formation_locks;
+        let locks = input.formation_locks_mut();
         locks.retain(|id| sim.entities().get(id).is_some());
         let locked = if locks.is_one_formation(&ids) {
             locks.unlock(&ids);

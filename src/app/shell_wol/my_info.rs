@@ -18,7 +18,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::wol_profile::WolPersona;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -146,7 +146,7 @@ pub(super) fn open(
         colors,
     };
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     dialogs.reset_to(DIALOG);
     let Some(root) = sync(dialogs, renderer) else {
         return;
@@ -427,8 +427,8 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),

@@ -264,7 +264,7 @@ pub fn key_edge(
 ) -> bool {
     let planning = resolution == HotkeyResolution::Command(HotkeyCommand::PlanningMode);
     let Some(active) = input
-        .planning
+        .planning_mut()
         .key_transition(planning, key, edge.is_pressed(), repeat)
     else {
         return false;
@@ -290,7 +290,7 @@ pub fn toggle(
     strings: &Strings,
     button: bool,
 ) {
-    let active = !input.planning.active();
+    let active = !input.planning().active();
     set_active(input, bus, match_audio, strings, active, Some(button));
 }
 
@@ -413,11 +413,11 @@ pub fn append_output(
         return;
     }
     if frame_pass {
-        input.planning.frame_pass_message = Some(message);
+        input.planning_mut().frame_pass_message = Some(message);
     } else {
         let rules = ctx.rules;
         refuse_with(
-            &mut input.planning,
+            input.planning_mut(),
             ctx,
             rules,
             match_audio,
@@ -438,17 +438,17 @@ pub fn append_output(
 /// the beacon is deselected too. Frequency: rare.
 pub fn frame_pass(ctx: &mut SelectionCtx<'_>, strings: &Strings, sounds: &mut UiSounds) {
     let empty = selected_planning_actors(ctx.input, ctx.bus.sim_runtime, ctx.bus.rules()).is_empty();
-    if let Some(message) = ctx.input.planning.begin_frame_pass(empty) {
+    if let Some(message) = ctx.input.planning_mut().begin_frame_pass(empty) {
         crate::app::input::dispatch::unselect_all(ctx, sounds);
         refuse_bus(
-            &mut ctx.input.planning,
+            ctx.input.planning_mut(),
             &mut ctx.bus,
             ctx.match_audio,
             strings,
             PlanningRefusal::Append(message),
         );
     }
-    ctx.input.planning.end_frame_pass();
+    ctx.input.planning_mut().end_frame_pass();
 }
 
 /// 0x0063A120/0x0063A1B0's help: a silent 730A90 post with duration 1E0,
@@ -469,14 +469,14 @@ pub fn release_on_focus_change(
     match_audio: &mut MatchAudioState,
     strings: &Strings,
 ) {
-    input.planning.key = None;
+    input.planning_mut().key = None;
     set_active(input, bus, match_audio, strings, false, None);
 }
 
 fn ui_sound(match_audio: &mut MatchAudioState, sound: Option<crate::rules::ruleset::SoundName>) {
     if let Some(sound_id) = sound {
         match_audio
-            .sound_events
+            .sound_events_mut()
             .push(GameSoundEvent::UiSound { sound_id });
     }
 }
@@ -498,14 +498,15 @@ fn set_active(
         .is_some_and(|rt| rt.simulation.local_player_defeated());
     let shell_rules = bus.message_env.shell_rules;
     let rt = bus.sim_runtime.write_sim(SimWrite::Command);
-    let command = input.planning.set_active(
+    let (planning, selection_state) = input.planning_and_selection_mut();
+    let command = planning.set_active(
         active,
         rt.as_ref().map(|rt| rt.simulation.client_world()),
         rt.as_ref()
             .map(|rt| &rt.resources.rules)
             .or(shell_rules.rules()),
-        &mut input.selection_state,
-        &mut match_audio.sound_events,
+        selection_state,
+        match_audio.sound_events_mut(),
     );
     if let (Some(rt), Some(command)) = (rt, command) {
         rt.simulation.issue_local_command(command);
@@ -513,7 +514,7 @@ fn set_active(
     if let Some(button) = intro_source
         && !defeated
     {
-        let message = input.planning.intro(button, active);
+        let message = input.planning_mut().intro(button, active);
         post_help(bus, strings, message);
     }
 }
@@ -542,7 +543,7 @@ pub fn queue_orders(
     match result {
         Ok(_) => true,
         Err(refusal) => {
-            refuse_bus(&mut input.planning, bus, match_audio, strings, refusal);
+            refuse_bus(input.planning_mut(), bus, match_audio, strings, refusal);
             false
         }
     }
@@ -635,7 +636,7 @@ pub fn hover_node(
     rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
-    if let Some(held) = input.planning.right_hover {
+    if let Some(held) = input.planning().right_hover {
         // Planning nodes are not objects: the presentation copy keeps them.
         let sim = &sim_runtime.runtime()?.simulation;
         return held.filter(|&node| sim.planning_node_exists(node));
@@ -665,7 +666,7 @@ fn live_hover_node(
 ) -> Option<u64> {
     crate::app::match_runtime::sim_host::home_answer(
         sim_runtime,
-        &input.planning.hover_seen,
+        &input.planning().hover_seen,
         || {
             find_hover_node(
                 platform,
@@ -725,7 +726,7 @@ pub fn node_at_cursor(
     rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
-    if input.planning.right_hover.is_some() {
+    if input.planning().right_hover.is_some() {
         return None;
     }
     live_hover_node(
@@ -775,7 +776,7 @@ pub fn refuse_press_at_cursor(
         return false;
     };
     refuse_bus(
-        &mut input.planning,
+        input.planning_mut(),
         bus,
         match_audio,
         strings,
@@ -793,7 +794,7 @@ pub fn hover_native_screen(
     sidebar_layout_spec: &SidebarChromeLayoutSpec,
     settings: &RetailOptionsProfile,
 ) -> Option<[i32; 2]> {
-    if !input.planning.active() {
+    if !input.planning().active() {
         return None;
     }
     if !crate::app::input::camera::cursor_over_battlefield(
@@ -876,7 +877,7 @@ pub fn connect_at_cursor(
         });
     };
     if selected.is_empty() {
-        let message = input.planning.retain_clicked_node(node);
+        let message = input.planning_mut().retain_clicked_node(node);
         post_help(bus, strings, message);
         return true;
     }
@@ -896,7 +897,7 @@ pub fn connect_at_cursor(
             collected |= !rt.simulation.session().has_custom_control_grants();
         }
     }
-    if collected && input.planning.admit_help(3, 1) {
+    if collected && input.planning_mut().admit_help(3, 1) {
         post_help(bus, strings, Some("MSG:PlanningModeLoopHelp"));
     }
     true
@@ -907,7 +908,7 @@ pub fn connect_at_cursor(
 /// (Planning__QueueNodeDeleteEvent 0x00637D00); false without one, where
 /// Delete turns to the selected beacon (0x00731A24).
 pub fn delete_highlighted(input: &MatchInputState, sim_runtime: &mut SimHost) -> bool {
-    let Some(node) = input.planning.highlighted_node else {
+    let Some(node) = input.planning().highlighted_node else {
         return false;
     };
     let Some(rt) = sim_runtime.write_sim(SimWrite::Command) else {
@@ -961,7 +962,7 @@ pub fn right_press(
     );
     let empty = selected_planning_actors(input, sim_runtime, rules).is_empty();
     let point = tactical_point(input);
-    input.planning.right_press(hover, empty, point);
+    input.planning_mut().right_press(hover, empty, point);
 }
 
 /// 0x0063AB00, called on every tactical right release (0x0069338A) before
@@ -973,7 +974,7 @@ pub fn right_release(
 ) {
     let empty = selected_planning_actors(input, sim_runtime, rules).is_empty();
     let point = tactical_point(input);
-    input.planning.right_release(empty, point);
+    input.planning_mut().right_release(empty, point);
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

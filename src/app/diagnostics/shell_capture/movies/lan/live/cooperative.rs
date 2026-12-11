@@ -149,7 +149,7 @@ impl CooperativeRun {
                     && state
                         .frontend
                         .skirmish_shell_state
-                        .choose_map_modal
+                        .choose_map_modal()
                         .as_ref()
                         .is_some_and(|modal| modal.statics.is_terminal()) =>
             {
@@ -329,8 +329,7 @@ impl CooperativeRun {
                 );
                 let page = state
                     .frontend
-                    .coop_score_page
-                    .as_ref()
+                    .scores.coop_score_page()
                     .context("BC6 page")?;
                 let rows = page
                     .model
@@ -395,7 +394,7 @@ impl CooperativeRun {
                 }
             }
             CoopPhase::AwaitNext => {
-                if state.frontend.screen != GameScreen::InGame {
+                if *state.frontend.chrome.screen() != GameScreen::InGame {
                     return Ok(());
                 }
                 ensure!(
@@ -426,7 +425,7 @@ impl CooperativeRun {
             }
             CoopPhase::AwaitCampaignEnd => {
                 use crate::ui::campaign_score_shell::{CAMPAIGN_END_NAME, CampaignScoreDialog};
-                let Some(page) = state.frontend.campaign_score_page.as_ref() else {
+                let Some(page) = state.frontend.scores.campaign_score_page() else {
                     return Ok(());
                 };
                 ensure!(
@@ -440,7 +439,7 @@ impl CooperativeRun {
                 }
                 ensure!(
                     state.match_state.live_network.is_none()
-                        && state.frontend.coop_score_page.is_none(),
+                        && state.frontend.scores.coop_score_page().is_none(),
                     "0xBC7 opened while BC6 or the match was still open"
                 );
                 self.campaign_end = Some(json!({"render_frame":frame,
@@ -466,7 +465,7 @@ impl CooperativeRun {
                 let continue_button = page_layout.control_rect(page.dialog.continue_button());
                 set_window_pointer_to_rect_center(
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.match_state.input,
                     continue_button.unwrap_or_default(),
                 );
@@ -490,8 +489,8 @@ impl CooperativeRun {
                 self.phase = CoopPhase::AwaitShell;
             }
             CoopPhase::AwaitShell => {
-                if state.frontend.screen != GameScreen::MainMenu
-                    || state.frontend.campaign_score_page.is_some()
+                if *state.frontend.chrome.screen() != GameScreen::MainMenu
+                    || state.frontend.scores.campaign_score_page().is_some()
                 {
                     return Ok(());
                 }
@@ -500,7 +499,7 @@ impl CooperativeRun {
             }
             CoopPhase::Retry => {
                 ensure!(
-                    state.frontend.screen == GameScreen::InGame,
+                    *state.frontend.chrome.screen() == GameScreen::InGame,
                     "the mission after BC6 left gameplay"
                 );
                 if committed_frame(&state.match_state.sim_runtime)?
@@ -549,15 +548,15 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
             .with_context(|| format!("BC6 control {control:#06x}"))?;
     set_window_pointer_to_rect_center(
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &mut state.match_state.input,
         rect,
     );
     let mut sounds = UiSounds::default();
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -575,8 +574,8 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),

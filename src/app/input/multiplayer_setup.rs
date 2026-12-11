@@ -416,9 +416,9 @@ pub(crate) fn ime_chat_rect(
     strings: &Strings,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<crate::ui::shell::geom::RectPx> {
-    let routed = frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-        && frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup
-        && frontend.skirmish_shell_state.choose_map_modal.is_none()
+    let routed = *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
+        && frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::NetworkSetup
+        && frontend.skirmish_shell_state.choose_map_modal().is_none()
         && !shell_transition::blocks_shell_input(frontend, exit)
         && room_takes_keys(
             renderer,
@@ -477,8 +477,8 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
         let key = code.and_then(|code| crate::ui::shell::controller::gui_key(code, false));
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -505,8 +505,8 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -674,12 +674,12 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
         return;
     }
     let mut sounds = UiSounds::default();
-    let events = App::shell_page_events(&mut state.dialogs, &mut sounds, false);
+    let events = crate::app::shell_main_menu::shell_page_events(&mut state.dialogs, &mut sounds, false);
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -715,8 +715,8 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -838,8 +838,8 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -852,8 +852,8 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -930,8 +930,8 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -944,8 +944,8 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -993,7 +993,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
             )
             && crate::app::frontend::preview_zoom::press_on_box(
                 &state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.skirmish_aux,
                 &mut state.dialogs,
                 &state.match_state.input,
                 over_preview,
@@ -1027,8 +1027,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -1071,8 +1071,8 @@ pub(crate) fn wheel(state: &mut AppState, lines: f32) -> bool {
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),

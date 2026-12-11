@@ -563,27 +563,51 @@
       "ai": true,
       "human": false
     },
+    "en/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
+      "updated": "2026-12-11T10:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "5ff528ca3b2b20578fad9a53e1998becef5b9b34ccd91cf119fd78acb2569a76",
+      "updated": "2026-12-11T10:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-custom-wake.md": {
+      "status": "ok",
+      "note": "AI review: Phobos wake hooks, nullable fallbacks, stock and Phobos-off paths, and VERA wake tests checked",
+      "hash": "9fa1347ad3cdbb6a6e63c09d97f0b0d6c8348ca65dd11fb454397e2dc7d3498a",
+      "updated": "2026-12-11T10:10:00Z",
+      "ai": true,
+      "human": false
+    },
     "en/phobos-alternate-flh.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked; residuals list the AlternateFLH6+ and Phobos-off sixth-port gaps",
-      "hash": "a6070740ea9c7833d5d76cc12c972715b691427a64d1cba8afb95b29f004b688",
-      "updated": "2026-12-10T20:36:48Z",
+      "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
+      "hash": "6c750ac78afa1f26e19997d320ec33ec08257708c447223df5456ff6444f127b",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-alternate-flh.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked; residuals list the AlternateFLH6+ and Phobos-off sixth-port gaps",
-      "hash": "3e4a3313461ab5f58892b06ebf9a526ad2b9580516ff1d051be45df1576f02e4",
-      "updated": "2026-12-10T20:36:48Z",
+      "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
+      "hash": "88d3ab6c81ff82609c083030cc1d94806af1713fdecd725ac4b773a1320460a9",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-alternate-flh.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked; residuals list the AlternateFLH6+ and Phobos-off sixth-port gaps",
-      "hash": "dd26bdbab224246b02d9b119fbbe2d554364cebebda4f6636e6c0c6174e33b2c",
-      "updated": "2026-12-10T20:36:48Z",
+      "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
+      "hash": "82c74c2a7b9698dd34268e319bb3496f597bdbab8ea2a6d255b6e217093e563a",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     },

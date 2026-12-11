@@ -16,7 +16,7 @@ use crate::app::lan_service::{
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
-use crate::app::shell_main_menu::{ClientStep, ServiceStep};
+use crate::app::online_steps::{ClientStep, ServiceStep};
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
 use crate::net::lan_messages::{
@@ -101,8 +101,8 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
         Err(error) => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -132,8 +132,8 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
         );
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -263,13 +263,13 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     #[cfg(target_os = "android")]
     if mode == Some(SessionMode::Lan)
         && state.match_state.live_network.is_none()
-        && state.frontend.shell_route == crate::app::shell_route::ShellRoute::LanLobby
+        && state.frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::LanLobby
         && crate::util::lan_network::take_changed()
     {
         let mut sounds = UiSounds::default();
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         reopen_lobby_on_new_network(
             &state.platform,
@@ -288,8 +288,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -341,7 +341,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                 &incoming.payload,
                 state.match_state.live_network.is_some(),
                 crate::app::loading::pump::network_loading_active(
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.loading,
                 ),
             ) {
@@ -373,8 +373,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     // the endpoint/challenge must survive until its cleanup receipt/drain.
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     lobby::drain_requests(
         &state.renderer,
@@ -393,8 +393,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -408,8 +408,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     let departed = move |state: &mut AppState, service_ok: bool| {
         let mut sounds = UiSounds::default();
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         let steps = advance_departure(
             &state.renderer,
@@ -429,8 +429,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -753,8 +753,8 @@ fn receive(
         if state.match_state.live_network.is_some() && state.match_state.sim_runtime.is_installed()
         {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             let mode = state.match_state.session_mode();
             let rules = crate::app::shell_rules::active_rules(
@@ -763,7 +763,7 @@ fn receive(
                 state.match_state.sim_runtime.rules(),
             );
             out.beacon = Some(crate::app::match_runtime::beacons::receive(
-                &mut state.match_state.match_presentation.beacons,
+                state.match_state.match_presentation.beacons_mut(),
                 &state.match_state.sim_runtime,
                 &mut state.match_state.session,
                 &mut state.match_state.match_audio,
@@ -775,7 +775,7 @@ fn receive(
         return Ok(());
     }
     let message = LanMessage::decode(&incoming.payload)?;
-    if crate::app::loading::pump::network_loading_active(&state.frontend.screen, &state.loading)
+    if crate::app::loading::pump::network_loading_active(state.frontend.chrome.screen(), &state.loading)
         && let Some(departed) = state.match_state.lan_service.as_ref().and_then(|service| {
             service
                 .loading_departure_source(&state.match_state.session, incoming.source, &message)
@@ -836,8 +836,8 @@ fn receive(
             );
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             crate::app::input_driver::chat_receive_packet(
                 &state.platform,
@@ -856,8 +856,8 @@ fn receive(
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -884,7 +884,7 @@ fn receive(
             if state.match_state.sim_runtime.is_installed() {
                 let mode = state.match_state.session_mode();
                 out.beacon = Some(crate::app::match_runtime::beacons::receive_text(
-                    &mut state.match_state.match_presentation.beacons,
+                    state.match_state.match_presentation.beacons_mut(),
                     &state.match_state.sim_runtime,
                     &mut state.match_state.session,
                     mode,
@@ -946,8 +946,8 @@ fn receive(
         ) {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -967,8 +967,8 @@ fn receive(
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1258,8 +1258,8 @@ fn receive(
             service.record_advertised_game(incoming.source, name, open, now);
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             lobby::project_games(
                 &state.renderer,
@@ -1277,8 +1277,8 @@ fn receive(
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1439,8 +1439,8 @@ fn receive(
             } else {
                 let mut sounds = UiSounds::default();
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 setup_room::observe_participant(
                     &state.renderer,
@@ -1461,8 +1461,8 @@ fn receive(
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1476,8 +1476,8 @@ fn receive(
         LanPayload::Presence { .. } => {
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             setup_room::observe_participant(
                 &state.renderer,
@@ -1498,8 +1498,8 @@ fn receive(
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1614,8 +1614,8 @@ fn receive(
                 let game_id = endpoint_id(incoming.source);
                 let mut sounds = UiSounds::default();
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 crate::app::shell_lan::service_event(
                     &state.renderer,
@@ -1634,8 +1634,8 @@ fn receive(
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1719,7 +1719,7 @@ fn receive_campaign_control(
                 let playing = match_state.session.network_connected_source_indices();
                 match_state
                     .match_presentation
-                    .narrative_sync
+                    .effects_mut().narrative_sync_mut()
                     .receive_signal(is_host, from_host, playing, source, record.signal);
             }
         }

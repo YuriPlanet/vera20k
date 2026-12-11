@@ -7,46 +7,48 @@
 //! ([`super::gui_paint`]), made current first every frame.
 
 use super::gui_paint::{ButtonArt, GuiStyle};
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::abort::DIALOG;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::input::menus_state::MatchMenusState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::abort::{AbortButton, QUESTION, QUESTION_LABEL};
 use crate::ui::shell::controller::DialogController;
 
-pub(crate) fn render_abort_shell<R>(
+pub fn render_abort_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    screen: &GameScreen,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    match_presentation: &mut MatchPresentationState,
+    menus: &mut MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    cursor_ctx: ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let layout = crate::app::input::abort::sync(
         platform,
         renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
+        screen,
+        sim_runtime,
+        match_presentation,
+        menus,
+        rules,
         settings,
     )
     .expect("active B6 geometry");
@@ -55,11 +57,14 @@ pub(crate) fn render_abort_shell<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
+        screen,
         dialogs,
         shell_layout,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         strings,
         settings,
         &DIALOG,
@@ -87,36 +92,22 @@ pub(crate) fn render_abort_shell<R>(
                 AbortButton::Secondary.id(),
                 QUESTION,
             ];
-            paint.nodes(
-                ime,
-                bit_font,
-                shell_art,
-                dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                strings,
-                ui,
-                &ids,
-                style,
-            );
+            paint.nodes(ime, bit_font, shell_art, dialogs, rules, strings, ui, &ids, style);
         },
     );
     super::in_game_shell::render_in_game_shell_frame(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        screen,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         settings,
-        saved_games,
+        cursor_ctx,
         encoder,
         destination,
         frame,

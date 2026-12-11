@@ -2038,7 +2038,7 @@ fn marker_cells(text: &str) -> Option<Vec<(u16, u16)>> {
         .collect()
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use vera20k_wasm_ext::property_id;

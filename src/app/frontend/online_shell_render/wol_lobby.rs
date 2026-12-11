@@ -24,12 +24,7 @@ use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::ui::wol_lobby::*;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
-/// The popups paint over the covered dialog, before their own controls.
-pub(super) const POPUP_DEPTHS: ModalDepths = ModalDepths {
-    background: 0.00060,
-    button: 0.00057,
-    text: 0.00038,
-};
+pub(super) use super::gui_paint::{POPUP_DEPTHS, push_icon};
 
 /// VERA's online boxes' art at `dialog`, under their widgets: Red Alert
 /// 2's box, as VERA's updater boxes have, else gamemd's mode-2 box.
@@ -75,24 +70,6 @@ pub(super) fn row_rgb(color: u32) -> [f32; 3] {
         return SHELL_LABEL_TEXT_RGB;
     }
     [color as u8, (color >> 8) as u8, (color >> 16) as u8].map(|c| f32::from(c) / 255.0)
-}
-
-/// A PCX of the lobby art centred vertically in `rect`, `x` columns in.
-pub(super) fn push_icon(
-    out: &mut Vec<SpriteInstance>,
-    art: &WolPageArt,
-    file: &str,
-    rect: RectPx,
-    x: i32,
-    scale: ShellScale,
-) {
-    let Some((_, entry)) = art.icons.iter().find(|(name, _)| name == file) else {
-        return;
-    };
-    let (_, h) = entry.native_size();
-    let base = scale.base_rect(rect);
-    let [px, py] = scale.scale_point([base.x + x, base.y + (base.h - h) / 2]);
-    shell_paint::push_entry_grown(out, *entry, px, py, scale, SHELL_CONTROL_DEPTH - 0.00003);
 }
 
 pub(crate) fn paint_wol_lobby_children(

@@ -21,24 +21,16 @@ pub(crate) use vera20k_app_input::app::input::{
 };
 pub(crate) use vera20k_app_leaf::app::input::{hotkeys, sidebar_eva};
 
-// Presentation-layer input modules
-pub(crate) mod chrome_input;
-pub(crate) mod layout_edit;
-pub(crate) mod superweapon_cameo;
-pub(crate) mod tooltips;
+// Presentation-layer input modules (re-exported from `vera20k-app-presentation`)
+pub(crate) use vera20k_app_presentation::app::input::{
+    chrome_input, layout_edit, superweapon_cameo, tooltips,
+};
 
-// Menus-layer input modules
-pub(crate) mod abort;
-pub(crate) mod briefing_diplomacy;
-pub(crate) mod connection;
-pub(crate) mod dialog_page;
-pub(crate) mod diplomacy;
-pub(crate) mod in_game_options;
-pub(crate) mod keyboard;
-pub(crate) mod pause_menu;
-pub(crate) mod restate;
-pub(crate) mod sound;
-pub(crate) mod surrender;
+// Menus-layer input modules (re-exported from `vera20k-app-menus`)
+pub(crate) use vera20k_app_menus::app::input::{
+    abort, connection, dialog_page, diplomacy, in_game_options, in_game_shell_layout, keyboard,
+    menus_state, pause_menu, restate, sound, surrender,
+};
 
 // Pages-layer input modules
 pub(crate) mod coop_score;

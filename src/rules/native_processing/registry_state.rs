@@ -251,7 +251,6 @@ pub struct NativeRulesRegistryState {
     /// a superweapon with no icon take in place of the stock `XXICON.SHP`
     /// (`Replace_XXICON_With_New` at `0x715A4D`, `0x716D13`, `0x6CE8AA` and
     /// `0x6CEE31`); empty after `none`.
-    #[cfg(feature = "phobos")]
     #[serde(default = "crate::rules::ruleset::default_missing_cameo")]
     pub(super) rules_missing_cameo: String,
     pub(super) rules_mind_control_attack_line_frames: i32,
@@ -375,7 +374,6 @@ impl NativeRulesRegistryState {
             // scheme the game blinks in.
             #[cfg(feature = "phobos")]
             rules_timer_blink_color_scheme: 5,
-            #[cfg(feature = "phobos")]
             rules_missing_cameo: crate::rules::ruleset::DEFAULT_MISSING_CAMEO.to_owned(),
             // MindControlAttackLineFrames, Rules+310: constructor 0x00665ABE.
             rules_mind_control_attack_line_frames: 15,
@@ -779,7 +777,6 @@ impl NativeRulesRegistryState {
             // Phobos allocates RulesExt only with RulesClass (0x667A1D).
             #[cfg(feature = "phobos")]
             rules_timer_blink_color_scheme: self.rules_timer_blink_color_scheme,
-            #[cfg(feature = "phobos")]
             rules_missing_cameo: self.rules_missing_cameo,
             rules_color_add: self.rules_color_add,
             rules_color_add_selectors: self.rules_color_add_selectors,

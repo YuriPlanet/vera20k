@@ -613,7 +613,6 @@ pub(crate) use alpha_shape::update_alpha_shape;
 pub(crate) use building_upgrade_art::set_building_upgrade_art_name;
 pub(crate) use camera_home::home_camera_coordinate;
 pub(crate) use camera_home::opening_view_on_player_technos;
-#[cfg(feature = "phobos")]
 pub(crate) use cell_content::cell_has_bridge_head;
 pub use cell_content::cell_objects;
 pub use cell_content::cell_overlay;
@@ -2003,41 +2002,65 @@ mod bridge_parity_harness_tests;
 /// (0x004B0823 region: `PUSH 0x600`).
 const WAKE_DRAW_FLAGS: u32 = 0x600;
 
-/// The wake gate for one unit this frame. Only three locomotors read
-/// `Rules->Wake` while moving, each in its own process: Drive (`0x004B078F`)
-/// and Hover (`0x00514A24`) every 10th frame, Ship (`0x0069FE3C`) every 8th
-/// frame and not for an `Underwater=` type (`underwater`, TechnoType+0xD69 at
-/// `0x0069FE6E`). Each asks its own `Is_Moving_Now` first, then wants the
-/// owner off a bridge (`+0x8C`) on a cell whose `CellClass+0xEC` mirror is
-/// Water. The wake is anchored at the unit's Location, a Hover's altitude
-/// included. A Jumpjet or Fly flier over water leaves none.
-pub(crate) fn wake_anchor_for(
+/// Stock, only three locomotors read `Rules->Wake` while moving, each in its
+/// own process: Drive (`0x004B078F`) and Hover (`0x00514A24`) every 10th
+/// frame, Ship (`0x0069FE3C`) every 8th frame and not for an `Underwater=`
+/// type (`underwater`, TechnoType+0xD69 at `0x0069FE6E`). Each asks its own
+/// `Is_Moving_Now` first, then wants the owner off a bridge (`+0x8C`) on a
+/// cell whose `CellClass+0xEC` mirror is Water. The wake is anchored at the
+/// unit's Location, a Hover's altitude included. A Jumpjet or Fly flier over
+/// water leaves none.
+///
+/// Phobos adds four gates and a type override. The Drive/Hover/Ship hooks
+/// (`0x4B079D`, `0x514A32`, `0x69FE4A`) read `TechnoTypeExt::MakesWake` with
+/// the matching `[AudioVisual]` switch as its default; Walk's new tail
+/// (`0x75AC93`) does the same with `WalkLocomotorMakesWake=no` and asks
+/// `Is_Really_Moving_Now` (`0x0075CB20`) instead. Each selected wake uses
+/// `TechnoTypeExt::Wake`, else `[General] Wake`.
+pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
-    rules: crate::sim::movement::SpeedRules<'_>,
+    object: &'a crate::rules::object_type::ObjectType,
+    rules: &'a RuleSet,
+    rules_context: crate::sim::movement::SpeedRules<'_>,
     underwater: bool,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
-) -> Option<crate::sim::anim_class::AnimWorldCoord> {
+) -> Option<(crate::sim::anim_class::AnimWorldCoord, &'a str)> {
     // Foot4DA81A bypasses the locomotor (and its movement-wake producer)
     // while sinking. Unit AI owns that hull's separate jittered wake.
     if entity.sinking.is_active() {
         return None;
     }
-    let on_cadence = match entity.locomotor.as_ref().map(|loco| loco.active_kind()) {
-        Some(crate::rules::locomotor_type::LocomotorKind::Drive) => binary_frame.is_multiple_of(10),
+    let locomotor = entity.locomotor.as_ref().map(|loco| loco.active_kind())?;
+    let on_cadence = match locomotor {
+        crate::rules::locomotor_type::LocomotorKind::Drive => binary_frame.is_multiple_of(10),
         // Hover Process 514705..514717 exits before its wake on entering
         // a tube. The Drive/Ship tails have no such check.
-        Some(crate::rules::locomotor_type::LocomotorKind::Hover) => {
+        crate::rules::locomotor_type::LocomotorKind::Hover => {
             binary_frame.is_multiple_of(10) && entity.active_tube().is_none()
         }
-        Some(crate::rules::locomotor_type::LocomotorKind::Ship) => {
+        crate::rules::locomotor_type::LocomotorKind::Ship => {
             binary_frame.is_multiple_of(8) && !underwater
         }
+        // Phobos WalkLocomotionClass_Process_Wake 0x75AC93: every 10th frame;
+        // its own `Is_Really_Moving_Now`, bridge and water checks follow.
+        crate::rules::locomotor_type::LocomotorKind::Walk => binary_frame.is_multiple_of(10),
         _ => false,
     };
-    if !on_cadence
-        || !crate::sim::movement::motion_query::is_moving_now(entity, rules, binary_frame)
-    {
+    if !on_cadence || !object.makes_wake(locomotor, rules) {
+        return None;
+    }
+    let moving = match locomotor {
+        crate::rules::locomotor_type::LocomotorKind::Walk => {
+            crate::sim::movement::motion_query::is_really_moving_now(
+                entity,
+                rules_context,
+                binary_frame,
+            )
+        }
+        _ => crate::sim::movement::motion_query::is_moving_now(entity, rules_context, binary_frame),
+    };
+    if !moving {
         return None;
     }
     if entity.on_bridge() {
@@ -2047,7 +2070,10 @@ pub(crate) fn wake_anchor_for(
     if cell.land_type != crate::rules::terrain_rules::LandType::Water.as_index() {
         return None;
     }
-    Some(crate::sim::movement::ground_pose::object_location(entity, terrain).into())
+    Some((
+        crate::sim::movement::ground_pose::object_location(entity, terrain).into(),
+        object.wake_name(rules),
+    ))
 }
 
 #[cfg(all(test, tests_sim_world_t_z))]

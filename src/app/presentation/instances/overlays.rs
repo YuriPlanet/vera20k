@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
 use crate::render::batch::SpriteInstance;
 use crate::render::bridge_atlas::is_high_bridge_body_identity;
@@ -1354,7 +1354,7 @@ fn terrain_object_window(
 /// Low bridges (LOBRDG*) are ordinary bodies on the regular overlay atlas.
 pub(crate) fn build_overlay_instances(
     config: &crate::app::config::Config,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     sw: f32,
@@ -1363,15 +1363,14 @@ pub(crate) fn build_overlay_instances(
     ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
 ) {
-    let atlas = match &match_state.match_presentation.overlay_atlas {
+    let atlas = match match_state.match_presentation.atlases().overlay_atlas() {
         Some(a) => a,
         None => return,
     };
     let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
     let (origin_y, world_height) = match_state
         .match_presentation
-        .terrain_grid
-        .as_ref()
+        .map_view().terrain_grid()
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
 
@@ -1386,7 +1385,7 @@ pub(crate) fn build_overlay_instances(
                     .and_then(|name| sim.interner().get(name));
                 (
                     viewer.filter(|_| {
-                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility
+                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
                     }),
                     Some(sim.fog()),
                     super::helpers::effective_fog_of_war(sim, viewer),
@@ -1400,13 +1399,13 @@ pub(crate) fn build_overlay_instances(
     // the opaque leaf keeps the first pixel on equal Z (0x004991EA..0x004991EC),
     // so the bodies' order is part of the image.
     let window = overlay_body_window(terrain, atlas.art_extent(), [cam_x, cam_y], [sw, sh]);
-    let overlays = &match_state.match_presentation.overlays;
+    let overlays = match_state.match_presentation.map_view().overlays();
     let window_entries: Vec<_> = overlays.entries_in(window).copied().collect();
     let start = bodies.len();
     let input = CellOverlayInputs {
         entries: &window_entries,
         atlas,
-        names: &match_state.match_presentation.overlay_names,
+        names: match_state.match_presentation.map_view().overlay_names(),
         live_grid: match_state
             .sim_runtime
             .presentation()
@@ -1419,7 +1418,7 @@ pub(crate) fn build_overlay_instances(
             .map(|runtime| runtime.simulation.interner()),
         tiberium_types: rules.map(|rules| &rules.tiberium_types),
         terrain,
-        lighting: match_state.match_presentation.lighting.grid(),
+        lighting: match_state.match_presentation.effects().lighting().grid(),
         camera: [cam_x, cam_y],
         viewport: [sw, sh],
         origin_y,
@@ -1479,6 +1478,11 @@ pub(crate) fn build_overlay_instances(
         if !obj.is_live() {
             continue;
         }
+        if obj.veinhole().is_some_and(|runtime| runtime.dead) {
+            // `Draw_It` returns while IsDead, even though the shrinking body
+            // still owns vein cells.
+            continue;
+        }
         let (rx, ry) = obj.cell();
         if !tree_window.contains(rx, ry) {
             debug_assert!(
@@ -1496,6 +1500,17 @@ pub(crate) fn build_overlay_instances(
         // Original call-chain outputs: tools/spatial_oracle/terrain_render.json.
         // a later map/deck change must not move a stationary tree's artwork.
         let (screen_x, screen_y, lift_px) = terrain_object_draw_point(obj);
+        let (screen_x, screen_y) = if obj.veinhole().is_some() {
+            // `VeinholeMonsterClass::Draw_It`: the cell centre lifted 49 px,
+            // with `SHAPE_CENTER`; an ordinary Terrain uses its retained
+            // Ground6D97D0 anchor instead.
+            (
+                screen_x,
+                screen_y - crate::sim::veinhole::VEINHOLE_DRAW_LIFT_PX,
+            )
+        } else {
+            (screen_x, screen_y)
+        };
         // `TerrainClass::Get_Render_Rect @ 0x0071D160` unions frame0 and the
         // shadow frame for Render71CC50's cull and Take_Damage's dirty rect.
         // VERA redraws every frame; this box spans -150..+210 px across and
@@ -1525,10 +1540,35 @@ pub(crate) fn build_overlay_instances(
                 .get(&obj.stable_id())
                 .map_or(0, |animation| animation.current_frame())
         });
-        let frame = terrain_draw_frame(stage, obj.health());
-        let (body, shadow) = *type_pieces
-            .entry((type_ref, frame))
-            .or_insert_with(|| atlas.terrain_pieces(name, frame));
+        let frame = if let Some(runtime) = obj.veinhole() {
+            // `VeinholeMonsterClass::Draw_It`: the AI-selected ShapeFrame.
+            // Native forces frame 0 while its cell is fogged.
+            let mut frame = runtime.shape_frame().max(0);
+            if let (Some(viewer), Some(fog)) = (viewer, fog)
+                && fog.is_object_fogged(viewer, obj.stable_id())
+            {
+                frame = 0;
+            }
+            frame
+        } else {
+            terrain_draw_frame(stage, obj.health())
+        };
+        let (body, shadow) = if obj.veinhole().is_some() {
+            // `VeinholeMonsterClass` loads `VEINHOLE.<theater>` at 0x4AD097 and
+            // draws it with its own shape frame; it never uses the TerrainType
+            // image.
+            (
+                atlas
+                    .terrain_pieces("VEINHOLE", frame)
+                    .0
+                    .or_else(|| atlas.terrain_pieces("VEINHOLE", 0).0),
+                None,
+            )
+        } else {
+            *type_pieces
+                .entry((type_ref, frame))
+                .or_insert_with(|| atlas.terrain_pieces(name, frame))
+        };
         if body.is_none() && shadow.is_none() {
             continue;
         }
@@ -1541,12 +1581,12 @@ pub(crate) fn build_overlay_instances(
         );
         let tint: [f32; 3] = match_state
             .match_presentation
-            .lighting
+            .effects().lighting()
             .grid()
             .terrain_object_tint_for_type(obj.cell(), spawns_tiberium);
         // Terrain DrawIt 0071C286..0071C304: SpawnsTiberium selects the
         // global ordinary Convert/top; ordinary trees select cell Convert/common.
-        let light_grid = match_state.match_presentation.lighting.grid();
+        let light_grid = match_state.match_presentation.effects().lighting().grid();
         let palette_light = if spawns_tiberium {
             crate::render::palette_light::PaletteLight::plain(
                 53,
@@ -1649,7 +1689,7 @@ fn native_terrain_instance(
 
 /// Attach native Sonic/magnetic destination edits to retained Display parents.
 pub(crate) fn build_weapon_wave_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
 ) {
@@ -1685,7 +1725,7 @@ pub(crate) fn build_weapon_wave_instances(
     } else {
         None
     };
-    let colors = &match_state.match_presentation.house_color_map;
+    let colors = match_state.match_presentation.house_color_map();
     let blend = move |wave: &crate::sim::wave::Wave| match &ares_frame {
         Some(frame) => {
             crate::app::presentation::fire_effects::ares_wave_blend(sim, frame, rules, colors, wave)

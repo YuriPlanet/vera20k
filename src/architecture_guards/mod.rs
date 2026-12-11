@@ -710,6 +710,8 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "is_observer_house",
             &[
+                // Offline trainer refuses a local observer, as skirmish_cheats does.
+                ("sim/cheats.rs", 1),
                 // A client module's message from an observer is dropped;
                 // each peer holds the same observer list from the room.
                 ("sim/ext_modules/messages.rs", 1),
@@ -3422,6 +3424,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("sim/cell_map.rs", "get_or_insert_with", CELL_MAP),
         ("sim/cell_map.rs", "values_mut", CELL_MAP),
         ("sim/combat/laser.rs", "create", LASER),
+        ("sim/combat/laser.rs", "create_with_options", LASER),
         ("sim/combat/laser.rs", "construct", LASER),
         (
             "sim/pathfinding/zone_hierarchy.rs",

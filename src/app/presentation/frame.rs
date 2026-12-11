@@ -90,7 +90,7 @@ pub(crate) type LocalLooks = std::collections::BTreeMap<u64, LocalLook>;
 
 /// One object's draw record: its state under [`GameEntity`]'s names.
 #[derive(Clone, Debug)]
-pub(crate) struct ObjectRecord {
+pub struct ObjectRecord {
     id: u64,
     category: EntityCategory,
     type_ref: InternedId,
@@ -169,7 +169,7 @@ pub(crate) struct ObjectRecord {
     /// What placing it reads of the world.
     pub(crate) place: Place,
     /// What the local player sees of it.
-    pub(crate) seen: Seen,
+    pub seen: Seen,
     /// What its status strip reads (`ui_overlays`).
     pub(crate) hud: crate::app::presentation::ui_overlays::HudFacts,
     /// What modules change of its look and what their status
@@ -701,9 +701,9 @@ impl Place {
 
 /// What the local player sees of an object.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Seen {
+pub struct Seen {
     /// `instances::observer_draw_context` for the local player.
-    pub(crate) observer: ObserverDrawContext,
+    pub observer: ObserverDrawContext,
     /// `GameEntity::visual_character`'s screen answer for that context.
     pub(crate) visual_character: u8,
     /// `GameEntity::is_disguised_to` the local player.
@@ -901,7 +901,7 @@ impl ObjectRecord {
         self.id
     }
 
-    pub(crate) fn category(&self) -> EntityCategory {
+    pub fn category(&self) -> EntityCategory {
         self.category
     }
 
@@ -947,11 +947,11 @@ impl ObjectRecord {
         )
     }
 
-    pub(crate) fn is_object_alive(&self) -> bool {
+    pub fn is_object_alive(&self) -> bool {
         self.lifecycle.object_alive()
     }
 
-    pub(crate) fn in_limbo(&self) -> bool {
+    pub fn in_limbo(&self) -> bool {
         self.lifecycle.in_limbo()
     }
 
@@ -1490,7 +1490,7 @@ impl Listed {
 
 /// Every stored object's record, for one world state and local player.
 #[derive(Debug)]
-pub(crate) struct PresentationFrame {
+pub struct PresentationFrame {
     /// In ascending stable-id order.
     objects: Vec<ObjectRecord>,
     /// Each record's stable id, in the same order: what [`Self::object`]
@@ -1550,7 +1550,7 @@ impl PresentationFrame {
     /// The records of `runtime`'s objects, as its local player (the
     /// scenario's current house) sees them, with the sidebar's answers for
     /// `sidebar_types`, placing buildings as gamemd draws them.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn capture(
         runtime: &SimRuntime,
         sidebar_types: &crate::app::sidebar_projection::SidebarTypes,
@@ -1673,7 +1673,7 @@ impl PresentationFrame {
         }
     }
 
-    pub(crate) fn object(&self, id: u64) -> Option<&ObjectRecord> {
+    pub fn object(&self, id: u64) -> Option<&ObjectRecord> {
         self.index
             .slot(&self.ids, id)
             .and_then(|slot| self.record_at(slot))
@@ -1695,7 +1695,7 @@ impl PresentationFrame {
 
     /// The Display members of `sim`, filed once for this frame's draws.
     /// `sim` is the world the frame was captured from.
-    pub(crate) fn display_members(
+    pub fn display_members(
         &self,
         sim: &Simulation,
     ) -> &crate::app::presentation::display_members::DisplayMembers {
@@ -1748,13 +1748,13 @@ impl PresentationFrame {
     }
 
     /// Every record, in stable-id order.
-    pub(crate) fn objects(&self) -> impl ExactSizeIterator<Item = &ObjectRecord> {
+    pub fn objects(&self) -> impl ExactSizeIterator<Item = &ObjectRecord> {
         self.objects.iter()
     }
 
     /// Every building's record, in stable-id order: the [`Self::objects`]
     /// whose category is Structure, found without reading the others.
-    pub(crate) fn structures(&self) -> impl ExactSizeIterator<Item = &ObjectRecord> {
+    pub fn structures(&self) -> impl ExactSizeIterator<Item = &ObjectRecord> {
         self.structures.iter().map(|&slot| &self.objects[slot])
     }
 
@@ -1782,17 +1782,17 @@ impl ObjectRecord {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl PresentationFrame {
     /// The frame of `sim` under `rules`, for a test that draws a world it
     /// built without a `SimHost`.
-    pub(crate) fn of_test(sim: &Simulation, rules: &crate::rules::ruleset::RuleSet) -> Self {
+    pub fn of_test(sim: &Simulation, rules: &crate::rules::ruleset::RuleSet) -> Self {
         Self::of_test_with_status_rows(sim, rules, false)
     }
 
     /// [`Self::of_test`], capturing VERA's Convenience Help rows when
     /// `status_rows`.
-    pub(crate) fn of_test_with_status_rows(
+    pub fn of_test_with_status_rows(
         sim: &Simulation,
         rules: &crate::rules::ruleset::RuleSet,
         status_rows: bool,

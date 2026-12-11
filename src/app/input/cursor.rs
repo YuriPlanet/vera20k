@@ -130,6 +130,7 @@ pub struct CursorPresentationFacts<'a> {
     pub over_left_sw_bar: bool,
     pub over_super_timer_toggle: bool,
     pub pointer_over_chrome: bool,
+    pub pointer_over_cheat_panel: bool,
     pub gadgets: &'a SidebarGadgetState,
     pub beacons: &'a BeaconManager,
     pub painted_anchors: &'a PaintedAnchors,
@@ -193,6 +194,9 @@ fn find_cursor_feedback_kind(
     if facts.in_game_menu_open {
         return None;
     }
+    if facts.pointer_over_cheat_panel {
+        return Some(CursorFeedbackKind::Default);
+    }
     let (x, y) = (input.cursor_x(), input.cursor_y());
     if let Some(kind) = scroll_or_arrow_cursor(
         facts.over_radar_top_button
@@ -253,7 +257,7 @@ fn find_cursor_feedback_kind(
     if facts.over_super_timer_toggle {
         return Some(CursorFeedbackKind::Default);
     }
-    if input.skirmish_spawn.is_some()
+    if input.skirmish_spawn().is_some()
         && super::camera::spawn_pointer_world_point(
             platform,
             renderer,
@@ -408,10 +412,10 @@ fn find_cursor_feedback_kind(
     // refusal where the click would give no transport a route. With the
     // waypoint key held the click is a waypoint: the Move cursor, or its
     // refusal on a cell no selected transport can move to.
-    if input.ferry.armed() {
+    if input.ferry().armed() {
         let refused = crate::app::input::ferry::armed_click_accepted(input, sim_runtime)
             == Some(false);
-        let waypoint = input.ferry.waypoint_click();
+        let waypoint = input.ferry().waypoint_click();
         return Some(match (waypoint, refused) {
             (true, false) => CursorFeedbackKind::Move,
             (true, true) => CursorFeedbackKind::Invalid,
@@ -421,7 +425,7 @@ fn find_cursor_feedback_kind(
     }
     // VERA guard zone: the armed area click shows the guard-area cursor, or
     // its refusal outside the playfield.
-    if input.guard_zone.armed() {
+    if input.guard_zone().armed() {
         let refused = crate::app::input::guard_zone::armed_click_accepted(input, sim_runtime)
             == Some(false);
         return Some(if refused {
@@ -588,7 +592,7 @@ impl<'a> ActionQuery<'a> {
             force_move_key,
             force_fire_key: crate::app::input::dispatch::is_ctrl_held(input),
             order_mode: input.queued_order_mode(),
-            planning: input.planning.active(),
+            planning: input.planning().active(),
             mouse_over,
             full_visibility: sandbox_full_visibility,
         }

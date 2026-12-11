@@ -19,9 +19,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
-#[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
-#[cfg(feature = "debug-tools")]
 use crate::sim::cheats::trainer_owner;
 use crate::sim::command::CommandRefusal;
 use crate::sim::entity_store::EntityStore;
@@ -1853,11 +1851,8 @@ pub fn step_factories(
     ext_modules: &crate::sim::ext_modules::ExtModules,
     houses: &mut Houses,
 ) {
-    #[cfg(not(feature = "debug-tools"))]
-    let _ = debug_tools;
     let frame = session.binary_frame();
     production.edit_factories().step_all(&mut *houses, frame);
-    #[cfg(feature = "debug-tools")]
     if let Some(owner) = trainer_owner(debug_tools)
         && debug_flags_for(session, debug_tools, &*houses, owner).instant_build
     {

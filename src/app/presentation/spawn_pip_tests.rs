@@ -221,7 +221,7 @@ fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
     let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
     };
-    let map = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let map = crate::test_fixture::checkout_root()
         .join("tools/map_observation.carrier-fire-reveal.scenario");
     let map = map.to_str().unwrap();
     let mut launch = crate::headless_scenario::battle_session(

@@ -644,8 +644,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::Page { from, text, ansi } => {
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             super::lobby::page_received(
                 &mut state.frontend,
@@ -669,8 +669,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -684,8 +684,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::PageResult(result) => {
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             super::lobby::page_result(
                 &mut state.frontend,
@@ -707,8 +707,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -732,8 +732,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         } => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -775,8 +775,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         } => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -811,8 +811,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::Located(result) => {
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             super::lobby::located(
                 &mut state.frontend,
@@ -834,8 +834,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -862,8 +862,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::ChannelBan { name, banned } => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -1009,7 +1009,7 @@ pub(crate) fn show_text_box(
     strings: &Strings,
     body: &str,
 ) -> bool {
-    if frontend.shell_route != crate::app::shell_route::ShellRoute::Wol {
+    if frontend.chrome.shell_route() != crate::app::shell_route::ShellRoute::Wol {
         return false;
     }
     let message = message_box(strings, body.to_owned(), false);
@@ -1079,8 +1079,8 @@ fn apply(state: &mut AppState, step: WolStep) {
                 visit.page = WolPage::Backdrop { wait: None };
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -1146,9 +1146,12 @@ fn connect_succeeded(state: &mut AppState) {
         visit.page = WolPage::Backdrop { wait: None };
     }
     // ReadMultiPlayerSettings 0x006980C0.
-    if !App::prepare_multiplayer_settings(
-        &mut state.frontend,
-        &mut state.match_state,
+    if !crate::app::shell_main_menu::prepare_multiplayer_settings(
+        &mut state.frontend.main_menu,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.multiplayer_shell_runtime,
+        &mut state.match_state.session,
+        &mut state.match_state.sim_runtime,
         &mut state.shell_rules,
         &mut state.process_assets,
         &state.random,

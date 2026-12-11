@@ -16,8 +16,9 @@
 
 use smol_str::SmolStr;
 
-use crate::app::AppState;
 use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, ObjectTexture};
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
 use crate::render::batch::SpriteInstance;
 use crate::render::hd_voxel::HdVoxels;
 use crate::render::sprite_atlas::ShpSpriteEntry;
@@ -28,29 +29,28 @@ use crate::rules::voxel_frame_catalog::NO_SPAWN_ALT_SUFFIX;
 
 /// The frame's hook for the pictures (`SpriteAtlas::bind_hd_voxels`), before
 /// the world's instances are built. `camera_zoom` is the world camera's.
-pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: bool) {
-    let Some(mut atlas) = state.match_state.match_presentation.sprite_atlas.take() else {
+pub(crate) fn load_hd_voxels(
+    renderer: &RendererState,
+    sprite_atlas: &mut Option<crate::render::sprite_atlas::SpriteAtlas>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &ProcessAssets,
+    camera_zoom: f32,
+    hd_art_on: bool,
+) {
+    let Some(mut atlas) = sprite_atlas.take() else {
         return;
     };
-    let gpu = &state.renderer.gpu;
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
-    let assets = state.process_assets.manager();
+    let gpu = &renderer.gpu;
+    let assets = process_assets.manager();
     atlas.bind_hd_voxels(
         gpu.device(),
         gpu.queue(),
-        &state.renderer.batch_renderer,
+        &renderer.batch_renderer,
         crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
         |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
     );
-    state.match_state.match_presentation.sprite_atlas = Some(atlas);
+    *sprite_atlas = Some(atlas);
 }
 
 /// `part`'s VXL image stem.

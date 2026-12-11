@@ -729,8 +729,15 @@ pub fn build_overlay_atlas_on_device(
             terrain_names.push(name);
         }
     }
+    let veinhole_needed = overlays.iter().any(|entry| {
+        overlay_registry
+            .flags(entry.overlay_id)
+            .is_some_and(|flags| flags.is_veinhole_monster)
+    }) || terrain_names
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("VEINTREE"));
 
-    if needed.is_empty() && terrain_names.is_empty() {
+    if needed.is_empty() && terrain_names.is_empty() && !veinhole_needed {
         log::info!("No overlay/terrain sprites needed — skipping overlay atlas");
         return None;
     }
@@ -870,6 +877,27 @@ pub fn build_overlay_atlas_on_device(
         rendered.len() - overlay_sprite_count,
         terrain_names.len()
     );
+
+    // `DisplayClass_ReadIni_LoadVeinholeArt @ 0x4AD097` loads
+    // `VEINHOLE.<theater>` independently of any TerrainType image. Preload
+    // it whenever the map carries an `IsVeinholeMonster=` overlay.
+    if veinhole_needed && let Some((file, shp)) = load_veinhole_shape(asset_manager, theater_ext) {
+        for (index, source) in shp.frames.iter().enumerate() {
+            if source.frame_width == 0 || source.frame_height == 0 {
+                continue;
+            }
+            if let Some(sprite) = render_decoded_overlay_frame(
+                &shp,
+                &file,
+                unit_palette,
+                terrain_body_key("VEINHOLE", index as i32),
+                index,
+                0.0,
+            ) {
+                rendered.push(sprite);
+            }
+        }
+    }
 
     // --- Smudge SHPs ---
     // Smudges share this atlas (single texture / single bind group) but are
@@ -1182,6 +1210,29 @@ fn render_overlay_sprite(
         frame_idx,
         flags.y_draw_offset(),
     )
+}
+
+/// `DisplayClass_ReadIni_LoadVeinholeArt @ 0x4AD097` reads the fixed
+/// `VEINHOLE` image name with the current theater extension, then `.shp`.
+fn load_veinhole_shape(
+    asset_manager: &AssetManager,
+    theater_ext: &str,
+) -> Option<(String, ShpFile)> {
+    let lower = "veinhole".to_string();
+    let upper = "VEINHOLE".to_string();
+    [
+        format!("{lower}.{theater_ext}"),
+        format!("{lower}.shp"),
+        format!("{upper}.{theater_ext}"),
+        format!("{upper}.SHP"),
+    ]
+    .into_iter()
+    .find_map(|name| {
+        let loaded = asset_manager.load_file_from_mix(&name)?;
+        ShpFile::from_bytes(&loaded.bytes)
+            .ok()
+            .map(|shp| (name, shp))
+    })
 }
 
 /// Body and shadow sprites of one TerrainType for every frame Terrain DrawIt

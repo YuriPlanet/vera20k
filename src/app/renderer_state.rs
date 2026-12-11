@@ -706,6 +706,33 @@ pub fn match_zoom_geometry(
     ZoomGeometry::new(width, height, percent, shape)
 }
 
+/// Keep the zoom pass matching the window and the Options choices: a
+/// source target of the window size over the zoom, in the window's
+/// shape or the original 4:3, or none when that is the whole window.
+pub fn sync_zoom_pass(
+    platform: &crate::app::state::PlatformState,
+    renderer: &mut RendererState,
+    profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) {
+    #[cfg(feature = "telemetry-dashboard")]
+    if renderer.spectator_view_size().is_some() {
+        renderer.upscale_pass = None;
+        return;
+    }
+    let (width, height) = (renderer.gpu.config().width, renderer.gpu.config().height);
+    let geometry = match_zoom_geometry(platform, &renderer.gpu, profile);
+    if geometry.is_whole_window(width, height) {
+        renderer.upscale_pass = None;
+    } else if let Some(pass) = renderer.upscale_pass.as_mut() {
+        pass.set_geometry(&renderer.gpu, geometry);
+    } else {
+        renderer.upscale_pass = Some(crate::render::upscale_pass::UpscalePass::new(
+            &renderer.gpu,
+            geometry,
+        ));
+    }
+}
+
 pub use crate::render::upscale_pass::scale_frame_rect;
 
 /// Loading uses tactical dimensions only for pending match-resource setup;

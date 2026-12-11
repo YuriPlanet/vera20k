@@ -78,6 +78,38 @@ fn rules_with_ini(ini: &IniFile) -> RuleSet {
     rules
 }
 
+/// A Squid-versus-Dolphin fixture with a custom `Wake.Grapple` on the victim.
+/// The base fixture is `RULES`; these replacements keep one section per key so
+/// the ordered reader sees the same physical layout as a hand-written INI.
+fn rules_with_grapple_wake() -> RuleSet {
+    let text = RULES
+        .replace(
+            "[VehicleTypes]\n0=DRON\n1=MTNK\n2=DLPH\n3=MCV\n4=TRAN\n",
+            "[VehicleTypes]\n0=DRON\n1=MTNK\n2=DLPH\n3=MCV\n4=TRAN\n5=SQD\n",
+        )
+        .replace(
+            "[DLPH]\nStrength=200",
+            "[DLPH]\nWake.Grapple=GRAPPLE_WAKE\nStrength=200",
+        )
+        + "\n[SQD]\nStrength=300\nArmor=heavy\nSpeed=8\nSight=4\nNaval=yes\nOrganic=yes\n\
+           MovementZone=Water\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+           Primary=SquidGrab\n\
+           [SquidGrab]\nDamage=50\nROF=60\nRange=1.5\nProjectile=Invisible\nSpeed=30\n\
+           Warhead=Parasite\nLimboLaunch=yes\n\
+           [Animations]\n0=GRAPPLE_WAKE\n";
+    let art = "[DRON]\nPrimaryFireFLH=0,0,30\n[GRAPPLE_WAKE]\nEnd=10\nRate=100\n";
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&text),
+        &IniFile::from_str(art),
+    )
+    .expect("grapple wake rules");
+    rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(
+        &IniFile::from_str(art),
+    ));
+    rules.bind_anim_frame_count_for_test("GRAPPLE_WAKE", 10);
+    rules
+}
+
 struct Arena {
     sim: Simulation,
     grid: PathGrid,
@@ -239,6 +271,36 @@ impl Arena {
                 .is_some_and(|v| v.parasite.eater == Some(owner))
         });
     }
+}
+
+#[test]
+fn squid_grapple_wake_uses_the_victim_type_animation() {
+    let rules = rules_with_grapple_wake();
+    let mut arena = Arena::new(&rules);
+    for (x, y) in [(10, 10), (11, 10)] {
+        let cell = arena
+            .sim
+            .map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(x, y)
+            .expect("water cell");
+        cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
+        cell.base_land_type = crate::rules::terrain_rules::LandType::Water.as_index();
+        cell.zone_type = crate::map::resolved_terrain::zone_class::WATER;
+        cell.ground_walk_blocked = true;
+        cell.base_ground_walk_blocked = true;
+        cell.final_tile_index = 0;
+    }
+
+    let squid = arena.spawn(&rules, "SQD", "Russians", (10, 10));
+    let dolphin = arena.spawn(&rules, "DLPH", "Americans", (11, 10));
+    arena.infect(&rules, squid, dolphin);
+    arena.until(&rules, 300, |sim| {
+        sim.anims()
+            .any(|(_, anim)| sim.interner.resolve(anim.type_id()) == "GRAPPLE_WAKE")
+    });
 }
 
 #[test]

@@ -1306,7 +1306,7 @@ fn selected_guard_candidates(
 ) -> Vec<GuardCandidate> {
     crate::app::match_runtime::sim_host::home_answer(
         sim_runtime,
-        &input.guard_zone.candidates_seen,
+        &input.guard_zone().candidates_seen,
         || find_selected_guard_candidates(input, sim_runtime),
     )
 }
@@ -1365,17 +1365,17 @@ fn find_selected_guard_candidates(
 /// units and production buildings (`FactoryGuard`); a second press disarms it.
 /// Does NOT bind building support superweapons (those use `G`).
 pub fn hotkey_pressed(input: &mut MatchInputState, sim_runtime: &SimHost) {
-    if input.guard_zone.armed == Some(ArmedMode::Guard) {
-        input.guard_zone.disarm();
+    if input.guard_zone().armed == Some(ArmedMode::Guard) {
+        input.guard_zone_mut().disarm();
         return;
     }
-    input.guard_zone.disarm();
-    input.ferry.disarm();
+    input.guard_zone_mut().disarm();
+    input.ferry_mut().disarm();
     let eligible = selected_guard_candidates(input, sim_runtime)
         .into_iter()
         .any(|c| c.matches(ArmedMode::Guard));
     if eligible {
-        input.guard_zone.armed = Some(ArmedMode::Guard);
+        input.guard_zone_mut().armed = Some(ArmedMode::Guard);
     }
 }
 
@@ -1389,8 +1389,8 @@ pub fn try_support_hotkey_pressed(
     input: &mut MatchInputState,
     sim_runtime: &SimHost,
 ) -> bool {
-    if input.guard_zone.armed == Some(ArmedMode::Support) {
-        input.guard_zone.disarm();
+    if input.guard_zone().armed == Some(ArmedMode::Support) {
+        input.guard_zone_mut().disarm();
         return true;
     }
     let has_retail_guard_unit = {
@@ -1417,8 +1417,8 @@ pub fn try_support_hotkey_pressed(
     if !eligible {
         return false;
     }
-    input.ferry.disarm();
-    input.guard_zone.armed = Some(ArmedMode::Support);
+    input.ferry_mut().disarm();
+    input.guard_zone_mut().armed = Some(ArmedMode::Support);
     true
 }
 
@@ -1433,7 +1433,7 @@ pub fn zone_click(
     match_diagnostics: &MatchDiagnosticsState,
     live_network: Option<&LiveCommandSession>,
 ) -> bool {
-    let Some(mode) = input.guard_zone.armed.take() else {
+    let Some(mode) = input.guard_zone_mut().armed.take() else {
         return false;
     };
     let candidates: Vec<GuardCandidate> = selected_guard_candidates(input, sim_runtime)
@@ -1534,12 +1534,12 @@ pub fn zone_click(
     });
     let unit_ids: Vec<u64> = assignments.iter().map(GuardAssignment::entity_id).collect();
     // Guarding overrides any active ferry route on those units.
-    input.ferry.end_for(&unit_ids);
+    input.ferry_mut().end_for(&unit_ids);
     for assignment in assignments {
-        input.guard_zone.add(assignment);
+        input.guard_zone_mut().add(assignment);
     }
     if !factories.is_empty() || !supports.is_empty() {
-        let mut guard_zone = std::mem::take(&mut input.guard_zone);
+        let mut guard_zone = std::mem::take(input.guard_zone_mut());
         if let Some(runtime) = sim_runtime.runtime()
             && let Some(owner) = runtime.simulation.interner().get(&owner_name)
         {
@@ -1552,17 +1552,17 @@ pub fn zone_click(
                 guard_zone.add_support(sg, sim, &control, &runtime.resources.rules, owner);
             }
         }
-        input.guard_zone = guard_zone;
+        *input.guard_zone_mut() = guard_zone;
     }
     if let Some(voice) = voice_event {
-        match_audio.sound_events.push(voice);
+        match_audio.sound_events_mut().push(voice);
     } else {
         match_audio.push_local_eva(
             crate::app::match_runtime::eva_producers::EVA_NEW_RALLY_POINT_ESTABLISHED,
         );
     }
     if let Some(sound) = guard_sound {
-        match_audio.sound_events.push(sound);
+        match_audio.sound_events_mut().push(sound);
     }
     // Kick off the first orders immediately rather than waiting for the next
     // CHECK_INTERVAL tick.
@@ -1581,8 +1581,8 @@ pub fn zone_click(
 /// given entities (Stop, Guard, Scatter, Deploy), and disarm any pending
 /// click mode.
 pub fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
-    input.guard_zone.disarm();
-    input.guard_zone.end_for(selected);
+    input.guard_zone_mut().disarm();
+    input.guard_zone_mut().end_for(selected);
 }
 
 /// Cancel guard/factory/support bindings superseded by accepted manual context
@@ -1615,10 +1615,10 @@ pub fn cancel_for_commands(input: &mut MatchInputState, commands: &[CommandEnvel
         }
     }
     if !full_cancel.is_empty() || !factory_only.is_empty() {
-        input.guard_zone.disarm();
+        input.guard_zone_mut().disarm();
     }
-    input.guard_zone.end_for(&full_cancel);
-    input.guard_zone.end_factories_for(&factory_only);
+    input.guard_zone_mut().end_for(&full_cancel);
+    input.guard_zone_mut().end_factories_for(&factory_only);
 }
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames evaluate active guard
@@ -1630,9 +1630,9 @@ pub fn frame_pass(
     match_diagnostics: &MatchDiagnosticsState,
     live_network: Option<&LiveCommandSession>,
 ) {
-    if input.guard_zone.assignments.is_empty()
-        && input.guard_zone.factories.is_empty()
-        && input.guard_zone.supports.is_empty()
+    if input.guard_zone().assignments.is_empty()
+        && input.guard_zone().factories.is_empty()
+        && input.guard_zone().supports.is_empty()
     {
         return;
     }
@@ -1657,7 +1657,7 @@ fn dispatch_check(
     owner_name: &str,
     immediate: bool,
 ) {
-    let mut guard_zone = std::mem::take(&mut input.guard_zone);
+    let mut guard_zone = std::mem::take(input.guard_zone_mut());
     let orders = match sim_runtime.runtime() {
         Some(runtime) => {
             let sim = &runtime.simulation;
@@ -1671,7 +1671,7 @@ fn dispatch_check(
         }
         None => Vec::new(),
     };
-    input.guard_zone = guard_zone;
+    *input.guard_zone_mut() = guard_zone;
     for order in orders {
         let _ = try_schedule_command_parts(
             sim_runtime,
@@ -1689,12 +1689,12 @@ fn armed_preview(
     input: &MatchInputState,
     sim_runtime: &SimHost,
 ) -> Option<(Cell, GuardRingKind, bool)> {
-    if !input.guard_zone.armed() {
+    if !input.guard_zone().armed() {
         return None;
     }
     crate::app::match_runtime::sim_host::home_answer(
         sim_runtime,
-        &input.guard_zone.preview_seen,
+        &input.guard_zone().preview_seen,
         || find_armed_preview(input, sim_runtime),
     )
 }
@@ -1703,7 +1703,7 @@ fn find_armed_preview(
     input: &MatchInputState,
     sim_runtime: &SimHost,
 ) -> Option<(Cell, GuardRingKind, bool)> {
-    let mode = input.guard_zone.armed?;
+    let mode = input.guard_zone().armed?;
     let candidates: Vec<GuardCandidate> = selected_guard_candidates(input, sim_runtime)
         .into_iter()
         .filter(|c| c.matches(mode))
@@ -1770,7 +1770,7 @@ pub fn marks(
     use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
     let mut shown: Vec<(Cell, GuardRingKind)> = Vec::new();
-    for assignment in &input.guard_zone.assignments {
+    for assignment in &input.guard_zone().assignments {
         if !is_selected(assignment.entity_id()) {
             continue;
         }
@@ -1783,7 +1783,7 @@ pub fn marks(
             shown.push(key);
         }
     }
-    for factory in &input.guard_zone.factories {
+    for factory in &input.guard_zone().factories {
         if !is_selected(factory.building_id) {
             continue;
         }
@@ -1796,7 +1796,7 @@ pub fn marks(
             shown.push(key);
         }
     }
-    for support in &input.guard_zone.supports {
+    for support in &input.guard_zone().supports {
         if !is_selected(support.building_id) {
             continue;
         }

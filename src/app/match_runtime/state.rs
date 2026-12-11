@@ -21,11 +21,6 @@ pub(crate) struct MatchState {
     /// Input state for ExecuteDoList's blocking checksum-error message box.
     /// The suspended frame and mismatch remain owned by Simulation.
     pub(crate) network_failure: Option<super::network_failure::NetworkFailureModal>,
-    /// VERA-only: a network frame failed before commit (`FrameAdvanceError`).
-    /// The world keeps partial writes, so it never advances again; the same
-    /// checksum box ends the match instead of resuming a suspended frame, with
-    /// a body that calls it an error rather than a desync.
-    pub(crate) frame_stopped: bool,
     /// Physical byte transport and packet progress for an installed match.
     /// Session owns the accepted participant roster; `sim_runtime` (`SimHost`)
     /// owns the checksum history.
@@ -43,6 +38,8 @@ pub(crate) struct MatchState {
     pub(crate) messages: crate::app::input::messages::MatchMessagesState,
     /// Match presentation owner (F12), part 1: per-match atlases + cursor.
     pub(crate) match_presentation: crate::app::presentation::state::MatchPresentationState,
+    /// Closed owner for in-match menus and modal dialogs (`Layer::Menus`).
+    pub(crate) menus: crate::app::input::menus_state::MatchMenusState,
     /// Per-match audio owner (F11): sound event queue + EVA latches; resets
     /// on every match install and on leaving a match for the shell.
     pub(crate) match_audio: crate::app::match_audio::MatchAudioState,
@@ -64,17 +61,10 @@ pub(crate) struct MatchState {
     pub(crate) report_history: super::telemetry::ReportHistory,
     #[cfg(feature = "telemetry-dashboard")]
     pub(crate) telemetry_tick_rate: super::telemetry::TickRateMeter,
-    pub(crate) map_basic: BasicSection,
-    /// Resolved Full_Init mission strings; retained independently of the
-    /// current CSF and outside deterministic simulation state.
-    pub(crate) campaign_names: crate::rules::campaign_loading::CampaignScenarioNames,
-    /// Parsed `[Ranking]` values used by the campaign victory page.
-    pub(crate) map_ranking: crate::map::ranking::RankingSection,
-    /// Exact source whose bytes produced the active parsed map.
-    pub(crate) loaded_map_source: Option<crate::map::source::LoadedMapSource>,
-    /// Deterministic digest of the parsed source map INI. `None` only for
-    /// generated/fallback worlds without an authoritative source-map payload.
-    pub(crate) loaded_map_hash: Option<u64>,
+    /// Closed owner for the active map's `[Basic]`, `[Ranking]`, source, and digest.
+    pub(crate) map_meta: LoadedMapMetadata,
+    /// Closed owner for match-scoped pause, stop, restart, visibility, and input-delay flags.
+    pub(crate) control: MatchControlState,
     /// App-owned wall-clock House Vox drain. HouseState owns pending flags
     /// and SavourDelay; ScenarioSession retains the admitted result request.
     pub(crate) scenario_outcome:
@@ -83,40 +73,319 @@ pub(crate) struct MatchState {
     /// frame remains visible but simulation is frozen; its destination is
     /// committed only after the retail fade/voice-wait sequence completes.
     pub(crate) scenario_exit: Option<crate::app::match_runtime::scenario_exit::ScenarioExitCascade>,
-    /// `g_bScenarioRestartRequested` `0x008B41C0`: B6 Restart raised it and
-    /// the termination router consumes it before the next simulation frame.
-    pub(crate) scenario_restart_requested: bool,
     /// Match elapsed wall time for the retail score screen. App-local and never
     /// serialized, hashed, or read by deterministic simulation.
     pub(crate) scenario_elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,
-    /// Config-sourced input delay — copied to each new Simulation instance at game start.
-    pub(crate) configured_input_delay_ticks: u64,
-    /// Seeded empty-map sandbox keeps full map visibility while still locking control.
-    pub(crate) sandbox_full_visibility: bool,
-    /// The debug pause (`J` hotkey): the simulation is frozen
-    /// without an in-scenario modal. Every modal transition ends it.
-    pub(crate) debug_pause: bool,
+    /// Resolved Full_Init mission strings; retained independently of the
+    /// current CSF and outside deterministic simulation state.
+    pub(crate) campaign_names: crate::rules::campaign_loading::CampaignScenarioNames,
     /// The match's client extension modules (`ui.wasm`, RFC 0001 section
     /// 10) and their nodes; `None` for a match without any, which then
     /// pays nothing for them. Built when the world is installed, dropped
     /// with it ([`crate::app::ui_modules`]).
     pub(crate) ui_modules: Option<crate::app::ui_modules::UiModules>,
-    /// The pre-match hold a dashboard launch takes (`app::match_hold`): the
-    /// match is loaded and rendered at tick zero, but the world does not
-    /// advance until a dashboard asks it to. It is a pause for the same
-    /// reasons the debug pause is — the credit clock, the audio pump and the
-    /// simulation all read [`MatchState::paused`] — but it is not a modal and
-    /// nothing but the start request (or leaving the match) clears it.
-    pub(crate) spectate_hold: bool,
-    /// A dashboard's pause (`vera-match.pause`): the same pause as the hold,
-    /// taken mid-match by an operator watching the stream, and cleared by
-    /// `vera-match.resume` or by leaving the match. Kept apart from
-    /// [`Self::spectate_hold`] so the console can tell "waiting to start"
-    /// from "paused while running".
-    pub(crate) spectate_pause: bool,
+    /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
+    /// serialized or admitted in online play.
+    pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
+}
+
+/// Closed owner for the active map's `[Basic]` and `[Ranking]` sections, source,
+/// and deterministic map digest.
+#[derive(Default)]
+pub(crate) struct LoadedMapMetadata {
+    basic: BasicSection,
+    ranking: crate::map::ranking::RankingSection,
+    source: Option<crate::map::source::LoadedMapSource>,
+    hash: Option<u64>,
+}
+
+impl LoadedMapMetadata {
+    pub(crate) fn basic(&self) -> &BasicSection {
+        &self.basic
+    }
+
+    pub(crate) fn ranking(&self) -> &crate::map::ranking::RankingSection {
+        &self.ranking
+    }
+
+    pub(crate) fn source(&self) -> Option<&crate::map::source::LoadedMapSource> {
+        self.source.as_ref()
+    }
+
+    pub(crate) fn hash(&self) -> Option<u64> {
+        self.hash
+    }
+
+    pub(crate) fn install(
+        &mut self,
+        basic: BasicSection,
+        ranking: crate::map::ranking::RankingSection,
+        source: Option<crate::map::source::LoadedMapSource>,
+        hash: Option<u64>,
+    ) {
+        self.basic = basic;
+        self.ranking = ranking;
+        self.source = source;
+        self.hash = hash;
+    }
+}
+
+/// Closed owner for match-scoped runtime control flags (failed-frame stop,
+/// scenario restart request, input delay, full-visibility toggle, debug pause,
+/// and operator spectate hold/pause).
+#[derive(Default)]
+pub(crate) struct MatchControlState {
+    frame_stopped: bool,
+    scenario_restart_requested: bool,
+    configured_input_delay_ticks: u64,
+    sandbox_full_visibility: bool,
+    debug_pause: bool,
+    spectate_hold: bool,
+    spectate_pause: bool,
+}
+
+impl MatchControlState {
+    pub(crate) fn new(configured_input_delay_ticks: u64) -> Self {
+        Self {
+            configured_input_delay_ticks,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn frame_stopped(&self) -> bool {
+        self.frame_stopped
+    }
+
+    pub(crate) fn set_frame_stopped(&mut self, stopped: bool) {
+        self.frame_stopped = stopped;
+    }
+
+    pub(crate) fn frame_stopped_mut(&mut self) -> &mut bool {
+        &mut self.frame_stopped
+    }
+
+    pub(crate) fn scenario_restart_requested(&self) -> bool {
+        self.scenario_restart_requested
+    }
+
+    pub(crate) fn set_scenario_restart_requested(&mut self, requested: bool) {
+        self.scenario_restart_requested = requested;
+    }
+
+    pub(crate) fn take_scenario_restart_requested(&mut self) -> bool {
+        std::mem::take(&mut self.scenario_restart_requested)
+    }
+
+    pub(crate) fn configured_input_delay_ticks(&self) -> u64 {
+        self.configured_input_delay_ticks
+    }
+
+    pub(crate) fn sandbox_full_visibility(&self) -> bool {
+        self.sandbox_full_visibility
+    }
+
+    pub(crate) fn set_sandbox_full_visibility(&mut self, full: bool) {
+        self.sandbox_full_visibility = full;
+    }
+
+    pub(crate) fn sandbox_full_visibility_mut(&mut self) -> &mut bool {
+        &mut self.sandbox_full_visibility
+    }
+
+    pub(crate) fn debug_pause(&self) -> bool {
+        self.debug_pause
+    }
+
+    pub(crate) fn set_debug_pause(&mut self, paused: bool) {
+        self.debug_pause = paused;
+    }
+
+    pub(crate) fn debug_pause_mut(&mut self) -> &mut bool {
+        &mut self.debug_pause
+    }
+
+    #[cfg(feature = "debug-tools")]
+    pub(crate) fn debug_toggles_mut(&mut self) -> (&mut bool, &mut bool) {
+        (&mut self.sandbox_full_visibility, &mut self.debug_pause)
+    }
+
+    pub(crate) fn spectate_hold(&self) -> bool {
+        self.spectate_hold
+    }
+
+    pub(crate) fn set_spectate_hold(&mut self, held: bool) {
+        self.spectate_hold = held;
+    }
+
+    pub(crate) fn spectate_pause(&self) -> bool {
+        self.spectate_pause
+    }
+
+    pub(crate) fn set_spectate_pause(&mut self, paused: bool) {
+        self.spectate_pause = paused;
+    }
+
+    pub(crate) fn clear_match_pauses(&mut self) {
+        self.scenario_restart_requested = false;
+        self.debug_pause = false;
+        self.spectate_hold = false;
+        self.spectate_pause = false;
+    }
 }
 
 impl MatchState {
+    pub(crate) fn presentation_flags(
+        &self,
+    ) -> crate::app::presentation::world::PresentationMatchFlags {
+        crate::app::presentation::world::PresentationMatchFlags {
+            sandbox_full_visibility: self.control.sandbox_full_visibility(),
+            debug_pause: self.control.debug_pause(),
+            spectate_hold: self.control.spectate_hold(),
+            spectate_pause: self.control.spectate_pause(),
+            menu_open: self.menus.is_open(),
+            surrender_menu_open: self.menus.in_game_menu()
+                == crate::ui::pause_menu::InGameMenuState::Surrender,
+            has_scenario_exit: self.scenario_exit.is_some(),
+            scenario_exit_verdict: self
+                .scenario_exit
+                .as_ref()
+                .and_then(|exit| exit.verdict()),
+            pointer_over_cheat_panel: false,
+            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+        }
+    }
+
+    pub(crate) fn presentation_view(
+        &self,
+    ) -> crate::app::presentation::world::PresentationMatch<'_> {
+        crate::app::presentation::world::PresentationMatch {
+            session: &self.session,
+            sim_runtime: &self.sim_runtime,
+            input: &self.input,
+            messages: &self.messages,
+            match_presentation: &self.match_presentation,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            ui_modules: self.ui_modules.as_ref(),
+            flags: self.presentation_flags(),
+        }
+    }
+
+    pub(crate) fn presentation_mut(
+        &mut self,
+    ) -> crate::app::presentation::world::PresentationMatchMut<'_> {
+        let flags = self.presentation_flags();
+        crate::app::presentation::world::PresentationMatchMut {
+            startup: &self.startup,
+            session: &self.session,
+            sim_runtime: &mut self.sim_runtime,
+            input: &mut self.input,
+            messages: &mut self.messages,
+            match_presentation: &mut self.match_presentation,
+            match_audio: &mut self.match_audio,
+            match_diagnostics: &mut self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            ui_modules: &mut self.ui_modules,
+            scenario_elapsed_clock: &mut self.scenario_elapsed_clock,
+            flags,
+        }
+    }
+
+    pub(crate) fn presentation_view_for_cursor(
+        &self,
+        renderer: &crate::app::renderer_state::RendererState,
+        screen: &crate::ui::game_screen::GameScreen,
+    ) -> crate::app::presentation::world::PresentationMatch<'_> {
+        let mut view = self.presentation_view();
+        view.flags.pointer_over_cheat_panel =
+            crate::app::cheat_panel_runtime::pointer_over_panel(
+                renderer,
+                screen,
+                &self.input,
+                &self.cheat_panel,
+                false,
+            );
+        view
+    }
+
+    pub(crate) fn presentation_mut_for_cursor(
+        &mut self,
+        renderer: &crate::app::renderer_state::RendererState,
+        screen: &crate::ui::game_screen::GameScreen,
+    ) -> crate::app::presentation::world::PresentationMatchMut<'_> {
+        let pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
+            renderer,
+            screen,
+            &self.input,
+            &self.cheat_panel,
+            false,
+        );
+        let mut view = self.presentation_mut();
+        view.flags.pointer_over_cheat_panel = pointer_over_cheat_panel;
+        view
+    }
+
+    pub(crate) fn cheat_panel(&self) -> &crate::app::cheat_panel::CheatPanelState {
+        &self.cheat_panel
+    }
+
+    pub(crate) fn cheat_panel_mut(&mut self) -> &mut crate::app::cheat_panel::CheatPanelState {
+        &mut self.cheat_panel
+    }
+
+    pub(crate) fn input_and_cheat_panel_mut(
+        &mut self,
+    ) -> (
+        &crate::app::input::state::MatchInputState,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (&self.input, &mut self.cheat_panel)
+    }
+
+    #[allow(
+        clippy::type_complexity,
+        reason = "disjoint mutable tuple for Cheat Panel service tick"
+    )]
+    pub(crate) fn cheat_service_parts_mut(
+        &mut self,
+    ) -> (
+        &mut super::sim_host::SimHost,
+        &mut crate::app::match_diagnostics::MatchDiagnosticsState,
+        &mut crate::app::input::state::MatchInputState,
+        &crate::map::houses::HouseColorMap,
+        &mut bool,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (
+            &mut self.sim_runtime,
+            &mut self.match_diagnostics,
+            &mut self.input,
+            self.match_presentation.house_color_map(),
+            self.control.sandbox_full_visibility_mut(),
+            &mut self.cheat_panel,
+        )
+    }
+
+    pub(crate) fn cheat_input_parts_mut(
+        &mut self,
+    ) -> (
+        &super::sim_host::SimHost,
+        &mut crate::app::input::state::MatchInputState,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (&self.sim_runtime, &mut self.input, &mut self.cheat_panel)
+    }
+
+    pub(crate) fn cheat_admission_facts(&self) -> crate::app::cheat_panel_runtime::AdmissionFacts {
+        crate::app::cheat_panel_runtime::AdmissionFacts {
+            session_mode: self.session_mode(),
+            live_network_active: self.live_network.is_some(),
+            replay_playback: self.match_diagnostics.is_replay_playback(),
+            watching_active: self.is_watching(),
+            frame_stopped: self.control.frame_stopped(),
+            scenario_exiting: self.scenario_exit.is_some() || self.scenario_outcome.is_some(),
+        }
+    }
     /// Shared ScenarioPause684060 audio hold, independent of menu/debug pause.
     /// Main_Tick55D82C also gates offline world admission on its counter.
     pub(crate) fn presentation_paused(&self, screen: &crate::ui::game_screen::GameScreen) -> bool {
@@ -130,39 +399,42 @@ impl MatchState {
     /// menus: those menus never stop the score clock. Audio still combines
     /// every physical pause through presentation_paused.
     pub(crate) fn elapsed_clock_paused(&self, screen: &crate::ui::game_screen::GameScreen) -> bool {
-        self.match_presentation.narrative_sync.pending()
+        self.match_presentation.effects().narrative_sync().pending()
             || elapsed_clock_pause_for_screen(
                 screen,
                 self.session_mode(),
-                self.match_presentation.in_game_menu.is_open(),
+                self.menus.is_open(),
                 self.match_presentation
-                    .radar_anim
-                    .as_ref()
+                    .radar()
+                    .radar_anim()
                     .is_some_and(|radar| radar.movie_pause()),
                 self.sim_runtime
                     .runtime()
                     .is_some_and(|runtime| runtime.simulation.session().scenario_paused()),
-                self.match_presentation.commander_feedback.result_waits(),
+                self.match_presentation
+                    .effects()
+                    .commander_feedback()
+                    .result_waits(),
             )
     }
 
     pub(crate) fn paused(&self) -> bool {
-        self.debug_pause || self.paused_excluding_debug_pause()
+        self.control.debug_pause() || self.paused_excluding_debug_pause()
     }
 
     pub(crate) fn local_paused(&self) -> bool {
-        self.debug_pause || self.local_paused_excluding_debug_pause()
+        self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
 
     fn local_paused_excluding_debug_pause(&self) -> bool {
         local_pause_excluding_debug_pause(
-            self.match_presentation.in_game_menu.is_open(),
-            self.match_presentation.narrative_sync.pending(),
-            self.spectate_hold,
-            self.spectate_pause,
+            self.menus.is_open(),
+            self.match_presentation.effects().narrative_sync().pending(),
+            self.control.spectate_hold(),
+            self.control.spectate_pause(),
             self.match_presentation
-                .radar_anim
-                .as_ref()
+                .radar()
+                .radar_anim()
                 .is_some_and(|radar| radar.movie_pause()),
         )
     }
@@ -204,16 +476,16 @@ impl MatchState {
         self.sim_runtime
             .runtime()
             .is_some_and(|rt| rt.simulation.pending_network_failure().is_some())
-            || self.debug_pause
+            || self.control.debug_pause()
             || self.multiplayer_paused()
-            || self.match_presentation.narrative_sync.pending()
+            || self.match_presentation.effects().narrative_sync().pending()
             || super::scenario_pause::blocks_main_tick(
                 self.session_mode(),
                 self.sim_runtime
                     .runtime()
                     .is_some_and(|rt| rt.simulation.session().scenario_paused()),
             )
-            || (self.match_presentation.in_game_menu.is_open() && !self.session_mode().is_network())
+            || (self.menus.is_open() && !self.session_mode().is_network())
     }
 
     /// `GameMode` (`0x00A8B238`) from whichever side holds it: the installed
@@ -265,14 +537,11 @@ impl MatchState {
     pub(crate) fn camera_world(&self) -> crate::app::input::camera::CameraWorld<'_> {
         crate::app::input::camera::CameraWorld {
             sim_runtime: &self.sim_runtime,
-            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
-            terrain_rect: self
-                .match_presentation
-                .terrain_grid
-                .as_ref()
-                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
-            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            sidebar_layout_spec: self.match_presentation.sidebar_layout_spec(),
+            terrain_rect: self.match_presentation.map_view().terrain_rect(),
+            scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
+            cheat_panel_dragging: self.cheat_panel.is_dragging(),
         }
     }
 
@@ -286,14 +555,11 @@ impl MatchState {
     ) {
         let world = crate::app::input::camera::CameraWorld {
             sim_runtime: &self.sim_runtime,
-            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
-            terrain_rect: self
-                .match_presentation
-                .terrain_grid
-                .as_ref()
-                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
-            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            sidebar_layout_spec: self.match_presentation.sidebar_layout_spec(),
+            terrain_rect: self.match_presentation.map_view().terrain_rect(),
+            scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
+            cheat_panel_dragging: self.cheat_panel.is_dragging(),
         };
         (&mut self.input, world)
     }
@@ -324,25 +590,22 @@ impl MatchState {
         was_locked: bool,
     ) {
         if locked {
-            crate::app::input::chrome_input::cancel(&mut self.match_presentation);
+            self.cheat_panel.cancel_gesture();
         }
-        crate::app::input::campaign_input::apply_input_lock_transition(
-            &mut self.input,
-            locked,
-            was_locked,
-        );
-        crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+        let frontend_view = frontend.presentation_view(self.session_mode());
+        self.presentation_mut().apply_lock_effect(
             platform,
             renderer,
             diag,
-            frontend,
-            self,
+            frontend_view,
             rules_source,
             shell_rules,
             process_assets,
             strings,
             audio,
             settings,
+            locked,
+            was_locked,
         );
     }
 
@@ -355,7 +618,7 @@ impl MatchState {
     ) {
         let mode = self.session_mode();
         crate::app::match_runtime::scenario_pause::enter_with_owners(
-            &mut self.match_presentation.scenario_pause,
+            self.match_presentation.effects_mut().scenario_pause_mut(),
             &mut self.scenario_elapsed_clock,
             mode,
             audio.sfx_player.as_mut(),
@@ -399,7 +662,7 @@ impl MatchState {
     ) {
         if crate::app::match_runtime::scenario_pause::timed_pause_due(
             self.session_mode(),
-            &self.match_presentation.scenario_pause,
+            self.match_presentation.effects().scenario_pause(),
             &self.sim_runtime,
             wall_ms,
         ) {
@@ -434,59 +697,21 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         input: crate::sim::replay::ScenarioPauseInput,
     ) {
-        use crate::sim::scenario_session::ScenarioPauseChange;
-        let change = crate::app::match_runtime::scenario_pause::apply_pause_transition(
-            &mut self.sim_runtime,
-            &mut self.match_diagnostics,
+        let frontend_view = frontend.presentation_view(self.session_mode());
+        let lock_acquired = self.presentation_mut().apply_pause_service(
+            platform,
+            renderer,
+            diag,
+            frontend_view,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
             input,
         );
-        match change {
-            ScenarioPauseChange::NoEffect => {}
-            ScenarioPauseChange::Pause {
-                duration,
-                outermost,
-                lock_input: should_lock,
-            } => {
-                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                self.enter_pause(audio, duration, outermost, now);
-                if should_lock {
-                    self.apply_lock_effect(
-                        platform,
-                        renderer,
-                        diag,
-                        frontend,
-                        rules_source,
-                        shell_rules,
-                        process_assets,
-                        strings,
-                        audio,
-                        settings,
-                        true,
-                        false,
-                    );
-                }
-            }
-            ScenarioPauseChange::Resume { unlock_input } => {
-                if let Some(was_locked) = unlock_input {
-                    self.apply_lock_effect(
-                        platform,
-                        renderer,
-                        diag,
-                        frontend,
-                        rules_source,
-                        shell_rules,
-                        process_assets,
-                        strings,
-                        audio,
-                        settings,
-                        false,
-                        was_locked,
-                    );
-                }
-                let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                self.resume_pause(&frontend.screen, audio, now);
-            }
-        }
+        cancel_cheat_panel_gesture_on_lock(&mut self.cheat_panel, lock_acquired);
     }
 
     /// Narrow borrowed command-scheduling bus (`Layer::Input`) built from
@@ -507,12 +732,12 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules_source,
             shell_rules,
             settings,
@@ -548,12 +773,12 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules_source,
             shell_rules,
             settings,
@@ -609,21 +834,21 @@ impl MatchState {
     ) {
         let mode = self.session_mode();
         let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let parts = self.match_presentation.selection_parts_mut();
         let message_env = crate::app::input::messages::MessageEnv::from_parts(
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            parts.house_color_map,
             rules_source,
             shell_rules,
             settings,
         );
-        let show_flash_on_selecting = self.match_presentation.show_flash_on_selecting();
         let bus = crate::app::input::commands::CommandBus {
             sim_runtime: &mut self.sim_runtime,
             match_diagnostics: &self.match_diagnostics,
@@ -635,14 +860,10 @@ impl MatchState {
             input: &mut self.input,
             bus,
             match_audio: &mut self.match_audio,
-            beacons: &mut self.match_presentation.beacons,
-            show_flash_on_selecting,
+            beacons: parts.beacons,
+            show_flash_on_selecting: parts.show_flash_on_selecting,
         };
-        (
-            ctx,
-            &mut self.match_presentation.sidebar_gadget_state,
-            &mut self.match_presentation.target_lines,
-        )
+        (ctx, parts.gadgets, parts.target_lines)
     }
 
     /// Split-borrow owners for beacon placement (`Layer::Input`).
@@ -663,21 +884,21 @@ impl MatchState {
     ) {
         let mode = self.session_mode();
         let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let parts = self.match_presentation.selection_parts_mut();
         let message_env = crate::app::input::messages::MessageEnv::from_parts(
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            parts.sidebar_layout_spec,
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            parts.house_color_map,
             rules_source,
             shell_rules,
             settings,
         );
-        let show_flash_on_selecting = self.match_presentation.show_flash_on_selecting();
         let bus = crate::app::input::commands::CommandBus {
             sim_runtime: &mut self.sim_runtime,
             match_diagnostics: &self.match_diagnostics,
@@ -689,15 +910,10 @@ impl MatchState {
             input: &mut self.input,
             bus,
             match_audio: &mut self.match_audio,
-            beacons: &mut self.match_presentation.beacons,
-            show_flash_on_selecting,
+            beacons: parts.beacons,
+            show_flash_on_selecting: parts.show_flash_on_selecting,
         };
-        (
-            ctx,
-            &mut self.match_presentation.sidebar_gadget_state,
-            &mut self.session,
-            mode,
-        )
+        (ctx, parts.gadgets, &mut self.session, mode)
     }
 
     /// Split-borrow read-only picking inputs alongside [`CommandBus`] for
@@ -724,12 +940,12 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules_source,
             shell_rules,
             settings,
@@ -743,9 +959,9 @@ impl MatchState {
         };
         (
             &self.input,
-            self.match_presentation.unit_motion.painted_anchors(),
-            self.sandbox_full_visibility,
-            &self.match_presentation.sidebar_gadget_state,
+            self.match_presentation.effects().unit_motion().painted_anchors(),
+            self.control.sandbox_full_visibility(),
+            self.match_presentation.sidebar().gadgets(),
             bus,
         )
     }
@@ -817,12 +1033,12 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules_source,
             shell_rules,
             settings,
@@ -838,7 +1054,7 @@ impl MatchState {
             &mut self.input,
             bus,
             &mut self.match_audio,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
         )
     }
 
@@ -865,16 +1081,18 @@ impl MatchState {
     ) {
         let mode = self.session_mode();
         let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let (sidebar_layout_spec, house_color_map, painted_anchors, target_lines) =
+            self.match_presentation.context_order_parts_mut();
         let message_env = crate::app::input::messages::MessageEnv::from_parts(
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            sidebar_layout_spec,
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            house_color_map,
             rules_source,
             shell_rules,
             settings,
@@ -888,11 +1106,11 @@ impl MatchState {
         };
         (
             &mut self.input,
-            self.match_presentation.unit_motion.painted_anchors(),
-            self.sandbox_full_visibility,
+            painted_anchors,
+            self.control.sandbox_full_visibility(),
             bus,
             &mut self.match_audio,
-            &mut self.match_presentation.target_lines,
+            target_lines,
         )
     }
 
@@ -926,23 +1144,8 @@ impl MatchState {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::radar::RadarCursorSnapshot {
-        use crate::app::presentation::sidebar_render as sidebar;
-        let over_radar_gadget =
-            sidebar::is_cursor_over_radar_gadget(platform, renderer, frontend, self, rules, settings);
-        let minimap_shown = sidebar::minimap_shown(&self.match_presentation);
-        let over_minimap_image =
-            sidebar::is_cursor_over_minimap(platform, renderer, frontend, self, rules, settings);
-        let target = if over_minimap_image {
-            sidebar::minimap_input_target(platform, renderer, frontend, self, rules, settings)
-        } else {
-            None
-        };
-        crate::app::input::radar::RadarCursorSnapshot {
-            over_radar_gadget,
-            minimap_shown,
-            over_minimap_image,
-            target,
-        }
+        self.presentation_view()
+            .radar_cursor_snapshot(platform, renderer, frontend.chrome.screen(), rules, settings)
     }
 
     /// Centre the camera on the minimap pixel under the cursor (if over the
@@ -958,26 +1161,14 @@ impl MatchState {
         shell_rules: &crate::app::shell_rules::ShellRules,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) {
-        let rules = crate::app::shell_rules::active_rules(
-            rules_source,
-            shell_rules,
-            self.sim_runtime.rules(),
-        );
-        let snapshot = self.radar_cursor_snapshot(platform, renderer, frontend, rules, settings);
-        if !crate::app::input::radar::should_centre_view_on_pick(snapshot) {
-            return;
-        }
-        crate::app::presentation::sidebar_render::update_camera_from_minimap_cursor(
+        self.presentation_mut().centre_view_from_minimap_cursor(
             platform,
             renderer,
-            frontend,
-            self,
+            frontend.chrome.screen(),
             rules_source,
             shell_rules,
             settings,
         );
-        // A complete redraw, and the Z seed back to DEFAULT_Z (`0x00653EA5..0x00653EBA`).
-        renderer.native_z_seed.reset();
     }
 
     /// Snapshot presentation-side cursor hit-test facts for `Layer::Input`.
@@ -989,66 +1180,8 @@ impl MatchState {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
-        let in_game_menu_open = self.match_presentation.in_game_menu.is_open();
-        let over_radar_top_button =
-            crate::app::presentation::sidebar_render::current_sidebar_view(&self.match_presentation)
-                .is_some_and(|view| {
-                    crate::app::input::cursor::top_button_hit(
-                        crate::app::presentation::sidebar_surface::sidebar_frame(
-                            platform,
-                            settings,
-                            renderer,
-                            &frontend.screen,
-                            &self.match_presentation.sidebar_layout_spec,
-                        ),
-                        view.top_buttons.iter().map(|button| button.rect),
-                        self.input.cursor_x(),
-                        self.input.cursor_y(),
-                    )
-                });
-        let radar_snapshot = self.radar_cursor_snapshot(platform, renderer, frontend, rules, settings);
-        let over_sidebar_view = crate::app::input::cursor::current_sidebar_view_hit(
-            platform,
-            renderer,
-            &frontend.screen,
-            &self.input,
-            &self.match_presentation.sidebar_layout_spec,
-            |frame| self.radar_aperture_for_hit(frame),
-            settings,
-        );
-        let over_left_sw_bar = self
-            .match_presentation
-            .sidebar_projection
-            .view()
-            .is_some()
-            && self
-                .match_presentation
-                .left_sw_bar
-                .contains_point(self.input.cursor_x(), self.input.cursor_y());
-        let (timer_x, timer_y) = crate::app::presentation::super_timers::cursor_in_view(
-            platform,
-            renderer,
-            &frontend.screen,
-            self,
-            settings,
-        );
-        let over_super_timer_toggle = self
-            .match_presentation
-            .super_timer_dock
-            .over_toggle(timer_x, timer_y);
-        crate::app::input::cursor::CursorPresentationFacts {
-            in_game_menu_open,
-            over_radar_top_button,
-            radar_snapshot,
-            over_sidebar_view,
-            over_left_sw_bar,
-            over_super_timer_toggle,
-            pointer_over_chrome: self.pointer_over_chrome(),
-            gadgets: &self.match_presentation.sidebar_gadget_state,
-            beacons: &self.match_presentation.beacons,
-            painted_anchors: self.match_presentation.unit_motion.painted_anchors(),
-            camera_world: self.camera_world(),
-        }
+        self.presentation_view_for_cursor(renderer, frontend.chrome.screen())
+            .cursor_presentation_facts(platform, renderer, frontend.chrome.screen(), rules, settings)
     }
 
     /// Read or reuse the kept cursor selection and hover targets (`sim_host::home_answer`).
@@ -1057,12 +1190,7 @@ impl MatchState {
         config: &crate::app::config::Config,
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> crate::app::input::cursor::CursorTargets {
-        crate::app::input::cursor::CursorTargets::read(
-            &self.input,
-            &self.sim_runtime,
-            rules,
-            || self.cursor_hover_object(config, rules),
-        )
+        self.presentation_view().cursor_targets(config, rules)
     }
 
     /// Resolve cursor feedback for `targets`, reusing the kept answer beside a
@@ -1079,15 +1207,12 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         targets: &crate::app::input::cursor::CursorTargets,
     ) -> Option<crate::app::types::CursorFeedbackKind> {
-        crate::app::input::cursor::current_cursor_feedback_kind(
+        self.presentation_view_for_cursor(renderer, frontend.chrome.screen())
+            .current_cursor_feedback_kind(
             platform,
             config,
             renderer,
-            &frontend.screen,
-            &self.input,
-            &self.sim_runtime,
-            self.sandbox_full_visibility,
-            || self.cursor_presentation_facts(platform, renderer, frontend, rules, settings),
+            frontend.chrome.screen(),
             rules,
             overlay_registry,
             settings,
@@ -1126,10 +1251,10 @@ impl MatchState {
         crate::app::input::planning_mode::hover_node(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &self.input,
             &self.sim_runtime,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             rules,
             settings,
         );
@@ -1137,8 +1262,8 @@ impl MatchState {
             platform,
             config,
             renderer,
-            frontend,
-            self,
+            frontend.presentation_view(self.session_mode()),
+            self.presentation_view(),
             rules,
             strings,
             settings,
@@ -1158,8 +1283,10 @@ impl MatchState {
         crate::app::presentation::sidebar_render::is_cursor_over_minimap(
             platform,
             renderer,
-            frontend,
-            self,
+            frontend.chrome.screen(),
+            &self.sim_runtime,
+            &self.input,
+            &self.match_presentation,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -1169,9 +1296,9 @@ impl MatchState {
         ) || crate::app::input::cursor::current_sidebar_view_hit(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &self.input,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             |frame| self.radar_aperture_for_hit(frame),
             settings,
         )
@@ -1220,8 +1347,8 @@ impl MatchState {
             let rules = &runtime.resources.rules;
             if self
                 .match_presentation
-                .minimap
-                .as_mut()
+                .radar_mut()
+                .minimap_mut()
                 .is_some_and(|minimap| {
                     minimap.admit_radar_event(
                         crate::sim::radar::RadarEventRequest::new(
@@ -1238,11 +1365,11 @@ impl MatchState {
                 self.match_audio.push_local_eva(eva);
             }
         }
-        if let Some(coord) = effects.erase_minimap_coord
-            && let Some(art) = &self.match_presentation.beacon_art
-            && let Some(minimap) = &mut self.match_presentation.minimap
-        {
-            minimap.erase_beacon(art, coord);
+        if let Some(coord) = effects.erase_minimap_coord {
+            let (_, beacon_art, minimap) = self.match_presentation.beacon_ping_parts_mut();
+            if let (Some(art), Some(minimap)) = (beacon_art, minimap.as_mut()) {
+                minimap.erase_beacon(art, coord);
+            }
         }
     }
 
@@ -1257,8 +1384,8 @@ impl MatchState {
         crate::app::input::entity_pick::presented_for(
             config,
             &self.sim_runtime,
-            self.sandbox_full_visibility,
-            Some(self.match_presentation.unit_motion.painted_anchors()),
+            self.control.sandbox_full_visibility(),
+            Some(self.match_presentation.effects().unit_motion().painted_anchors()),
             rules,
             sim,
         )
@@ -1291,7 +1418,7 @@ impl MatchState {
             world_x,
             world_y,
             owner,
-            self.sandbox_full_visibility,
+            self.control.sandbox_full_visibility(),
             self.sim_runtime.campaign_input_locked(self.session_mode()),
         )
     }
@@ -1319,12 +1446,12 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules,
             &mut self.messages,
             settings,
@@ -1348,12 +1475,12 @@ impl MatchState {
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
-            &self.match_presentation.sidebar_layout_spec,
+            self.match_presentation.sidebar_layout_spec(),
             &self.match_diagnostics,
             &self.sim_runtime,
-            &self.match_presentation.house_color_map,
+            self.match_presentation.house_color_map(),
             rules,
             &mut self.messages,
             settings,
@@ -1393,9 +1520,13 @@ impl MatchState {
         // Teams are the match's REAL launch teams and never change, while the
         // alliance graph does; cache them the first time a team-colour view
         // asks, and never rebuild per frame.
-        if self.match_presentation.team_colors && self.match_presentation.team_by_owner.is_none() {
+        if self.match_presentation.colors().team_colors_enabled()
+            && !self.match_presentation.colors().has_team_by_owner()
+        {
             let teams = self.launch_teams_by_owner();
-            self.match_presentation.team_by_owner = Some(teams);
+            self.match_presentation
+                .colors_mut()
+                .ensure_team_by_owner(|| teams);
         }
         let Some(runtime) = self.sim_runtime.runtime() else {
             return;
@@ -1409,7 +1540,6 @@ impl MatchState {
         let map = self.match_presentation.colour_override(
             sim,
             local,
-            self.match_presentation.team_by_owner.as_ref(),
             &runtime.resources.rules.enemy_team_palette,
         );
         self.match_presentation.set_colour_override(map);
@@ -1442,54 +1572,10 @@ impl MatchState {
     }
 }
 
-fn multiplayer_pause_reached(
-    pause: crate::net::live_commands::MultiplayerPauseStatus,
-    next_frame: u32,
-    transaction_pending: bool,
-) -> bool {
-    pause.available && pause.paused && next_frame > pause.frame && !transaction_pending
-}
-
-/// `result_waits` is VERA's: a published result the exit router leaves
-/// waiting for a commander clip. Native routes a result after the frame that
-/// publishes it, so its score time ends on that frame; the clip's own pause
-/// and resume must not restart the clock.
-fn elapsed_clock_pause_for_screen(
-    screen: &crate::ui::game_screen::GameScreen,
-    mode: super::session::SessionMode,
-    menu_open: bool,
-    movie_paused: bool,
-    scenario_paused: bool,
-    result_waits: bool,
-) -> bool {
-    matches!(screen, crate::ui::game_screen::GameScreen::InGame)
-        && (movie_paused
-            || result_waits
-            || (menu_open && !mode.is_network())
-            || super::scenario_pause::blocks_main_tick(mode, scenario_paused))
-}
-
-/// A retained runtime can outlive its tactical screen. This is a physical
-/// audio/presentation query; it never retires saved simulation pause credits.
-fn presentation_pause_for_screen(
-    screen: &crate::ui::game_screen::GameScreen,
-    local_pause: bool,
-    scenario: Option<&crate::sim::scenario_session::ScenarioSession>,
-) -> bool {
-    matches!(screen, crate::ui::game_screen::GameScreen::InGame)
-        && (local_pause || scenario.is_some_and(|session| session.scenario_paused()))
-}
-
-fn held_session_mode(
-    session: &super::session::MatchSession,
-    world: Option<&crate::sim::scenario_session::ScenarioSession>,
-) -> super::session::SessionMode {
-    session.shell_mode().unwrap_or_else(|| {
-        world
-            .expect("only an installed world holds GameMode")
-            .game_mode()
-    })
-}
+use super::scenario_pause::{
+    elapsed_clock_pause_for_screen, held_session_mode, local_pause_excluding_debug_pause,
+    multiplayer_pause_reached, presentation_pause_for_screen,
+};
 
 #[cfg(all(test, tests_app_match_host))]
 mod tests {
@@ -1697,16 +1783,42 @@ mod tests {
         assert!(!(debug_pause || other_paused));
         assert_eq!(pacer.last_frame_start(1_050), None);
     }
+
+    #[test]
+    fn pause_lock_cancels_active_cheat_panel_drag() {
+        let mut panel = crate::app::cheat_panel::CheatPanelState::new();
+        panel.set_admitted(true);
+        let chip = panel.layout().collapsed_chip;
+        let _ = panel.pointer_button(
+            chip.x + 10.0,
+            chip.y + 10.0,
+            winit::event::MouseButton::Left,
+            true,
+        );
+        assert!(panel.pointer_moved(chip.x - 40.0, chip.y + 30.0));
+        assert!(panel.is_dragging(), "chip drag must start an active drag");
+
+        super::cancel_cheat_panel_gesture_on_lock(&mut panel, false);
+        assert!(
+            panel.is_dragging(),
+            "pause without input lock must leave an active drag alone"
+        );
+
+        super::cancel_cheat_panel_gesture_on_lock(&mut panel, true);
+        assert!(
+            !panel.is_dragging(),
+            "pause acquiring input lock must cancel an active Cheat Panel drag"
+        );
+    }
 }
 
-fn local_pause_excluding_debug_pause(
-    menu_open: bool,
-    narrative_sync: bool,
-    spectate_hold: bool,
-    spectate_pause: bool,
-    radar_movie_pause: bool,
-) -> bool {
-    menu_open || narrative_sync || spectate_hold || spectate_pause || radar_movie_pause
+fn cancel_cheat_panel_gesture_on_lock(
+    panel: &mut crate::app::cheat_panel::CheatPanelState,
+    lock_acquired: bool,
+) {
+    if lock_acquired {
+        panel.cancel_gesture();
+    }
 }
 
 /// Native current House A83D4C is saved67F802, loaded67F9F3 and swizzled67FA0E.

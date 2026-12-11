@@ -1016,6 +1016,8 @@ pub struct PresentationLoadAssets {
     /// it (`presentation::player_layout`).
     pub match_layout_ini: Option<crate::rules::ini_parser::IniFile>,
     pub sw_sidebar_ui: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi,
+    /// Phobos `uimd.ini [Sidebar] WeedsCounter.Show`, read from the same file.
+    pub weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
     /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground`, read from the
     /// same file as the superweapon sidebar settings.
     pub center_pause_menu_background: bool,
@@ -3186,7 +3188,8 @@ fn load_map_first_step(
                             // starts.
                             let mut ext_modules = ext_modules;
                             if let Some(launch) = skirmish_launch_session {
-                                ext_modules.add_launch_bots(launch)
+                                ext_modules
+                                    .add_launch_bots(launch)
                                     .map_err(|e| anyhow::anyhow!("Wasm bot module: {e}"))?;
                             }
                             staged_simulation

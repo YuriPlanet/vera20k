@@ -4,7 +4,7 @@
 
 use super::planning_lines::{emit_solid_segment, project};
 use crate::app::input::guard_zone::GuardRingKind;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::presentation::target_lines::TacticalViewport;
 use crate::render::surface_line::SurfaceStroke;
 
@@ -17,7 +17,7 @@ const REFUSED_RGB: [u8; 3] = [255, 64, 51];
 
 /// Guard zone circles as closed one-pixel solid strokes on the ground pass
 /// (drawn over terrain and covered by buildings and units).
-pub(super) fn build_rings(match_state: &MatchState, view: TacticalViewport) -> Vec<SurfaceStroke> {
+pub(super) fn build_rings(match_state: PresentationMatch<'_>, view: TacticalViewport) -> Vec<SurfaceStroke> {
     let mut out = Vec::new();
     let frame = match_state
         .match_presentation

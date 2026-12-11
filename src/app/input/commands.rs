@@ -835,7 +835,7 @@ pub fn launch_super_weapon_at_cell(
     let Some(owner) = preferred_command_owner(sim_runtime) else {
         return;
     };
-    let source_building_id = input.armed_super_weapon_building.take_for(section);
+    let source_building_id = input.armed_super_weapon_building_mut().take_for(section);
     let sw_type_id = intern_in_sim(sim_runtime, section);
     queue_super_weapon_click_from_building(
         sim_runtime,

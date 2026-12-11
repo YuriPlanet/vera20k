@@ -10,8 +10,8 @@ impl WolCapture {
     pub(super) fn lobby_visit(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -113,11 +113,11 @@ impl WolCapture {
             && lobby_chat(state).iter().any(|line| line.ends_with(&visiting));
         ensure!(
             shows
-                && state.frontend.shell_route != ShellRoute::NetworkSetup
+                && state.frontend.chrome.shell_route() != ShellRoute::NetworkSetup
                 && crate::app::shell_wol::lobby::visiting(state.frontend.wol.as_ref())
                 && names(state) == seated,
             "the lobby page did not show over the room: shown {shows}, route {:?}, players {players:?}",
-            state.frontend.shell_route
+            state.frontend.chrome.shell_route()
         );
         self.event(frame, "Lobby: the public lobby over the hidden room");
         // The destination can fill between listing and joining. The current
@@ -222,12 +222,12 @@ impl WolCapture {
         let requests = self.requests(&mut state.frontend.wol, frame)?;
         ensure!(
             requests.contains(&WolServiceRequest::EndVisit)
-                && state.frontend.shell_route == ShellRoute::NetworkSetup
+                && state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup
                 && !crate::app::shell_wol::lobby::visiting(state.frontend.wol.as_ref())
                 && names(state) == back
                 && setup_chat_has(&state.frontend.multiplayer_setup, "before the lobby")?,
             "Back to Room did not show the room as it is now: {requests:?}, route {:?}",
-            state.frontend.shell_route
+            state.frontend.chrome.shell_route()
         );
         self.event(frame, "Back to Room: the room as it is now");
         // On success the server emits channel_left followed by joined. Start
@@ -250,7 +250,7 @@ impl WolCapture {
         ensure!(
             !crate::app::shell_wol::lobby::visiting(state.frontend.wol.as_ref())
                 && !state.match_state.session.host()
-                && state.frontend.shell_route == ShellRoute::NetworkSetup
+                && state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup
                 && names(state).contains(&"Alpha".to_owned())
                 && !names(state).contains(&"Golf".to_owned()),
             "successful room switch did not install the destination roster"
@@ -272,14 +272,14 @@ impl WolCapture {
         ensure!(
             !crate::app::shell_wol::lobby::visiting(state.frontend.wol.as_ref())
                 && state.frontend.multiplayer_setup.is_none()
-                && state.frontend.shell_route != ShellRoute::NetworkSetup
+                && state.frontend.chrome.shell_route() != ShellRoute::NetworkSetup
                 && shown
                 && channel.as_deref() == Some(lobbies()[0].name.as_str())
                 && lobby_chat(state)
                     .last()
                     .is_some_and(|line| line.ends_with(&closed)),
             "the visit did not outlive its room: channel {channel:?}, shown {shown}, route {:?}, lobby chat {:?}",
-            state.frontend.shell_route,
+            state.frontend.chrome.shell_route(),
             lobby_chat(state)
         );
         self.event(frame, "the room closed: the visited lobby stays");
@@ -328,8 +328,8 @@ impl WolCapture {
                     .collect();
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -358,8 +358,8 @@ impl WolCapture {
                 let requests = setup_requests(&mut state.frontend.network_setup_protocol);
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -388,8 +388,8 @@ impl WolCapture {
                 // `member_left`. This guest's game hosts it on, chat and all.
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -431,7 +431,7 @@ impl WolCapture {
                 let requests = setup_requests(&mut state.frontend.network_setup_protocol);
                 ensure!(
                     host && names == [NICKNAME]
-                        && state.frontend.shell_route == ShellRoute::NetworkSetup
+                        && state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup
                         && requests.contains(&NetworkSetupRequest::PublishOptions)
                         && requests.contains(&NetworkSetupRequest::Advertise),
                     "the guest did not take the room over: host {host}, humans {names:?}, \
@@ -653,8 +653,8 @@ impl WolCapture {
         let page = state.strings.label("TXT_PAGE_COMMAND", "TXT_PAGE_COMMAND");
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -759,8 +759,8 @@ impl WolCapture {
         setup::service_event(state, ready())?;
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1099,7 +1099,7 @@ impl WolCapture {
         );
         let visit = state.frontend.wol.as_ref().context("WOL visit")?;
         ensure!(
-            visit.authenticated() && state.frontend.shell_route == ShellRoute::WolLobby,
+            visit.authenticated() && state.frontend.chrome.shell_route() == ShellRoute::WolLobby,
             "the accepted login did not enter the custom lobby"
         );
         ensure!(
@@ -1384,7 +1384,7 @@ impl WolCapture {
                 let rect = geometry.row(1 - lobby.ui.list_top(crate::ui::wol_lobby::PLAYERS));
                 set_window_pointer_to_rect_center(
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.match_state.input,
                     rect,
                 );
@@ -1525,7 +1525,7 @@ impl WolCapture {
                     let rect = geometry.row(row - lobby.ui.list_top(crate::ui::wol_lobby::GAMES));
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         rect,
                     );

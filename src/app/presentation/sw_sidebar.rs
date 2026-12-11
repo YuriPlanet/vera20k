@@ -5,13 +5,13 @@
 //! Membership is rebuilt at the same seams as the ordinary sidebar; draw
 //! state is refreshed from the live `SuperWeaponView` every frame.
 
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::{PresentationMatch, PresentationMatchMut};
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::game_screen::GameScreen;
 use crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
@@ -20,15 +20,15 @@ use crate::ui::sidebar::Rect;
 use crate::ui::sw_sidebar::{SwSidebarLayout, compute_layout};
 
 #[derive(Debug, Clone)]
-pub(crate) struct SwSidebarRuntimeEntry {
-    pub(crate) type_id: String,
-    pub(crate) rect: Rect,
-    pub(crate) column: usize,
-    pub(crate) column_button: usize,
-    pub(crate) view: SuperWeaponView,
+pub struct SwSidebarRuntimeEntry {
+    pub type_id: String,
+    pub rect: Rect,
+    pub column: usize,
+    pub column_button: usize,
+    pub view: SuperWeaponView,
 }
 
-pub(crate) struct SwSidebarState {
+pub struct SwSidebarState {
     pub(crate) ui: SuperWeaponSidebarUi,
     pub(crate) required_significance: i32,
     /// `ToggleSWButtonClass::Action` switches on release, after a left press
@@ -145,8 +145,8 @@ pub(crate) fn left_sidebar_published(
 pub(crate) fn plan(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -163,12 +163,10 @@ pub(crate) fn plan(
     else {
         return (SwSidebarLayout::default(), Vec::new());
     };
-    let ui = match_state.match_presentation.sw_sidebar.ui;
-    let required_significance = match_state
-        .match_presentation
-        .sw_sidebar
-        .required_significance;
-    let art = match_state.match_presentation.sw_sidebar_art.as_ref();
+    let sw = match_state.match_presentation.sidebar().sw_sidebar();
+    let ui = sw.ui;
+    let required_significance = sw.required_significance;
+    let art = match_state.match_presentation.atlases().sw_sidebar_art();
     let (top, bottom, toggle) = art.map_or((0, 0, None), |art| {
         (
             art.top_size().map_or(0, |s| s[1]),
@@ -197,13 +195,13 @@ pub(crate) fn plan(
         platform,
         settings,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        screen,
+        match_state.match_presentation.sidebar_layout_spec(),
     );
     let [field_x, field_y, _, field_height] = field_parts::rect(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         &match_state.match_presentation,
         settings,
         FieldPart::Powers,
@@ -228,7 +226,8 @@ pub(crate) fn plan(
         .collect();
     let expanded = match_state
         .match_presentation
-        .sidebar_projection
+        .sidebar()
+        .projection()
         .model
         .sw_sidebar_expanded();
     let layout = compute_layout(ui, &type_ids, screen_height, top, bottom, toggle, expanded)
@@ -250,7 +249,7 @@ pub(crate) fn plan(
 
 /// Per-frame `can_fire`/progress/readiness refresh, matching `SWButtonClass::Draw`
 /// reading the live `SuperClass`.
-pub(crate) fn refresh_draw_state(match_state: &mut MatchState) {
+pub fn refresh_draw_state(match_state: &mut PresentationMatchMut<'_>) {
     let Some(runtime) = match_state.sim_runtime.presentation() else {
         return;
     };
@@ -262,7 +261,7 @@ pub(crate) fn refresh_draw_state(match_state: &mut MatchState) {
     let owner = sim.interner().get(&owner_name).unwrap_or_default();
     let rules = &runtime.resources.rules;
     let views = crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner);
-    let sw = &mut match_state.match_presentation.sw_sidebar;
+    let sw = match_state.match_presentation.sidebar_mut().sw_sidebar_mut();
     for entry in &mut sw.entries {
         if let Some(view) = views.iter().find(|view| {
             sim.interner()
@@ -276,16 +275,24 @@ pub(crate) fn refresh_draw_state(match_state: &mut MatchState) {
 
 /// Whether the column is expanded (`ScenarioExt::SWSidebar_Enable`).
 pub(crate) fn expanded(presentation: &MatchPresentationState) -> bool {
-    presentation.sidebar_projection.model.sw_sidebar_expanded()
+    presentation
+        .sidebar()
+        .projection()
+        .model
+        .sw_sidebar_expanded()
 }
 
 /// `ToggleSWButtonClass::SwitchSidebar`: flips the expanded state when the
 /// sidebar is configured. Returns whether anything changed.
-pub(crate) fn toggle(presentation: &mut MatchPresentationState) -> bool {
-    if !presentation.sw_sidebar.ui.enabled {
+pub fn toggle(presentation: &mut MatchPresentationState) -> bool {
+    if !presentation.sidebar().sw_sidebar().ui.enabled {
         return false;
     }
-    presentation.sidebar_projection.model.toggle_sw_sidebar();
+    presentation
+        .sidebar_mut()
+        .projection_mut()
+        .model
+        .toggle_sw_sidebar();
     true
 }
 
@@ -294,8 +301,13 @@ pub(crate) fn toggle(presentation: &mut MatchPresentationState) -> bool {
 pub(crate) fn toggle_art(
     presentation: &MatchPresentationState,
 ) -> Option<&crate::render::sw_sidebar_art::SwSidebarArtEntry> {
-    presentation.sw_sidebar_art.as_ref()?.entry(
-        if presentation.sidebar_projection.model.sw_sidebar_expanded() {
+    presentation.atlases().sw_sidebar_art()?.entry(
+        if presentation
+            .sidebar()
+            .projection()
+            .model
+            .sw_sidebar_expanded()
+        {
             crate::render::sw_sidebar_art::SwSidebarArtKind::On
         } else {
             crate::render::sw_sidebar_art::SwSidebarArtKind::Off
@@ -305,11 +317,11 @@ pub(crate) fn toggle_art(
 
 /// Entry used by a positional hotkey (`FireTacticalSW1..10`): only the first
 /// column, positions 0..9.
-pub(crate) fn positional_entry(
+pub fn positional_entry(
     presentation: &MatchPresentationState,
     index: usize,
 ) -> Option<&SwSidebarRuntimeEntry> {
-    let sw = &presentation.sw_sidebar;
+    let sw = presentation.sidebar().sw_sidebar();
     if !sw.ui.enabled || !expanded(presentation) {
         return None;
     }
@@ -321,7 +333,7 @@ pub(crate) fn positional_entry(
 /// Immediate cameo hover for `SWButtonClass::OnMouseEnter`'s outline. Phobos
 /// darkens/outlines on the gadget's hover state, not after the tooltip delay.
 pub(crate) fn hovered_entry_rect(presentation: &MatchPresentationState) -> Option<Rect> {
-    let sw = &presentation.sw_sidebar;
+    let sw = presentation.sidebar().sw_sidebar();
     if !sw.ui.enabled || !expanded(presentation) {
         return None;
     }

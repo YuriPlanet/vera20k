@@ -40,7 +40,7 @@ pub(crate) struct ParticleBuildStats;
 /// Read-only projection of the actual piece submitted by this builder. It is
 /// collected only under the existing map diagnostic presentation policy.
 #[derive(Debug, Clone, serde::Serialize)]
-pub(crate) struct ParticleDrawObservation {
+pub struct ParticleDrawObservation {
     system_id: u64,
     particle_id: u64,
     particle_native_id: i32,

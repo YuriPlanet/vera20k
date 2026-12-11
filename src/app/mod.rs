@@ -48,16 +48,19 @@ pub(crate) use vera20k_app_leaf::app::audio_runtime;
 mod browser_lifecycle;
 pub(crate) mod campaign_defeat;
 pub(crate) mod campaign_victory;
-pub(crate) mod chrono_screen;
+pub(crate) use vera20k_app_frontend::app::campaign_victory_plan;
+pub(crate) mod cheat_panel;
+pub(crate) mod cheat_panel_runtime;
+pub(crate) use vera20k_app_presentation::app::chrono_screen;
 mod cncnet;
 #[cfg(any(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-pub(crate) mod mobile_hud;
+pub(crate) use vera20k_app_presentation::app::mobile_hud;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) use external_launch::SpawnAction;
-pub(crate) mod commander_feedback;
+pub(crate) use vera20k_app_presentation::app::commander_feedback;
 pub(crate) use vera20k_app_leaf::app::config;
 mod cooperative_round;
 #[cfg(feature = "debug-tools")]
@@ -114,6 +117,7 @@ pub use vera20k_app_match::app::match_bootstrap;
 pub(crate) use vera20k_app_match::app::match_diagnostics;
 pub(crate) use vera20k_app_match::app::match_protocol;
 pub(crate) mod match_runtime;
+pub(crate) mod menus_driver;
 pub(crate) use vera20k_app_leaf::app::mod_additions;
 pub(crate) use vera20k_app_leaf::app::mod_files;
 #[cfg(any(
@@ -128,11 +132,12 @@ pub(crate) use vera20k_app_leaf::app::movie_playback;
 pub(crate) use vera20k_app_leaf::app::movie_subtitles;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod network_goodbye;
-pub(crate) mod new_mod;
+pub(crate) use vera20k_app_frontend::app::new_mod;
+pub(crate) mod online_steps;
 pub(crate) use vera20k_app_leaf::app::outcome_banner_art;
 pub(crate) mod persistence;
 pub(crate) use vera20k_app_leaf::app::phobos_version;
-pub(crate) mod presentation;
+pub(crate) use vera20k_app_presentation::app::presentation;
 mod redraw_policy;
 pub(crate) use vera20k_app_leaf::app::rmg_prep;
 pub(crate) use vera20k_app_leaf::app::session_types;
@@ -143,10 +148,12 @@ use vera20k_app_leaf::app::process_exit;
 use vera20k_app_leaf::app::process_random;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) use vera20k_app_leaf::app::process_stats;
-pub(crate) mod radar_movie;
+pub(crate) use vera20k_app_presentation::app::radar_movie;
 pub(crate) mod random_map_file;
 #[cfg(all(test, tests_app))]
 mod random_map_lifecycle_tests;
+#[cfg(all(test, tests_app))]
+mod random_map_ramp_end_tests;
 use vera20k_app_leaf::app::recent_replays;
 pub(crate) use vera20k_app_leaf::app::renderer_state;
 #[cfg(feature = "video")]
@@ -156,35 +163,35 @@ pub(crate) use vera20k_app_leaf::app::rules_parts;
 use vera20k_app_leaf::app::saved_games_page;
 pub(crate) use vera20k_app_leaf::app::scenario_catalog;
 pub(crate) use vera20k_app_services::app::services_protocol;
-mod shell_campaign;
+pub(crate) use vera20k_app_frontend::app::shell_campaign;
+pub(crate) mod shell_cursor_context;
+pub(crate) mod shell_driver;
 pub(crate) mod shell_lan;
-mod shell_load_saved_game;
-mod shell_main_menu;
-pub(crate) mod shell_maps;
-mod shell_menu;
+pub(crate) use vera20k_app_frontend::app::shell_load_saved_game;
+pub(crate) use vera20k_app_frontend::app::shell_main_menu;
+pub(crate) use vera20k_app_frontend::app::shell_maps;
+pub(crate) use vera20k_app_frontend::app::shell_menu;
 #[cfg(any(
     windows,
     target_os = "macos",
     target_os = "linux",
     target_os = "android"
 ))]
-mod shell_mod_import;
-mod shell_mods;
-mod shell_movies_credits;
+pub(crate) use vera20k_app_frontend::app::shell_mod_import;
+pub(crate) use vera20k_app_frontend::app::shell_mods;
+pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
 pub(crate) mod shell_network_setup;
-mod shell_random_map;
+pub(crate) use vera20k_app_frontend::app::shell_random_map;
 pub(crate) use vera20k_app_leaf::app::shell_route;
 pub(crate) use vera20k_app_leaf::app::shell_rules;
-mod shell_saved_games;
-mod shell_saved_seeds;
-mod shell_skirmish;
-mod shell_skirmish_setups;
-mod shell_skirmish_team_menus;
+pub(crate) use vera20k_app_menus::app::shell_saved_games;
+pub(crate) use vera20k_app_frontend::app::shell_saved_seeds;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish_setups;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish_team_menus;
 pub(crate) mod shell_wol;
 pub(crate) mod shell_wol_driver;
-pub(crate) mod sidebar_projection;
-#[cfg(all(test, tests_app))]
-mod sidebar_projection_tests;
+pub(crate) use vera20k_app_presentation::app::sidebar_projection;
 pub(crate) use vera20k_app_leaf::app::spawn_frame_cost;
 pub(crate) mod spawn_probe;
 pub(crate) use vera20k_app_services::app::spawn_room;
@@ -205,10 +212,10 @@ pub(crate) mod telemetry_map_view;
 pub(crate) use vera20k_app_leaf::app::telemetry_server;
 pub(crate) use vera20k_app_leaf::app::terrain_picture;
 pub(crate) use vera20k_app_leaf::app::types;
-pub(crate) mod ui_modules;
+pub(crate) use vera20k_app_presentation::app::ui_modules;
 pub(crate) use vera20k_app_leaf::app::ui_sound;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) mod updater;
+pub(crate) use vera20k_app_frontend::app::updater;
 pub(crate) use vera20k_app_leaf::app::web_link;
 use vera20k_app_leaf::app::window_icon;
 pub(crate) use vera20k_app_leaf::app::window_ui_surface;

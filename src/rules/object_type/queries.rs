@@ -3,6 +3,7 @@
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::sound_ini::SoundRegistry;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -36,6 +37,83 @@ impl ObjectType {
     #[inline]
     pub fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.threat_coefficients
+    }
+
+    /// Phobos `TechnoTypeExt::MakesWake`: whether the active locomotor leaves a
+    /// wake on water. The type key overrides the `[AudioVisual]` switch for its
+    /// current locomotor; with Phobos off the stock three locomotors answer
+    /// true and Walk remains silent.
+    pub fn makes_wake(
+        &self,
+        locomotor: LocomotorKind,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        if !rules.phobos() {
+            return matches!(
+                locomotor,
+                LocomotorKind::Drive | LocomotorKind::Hover | LocomotorKind::Ship
+            );
+        }
+        if !matches!(
+            locomotor,
+            LocomotorKind::Walk | LocomotorKind::Hover | LocomotorKind::Drive | LocomotorKind::Ship
+        ) {
+            return false;
+        }
+        self.makes_wake.unwrap_or(match locomotor {
+            LocomotorKind::Walk => rules.general.walk_locomotor_makes_wake,
+            LocomotorKind::Hover => rules.general.hover_locomotor_makes_wake,
+            LocomotorKind::Drive => rules.general.drive_locomotor_makes_wake,
+            LocomotorKind::Ship => rules.general.ship_locomotor_makes_wake,
+            _ => false,
+        })
+    }
+
+    /// Phobos `TechnoTypeExt::Wake`: the movement wake, else `[General] Wake`.
+    pub fn wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
+        if rules.phobos() {
+            self.wake.as_deref().unwrap_or(&rules.general.wake.name)
+        } else {
+            &rules.general.wake.name
+        }
+    }
+
+    /// Phobos `TechnoTypeExt::Wake_Grapple`: the parasite wake chain.
+    pub fn grapple_wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
+        if rules.phobos() {
+            self.wake_grapple
+                .as_deref()
+                .or(rules.general.wake_grapple.as_deref())
+                .or(self.wake.as_deref())
+                .unwrap_or(&rules.general.wake.name)
+        } else {
+            &rules.general.wake.name
+        }
+    }
+
+    /// Phobos `TechnoTypeExt::Wake_Sinking`: the sinking wake chain.
+    pub fn sinking_wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
+        if rules.phobos() {
+            self.wake_sinking
+                .as_deref()
+                .or(rules.general.wake_sinking.as_deref())
+                .or(self.wake.as_deref())
+                .unwrap_or(&rules.general.wake.name)
+        } else {
+            &rules.general.wake.name
+        }
+    }
+
+    /// The authored Phobos wake inputs, for the multiplayer rules digest.
+    pub(crate) fn phobos_wake_config(
+        &self,
+    ) -> (Option<bool>, Option<&str>, Option<&str>, Option<&str>) {
+        (
+            self.makes_wake,
+            self.wake.as_deref(),
+            self.wake_grapple.as_deref(),
+            self.wake_sinking.as_deref(),
+        )
     }
 
     pub(crate) fn project_threat_coefficients(
@@ -91,13 +169,21 @@ impl ObjectType {
     }
 
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
-    pub fn alternate_fire_flh(&self, port: usize) -> crate::rules::flh::Flh {
-        self.weapon_offsets.alternate(port)
+    /// While `phobos` is on every port answers from Phobos' `AlternateFLHs`.
+    pub fn alternate_fire_flh(&self, port: usize, phobos: bool) -> crate::rules::flh::Flh {
+        self.weapon_offsets.alternate(port, phobos)
     }
 
-    /// Phobos `AlternateFLH5=`, the sixth port; `None` keeps the stock five.
+    /// The latest read's Phobos `AlternateFLH5=`, for the config digest. Shots
+    /// take the sixth port from [`Self::alternate_fire_flh`].
     pub(crate) fn alternate_fire_flh_five(&self) -> Option<crate::rules::flh::Flh> {
         self.weapon_offsets.alternate5()
+    }
+
+    /// Phobos' `AlternateFLHs` where they answer some port apart from the
+    /// stock five and `AlternateFLH5=`.
+    pub(crate) fn distinct_phobos_alternate_fire_flhs(&self) -> Option<&[[i32; 3]]> {
+        self.weapon_offsets.distinct_phobos_alternate_flhs()
     }
 
     /// Phobos UnitType `ExtraTurretCount=`.

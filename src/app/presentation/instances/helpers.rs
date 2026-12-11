@@ -6,9 +6,9 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::match_runtime::state::MatchState;
-#[cfg(test)]
-pub(crate) use crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order;
+use crate::app::PlatformState;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order;
 pub(crate) use crate::app::match_runtime::tactical_queries::{
     CellVisibilityState, cell_revealed, cell_visibility_for_local_owner,
     object_shown_to_local_owner, translucent_fog_conceals, translucent_fog_conceals_cell,
@@ -16,8 +16,8 @@ pub(crate) use crate::app::match_runtime::tactical_queries::{
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::map::entities::EntityCategory;
 use crate::map::terrain;
 use crate::render::batch::DepthAxis;
@@ -189,7 +189,7 @@ pub(super) fn unit_draw_type_ref(
 
 /// Unit73D2CA..73D38F dispatches on the selected type's Voxel field. The
 /// original identity remains authoritative for animation, pose and lifecycle.
-pub(crate) fn drawn_type_uses_voxel(
+pub fn drawn_type_uses_voxel(
     entity: &ObjectRecord,
     type_id: &str,
     interner: &crate::sim::intern::StringInterner,
@@ -279,11 +279,11 @@ pub(crate) fn tactical_entity_admission(
 /// Retail registration rejects anchors more than 32 screen pixels outside the
 /// tactical viewport. Keep that bound here so TypeSelect's screen stage and
 /// held exact-type scope cannot pull objects from elsewhere on the map.
-pub(crate) fn tactical_screen_entity_encounter_order(
+pub fn tactical_screen_entity_encounter_order(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> Vec<u64> {
     tactical_bounded_entity_encounter_order(
@@ -298,11 +298,11 @@ pub(crate) fn tactical_screen_entity_encounter_order(
 
 /// Native band-box caught-anything source: render-tracked mobiles plus the
 /// live building array registered in bulk without a shroud test.
-pub(crate) fn tactical_band_preflight_entity_encounter_order(
+pub fn tactical_band_preflight_entity_encounter_order(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> Vec<u64> {
     tactical_bounded_entity_encounter_order(platform, renderer, screen, match_state, settings, true)
@@ -312,7 +312,7 @@ fn tactical_bounded_entity_encounter_order(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     bulk_register_live_buildings: bool,
 ) -> Vec<u64> {
@@ -344,7 +344,7 @@ fn tactical_bounded_entity_encounter_order(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation.sidebar_layout_spec,
+        match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
     let left = match_state.input.camera_x() + left_px as f32 / zoom;
@@ -360,10 +360,10 @@ fn tactical_bounded_entity_encounter_order(
     compose_tactical_screen_entity_encounter_order(
         sim,
         &frame,
-        &match_state.match_presentation.unit_motion,
+        match_state.match_presentation.effects().unit_motion(),
         (min_x, min_y, max_x, max_y),
         local_owner_id,
-        match_state.sandbox_full_visibility,
+        match_state.sandbox_full_visibility(),
         bulk_register_live_buildings,
     )
 }
@@ -524,8 +524,7 @@ pub(crate) fn compute_sprite_depth(
 /// match): what `BatchRenderer::update_camera` uploads for the shaders.
 pub(crate) fn depth_axis(presentation: &MatchPresentationState) -> DepthAxis {
     presentation
-        .terrain_grid
-        .as_ref()
+        .map_view().terrain_grid()
         .map(|g| DepthAxis {
             origin_y: g.origin_y,
             world_height: g.world_height,
@@ -590,12 +589,12 @@ pub(crate) fn apply_shape_z_adjust(depth: f32, z_adjust_px: i32, world_height: f
 /// of the plan no pick finds.
 pub(crate) fn translucent_fog_viewer(
     config: &crate::app::config::Config,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     sim: &crate::sim::world::Simulation,
 ) -> Option<InternedId> {
     crate::app::match_runtime::tactical_queries::translucent_fog_viewer_for(
         config,
-        match_state.sandbox_full_visibility,
+        match_state.sandbox_full_visibility(),
         match_state.local_player_owner(),
         sim,
     )
@@ -713,7 +712,7 @@ impl TacticalAdmission {
         platform: &PlatformState,
         renderer: &RendererState,
         screen: &GameScreen,
-        match_state: &MatchState,
+        match_state: PresentationMatch<'_>,
         settings: &RetailOptionsProfile,
     ) -> Self {
         let input = &match_state.input;
@@ -721,7 +720,7 @@ impl TacticalAdmission {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
         Self::of(
@@ -810,7 +809,7 @@ impl PassByWindow {
         platform: &PlatformState,
         renderer: &RendererState,
         screen: &GameScreen,
-        match_state: &MatchState,
+        match_state: PresentationMatch<'_>,
         settings: &RetailOptionsProfile,
         building_view: Option<crate::app::presentation::target_lines::TacticalViewport>,
     ) -> Self {
@@ -821,7 +820,7 @@ impl PassByWindow {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation.sidebar_layout_spec,
+            match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
         let from_camera = |width: u32, height: u32| {

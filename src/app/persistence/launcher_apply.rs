@@ -95,7 +95,7 @@ pub(crate) fn dispatch_launcher_preview_event(
         // The open Options page reads its captions again once the events
         // have run.
         E::LanguageSelected(tag) => {
-            if crate::app::shell_main_menu::use_language(
+            if crate::app::shell_driver::use_language(
                 frontend,
                 maps,
                 match_state,
@@ -187,15 +187,15 @@ fn apply_box(
         // built) now, before another shell screen can paint.
         C::YrOriginalStyle => {
             let _ =
-                App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
+                crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
         C::MouseWheelZoom if !on && !crate::app::input::camera::player_zooms(settings) => {
             crate::app::input::camera::reset_view_distance(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &mut match_state.input,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             )
         }
@@ -210,7 +210,7 @@ fn apply_box(
         // titles follow, as on a language change.
         C::ShowStringKeys => {
             crate::i18n::set_show_string_keys(on);
-            crate::app::shell_main_menu::refresh_string_key_labels(
+            crate::app::shell_driver::refresh_string_key_labels(
                 frontend,
                 maps,
                 match_state,
@@ -280,7 +280,7 @@ fn apply_launcher_parent(
     if let Some(detail) = moved(opened.map(|o| o.detail_level), packed.detail_level) {
         let changed = settings.choose_detail_level(detail);
         let presentation = &mut match_state.match_presentation;
-        presentation.in_game_options.detail_level = detail.max(0) as u32;
+        presentation.in_game_options_mut().detail_level = detail.max(0) as u32;
         // Display4AE450 resamples synchronously, before the next Logic visit
         // can copy a Cell's light into a grapple anim. This local operation
         // never enters Simulation's replay/sync hash.
@@ -288,9 +288,9 @@ fn apply_launcher_parent(
             if let Some(runtime) = match_state.sim_runtime.runtime()
                 && let Some(terrain) = runtime.simulation.resolved_terrain()
             {
-                let detail = presentation.in_game_options.detail_level;
+                let detail = presentation.in_game_options().detail_level;
                 presentation
-                    .lighting
+                    .effects_mut().lighting_mut()
                     .set_detail_level(terrain, &runtime.simulation, detail);
             }
             platform.window.request_redraw();
@@ -305,23 +305,23 @@ fn apply_launcher_parent(
         packed.unit_action_lines,
     ) {
         settings.tick_box(C::TargetLines, lines);
-        presentation.in_game_options.unit_action_lines = lines;
+        presentation.in_game_options_mut().unit_action_lines = lines;
         presentation
-            .target_lines
+            .effects_mut().target_lines_mut()
             .set_unit_action_lines_enabled(lines);
     }
     if let Some(hidden) = moved(opened.map(|o| o.show_hidden), packed.show_hidden) {
         settings.tick_box(C::ShowHidden, hidden);
-        presentation.in_game_options.show_hidden = hidden;
+        presentation.in_game_options_mut().show_hidden = hidden;
     }
     if let Some(tooltips) = moved(opened.map(|o| o.tooltips), packed.tooltips) {
         settings.tick_box(C::Tooltips, tooltips);
-        presentation.in_game_options.tooltips = tooltips;
-        presentation.tooltips.set_enabled(tooltips);
+        presentation.in_game_options_mut().tooltips = tooltips;
+        presentation.tooltips_mut().set_enabled(tooltips);
     }
     if let Some(rate) = moved(opened.map(|o| o.scroll_rate), packed.scroll_rate) {
         settings.choose_scroll_rate(rate);
-        presentation.in_game_options.scroll_rate = rate.max(0) as u32;
+        presentation.in_game_options_mut().scroll_rate = rate.max(0) as u32;
     }
     if let Some(volume) = moved(opened.map(|o| o.score_volume), packed.score_volume) {
         set_volume(audio, settings, AudioVolume::Score, volume);
@@ -375,7 +375,7 @@ pub(crate) fn dispatch_launcher_parent_result(
         }
         LauncherParentResult::Keyboard => {
             use crate::ui::shell::keyboard::KeyboardParent;
-            crate::app::input::keyboard::open(
+            crate::app::menus_driver::open_keyboard(
                 platform,
                 config,
                 renderer,
@@ -395,12 +395,13 @@ pub(crate) fn dispatch_launcher_parent_result(
             );
             // Native caller blocks in A3. Our asynchronous child resumes this
             // continuation when it closes (after its teardown slide).
-            if frontend.keyboard_dialog.is_none() {
-                App::open_launcher_options_dialog(
+            if frontend.main_menu.keyboard_dialog().is_none() {
+                crate::app::shell_main_menu::open_launcher_options_dialog(
                     platform,
                     renderer,
                     shell_art,
-                    frontend,
+                    &mut frontend.chrome,
+                    &mut frontend.main_menu,
                     dialogs,
                     process_assets,
                     strings,
@@ -413,10 +414,12 @@ pub(crate) fn dispatch_launcher_parent_result(
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             persist_options_profile(config, settings);
-            App::open_mods_page(
+            crate::app::shell_mods::open_mods_page(
                 config.game_config(),
                 &renderer.gpu,
-                frontend,
+                &mut frontend.chrome,
+                &mut frontend.main_menu,
+                &mut frontend.mods,
                 dialogs,
                 shell_layout,
             );

@@ -25,7 +25,7 @@ use crate::map::overlay::OverlayEntry;
 use crate::render::cell_window::CellWindow;
 
 #[derive(Default)]
-pub(crate) struct OverlayRenderIndex {
+pub struct OverlayRenderIndex {
     entries: Vec<OverlayEntry>,
     /// Derived `(ry, rx, slot)` for every entry, ordered by cell row-major
     /// and then slot. `entries` is the source of truth: `replace_from_source`
@@ -37,7 +37,7 @@ pub(crate) struct OverlayRenderIndex {
 
 impl OverlayRenderIndex {
     /// Install the source-map overlay list, in source order.
-    pub(crate) fn replace_from_source(&mut self, entries: Vec<OverlayEntry>) {
+    pub fn replace_from_source(&mut self, entries: Vec<OverlayEntry>) {
         self.entries = entries;
         self.rebuild_by_cell();
     }
@@ -45,7 +45,7 @@ impl OverlayRenderIndex {
     /// Upsert authoritative occupied cells by coordinate: existing
     /// coordinates keep their slot (only the seed identity refreshes); new
     /// coordinates append in candidate order. Returns inserted-or-changed.
-    pub(crate) fn upsert_occupied(&mut self, candidates: Vec<OverlayEntry>) -> usize {
+    pub fn upsert_occupied(&mut self, candidates: Vec<OverlayEntry>) -> usize {
         let mut synced = 0;
         for candidate in candidates {
             // A repeated coordinate resolves to its last slot.
@@ -76,7 +76,7 @@ impl OverlayRenderIndex {
     /// [`OverlayRenderIndex::upsert_occupied`] only ever adds or rewrites an
     /// occupied cell, so a removal has to arrive on its own channel. Returns the
     /// number of entries actually dropped.
-    pub(crate) fn remove_cells(&mut self, cells: &[(u16, u16)]) -> usize {
+    pub fn remove_cells(&mut self, cells: &[(u16, u16)]) -> usize {
         if cells.is_empty() {
             return 0;
         }
@@ -124,7 +124,7 @@ impl OverlayRenderIndex {
         self.entries.iter()
     }
 
-    pub(crate) fn as_slice(&self) -> &[OverlayEntry] {
+    pub fn as_slice(&self) -> &[OverlayEntry] {
         &self.entries
     }
 }
@@ -136,6 +136,44 @@ fn cell_slots(entries: &[OverlayEntry]) -> BTreeSet<(u16, u16, usize)> {
         .enumerate()
         .map(|(slot, entry)| (entry.ry, entry.rx, slot))
         .collect()
+}
+
+/// Carries parsed overlay flags/IDs and the current overlay frame; only the
+/// Ore-vs-Gem display label uses the stock three-character name family, while
+/// radar cell color selection reads the overlay metadata directly.
+pub fn build_minimap_overlay_data(
+    overlays: &[OverlayEntry],
+    terrain_objects: &[crate::map::overlay::TerrainObject],
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Vec<crate::render::radar::minimap::MinimapOverlayDatum> {
+    use crate::render::radar::minimap::{
+        MinimapCellRadarSource, MinimapOverlayDatum, OverlayClassification, minimap_overlay_datum,
+    };
+
+    let mut data = Vec::with_capacity(overlays.len() + terrain_objects.len());
+
+    for entry in overlays {
+        data.push(minimap_overlay_datum(
+            entry.rx,
+            entry.ry,
+            entry.overlay_id,
+            entry.frame,
+            overlay_registry,
+            rules,
+        ));
+    }
+
+    for obj in terrain_objects {
+        data.push(MinimapOverlayDatum {
+            rx: obj.rx,
+            ry: obj.ry,
+            classification: OverlayClassification::TerrainObject,
+            source: MinimapCellRadarSource::TerrainObject,
+        });
+    }
+
+    data
 }
 
 #[cfg(all(test, tests_app_presentation))]

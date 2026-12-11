@@ -1904,6 +1904,7 @@ macro_rules! stored_box {
             C::PerFactoryQueues => $($borrow)+ $profile.per_factory_queues,
             C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
             C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
+            C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
 }

@@ -65,9 +65,34 @@ pub struct ChatEffects {
 pub struct SpawnOrder {
     type_id: String,
     count: u16,
+    target_house: Option<String>,
+    target_label: Option<String>,
 }
 
 impl SpawnOrder {
+    pub fn new(type_id: String, count: u16) -> Self {
+        Self {
+            type_id,
+            count,
+            target_house: None,
+            target_label: None,
+        }
+    }
+
+    pub fn new_for_house(
+        type_id: String,
+        count: u16,
+        target_house: Option<String>,
+        target_label: Option<String>,
+    ) -> Self {
+        Self {
+            type_id,
+            count,
+            target_house,
+            target_label,
+        }
+    }
+
     pub fn type_id(&self) -> &str {
         &self.type_id
     }
@@ -75,11 +100,38 @@ impl SpawnOrder {
     pub fn count(&self) -> u16 {
         self.count
     }
+
+    pub fn target_house(&self) -> Option<&str> {
+        self.target_house.as_deref()
+    }
+
+    pub fn target_label(&self) -> Option<&str> {
+        self.target_label.as_deref()
+    }
+}
+
+/// Armed map-spawn cancellation via `Escape` applies in both offline Skirmish
+/// and offline Campaign (where the Cheat Panel can arm map spawns).
+pub fn spawn_cancel_allowed(
+    mode: SessionMode,
+    replay_playback: bool,
+    frame_stopped: bool,
+    paused: bool,
+    campaign_locked: bool,
+    outcome_wait_pending: bool,
+) -> bool {
+    matches!(mode, SessionMode::Skirmish | SessionMode::Campaign)
+        && !replay_playback
+        && !frame_stopped
+        && !paused
+        && !campaign_locked
+        && !outcome_wait_pending
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SkirmishCommand {
     Help,
+    TogglePanel,
     Apply(SkirmishCheat),
     Place(SpawnOrder),
 }
@@ -93,6 +145,8 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
         .ok_or(USAGE)?;
     let command = if name.eq_ignore_ascii_case("help") {
         SkirmishCommand::Help
+    } else if name.eq_ignore_ascii_case("cheats") || name.eq_ignore_ascii_case("cheat") {
+        SkirmishCommand::TogglePanel
     } else if name.eq_ignore_ascii_case("spysat") {
         SkirmishCommand::Apply(SkirmishCheat::SpySat)
     } else if name.eq_ignore_ascii_case("money") {
@@ -106,10 +160,7 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
             words.next().ok_or(USAGE)?
         };
         let count = words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?;
-        SkirmishCommand::Place(SpawnOrder {
-            type_id: type_id.to_owned(),
-            count,
-        })
+        SkirmishCommand::Place(SpawnOrder::new(type_id.to_owned(), count))
     } else {
         return Err(USAGE);
     };
@@ -278,6 +329,7 @@ pub fn key_edge(
     session_mode: SessionMode,
     modifiers: ModifiersState,
     skirmish_available: bool,
+    spawn_cancel_available: bool,
     skirmish_cheats_enabled: bool,
     skirmish_spawn_armed: bool,
     edge: &InGameKeyEdge<'_>,
@@ -290,7 +342,7 @@ pub fn key_edge(
         }
         if !session_mode.is_network() {
             if edge.logical == &Key::Named(NamedKey::Escape)
-                && skirmish_available
+                && spawn_cancel_available
                 && skirmish_spawn_armed
             {
                 effects.cancel_skirmish_spawn = true;
@@ -1335,5 +1387,65 @@ mod tests {
         assert!(chat.listens(31), "VERA includes every House registry index");
         chat.local_player_defeated();
         assert!(chat.listens(2));
+    }
+
+    #[test]
+    fn escape_spawn_cancel_is_admitted_in_offline_campaign_and_skirmish_only() {
+        assert!(spawn_cancel_allowed(
+            SessionMode::Skirmish,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(spawn_cancel_allowed(
+            SessionMode::Campaign,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Lan,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Wol,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Campaign,
+            true,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Campaign,
+            false,
+            false,
+            true,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Campaign,
+            false,
+            false,
+            false,
+            true,
+            false
+        ));
     }
 }

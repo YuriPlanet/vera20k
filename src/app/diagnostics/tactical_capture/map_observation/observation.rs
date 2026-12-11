@@ -142,7 +142,7 @@ pub(super) fn capture_tooltip(match_state: &MatchState) -> Result<Value> {
     let point = crate::map::terrain::screen_to_plane_leptons(world.0, world.1);
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
     let cell = cells.lookup_world(point.x, point.y);
-    let active = match_state.match_presentation.tooltips.active().map(|tip| {
+    let active = match_state.match_presentation.tooltips().active().map(|tip| {
         json!({"id": tip.id, "text": tip.text, "cursor_px": [tip.x, tip.y],
                "shown_at_ms": tip.shown_at_ms})
     });
@@ -151,9 +151,9 @@ pub(super) fn capture_tooltip(match_state: &MatchState) -> Result<Value> {
         "camera_top_left": [input.camera_x(), input.camera_y()],
         "camera_zoom": input.zoom_level(),
         "cursor_coordinates": input.cursor_coordinates_enabled(),
-        "captured": input.tactical_mouse.is_captured(),
+        "captured": input.tactical_mouse().is_captured(),
         "input_locked": view.session().input_locked(),
-        "camera_blocks_tooltip": input.pending_camera_scroll.blocks_tactical_tooltip(),
+        "camera_blocks_tooltip": input.pending_camera_scroll().blocks_tactical_tooltip(),
         "plane_xyz": point.to_array(), "plane_cell": cells.coord(cell),
         "ground_unshrouded": crate::sim::vision::cell_ground_mapped(view.fog(), terrain, viewer, cell),
         "active": active,

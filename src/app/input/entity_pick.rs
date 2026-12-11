@@ -91,6 +91,12 @@ pub trait PickSource: Copy {
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         None
     }
+    /// `VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`: the monster is
+    /// not a Cell occupier, so native scores it in the anchor pass from its
+    /// hole cell centre. Return `(Terrain id, projected anchor)`.
+    fn selectable_veinholes(&self) -> Vec<(u64, (f32, f32))> {
+        Vec::new()
+    }
 }
 impl PickSource for &EntityStore {
     fn entities(&self) -> &EntityStore {
@@ -146,6 +152,32 @@ impl PickSource for &crate::sim::world::Simulation {
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.control_projection())
+    }
+    fn selectable_veinholes(&self) -> Vec<(u64, (f32, f32))> {
+        self.terrain_objects()
+            .veinhole_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let object = self.terrain_objects().get(id)?;
+                let runtime = object.veinhole()?;
+                if runtime.dead {
+                    return None;
+                }
+                let coord = object.world_coord();
+                let (screen_x, screen_y) =
+                    crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+                // `Draw_It` selects at `drawpoint.Y + 49`, i.e. the cell
+                // anchor before the shape's 49 px lift. Terrain's draw point
+                // is that same anchor: world centre minus half a tile.
+                Some((
+                    id,
+                    (
+                        screen_x - crate::map::terrain::TILE_WIDTH / 2.0,
+                        screen_y - crate::map::terrain::TILE_HEIGHT / 2.0,
+                    ),
+                ))
+            })
+            .collect()
     }
 }
 #[cfg(any(test, feature = "test-support"))]
@@ -216,6 +248,9 @@ impl PickSource for PresentedWorld<'_> {
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.sim.control_projection())
+    }
+    fn selectable_veinholes(&self) -> Vec<(u64, (f32, f32))> {
+        PickSource::selectable_veinholes(&self.sim)
     }
 }
 impl ScreenPickSource for PresentedWorld<'_> {
@@ -1657,7 +1692,7 @@ pub fn pick_object_at_point<'a>(
             return None;
         }
     }
-    let mut best: Option<(u64, i32)> = None;
+    let mut best: Option<(CellObjectMember, i32)> = None;
 
     for &stable_id in encounter_order {
         let Some(entity) = entities.get(stable_id) else {
@@ -1676,14 +1711,25 @@ pub fn pick_object_at_point<'a>(
             && !source.conceals(entity)
             && !source.invisible_in_game_building(entity)
         {
-            best = Some((entity.stable_id(), distance));
+            best = Some((CellObjectMember::Entity(entity.stable_id()), distance));
         }
     }
 
-    let picked = if let Some((stable_id, _)) = best {
-        Some(CellObjectMember::Entity(stable_id))
-    } else {
-        match source.first_ground_cell_object(click_cell)? {
+    // `VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656` registers the
+    // monster's hole anchor even though no Cell list contains it. The first
+    // monster on a distance tie wins, matching the registration order.
+    for (id, (sx, sy)) in source.selectable_veinholes() {
+        let distance = pick_distance_sq(sx - world_x, sy - world_y) as i32;
+        if distance < PICK_DISTANCE_THRESHOLD as i32
+            && best.is_none_or(|(_, best_distance)| distance < best_distance)
+        {
+            best = Some((CellObjectMember::Terrain(id), distance));
+        }
+    }
+
+    let picked = match best {
+        Some((member, _)) => Some(member),
+        None => match source.first_ground_cell_object(click_cell)? {
             CellObjectMember::Entity(id) => entities
                 .get(id)
                 .filter(|entity| {
@@ -1691,7 +1737,7 @@ pub fn pick_object_at_point<'a>(
                 })
                 .map(|_| CellObjectMember::Entity(id)),
             terrain => Some(terrain),
-        }
+        },
     }?;
     // DisplayClass::ProcessClickCoords @0x00692300, 0x0069252D..0x00692585:
     // after Tactical::PickObjectAtScreenPoint6DA380 and its cell fallback,
@@ -2121,6 +2167,34 @@ mod tests {
         );
         assert_eq!(hover_target_at_point(&sim, x, y, "viewer", true), None);
         assert_eq!(pick(&sim, x, y), None);
+    }
+
+    #[test]
+    fn a_veinhole_is_picked_from_its_anchor_outside_the_cell_list() {
+        use crate::sim::terrain_object::TerrainObjectState;
+        use crate::sim::veinhole::VeinholeRuntime;
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::new();
+        let type_ref = sim.intern("VEINTREE");
+        let viewer = sim.intern("viewer");
+        let mut state = TerrainObjectState::for_test(50, type_ref, 12, 12);
+        let coord = state.world_coord();
+        state.set_veinhole_for_test(VeinholeRuntime::new((12, 12), 100));
+        sim.terrain_objects_mut_for_test()
+            .objects_mut_for_test()
+            .insert(50, state);
+        let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+        let x = x - crate::map::terrain::TILE_WIDTH / 2.0;
+        let y = y - crate::map::terrain::TILE_HEIGHT / 2.0;
+        assert_eq!(
+            pick_object_at_point(&sim, &[] as &[u64], None, Some(viewer), x, y, None),
+            Some(CellObjectMember::Terrain(50))
+        );
+        assert!(
+            !sim.terrain_objects().cell_index().contains_key(&(12, 12)),
+            "the hole is not a Cell occupier"
+        );
     }
 
     #[test]

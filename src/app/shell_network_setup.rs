@@ -9,9 +9,7 @@ pub(crate) use vera20k_app_match::app::shell_network_setup::agreement;
 pub(crate) mod bans;
 pub(crate) mod campaign_room;
 mod cooperative;
-pub(crate) use cooperative::{
-    chooser_rows as cooperative_chooser_rows, resume as resume_cooperative,
-};
+pub(crate) use cooperative::resume as resume_cooperative;
 pub(crate) mod maps;
 #[cfg(all(test, tests_app))]
 mod network_build;
@@ -497,6 +495,11 @@ pub(crate) fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.quick_match)
 }
 
+/// A network setup dialog is open (Quick Match setups have no dialog).
+pub(crate) fn setup_dialog_open(protocol: Option<&NetworkSetupProtocol>) -> bool {
+    protocol.is_some_and(|protocol| !protocol.quick_match)
+}
+
 /// Android: Start Game's verify dialog `0x130` is up.
 #[cfg(target_os = "android")]
 pub(crate) fn verify_up(protocol: Option<&NetworkSetupProtocol>) -> bool {
@@ -722,8 +725,8 @@ fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
         crate::app::shell_wol::open_lobby(state, false);
     } else {
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         App::open_lan_lobby(
             &state.platform,
@@ -784,9 +787,9 @@ impl App {
             state
                 .frontend
                 .skirmish_shell_state
-                .launch_options_base
+                .launch_options_base()
                 .clone(),
-            state.frontend.skirmish_shell_state.trackbar_bounds,
+            state.frontend.skirmish_shell_state.trackbar_bounds(),
             observe,
             if dialog.wol() {
                 crate::app::shell_wol::lobby::room(state.frontend.wol.as_ref())
@@ -892,7 +895,7 @@ impl App {
             state
                 .frontend
                 .skirmish_shell_state
-                .launch_options_base
+                .launch_options_base()
                 .clone(),
         );
         let dialog = setup_dialog(&state.frontend, &state.shell_layout, false, flavor);
@@ -1161,26 +1164,8 @@ fn persist_setup_preferences(
     }
 }
 
-/// The network setup's scenario description, Session+0xEA (`0x00A8B322`).
-/// It can come from the host when no local scenario record qualifies. It
-/// belongs to the accepted session, not a phantom entry in the discovery
-/// catalog (ParsePacket5E51C4..5E5409).
-pub(crate) fn map_display_name<'a>(
-    scenario_catalog: &'a ScenarioCatalog,
-    session: &'a MatchSession,
-) -> Option<&'a str> {
-    let file = session.network_setup()?.selected_map_file.as_deref()?;
-    session
-        .network_map_metadata()
-        .map(|metadata| metadata.display_name.as_str())
-        .or_else(|| {
-            scenario_catalog
-                .shell_maps()
-                .iter()
-                .find(|map| map.file_name.eq_ignore_ascii_case(file))
-                .map(|map| map.display_name.as_str())
-        })
-}
+/// The network setup's scenario description, preferring host metadata over the local catalog.
+pub(crate) use crate::app::match_runtime::session::map_display_name;
 
 pub(crate) fn local_map_metadata(
     game_config: Option<&GameConfig>,
@@ -1276,11 +1261,11 @@ pub(crate) fn hide_room(
     match_state: &MatchState,
 ) {
     crate::app::input::multiplayer_setup::park_chat(frontend, dialogs, shell_layout, match_state);
-    frontend.skirmish_shell_state.choose_map_modal = None;
+    frontend.skirmish_shell_state.set_choose_map_modal(None);
     if let Some(ui) = frontend.multiplayer_setup.as_mut() {
         ui.show_game_options(None);
     }
-    frontend.shell_route = crate::app::shell_route::ShellRoute::WolLobby;
+    frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::WolLobby);
 }
 
 /// The hidden room is back on screen as it is now.
@@ -1301,7 +1286,7 @@ pub(crate) fn show_room(
     show_dialog(window, shell_art, frontend, dialogs, dialog);
     // Read on the page just shown.
     let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen()),
         shell_rules,
         match_state.sim_runtime.rules(),
     );
@@ -1328,8 +1313,13 @@ fn show_dialog(
     dialog: SetupDialog,
 ) {
     let route = crate::app::shell_route::ShellRoute::NetworkSetup;
-    App::show_shell_page(frontend, dialogs, route, dialog.page().dialog);
-    frontend.skirmish_shell_state.choose_map_modal = None;
+    crate::app::shell_movies_credits::show_shell_page(
+        &mut frontend.chrome,
+        dialogs,
+        route,
+        dialog.page().dialog,
+    );
+    frontend.skirmish_shell_state.set_choose_map_modal(None);
     shell_art.clear_map_preview();
     shell_transition::invalidate_main_menu_dialog_instance(frontend, dialogs);
     window.request_redraw();
@@ -1384,7 +1374,7 @@ fn leave_setup(
     frontend.multiplayer_setup = None;
     frontend.network_setup_protocol = None;
     shell_art.clear_map_preview();
-    frontend.skirmish_shell_state.choose_map_modal = None;
+    frontend.skirmish_shell_state.set_choose_map_modal(None);
     if !dialog.wol() {
         crate::app::lan_service::leave_setup(match_state.lan_service.as_mut());
     }

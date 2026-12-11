@@ -30,7 +30,7 @@ use crate::util::time::{Duration, Instant};
 use super::WolPage;
 use super::service::{self, WolServiceEvent, WolServiceRequest};
 use crate::app::frontend::{shell_layout, shell_transition};
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_network_setup as setup;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState, PlatformState};
@@ -1320,7 +1320,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         visit.page = WolPage::Backdrop { wait: None };
         super::leaf::free_art(&mut state.frontend.wol_art, DIALOG);
         state.match_state.session.leave_network();
-        state.frontend.shell_route = ShellRoute::Wol;
+        state.frontend.chrome.set_shell_route(ShellRoute::Wol);
         service::begin_flow(state);
         return;
     }
@@ -1334,7 +1334,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     // Disjoint from the visit's borrow.
     let login = crate::ui::wol_login::DIALOG;
     state.frontend.wol_art.retain(|(id, _)| *id != login);
-    state.frontend.shell_route = ShellRoute::WolLobby;
+    state.frontend.chrome.set_shell_route(ShellRoute::WolLobby);
     state.dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     let now = Instant::now();
     let returning = postmatch && state.match_state.session.awaiting_wol_room_return();
@@ -1371,7 +1371,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         now,
         !visit.legacy_ui,
     ));
-    let _ = App::ensure_skirmish_shell_chrome(
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(
         &state.renderer,
         &mut state.shell_art,
         &state.process_assets,
@@ -1394,8 +1394,8 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         for row in motd_rows(&motd, modern) {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -1423,8 +1423,8 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1629,8 +1629,8 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
     };
     // After the room's page opened: it decides which rules answer.
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     if let Err(error) = setup::campaign_room::resume_after_wol_result(
         state.config.game_config(),
@@ -1651,8 +1651,8 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
         log::warn!("WOL campaign continuation refused: {error:#}");
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1828,8 +1828,8 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
         state.dialogs = controller;
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1856,8 +1856,8 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
     if let Some(old) = old {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -1877,8 +1877,8 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -2275,8 +2275,8 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
     let channel = lobby.lobbies[record].clone();
     state.frontend.wol_lobby_globals.lobby_number = number;
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let step = join_channel(
         &mut state.shell_art,
@@ -2540,8 +2540,8 @@ fn leave_finished(state: &mut AppState, left: bool) {
         let mut sounds = UiSounds::default();
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -2561,8 +2561,8 @@ fn leave_finished(state: &mut AppState, left: bool) {
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -2608,8 +2608,8 @@ fn leave_finished(state: &mut AppState, left: bool) {
                 // Still in the channel: 0x00788800 returns 1. The box keeps
                 // flag 1 ([0xB77DC8] only loses 0x40), so it stays open.
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 join_failed_locally(
                     &mut state.shell_art,
@@ -3005,8 +3005,8 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
         let text = crate::i18n::tr_fill("VERA:NextRoomRefused", &[("room", &channel.name)]);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -3026,8 +3026,8 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
         if let Some(key) = key {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -3051,8 +3051,8 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
         .ui
         .set_commands(false, false, false);
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     continue_join(
         &mut state.shell_art,
@@ -3389,8 +3389,8 @@ pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
         WolPopupAction::CreateCancelled
     };
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     let step = popup_action(
         &mut state.shell_art,
@@ -3864,8 +3864,8 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             let row = lobby.ui.selected_row(GAMES)?;
             let show = lobby.ui.join_row != Some(row);
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             return begin_join(
                 &mut state.shell_art,
@@ -3946,8 +3946,8 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             let show = double || name != lobby.ui.admitted_name;
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -3970,8 +3970,8 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             lobby.ui.admitted_name = name;
             if double && admitted {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 return begin_join(
                     &mut state.shell_art,
@@ -4010,8 +4010,8 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
         WolLobbyAction::Chat(text) => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -4032,8 +4032,8 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
         WolLobbyAction::Emote(text) => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -4142,8 +4142,8 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
         }
         WolLobbyAction::Popup(action) => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             return popup_action(
                 &mut state.shell_art,
@@ -4217,8 +4217,8 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
             }
             BoxThen::Resolution { channel } => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 return answer_resolution(
                     &mut state.shell_art,
@@ -4246,8 +4246,8 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                 let mut sounds = UiSounds::default();
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -4267,8 +4267,8 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -4316,8 +4316,8 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
         }
         _ if returning_to_room => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             room_not_returned(
                 &mut state.frontend,
