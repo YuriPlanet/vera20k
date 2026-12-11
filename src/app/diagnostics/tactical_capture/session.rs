@@ -1239,19 +1239,19 @@ impl TacticalCaptureSession {
             && aperture.y >= 0.0
             && aperture.x + aperture.w <= sidebar.panel_rect.x + sidebar.panel_rect.w
             && aperture.y + aperture.h <= renderer.render_height(&frontend.screen) as f32;
-        let cursor_id = crate::app::input::cursor::current_cursor_feedback_kind(
-            platform,
-            config,
-            renderer,
-            frontend,
-            match_state,
-            rules,
-            overlay_registry,
-            settings,
-            &crate::app::input::cursor::CursorTargets::read(config, match_state, rules),
-        )
-        .and_then(crate::app::input::cursor::cursor_id_for_feedback)
-        .unwrap_or(CursorId::Default);
+        let cursor_id = match_state
+            .current_cursor_feedback_kind(
+                platform,
+                config,
+                renderer,
+                frontend,
+                rules,
+                overlay_registry,
+                settings,
+                &match_state.cursor_targets(config, rules),
+            )
+            .and_then(crate::app::input::cursor::cursor_id_for_feedback)
+            .unwrap_or(CursorId::Default);
         let cursor_ready = crate::app::state::use_software_cursor(
             platform,
             renderer,
@@ -1513,23 +1513,19 @@ impl TacticalCaptureSession {
                 "y": match_state.input.cursor_y,
                 "id": format!(
                     "{:?}",
-                    crate::app::input::cursor::current_cursor_feedback_kind(
-                        platform,
-                        config,
-                        renderer,
-                        frontend,
-                        match_state,
-                        rules,
-                        overlay_registry,
-                        settings,
-                        &crate::app::input::cursor::CursorTargets::read(
+                    match_state
+                        .current_cursor_feedback_kind(
+                            platform,
                             config,
-                            match_state,
+                            renderer,
+                            frontend,
                             rules,
-                        ),
-                    )
-                    .and_then(crate::app::input::cursor::cursor_id_for_feedback)
-                    .unwrap_or(CursorId::Default)
+                            overlay_registry,
+                            settings,
+                            &match_state.cursor_targets(config, rules),
+                        )
+                        .and_then(crate::app::input::cursor::cursor_id_for_feedback)
+                        .unwrap_or(CursorId::Default)
                 ),
             }
         }))

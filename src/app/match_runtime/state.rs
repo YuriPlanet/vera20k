@@ -797,6 +797,359 @@ impl MatchState {
         bus.schedule(sounds, owner, payload);
     }
 
+    /// Split-borrow `&mut MatchInputState`, [`CommandBus`], `&mut MatchAudioState`,
+    /// and `&SidebarChromeLayoutSpec` for `Layer::Input` planning helpers.
+    #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
+    pub(crate) fn planning_ctx<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> (
+        &'a mut crate::app::input::state::MatchInputState,
+        crate::app::input::commands::CommandBus<'a>,
+        &'a mut crate::app::match_audio::MatchAudioState,
+        &'a crate::ui::sidebar::SidebarChromeLayoutSpec,
+    ) {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let message_env = crate::app::input::messages::MessageEnv::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        let bus = crate::app::input::commands::CommandBus {
+            sim_runtime: &mut self.sim_runtime,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            messages: &mut self.messages,
+            message_env,
+        };
+        (
+            &mut self.input,
+            bus,
+            &mut self.match_audio,
+            &self.match_presentation.sidebar_layout_spec,
+        )
+    }
+
+    /// Split-borrow disjoint match owners for `Layer::Input` context orders and
+    /// formation lines.
+    #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
+    #[allow(clippy::type_complexity, reason = "disjoint tuple of borrowed match owners")]
+    pub(crate) fn context_order_ctx<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> (
+        &'a mut crate::app::input::state::MatchInputState,
+        &'a crate::app::types::PaintedAnchors,
+        bool,
+        crate::app::input::commands::CommandBus<'a>,
+        &'a mut crate::app::match_audio::MatchAudioState,
+        &'a mut crate::app::match_runtime::tactical_queries::TargetLineState,
+    ) {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let message_env = crate::app::input::messages::MessageEnv::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        let bus = crate::app::input::commands::CommandBus {
+            sim_runtime: &mut self.sim_runtime,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            messages: &mut self.messages,
+            message_env,
+        };
+        (
+            &mut self.input,
+            self.match_presentation.unit_motion.painted_anchors(),
+            self.sandbox_full_visibility,
+            bus,
+            &mut self.match_audio,
+            &mut self.match_presentation.target_lines,
+        )
+    }
+
+    fn radar_aperture_for_hit(
+        &self,
+        frame: crate::ui::sidebar::SidebarFrame,
+    ) -> Option<crate::ui::sidebar::Rect> {
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        {
+            self.match_presentation.radar_aperture(frame)
+        }
+        #[cfg(not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )))]
+        {
+            let _ = frame;
+            None
+        }
+    }
+
+    /// Snapshot read-only presentation minimap hit-test facts for `Layer::Input`.
+    pub(crate) fn radar_cursor_snapshot(
+        &self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> crate::app::input::radar::RadarCursorSnapshot {
+        use crate::app::presentation::sidebar_render as sidebar;
+        let over_radar_gadget =
+            sidebar::is_cursor_over_radar_gadget(platform, renderer, frontend, self, rules, settings);
+        let minimap_shown = sidebar::minimap_shown(&self.match_presentation);
+        let over_minimap_image =
+            sidebar::is_cursor_over_minimap(platform, renderer, frontend, self, rules, settings);
+        let target = if over_minimap_image {
+            sidebar::minimap_input_target(platform, renderer, frontend, self, rules, settings)
+        } else {
+            None
+        };
+        crate::app::input::radar::RadarCursorSnapshot {
+            over_radar_gadget,
+            minimap_shown,
+            over_minimap_image,
+            target,
+        }
+    }
+
+    /// Centre the camera on the minimap pixel under the cursor (if over the
+    /// online minimap image and not on the empty Cell `(0, 0)`), resetting the
+    /// native Z seed as `RadarClass::Action` does (`0x00653D7A..0x00653EBA`).
+    #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
+    pub(crate) fn centre_view_from_minimap_cursor(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &mut crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) {
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            self.sim_runtime.rules(),
+        );
+        let snapshot = self.radar_cursor_snapshot(platform, renderer, frontend, rules, settings);
+        if !crate::app::input::radar::should_centre_view_on_pick(snapshot) {
+            return;
+        }
+        crate::app::presentation::sidebar_render::update_camera_from_minimap_cursor(
+            platform,
+            renderer,
+            frontend,
+            self,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        // A complete redraw, and the Z seed back to DEFAULT_Z (`0x00653EA5..0x00653EBA`).
+        renderer.native_z_seed.reset();
+    }
+
+    /// Snapshot presentation-side cursor hit-test facts for `Layer::Input`.
+    pub(crate) fn cursor_presentation_facts<'a>(
+        &'a self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
+        let in_game_menu_open = self.match_presentation.in_game_menu.is_open();
+        let over_radar_top_button =
+            crate::app::presentation::sidebar_render::current_sidebar_view(&self.match_presentation)
+                .is_some_and(|view| {
+                    crate::app::input::cursor::top_button_hit(
+                        crate::app::presentation::sidebar_surface::sidebar_frame(
+                            platform,
+                            settings,
+                            renderer,
+                            &frontend.screen,
+                            &self.match_presentation.sidebar_layout_spec,
+                        ),
+                        view.top_buttons.iter().map(|button| button.rect),
+                        self.input.cursor_x,
+                        self.input.cursor_y,
+                    )
+                });
+        let radar_snapshot = self.radar_cursor_snapshot(platform, renderer, frontend, rules, settings);
+        let over_sidebar_view = crate::app::input::cursor::current_sidebar_view_hit(
+            platform,
+            renderer,
+            &frontend.screen,
+            &self.input,
+            &self.match_presentation.sidebar_layout_spec,
+            |frame| self.radar_aperture_for_hit(frame),
+            settings,
+        );
+        let over_left_sw_bar = self
+            .match_presentation
+            .sidebar_projection
+            .view()
+            .is_some()
+            && self
+                .match_presentation
+                .left_sw_bar
+                .contains_point(self.input.cursor_x, self.input.cursor_y);
+        let (timer_x, timer_y) = crate::app::presentation::super_timers::cursor_in_view(
+            platform,
+            renderer,
+            &frontend.screen,
+            self,
+            settings,
+        );
+        let over_super_timer_toggle = self
+            .match_presentation
+            .super_timer_dock
+            .over_toggle(timer_x, timer_y);
+        crate::app::input::cursor::CursorPresentationFacts {
+            in_game_menu_open,
+            over_radar_top_button,
+            radar_snapshot,
+            over_sidebar_view,
+            over_left_sw_bar,
+            over_super_timer_toggle,
+            pointer_over_chrome: self.pointer_over_chrome(),
+            gadgets: &self.match_presentation.sidebar_gadget_state,
+            beacons: &self.match_presentation.beacons,
+            painted_anchors: self.match_presentation.unit_motion.painted_anchors(),
+            camera_world: self.camera_world(),
+        }
+    }
+
+    /// Read or reuse the kept cursor selection and hover targets (`sim_host::home_answer`).
+    pub(crate) fn cursor_targets(
+        &self,
+        config: &crate::app::config::Config,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+    ) -> crate::app::input::cursor::CursorTargets {
+        crate::app::input::cursor::CursorTargets::read(
+            &self.input,
+            &self.sim_runtime,
+            rules,
+            || self.cursor_hover_object(config, rules),
+        )
+    }
+
+    /// Resolve cursor feedback for `targets`, reusing the kept answer beside a
+    /// lent simulation tick.
+    #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
+    pub(crate) fn current_cursor_feedback_kind(
+        &self,
+        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
+        renderer: &crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        targets: &crate::app::input::cursor::CursorTargets,
+    ) -> Option<crate::app::types::CursorFeedbackKind> {
+        let facts = self.cursor_presentation_facts(platform, renderer, frontend, rules, settings);
+        crate::app::input::cursor::current_cursor_feedback_kind(
+            platform,
+            config,
+            renderer,
+            &frontend.screen,
+            &self.input,
+            &self.sim_runtime,
+            self.sandbox_full_visibility,
+            facts,
+            rules,
+            overlay_registry,
+            settings,
+            targets,
+        )
+    }
+
+    /// Ask, with the world home, every kept question a draw answers beside a
+    /// lent tick (`sim_host::home_answer`): cursor targets/feedback, ferry and
+    /// guard-zone clicks, planning hover, and tactical tooltip.
+    #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
+    pub(crate) fn answer_kept_questions(
+        &self,
+        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
+        renderer: &crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        strings: &crate::app::strings::Strings,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) {
+        let targets = self.cursor_targets(config, rules);
+        self.current_cursor_feedback_kind(
+            platform,
+            config,
+            renderer,
+            frontend,
+            rules,
+            overlay_registry,
+            settings,
+            &targets,
+        );
+        crate::app::input::ferry::armed_click_accepted(&self.input, &self.sim_runtime);
+        crate::app::input::guard_zone::armed_click_accepted(&self.input, &self.sim_runtime);
+        crate::app::input::planning_mode::hover_node(
+            platform,
+            renderer,
+            &frontend.screen,
+            &self.input,
+            &self.sim_runtime,
+            &self.match_presentation.sidebar_layout_spec,
+            rules,
+            settings,
+        );
+        crate::app::input::tooltips::answer_kept_tactical_tip(
+            platform,
+            config,
+            renderer,
+            frontend,
+            self,
+            rules,
+            strings,
+            settings,
+        );
+    }
+
     /// Whether the current cursor sits over the minimap or any live sidebar view.
     pub(crate) fn cursor_over_minimap_or_sidebar(
         &self,
@@ -822,7 +1175,9 @@ impl MatchState {
             platform,
             renderer,
             &frontend.screen,
-            self,
+            &self.input,
+            &self.match_presentation.sidebar_layout_spec,
+            |frame| self.radar_aperture_for_hit(frame),
             settings,
         )
     }

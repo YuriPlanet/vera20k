@@ -318,8 +318,7 @@ pub(crate) fn render_game(
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let cursor_targets =
-        crate::app::input::cursor::CursorTargets::read(&state.config, &state.match_state, rules);
+    let cursor_targets = state.match_state.cursor_targets(&state.config, rules);
     // A selected building is in the selection, so only its few members are
     // asked, not every record of the frame.
     let selected_building = state

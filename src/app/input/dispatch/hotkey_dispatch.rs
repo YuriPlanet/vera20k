@@ -1112,21 +1112,24 @@ fn dispatch_retail_hotkey(
             rules_source,
             shell_rules,
         ),
-        HotkeyCommand::PlanningMode => crate::app::input::planning_mode::toggle(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            settings,
-            false,
-        ),
+        HotkeyCommand::PlanningMode => {
+            let (input, mut bus, match_audio, _) = match_state.planning_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::planning_mode::toggle(input, &mut bus, match_audio, strings, false);
+        }
         // DeleteCommand731A10: the retained planning node, else the selected beacon.
         HotkeyCommand::Delete => {
-            if !crate::app::input::planning_mode::delete_highlighted(match_state) {
+            if !crate::app::input::planning_mode::delete_highlighted(
+                &match_state.input,
+                &mut match_state.sim_runtime,
+            ) {
                 let mode = match_state.session_mode();
                 let effects = crate::app::input::beacon::delete_selected(
                     &mut match_state.match_presentation.beacons,
@@ -1402,18 +1405,16 @@ fn dispatch_retail_hotkey(
         HotkeyCommand::FormationLine => {}
         HotkeyCommand::FormationLock => {
             let mut sounds = UiSounds::default();
-            crate::app::input::context_order::toggle_formation_lock(
+            let (input, _, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                &mut sounds,
                 settings,
             );
+            crate::app::input::context_order::toggle_formation_lock(input, &mut bus, &mut sounds);
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -2017,18 +2018,16 @@ pub(crate) fn dispatch_command_bar(
         }
         8 => HotkeyCommand::StopObject,
         9 => {
-            crate::app::input::planning_mode::toggle(
+            let (input, mut bus, match_audio, _) = match_state.planning_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
                 settings,
-                true,
             );
+            crate::app::input::planning_mode::toggle(input, &mut bus, match_audio, strings, true);
             return;
         }
         10 => HotkeyCommand::AllToCheer,

@@ -4,9 +4,7 @@
 
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::cursor::{
-    CursorTargets, current_cursor_feedback_kind, cursor_id_for_feedback,
-};
+use crate::app::input::cursor::{CursorTargets, cursor_id_for_feedback};
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -3743,13 +3741,16 @@ fn active_cursor_id(
     targets: &CursorTargets,
 ) -> Option<CursorId> {
     match_state.match_presentation.software_cursor.as_ref()?;
-    let kind = current_cursor_feedback_kind(
+    let kind = match_state.current_cursor_feedback_kind(
         platform,
         config,
         renderer,
         frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
         settings,
         targets,
@@ -3781,10 +3782,13 @@ pub(crate) fn shown_cursor_id(
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Option<CursorId> {
-    let targets = CursorTargets::read(
+    let targets = match_state.cursor_targets(
         config,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     active_cursor_id(
         platform,
@@ -3823,10 +3827,13 @@ pub(crate) fn static_default_cursor(
     ) {
         return false;
     }
-    let targets = CursorTargets::read(
+    let targets = match_state.cursor_targets(
         config,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     active_cursor_id(
         platform,
@@ -3904,8 +3911,10 @@ pub(crate) fn build_software_cursor_instances(
         && crate::app::input::planning_mode::node_at_cursor(
             platform,
             renderer,
-            frontend,
-            match_state,
+            &frontend.screen,
+            &match_state.input,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.sidebar_layout_spec,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,

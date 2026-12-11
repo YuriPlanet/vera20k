@@ -2234,12 +2234,11 @@ fn advance_one_simulation_frame(
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        crate::app::input::cursor::answer_kept_questions(
+        state.match_state.answer_kept_questions(
             &state.platform,
             &state.config,
             &state.renderer,
             &state.frontend,
-            &state.match_state,
             rules,
             crate::app::shell_rules::active_overlays(
                 &state.shell_rules,
@@ -3155,16 +3154,21 @@ fn finish_simulation_frame(
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::planning_mode::append_output(
+                    let (input, mut bus, match_audio, _) = state.match_state.planning_ctx(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
-                        &state.strings,
                         &state.settings,
+                    );
+                    let mut msg_ctx = bus.message_ctx();
+                    crate::app::input::planning_mode::append_output(
+                        input,
+                        &mut msg_ctx,
+                        match_audio,
+                        &state.strings,
                         Some(owner) == local_house,
                         message,
                         false,
@@ -3175,16 +3179,21 @@ fn finish_simulation_frame(
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::planning_mode::append_output(
+                    let (input, mut bus, match_audio, _) = state.match_state.planning_ctx(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
-                        &state.strings,
                         &state.settings,
+                    );
+                    let mut msg_ctx = bus.message_ctx();
+                    crate::app::input::planning_mode::append_output(
+                        input,
+                        &mut msg_ctx,
+                        match_audio,
+                        &state.strings,
                         Some(owner) == local_house,
                         message,
                         true,
@@ -3369,18 +3378,16 @@ fn finish_simulation_frame(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::planning_mode::frame_pass(
+            let mut ctx = state.match_state.selection_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
-                &mut sounds,
                 &state.settings,
             );
+            crate::app::input::planning_mode::frame_pass(&mut ctx, &state.strings, &mut sounds);
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(

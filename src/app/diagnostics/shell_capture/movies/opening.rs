@@ -874,11 +874,7 @@ impl OpeningCapture {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let cursor_targets_after = crate::app::input::cursor::CursorTargets::read(
-            &state.config,
-            &state.match_state,
-            rules,
-        );
+        let cursor_targets_after = state.match_state.cursor_targets(&state.config, rules);
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
             &state.frontend.screen,

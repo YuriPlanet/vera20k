@@ -939,21 +939,27 @@ pub(crate) fn in_game_key_edge(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        let planning_consumed = crate::app::input::planning_mode::key_edge(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &state.frontend,
-            &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
-            &state.strings,
-            &state.settings,
-            resolution,
-            edge.physical,
-            edge.state,
-            edge.repeat,
-        );
+        let planning_consumed = {
+            let (input, mut bus, match_audio, _) = state.match_state.planning_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            );
+            crate::app::input::planning_mode::key_edge(
+                input,
+                &mut bus,
+                match_audio,
+                &state.strings,
+                resolution,
+                edge.physical,
+                edge.state,
+                edge.repeat,
+            )
+        };
         let consumed = planning_consumed || {
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -1652,11 +1658,10 @@ pub(crate) fn watching_mouse(
     ) {
         crate::app::match_runtime::watching::WatchMouseAction::None => {}
         crate::app::match_runtime::watching::WatchMouseAction::CentreRadarAtCursor => {
-            crate::app::input::radar::centre_view_at_cursor(
+            match_state.centre_view_from_minimap_cursor(
                 platform,
                 renderer,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
                 settings,

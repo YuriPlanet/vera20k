@@ -480,17 +480,30 @@ pub(crate) fn tactical_mouse(
     match button {
         MouseButton::Left => {
             if btn_state.is_pressed() {
-                if crate::app::input::planning_mode::refuse_press_at_cursor(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    settings,
-                ) {
+                let refused = {
+                    let (input, mut bus, match_audio, sidebar_layout_spec) = match_state
+                        .planning_ctx(
+                            platform,
+                            renderer,
+                            diag,
+                            frontend,
+                            rules_source,
+                            shell_rules,
+                            settings,
+                        );
+                    crate::app::input::planning_mode::refuse_press_at_cursor(
+                        platform,
+                        renderer,
+                        &frontend.screen,
+                        input,
+                        &mut bus,
+                        match_audio,
+                        sidebar_layout_spec,
+                        strings,
+                        settings,
+                    )
+                };
+                if refused {
                     return;
                 }
                 // PlanMgr's press 0x0063A5A0 also takes a press inside the
@@ -501,8 +514,10 @@ pub(crate) fn tactical_mouse(
                 let press_on_hover_node = crate::app::input::planning_mode::hover_node(
                     platform,
                     renderer,
-                    frontend,
-                    match_state,
+                    &frontend.screen,
+                    &match_state.input,
+                    &match_state.sim_runtime,
+                    &match_state.match_presentation.sidebar_layout_spec,
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
@@ -581,19 +596,27 @@ pub(crate) fn tactical_mouse(
                 // to be one is the ordinary click below.
                 if let Some(path) = formation
                     && path.is_order()
-                    && crate::app::input::context_order::queue_formation_line(
-                        platform,
-                        renderer,
-                        diag,
-                        frontend,
-                        match_state,
-                        rules_source,
-                        shell_rules,
-                        strings,
-                        sounds,
-                        settings,
-                        &path,
-                    )
+                    && {
+                        let (input, _, _, mut bus, match_audio, target_lines) = match_state
+                            .context_order_ctx(
+                                platform,
+                                renderer,
+                                diag,
+                                frontend,
+                                rules_source,
+                                shell_rules,
+                                settings,
+                            );
+                        crate::app::input::context_order::queue_formation_line(
+                            input,
+                            &mut bus,
+                            match_audio,
+                            target_lines,
+                            strings,
+                            sounds,
+                            &path,
+                        )
+                    }
                 {
                     // As BandBox_LeftUp ends the attack-move mode (`0x00731CF0`).
                     match_state.input.queued_order_mode = OrderMode::Move;
@@ -623,10 +646,15 @@ pub(crate) fn tactical_mouse(
                 crate::app::input::planning_mode::right_press(
                     platform,
                     renderer,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
+                    &frontend.screen,
+                    &mut match_state.input,
+                    &match_state.sim_runtime,
+                    &match_state.match_presentation.sidebar_layout_spec,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
+                    ),
                     settings,
                 );
                 // Otherwise the native right press has no game effect: it
@@ -643,9 +671,13 @@ pub(crate) fn tactical_mouse(
                 // 0x0069338A: PlanMgr's release 0x0063AB00 precedes the
                 // capture test.
                 crate::app::input::planning_mode::right_release(
-                    match_state,
-                    rules_source,
-                    shell_rules,
+                    &mut match_state.input,
+                    &match_state.sim_runtime,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
+                    ),
                 );
                 if let Some(is_click) = match_state.input.tactical_mouse.end_right_press() {
                     // Dispatch a click only when the drag threshold was never
@@ -690,8 +722,13 @@ fn begin_formation_line(
         return false;
     }
     let selected = crate::app::input::context_order::formation_unit_count(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        &match_state.input,
+        &match_state.sim_runtime,
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     if selected < 2 {
         return false;
@@ -875,21 +912,31 @@ fn left_up_branches(
     // only into a Planning Mode record (`0x006FFC30`); VERA has no second
     // Cell. Trigger: a kept superweapon, or a Cell Harvest, Guard or Attack,
     // in Planning Mode. Effect: that record's third target. Frequency: rare.
-    try_queue_context_order(
-        platform,
-        config,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        ContextOrderTarget::Radar(target),
-        true,
-    );
+    {
+        let (input, painted_anchors, sandbox_full_visibility, mut bus, match_audio, target_lines) =
+            match_state.context_order_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+        try_queue_context_order(
+            config,
+            input,
+            painted_anchors,
+            sandbox_full_visibility,
+            &mut bus,
+            match_audio,
+            target_lines,
+            strings,
+            sounds,
+            ContextOrderTarget::Radar(target),
+            true,
+        );
+    }
     if let Some(action) = super_weapon
         && let Some(armed) = match_state
             .input
@@ -1031,17 +1078,28 @@ fn tactical_left_up(
     // Planning-node editing stays a left-button tool in both control schemes,
     // like explicit placement and targeting above; ordinary planned missions
     // use the configured order button through the context owner below.
-    if crate::app::input::planning_mode::connect_at_cursor(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        settings,
-    ) {
+    let planning_connected = {
+        let (input, mut bus, _, sidebar_layout_spec) = match_state.planning_ctx(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        crate::app::input::planning_mode::connect_at_cursor(
+            platform,
+            renderer,
+            &frontend.screen,
+            input,
+            &mut bus,
+            sidebar_layout_spec,
+            strings,
+            settings,
+        )
+    };
+    if planning_connected {
         return;
     }
     // Past PlanMgr's release (0x00693225), DetermineAction answers 0x3C in
@@ -1206,18 +1264,26 @@ fn tactical_left_up(
         action,
         left_click_can_issue_orders(&match_state.input, settings),
         |sx, sy| {
+            let (input, painted_anchors, sandbox_full_visibility, mut bus, match_audio, target_lines) =
+                match_state.context_order_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
             Some(try_queue_context_order(
-                platform,
                 config,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
+                input,
+                painted_anchors,
+                sandbox_full_visibility,
+                &mut bus,
+                match_audio,
+                target_lines,
                 strings,
                 sounds,
-                settings,
                 ContextOrderTarget::ScreenPoint(sx, sy),
                 true,
             ))
@@ -1709,21 +1775,32 @@ fn handle_tactical_right_click(
     // admission, modifiers, audio, feedback and network scheduling. Never
     // fall through to selection on a refused right-click command.
     if settings.right_click_orders() {
-        try_queue_context_order(
-            platform,
-            config,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            ContextOrderTarget::ScreenPoint(match_state.input.cursor_x, match_state.input.cursor_y),
-            true,
-        );
+        let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
+        {
+            let (input, painted_anchors, sandbox_full_visibility, mut bus, match_audio, target_lines) =
+                match_state.context_order_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+            try_queue_context_order(
+                config,
+                input,
+                painted_anchors,
+                sandbox_full_visibility,
+                &mut bus,
+                match_audio,
+                target_lines,
+                strings,
+                sounds,
+                ContextOrderTarget::ScreenPoint(cursor.0, cursor.1),
+                true,
+            );
+        }
         match_state.input.queued_order_mode = OrderMode::Move;
         match_state.input.touch_force_fire = false;
     } else {
@@ -1803,6 +1880,14 @@ pub(crate) fn minimap_mouse(
         return;
     }
     let right_click_orders = settings.right_click_orders();
+    let radar_snapshot = {
+        let active_rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        match_state.radar_cursor_snapshot(platform, renderer, frontend, active_rules, settings)
+    };
     match (button, btn_state.is_pressed()) {
         (MouseButton::Left, true)
             if right_click_orders && match_state.input.minimap_press_active() => {}
@@ -1816,13 +1901,8 @@ pub(crate) fn minimap_mouse(
                 && match_state.input.touch_mapper.drag_active() =>
         {
             if crate::app::input::radar::begin_order_press(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                settings,
+                &mut match_state.input,
+                radar_snapshot.over_minimap_image,
                 MouseButton::Left,
             ) {
                 // The finger already passed the touch drag threshold: pan the
@@ -1830,11 +1910,10 @@ pub(crate) fn minimap_mouse(
                 // minimap order (also when RightClickOrders is enabled or a
                 // second finger interrupts the drag).
                 match_state.input.note_minimap_drag();
-                crate::app::input::radar::centre_view_at_cursor(
+                match_state.centre_view_from_minimap_cursor(
                     platform,
                     renderer,
                     frontend,
-                    match_state,
                     rules_source,
                     shell_rules,
                     settings,
@@ -1850,64 +1929,102 @@ pub(crate) fn minimap_mouse(
                 // while the left button is held can turn it into the team's
                 // order, as a targeting press cancelled mid-press already can.
                 || crate::app::input::radar::minimap_beacon_armed(
+                    &match_state.input,
+                    &match_state.sim_runtime,
+                    match_state.sandbox_full_visibility,
+                    &match_state.match_presentation.sidebar_gadget_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
+                    ),
+                    crate::app::shell_rules::active_overlays(
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
+                    ),
+                    settings,
+                    radar_snapshot,
+                ) =>
+        {
+            if crate::app::input::radar::begin_context_press(
+                &mut match_state.input,
+                &match_state.sim_runtime,
+                match_state.sandbox_full_visibility,
+                &match_state.match_presentation.sidebar_gadget_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                crate::app::shell_rules::active_overlays(
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                settings,
+                radar_snapshot,
+            ) {
+                match_state.centre_view_from_minimap_cursor(
                     platform,
                     renderer,
                     frontend,
-                    match_state,
-                    crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-                    crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
+                    rules_source,
+                    shell_rules,
                     settings,
-                ) =>
-        {
-            crate::app::input::radar::begin_context_press(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                settings,
-            );
+                );
+            }
         }
         (MouseButton::Right, true) if right_click_orders => {
             crate::app::input::radar::begin_order_press(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                settings,
+                &mut match_state.input,
+                radar_snapshot.over_minimap_image,
                 MouseButton::Right,
             );
         }
         (MouseButton::Left | MouseButton::Right, true) => {
-            crate::app::input::radar::centre_view_at_cursor(
+            match_state.centre_view_from_minimap_cursor(
                 platform,
                 renderer,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
                 settings,
             );
         }
         (MouseButton::Left, false) => {
-            crate::app::input::radar::finish_order_press(
-                platform,
-                config,
-                renderer,
-                diag,
-                frontend,
-                dialogs,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                sounds,
+            if let Some(click) = crate::app::input::radar::finish_order_press(
+                &mut match_state.input,
+                &match_state.sim_runtime,
+                match_state.sandbox_full_visibility,
+                &match_state.match_presentation.sidebar_gadget_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                crate::app::shell_rules::active_overlays(
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
                 settings,
+                radar_snapshot,
                 MouseButton::Left,
-            );
+            ) {
+                band_box_left_up(
+                    platform,
+                    config,
+                    renderer,
+                    diag,
+                    frontend,
+                    dialogs,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    sounds,
+                    settings,
+                    click,
+                );
+            }
         }
         (MouseButton::Right, false)
             if right_click_orders
@@ -1926,8 +2043,25 @@ pub(crate) fn minimap_mouse(
                 settings,
             ) {
                 match_state.input.cancel_minimap_press();
-            } else {
-                crate::app::input::radar::finish_order_press(
+            } else if let Some(click) = crate::app::input::radar::finish_order_press(
+                &mut match_state.input,
+                &match_state.sim_runtime,
+                match_state.sandbox_full_visibility,
+                &match_state.match_presentation.sidebar_gadget_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                crate::app::shell_rules::active_overlays(
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                settings,
+                radar_snapshot,
+                MouseButton::Right,
+            ) {
+                band_box_left_up(
                     platform,
                     config,
                     renderer,
@@ -1940,7 +2074,7 @@ pub(crate) fn minimap_mouse(
                     strings,
                     sounds,
                     settings,
-                    MouseButton::Right,
+                    click,
                 );
             }
         }
@@ -2148,11 +2282,10 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::radar::centre_view_at_cursor(
+        state.match_state.centre_view_from_minimap_cursor(
             &state.platform,
             &mut state.renderer,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
             &state.settings,

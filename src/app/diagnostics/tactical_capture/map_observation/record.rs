@@ -721,22 +721,23 @@ impl TacticalCaptureSession {
         ensure!(
             ready && static_default_cursor && camera_input_idle,
             "map observation requires every draw ready with a static cursor and idle camera input: ready={ready}, static_cursor={static_default_cursor}, camera_idle={camera_input_idle}, cursor_feedback={:?}, cursor_position={cursor_position:?}",
-            crate::app::input::cursor::current_cursor_feedback_kind(
+            match_state.current_cursor_feedback_kind(
                 platform,
                 config,
                 renderer,
                 frontend,
-                match_state,
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
                     match_state.sim_runtime.rules()
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
+                crate::app::shell_rules::active_overlays(
+                    shell_rules,
+                    match_state.sim_runtime.rules()
+                ),
                 settings,
-                &crate::app::input::cursor::CursorTargets::read(
+                &match_state.cursor_targets(
                     config,
-                    match_state,
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,

@@ -1042,11 +1042,10 @@ pub(crate) fn aim_touch(
                     &state.settings,
                 );
                 if over {
-                    crate::app::input::radar::centre_view_at_cursor(
+                    state.match_state.centre_view_from_minimap_cursor(
                         &state.platform,
                         &mut state.renderer,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
                         &state.settings,
@@ -1142,11 +1141,10 @@ pub(crate) fn aim_touch(
                 });
             });
             if over_minimap {
-                crate::app::input::radar::centre_view_at_cursor(
+                state.match_state.centre_view_from_minimap_cursor(
                     &state.platform,
                     &mut state.renderer,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
                     &state.settings,

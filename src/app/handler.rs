@@ -1026,16 +1026,20 @@ impl App {
             && let PhysicalKey::Code(code) = event.physical_key
             && match_state.input.planning.owns_key(code)
         {
-            crate::app::input::planning_mode::key_edge(
+            let (input, mut bus, match_audio, _) = match_state.planning_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
                 settings,
+            );
+            crate::app::input::planning_mode::key_edge(
+                input,
+                &mut bus,
+                match_audio,
+                strings,
                 crate::app::input::hotkeys::HotkeyResolution::Unhandled,
                 code,
                 event.state,
