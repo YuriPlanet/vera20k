@@ -59,37 +59,37 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 
 /// The native `Action` values the table is keyed by.
-pub(crate) mod action {
-    pub(crate) const NONE: u8 = 0x00;
-    pub(crate) const MOVE: u8 = 0x01;
-    pub(crate) const NO_MOVE: u8 = 0x02;
-    pub(crate) const ENTER: u8 = 0x03;
-    pub(crate) const SELF_DEPLOY: u8 = 0x04;
-    pub(crate) const ATTACK: u8 = 0x05;
-    pub(crate) const HARVEST: u8 = 0x06;
-    pub(crate) const SELECT: u8 = 0x07;
-    pub(crate) const CAPTURE: u8 = 0x09;
+pub mod action {
+    pub const NONE: u8 = 0x00;
+    pub const MOVE: u8 = 0x01;
+    pub const NO_MOVE: u8 = 0x02;
+    pub const ENTER: u8 = 0x03;
+    pub const SELF_DEPLOY: u8 = 0x04;
+    pub const ATTACK: u8 = 0x05;
+    pub const HARVEST: u8 = 0x06;
+    pub const SELECT: u8 = 0x07;
+    pub const CAPTURE: u8 = 0x09;
     /// YRpp `Repair`: entering a Grinder or a repair depot.
-    pub(crate) const REPAIR: u8 = 0x0B;
-    pub(crate) const SABOTAGE: u8 = 0x10;
-    pub(crate) const TOTE: u8 = 0x11;
-    pub(crate) const GUARD_AREA: u8 = 0x1A;
-    pub(crate) const HEAL: u8 = 0x1B;
-    pub(crate) const DAMAGE: u8 = 0x1C;
-    pub(crate) const GREPAIR: u8 = 0x1D;
-    pub(crate) const NO_DEPLOY: u8 = 0x1E;
-    pub(crate) const NO_ENTER: u8 = 0x1F;
-    pub(crate) const NO_GREPAIR: u8 = 0x20;
-    pub(crate) const TOGGLE_POWER: u8 = 0x21;
-    pub(crate) const NO_TOGGLE_POWER: u8 = 0x22;
-    pub(crate) const AREA_ATTACK: u8 = 0x34;
-    pub(crate) const IVAN_BOMB: u8 = 0x35;
-    pub(crate) const NO_IVAN_BOMB: u8 = 0x36;
-    pub(crate) const DETONATE: u8 = 0x37;
-    pub(crate) const DISARM_BOMB: u8 = 0x39;
-    pub(crate) const ATTACK_MOVE_NAV: u8 = 0x3E;
-    pub(crate) const DEMOLISH: u8 = 0x40;
-    pub(crate) const AIRSTRIKE: u8 = 0x47;
+    pub const REPAIR: u8 = 0x0B;
+    pub const SABOTAGE: u8 = 0x10;
+    pub const TOTE: u8 = 0x11;
+    pub const GUARD_AREA: u8 = 0x1A;
+    pub const HEAL: u8 = 0x1B;
+    pub const DAMAGE: u8 = 0x1C;
+    pub const GREPAIR: u8 = 0x1D;
+    pub const NO_DEPLOY: u8 = 0x1E;
+    pub const NO_ENTER: u8 = 0x1F;
+    pub const NO_GREPAIR: u8 = 0x20;
+    pub const TOGGLE_POWER: u8 = 0x21;
+    pub const NO_TOGGLE_POWER: u8 = 0x22;
+    pub const AREA_ATTACK: u8 = 0x34;
+    pub const IVAN_BOMB: u8 = 0x35;
+    pub const NO_IVAN_BOMB: u8 = 0x36;
+    pub const DETONATE: u8 = 0x37;
+    pub const DISARM_BOMB: u8 = 0x39;
+    pub const ATTACK_MOVE_NAV: u8 = 0x3E;
+    pub const DEMOLISH: u8 = 0x40;
+    pub const AIRSTRIKE: u8 = 0x47;
 }
 
 const TABLE_LEN: usize = 0x4A;
@@ -99,14 +99,14 @@ const TABLE_LEN: usize = 0x4A;
 /// `render::cursor_atlas::build_ares_software_cursor`): whenever a hook here
 /// may name one of its entries, so while Ares plays or its superweapons are
 /// on.
-pub(crate) fn draws_through_list(rules: &RuleSet) -> bool {
+pub fn draws_through_list(rules: &RuleSet) -> bool {
     rules.ares() || rules.ares_form()
 }
 
 /// The override table one What_Action query wrote
 /// (`Actions::CursorOverrides`), returned beside its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CursorOverrides {
+pub struct CursorOverrides {
     /// The cursor of each action's entry, 0 for none. The What_Action hooks
     /// write shroud mode 0 only; the superweapon's global entry 0 (modes 1
     /// and 2) is applied by its callers ([`super_weapon_cursor`]).
@@ -130,14 +130,14 @@ impl Default for CursorOverrides {
 impl CursorOverrides {
     /// `Actions::SetCursor @ 10057E20`: override `action`'s cursor (entry
     /// `action + 1`), shroud mode 0.
-    pub(crate) fn set_cursor(&mut self, cursor: i32, action: u8) {
+    pub fn set_cursor(&mut self, cursor: i32, action: u8) {
         if let Some(entry) = self.table.get_mut(usize::from(action) + 1) {
             *entry = cursor;
         }
     }
 
     /// Mark that the answer being built is Capture (9), not Enter (3).
-    pub(crate) fn note_capture(&mut self) {
+    pub fn note_capture(&mut self) {
         self.answered_capture = true;
     }
 
@@ -155,7 +155,7 @@ impl CursorOverrides {
     /// shroud a mode-0 override, like none, lets the shroud switch remap the
     /// action first; the override of the resulting action wins over its table
     /// cursor.
-    pub(crate) fn cursor_from_action(
+    pub fn cursor_from_action(
         &self,
         action: u8,
         shrouded: bool,
@@ -301,7 +301,7 @@ fn action_cursor(action: u8) -> i32 {
 /// `kind`. A `none` cursor (-1) faults in Ares; VERA keeps the stock cursor.
 /// `kind` without Ares. `overrides` is the table the query answering `kind`
 /// wrote.
-pub(crate) fn tactical(
+pub fn tactical(
     kind: CursorFeedbackKind,
     overrides: &CursorOverrides,
     selected_count: usize,
@@ -348,7 +348,7 @@ fn drawn(cursors: &MouseCursors, cursor: i32, mini: bool) -> Option<[i32; 5]> {
 /// decides. A kept action that draws the stock frames stays `vanilla`.
 /// `vanilla` without Ares. `overrides` is the table the query answering
 /// `kind` wrote.
-pub(crate) fn radar_action(
+pub fn radar_action(
     query: &ActionQuery<'_>,
     kind: CursorFeedbackKind,
     overrides: &CursorOverrides,
@@ -394,7 +394,7 @@ pub(crate) fn radar_action(
 /// override of every action (`Actions::Set @ 10057E40`, action -1), so it is
 /// the cursor whatever the shroud mode does to the action. `None` for the
 /// other types, and without the Ares superweapons.
-pub(crate) fn super_weapon_cursor(rules: &RuleSet, section: &str, allowed: bool) -> Option<i32> {
+pub fn super_weapon_cursor(rules: &RuleSet, section: &str, allowed: bool) -> Option<i32> {
     if !rules.ares_form() {
         return None;
     }
@@ -414,7 +414,7 @@ pub(crate) fn super_weapon_cursor(rules: &RuleSet, section: &str, allowed: bool)
 /// SPECIAL_PLACE launches the armed type from it too (hook `0x4AC20C`,
 /// `commands::special_place_type`). `None` for a type without Ares cursors,
 /// and without the Ares superweapons.
-pub(crate) fn radar_super_weapon(
+pub fn radar_super_weapon(
     query: &ActionQuery<'_>,
     armed: usize,
     cell: (u16, u16),
@@ -465,7 +465,7 @@ pub(crate) fn radar_super_weapon(
 /// cursors (`0x7000CD`, `0x7400F0`). The query's table starts empty
 /// (`MouseClass_Update_Reset @ 100583C0`, hook `0x5BDDC0`) and holds what
 /// these hooks wrote.
-pub(crate) fn what_action_entry(
+pub fn what_action_entry(
     query: &ActionQuery<'_>,
     best_id: Option<u64>,
     hover_object: Option<HoverObject>,
@@ -532,7 +532,7 @@ pub(crate) fn what_action_entry(
 /// `Cursor.Attack` where Techno's What_Action returns Attack (`0x70055D`,
 /// `0x700AA8`), then 10057F10's own test, `Cursor.AttackOutOfRange` for a
 /// lone selection out of range.
-pub(crate) fn what_action_attack(
+pub fn what_action_attack(
     query: &ActionQuery<'_>,
     best_id: Option<u64>,
     target: TargetKind,
@@ -610,7 +610,7 @@ fn attack_cursor(
 /// `InfantryClass_GetActionOnObject_Saboteur @ 10025FC0` (`0x51EE6B`): the
 /// infiltration's Capture with the building's `Cursor.Spy` for a spy and
 /// Sabotage (0x5D) for a saboteur, while Ares plays.
-pub(crate) fn infiltration(
+pub fn infiltration(
     sim: &crate::sim::world::Simulation,
     rules: &RuleSet,
     infantry_id: u64,
@@ -640,7 +640,7 @@ pub(crate) fn infiltration(
 /// The cursor a [`CursorFeedbackKind::AresAction`] or superweapon override
 /// draws: its list entry's main set. A negative or out-of-list cursor draws
 /// the arrow, where Ares faults.
-pub(crate) fn cursor_id(cursor: i32, mini: bool) -> CursorId {
+pub fn cursor_id(cursor: i32, mini: bool) -> CursorId {
     u16::try_from(cursor).map_or(CursorId::Default, |index| CursorId::Ares { index, mini })
 }
 

@@ -239,8 +239,8 @@ pub(crate) fn build_bridge_body_instances(
         match_state.match_presentation.lighting.grid(),
         origin_y,
         world_height,
-        match_state.input.camera_x,
-        match_state.input.camera_y,
+        match_state.input.camera_x(),
+        match_state.input.camera_y(),
         sw,
         sh,
         out,
@@ -491,17 +491,17 @@ pub(crate) fn build_bridge_shadow_instances(
         .as_ref()
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
-    let (cam_x, cam_y) = (match_state.input.camera_x, match_state.input.camera_y);
+    let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
     // The shadow window is cut from the camera, the frame's corner, so it
     // takes the centring size: the battlefield and its offset on both sides.
     let (width, height) = crate::app::input::camera::tactical_centring_size(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
-    let zoom = match_state.input.zoom_level.max(f32::EPSILON);
+    let zoom = match_state.input.zoom_level().max(f32::EPSILON);
     let (sw, sh) = (width as f32 / zoom, height as f32 / zoom);
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
     // Translucent fog: the shadow sweep is a second overlay pass, so it needs
@@ -509,7 +509,7 @@ pub(crate) fn build_bridge_shadow_instances(
     let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
         .then(|| {
             (
-                crate::app::input::commands::preferred_local_owner_name(match_state)
+                crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
                     .as_deref()
                     .and_then(|name| sim.interner().get(name)),
                 overlay_registry,

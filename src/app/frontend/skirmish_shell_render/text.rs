@@ -25,7 +25,7 @@ use super::{
     SHELL_DISABLED_TEXT_RGB_FROM_PACKED_0000009F, SHELL_LABEL_TEXT_RGB,
 };
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::maps::Maps;
 use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfFile;
@@ -831,7 +831,7 @@ fn choose_map_empty_text(
 /// only; filtering still uses the committed query.
 pub(super) fn map_search_display(ime: &ImeState, search: &str) -> String {
     #[cfg(not(target_os = "android"))]
-    let composition = ime.composition(crate::app::input::ime::ImeTarget::ChooseMapSearch);
+    let composition = ime.composition(crate::app::types::ImeTarget::ChooseMapSearch);
     // Android: the search line is the focused GUI edit (`ImeTarget::Gui`).
     #[cfg(target_os = "android")]
     let composition = ime.open_composition();

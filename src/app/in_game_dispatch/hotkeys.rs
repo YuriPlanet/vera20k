@@ -1,0 +1,1858 @@
+//! Keyboard command dispatch (`Layer::Entry`): TypeSelect key edges, one-shot
+//! hotkey presses, window commands, command-bar slots, the home-camera jump,
+//! and the Ctrl+Shift developer hotkey chord.
+
+use winit::event::ElementState;
+#[cfg(feature = "dev-overlays")]
+use winit::keyboard::KeyCode;
+
+use super::{apply_sidebar_action, handle_options_hotkey};
+use crate::app::PlatformState;
+use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
+use crate::app::diagnostics::state::DiagnosticsState;
+#[cfg(feature = "dev-overlays")]
+use crate::app::diagnostics::state::{DebugFrameStep, DebugOverlay};
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::frontend::state::FrontendState;
+use crate::app::input::commands::{preferred_local_owner_name, queue_house_cheer};
+#[cfg(feature = "dev-overlays")]
+use crate::app::input::dispatch::KeyModifiers;
+use crate::app::input::dispatch::{
+    GroupPress, GroupPressAction, TYPE_SELECT_TAP_ACTION_LINE_POLICY, TYPE_SELECT_TAP_VOICE_POLICY,
+    apply_selection_action_line_policy, apply_selection_mutation, handle_control_group_command,
+    queue_control_group_assignment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,
+    queue_scatter_for_selected, queue_stop_for_selected, selected_stable_ids_in_order,
+    selection_navigation,
+};
+use crate::app::input::entity_pick::{
+    compute_type_select_tap_with_playfield, map_entity_creation_order,
+};
+use crate::app::input::hotkeys::{HotkeyCommand, HotkeyFallback, HotkeyResolution};
+use crate::app::maps::Maps;
+#[cfg(feature = "dev-overlays")]
+use crate::app::match_runtime::frame_pacer::LocalFramePacer;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::sidebar_actions::{
+    WheelAction, press_super_weapon, select_sidebar_tab_command, sidebar_scroll_command,
+    unit_tab_cycle_index,
+};
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::types::OrderMode;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
+use crate::ui::shell::controller::DialogController;
+use crate::ui::sidebar::SidebarAction;
+
+/// Handle TypeSelect key press/release edges.
+pub(crate) fn handle_type_select_key_edge(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    resolution: HotkeyResolution,
+    physical_code: winit::keyboard::KeyCode,
+    element_state: ElementState,
+    repeat: bool,
+) -> bool {
+    if match_state.is_input_locked() {
+        return false;
+    }
+    let is_type_select = resolution == HotkeyResolution::Command(HotkeyCommand::TypeSelect);
+    if element_state.is_pressed() {
+        if !is_type_select {
+            return false;
+        }
+        match_state.input.type_select.press(
+            physical_code,
+            crate::util::time::Instant::now(),
+            repeat,
+        );
+        return true;
+    }
+    if !is_type_select && !match_state.input.type_select.owns_key(physical_code) {
+        return false;
+    }
+    let execute_tap = match_state
+        .input
+        .type_select
+        .release(physical_code, crate::util::time::Instant::now());
+    if execute_tap {
+        execute_type_select_tap(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+        );
+    }
+    true
+}
+
+pub(crate) fn execute_type_select_tap(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+) {
+    // `TypeSelectCommand::ExecuteTap @ 0x00732950` does nothing at all while
+    // A8B538 is set (0x00732961), the defeat guard P, Health and Y share.
+    if match_state
+        .sim_runtime
+        .runtime()
+        .is_some_and(|rt| !selection_navigation::selection_navigation_allowed(&rt.simulation))
+    {
+        return;
+    }
+    match_state.input.type_select.prepare_tap_scope();
+    let result = {
+        let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
+            return;
+        };
+        let screen_order =
+            crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+                platform,
+                renderer,
+                &frontend.screen,
+                match_state,
+                settings,
+            );
+        let map_order = map_entity_creation_order(sim.entities());
+        let current = selected_stable_ids_in_order(
+            match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
+            match_state.input.selection_order(),
+            match_state.input.selection_order_pending(),
+        );
+        let fog = (!match_state.sandbox_full_visibility)
+            .then_some((sim.fog(), sim.house_alliances().as_map()));
+        compute_type_select_tap_with_playfield(
+            sim,
+            &screen_order,
+            &map_order,
+            &current,
+            fog,
+            preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
+            Some(sim.interner()),
+            match_state.input.type_select.across_map(),
+            sim.playfield_bounds().is_some(),
+        )
+    };
+    let outcome = result.outcome;
+    let across_map = result.across_map;
+    let mut sel_ctx = match_state.selection_ctx(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        rules_source,
+        shell_rules,
+        settings,
+    );
+    apply_selection_mutation(
+        &mut sel_ctx,
+        sounds,
+        result.mutation,
+        TYPE_SELECT_TAP_VOICE_POLICY,
+    );
+    match_state
+        .input
+        .type_select
+        .finish_tap(outcome, across_map);
+    let mut ctx = match_state.message_ctx(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        rules_source,
+        shell_rules,
+        settings,
+    );
+    crate::app::input::messages::post_type_select_feedback(&mut ctx, strings, outcome.csf_key());
+    // Native marks the tactical display dirty here but does not start action
+    // lines. The visible-window event loop already requests a redraw from
+    // `about_to_wait`, so the tap needs no duplicate redraw request.
+    apply_selection_action_line_policy(
+        &match_state.sim_runtime,
+        &mut match_state.match_presentation.target_lines,
+        TYPE_SELECT_TAP_ACTION_LINE_POLICY,
+    );
+}
+
+pub(crate) fn handle_hotkey_pressed(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    diag: &mut DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &mut PersistenceState,
+    settings: &mut RetailOptionsProfile,
+    resolution: HotkeyResolution,
+    physical_code: winit::keyboard::KeyCode,
+) {
+    if crate::app::match_runtime::sim_tick::network_failure_pending(
+        &frontend.screen,
+        match_state.frame_stopped,
+        &match_state.sim_runtime,
+    ) {
+        return;
+    }
+    handle_hotkey_pressed_inner(
+        platform,
+        config,
+        renderer,
+        diag,
+        shell_art,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        persistence,
+        settings,
+        resolution,
+        physical_code,
+    );
+    crate::app::input::commands::reconcile_paid_super_weapon_cursor(
+        &match_state.input,
+        &mut match_state.sim_runtime,
+        &match_state.match_diagnostics,
+        match_state.live_network.as_ref(),
+    );
+}
+
+fn handle_hotkey_pressed_inner(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    diag: &mut DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &mut PersistenceState,
+    settings: &mut RetailOptionsProfile,
+    resolution: HotkeyResolution,
+    physical_code: winit::keyboard::KeyCode,
+) {
+    if match_state.is_input_locked()
+        && resolution != HotkeyResolution::Command(HotkeyCommand::Options)
+    {
+        return;
+    }
+    match resolution {
+        HotkeyResolution::Command(command) => {
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+            dispatch_retail_hotkey(
+                platform,
+                config,
+                renderer,
+                diag,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                command,
+            )
+        }
+        HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+            crate::app::input::diplomacy::open(
+                platform,
+                config,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                crate::app::input::diplomacy::DiplomacyRequest::Hotkey,
+            );
+        }
+        HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward) => {
+            if settings.effective_six_tabs() {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    frontend.shell_route,
+                    &frontend.screen,
+                );
+                let mut sounds = UiSounds::default();
+                let index = unit_tab_cycle_index(match_state, settings, true);
+                select_sidebar_tab_command(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    &mut sounds,
+                    settings,
+                    index,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
+                    ),
+                    process_assets.audio_catalog(),
+                    &mut audio.sfx_player,
+                    sounds,
+                );
+            }
+        }
+        HotkeyResolution::Fallback(
+            HotkeyFallback::ArrowLeft
+            | HotkeyFallback::ArrowUp
+            | HotkeyFallback::ArrowRight
+            | HotkeyFallback::ArrowDown,
+        ) => {}
+        HotkeyResolution::Unhandled => {
+            #[cfg(feature = "dev-overlays")]
+            if KeyModifiers::from_modifiers_state(match_state.input.hotkey_modifiers()).dev_chord() {
+                handle_dev_hotkey_pressed(
+                    platform,
+                    config,
+                    renderer,
+                    diag,
+                    shell_art,
+                    frontend,
+                    dialogs,
+                    shell_layout,
+                    match_state,
+                    shell_rules,
+                    process_assets,
+                    strings,
+                    audio,
+                    persistence,
+                    settings,
+                    physical_code,
+                );
+            }
+            // Builds without `dev-overlays` (release) carry no dev chord.
+            #[cfg(not(feature = "dev-overlays"))]
+            let _ = physical_code;
+        }
+    }
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        settings,
+    );
+}
+
+pub(crate) fn dispatch_retail_hotkey(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
+    command: HotkeyCommand,
+) {
+    let mut sounds = UiSounds::default();
+    match command {
+        // Held camera commands are sampled by queue_keyboard_scroll.
+        HotkeyCommand::CameraUp
+        | HotkeyCommand::CameraDown
+        | HotkeyCommand::CameraLeft
+        | HotkeyCommand::CameraRight => {}
+        HotkeyCommand::HealthNav => {
+            let kind = crate::app::types::CategoryNavigationKind::Health;
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let screen_order = if selection_navigation::needs_screen_order_for_category(
+                &match_state.input,
+                &match_state.sim_runtime,
+                rules,
+                kind,
+            ) {
+                crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    match_state,
+                    settings,
+                )
+            } else {
+                Vec::new()
+            };
+            let (mut ctx, _, target_lines) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            selection_navigation::execute_category_navigation(
+                &mut ctx,
+                target_lines,
+                &screen_order,
+                strings,
+                &mut sounds,
+                kind,
+            );
+        }
+        HotkeyCommand::CombatantSelect => {
+            let screen_order = if match_state.sim_runtime.runtime().is_some_and(|rt| {
+                selection_navigation::selection_navigation_allowed(&rt.simulation)
+            }) {
+                crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    match_state,
+                    settings,
+                )
+            } else {
+                Vec::new()
+            };
+            let (mut ctx, _, target_lines) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            selection_navigation::execute_combatant_selection(
+                &mut ctx,
+                target_lines,
+                &screen_order,
+                strings,
+                &mut sounds,
+            );
+        }
+        HotkeyCommand::NextObject | HotkeyCommand::PreviousObject => {
+            let direction = if command == HotkeyCommand::NextObject {
+                selection_navigation::ObjectDirection::Next
+            } else {
+                selection_navigation::ObjectDirection::Previous
+            };
+            let selected = {
+                let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                selection_navigation::execute_object_navigation(
+                    &mut ctx,
+                    gadgets,
+                    &mut sounds,
+                    direction,
+                )
+            };
+            if selected {
+                let (input, world) = match_state.camera_mut();
+                crate::app::input::camera::center_view_on_selection(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    input,
+                    world,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                platform.window.request_redraw();
+            }
+        }
+        HotkeyCommand::CursorCheat => {
+            // 537EF0: flag only; the next mouse move refreshes the tooltip.
+            match_state.input.toggle_cursor_coordinates();
+        }
+        HotkeyCommand::StopObject => {
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            queue_stop_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+        }
+        HotkeyCommand::DeployObject => {
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            queue_deploy_undeploy_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+        }
+        HotkeyCommand::GuardObject => {
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            queue_guard_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+        }
+        // Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute
+        // 535D90/535E50/535F10/535FA0: the target strip must hold an entry, and
+        // the two structure tabs then place their completed building.
+        HotkeyCommand::StructureTab => select_sidebar_tab_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+            0,
+        ),
+        HotkeyCommand::DefenseTab => select_sidebar_tab_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+            1,
+        ),
+        HotkeyCommand::InfantryTab => select_sidebar_tab_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+            2,
+        ),
+        // With the experimental six tabs R cycles Vehicles, Aircraft and
+        // Naval (Shift+R backwards via `HotkeyFallback::UnitTabBackward`);
+        // with four it is the unit tab.
+        HotkeyCommand::UnitTab => {
+            let index = unit_tab_cycle_index(match_state, settings, false);
+            select_sidebar_tab_command(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &mut sounds,
+                settings,
+                index,
+            )
+        }
+        // The experimental six tabs' Aircraft and Naval tabs: VERA commands
+        // without a default key.
+        HotkeyCommand::AircraftTab => select_sidebar_tab_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+            4,
+        ),
+        HotkeyCommand::NavalTab => select_sidebar_tab_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+            5,
+        ),
+        // TypeSelect owns both edges in `handle_type_select_key_edge`.
+        HotkeyCommand::TypeSelect => {}
+        HotkeyCommand::ToggleRepair => apply_sidebar_action(
+            platform,
+            config,
+            renderer,
+            diag,
+            shell_art,
+            frontend,
+            dialogs,
+            shell_layout,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            persistence,
+            settings,
+            SidebarAction::ToggleRepairMode,
+        ),
+        HotkeyCommand::ToggleSell => apply_sidebar_action(
+            platform,
+            config,
+            renderer,
+            diag,
+            shell_art,
+            frontend,
+            dialogs,
+            shell_layout,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            persistence,
+            settings,
+            SidebarAction::ToggleSellMode,
+        ),
+        HotkeyCommand::CenterBase => jump_camera_to_base(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+        ),
+        HotkeyCommand::CenterOnRadarEvent => {
+            // Native's eight-cell review ring lives in RadarClass and holds
+            // the cell of every accepted event, whatever its type.
+            let event = match_state
+                .match_presentation
+                .minimap
+                .as_mut()
+                .and_then(|minimap| minimap.cycle_radar_event(crate::util::time::Instant::now()));
+            if let Some((rx, ry)) = event {
+                let (input, world) = match_state.camera_mut();
+                crate::app::input::camera::center_camera_on_cell(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    input,
+                    world,
+                    settings,
+                    rx,
+                    ry,
+                );
+                // With a building armed, its foundation follows the cursor's
+                // new Cell (`Center_View_On_Radar_Event`, `0x00734200`).
+                crate::app::input::camera::update_building_placement_preview(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    input,
+                    world,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                    crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
+                );
+            }
+        }
+        HotkeyCommand::ScreenCapture => {
+            match_state.input.request_retail_screenshot();
+            platform.window.request_redraw();
+        }
+        HotkeyCommand::View(slot) => {
+            let (input, world) = match_state.camera_mut();
+            crate::app::input::camera::recall_view_bookmark(
+                platform,
+                renderer,
+                &frontend.screen,
+                input,
+                world,
+                rules_source,
+                shell_rules,
+                settings,
+                slot,
+            );
+        }
+        HotkeyCommand::SetView(slot) => {
+            let (input, world) = match_state.camera_mut();
+            crate::app::input::camera::set_view_bookmark(
+                platform,
+                renderer,
+                &frontend.screen,
+                input,
+                world,
+                settings,
+                slot,
+            );
+        }
+        HotkeyCommand::TeamSelect(slot)
+        | HotkeyCommand::TeamAddSelect(slot)
+        | HotkeyCommand::TeamCreate(slot)
+        | HotkeyCommand::TeamCenter(slot) => {
+            let press = match command {
+                HotkeyCommand::TeamSelect(_) => GroupPress::Key,
+                HotkeyCommand::TeamAddSelect(_) => {
+                    GroupPress::Fixed(GroupPressAction::AddToSelection)
+                }
+                HotkeyCommand::TeamCreate(_) => GroupPress::Fixed(GroupPressAction::Assign),
+                HotkeyCommand::TeamCenter(_) => GroupPress::Fixed(GroupPressAction::Center),
+                _ => unreachable!(),
+            };
+            let center = {
+                let (mut ctx, gadgets, target_lines) = match_state.selection_and_gadgets_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                handle_control_group_command(
+                    &mut ctx,
+                    gadgets,
+                    target_lines,
+                    &mut sounds,
+                    slot,
+                    press,
+                )
+            };
+            if center {
+                let (input, world) = match_state.camera_mut();
+                crate::app::input::camera::center_view_on_selection(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    input,
+                    world,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+            }
+        }
+        // Native SidebarUp/Down execute SidebarClass::Scroll 0x6A6A00 on the
+        // active strip (up=true/false, tab -1), as the wheel does.
+        HotkeyCommand::SidebarUp => sidebar_scroll_command(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            settings,
+            WheelAction::SidebarUp,
+        ),
+        HotkeyCommand::SidebarDown => sidebar_scroll_command(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            settings,
+            WheelAction::SidebarDown,
+        ),
+        // VERA: Esc leaves the layout edit mode without saving, before it
+        // would open the menu.
+        HotkeyCommand::Options
+            if crate::app::input::layout_edit::active(&match_state.match_presentation)
+                && !match_state.paused() =>
+        {
+            crate::app::input::layout_edit::cancel(
+                platform,
+                config,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                settings,
+            )
+        }
+        HotkeyCommand::Options => handle_options_hotkey(
+            platform,
+            config,
+            renderer,
+            shell_art,
+            frontend,
+            dialogs,
+            shell_layout,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            persistence,
+            settings,
+        ),
+        HotkeyCommand::CenterView => {
+            let (input, world) = match_state.camera_mut();
+            crate::app::input::camera::center_view_on_selection(
+                platform,
+                renderer,
+                &frontend.screen,
+                input,
+                world,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+        }
+        HotkeyCommand::Follow => crate::app::input::camera::toggle_follow_target(
+            &mut match_state.input,
+            &match_state.sim_runtime,
+            rules_source,
+            shell_rules,
+        ),
+        HotkeyCommand::PlanningMode => {
+            let (input, mut bus, match_audio, _) = match_state.planning_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::planning_mode::toggle(input, &mut bus, match_audio, strings, false);
+        }
+        // DeleteCommand731A10: the retained planning node, else the selected beacon.
+        HotkeyCommand::Delete => {
+            if !crate::app::input::planning_mode::delete_highlighted(
+                &match_state.input,
+                &mut match_state.sim_runtime,
+            ) {
+                let mode = match_state.session_mode();
+                let effects = crate::app::input::beacon::delete_selected(
+                    &mut match_state.match_presentation.beacons,
+                    &match_state.sim_runtime,
+                    &mut match_state.session,
+                    mode,
+                );
+                match_state.apply_beacon_minimap_effects(effects);
+            }
+        }
+        HotkeyCommand::ScatterObject => {
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            queue_scatter_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+        }
+        HotkeyCommand::AllToCheer => {
+            queue_house_cheer(&mut match_state.input, &mut match_state.sim_runtime)
+        }
+        HotkeyCommand::VeterancyNav => {
+            let kind = crate::app::types::CategoryNavigationKind::Veterancy;
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let screen_order = if selection_navigation::needs_screen_order_for_category(
+                &match_state.input,
+                &match_state.sim_runtime,
+                rules,
+                kind,
+            ) {
+                crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    match_state,
+                    settings,
+                )
+            } else {
+                Vec::new()
+            };
+            let (mut ctx, _, target_lines) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            selection_navigation::execute_category_navigation(
+                &mut ctx,
+                target_lines,
+                &screen_order,
+                strings,
+                &mut sounds,
+                kind,
+            );
+        }
+        HotkeyCommand::ToggleAlliance => crate::app::input::diplomacy::toggle_alliance_hotkey(
+            match_state,
+            rules_source,
+            shell_rules,
+        ),
+        // `TauntCommandClass::Execute 0x00536350`; the command's +4
+        // parameter is the catalog's `n + 1`.
+        HotkeyCommand::Taunt(n) => {
+            let mode = match_state.session_mode();
+            crate::app::input::taunt::execute(
+                &mut frontend.multiplayer_shell_runtime,
+                mode,
+                &mut match_state.session,
+                &match_state.sim_runtime,
+                match_state.messages.chat(),
+                process_assets,
+                audio,
+                n as u8 + 1,
+                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+            );
+        }
+        HotkeyCommand::PlaceBeacon => {
+            let mode = match_state.session_mode();
+            let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::beacon::execute_command(&mut ctx, gadgets, mode, &mut sounds);
+        }
+        HotkeyCommand::FireTacticalSw(index) => {
+            if crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            )
+            .is_some_and(|rules| rules.phobos() && rules.sw_sidebar.keys_enabled)
+                && let Some(entry) = crate::app::presentation::sw_sidebar::positional_entry(
+                    &match_state.match_presentation,
+                    index,
+                )
+            {
+                let type_id = entry.type_id.clone();
+                let mut sounds = UiSounds::default();
+                press_super_weapon(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    &mut sounds,
+                    settings,
+                    &type_id,
+                    false,
+                    false,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
+                    ),
+                    process_assets.audio_catalog(),
+                    &mut audio.sfx_player,
+                    sounds,
+                );
+            }
+        }
+        HotkeyCommand::ToggleSwSidebar => {
+            if crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            )
+            .is_some_and(|rules| rules.phobos() && rules.sw_sidebar.toggle_key_enabled)
+                && crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation)
+            {
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
+                    ),
+                    process_assets.audio_catalog(),
+                    &mut audio.sfx_player,
+                    UiSound::GuiMainButton.into(),
+                );
+                crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    process_assets,
+                    strings,
+                    audio,
+                    settings,
+                );
+            }
+        }
+        HotkeyCommand::AutoLoad => {
+            let mode = match_state.session_mode();
+            let (input, _, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::smart_command::hotkey_pressed(input, mode, &mut bus, &mut sounds);
+        }
+        HotkeyCommand::FpsCounter => {
+            crate::app::presentation::ares_tactical_text::execute_fps_counter(
+                match_state,
+                rules_source,
+                shell_rules,
+            )
+        }
+        HotkeyCommand::TogglePower => {
+            let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::power_mode::execute_command(&mut ctx, gadgets, &mut sounds);
+        }
+        // A chord runs in the window owner before this dispatch; a binding on
+        // a typing key reaches here, after the chat edit.
+        HotkeyCommand::PerformanceStats
+        | HotkeyCommand::ThreadStats
+        | HotkeyCommand::LockCursor
+        | HotkeyCommand::FullScreen
+        | HotkeyCommand::StringKeys => run_window_command(
+            platform,
+            &mut renderer.performance_overlay,
+            frontend,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            settings,
+            command,
+        ),
+        // VERA: the mouse drags the interface's parts until Save, or until
+        // the key comes again and puts them back.
+        HotkeyCommand::LayoutEdit => crate::app::input::layout_edit::toggle(
+            platform,
+            config,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
+        ),
+        // VERA: show or hide the countdown above every provider building.
+        HotkeyCommand::SuperweaponTimers => {
+            let timers = &mut match_state.match_presentation.superweapon_building_timers;
+            *timers = !*timers;
+            let on = *timers;
+            settings.show_superweapon_building_timers(on);
+            crate::app::persistence::options::persist_options_profile(config, settings);
+            log::info!(
+                "Super weapon building timers: {}",
+                if on { "shown" } else { "hidden" }
+            );
+        }
+        // VERA: show or hide the convenience help rows above friendly buildings and units.
+        HotkeyCommand::ConvenienceHelp => {
+            let help = &mut match_state.match_presentation.convenience_help;
+            *help = !*help;
+            let on = *help;
+            settings.show_convenience_help(on);
+            match_state
+                .match_presentation
+                .frame_cache
+                .show_status_rows(&match_state.sim_runtime, on);
+            crate::app::persistence::options::persist_options_profile(config, settings);
+            log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
+        }
+        // A held key: `input_driver::in_game_key_edge` tracks it.
+        HotkeyCommand::FormationLine => {}
+        HotkeyCommand::FormationLock => {
+            let mut sounds = UiSounds::default();
+            let (input, _, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::context_order::toggle_formation_lock(input, &mut bus, &mut sounds);
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets.audio_catalog(),
+                &mut audio.sfx_player,
+                sounds,
+            );
+        }
+        // VERA: the next left click names the drop spot.
+        HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(
+            &mut match_state.input,
+            &match_state.sim_runtime,
+        ),
+        // VERA: the next left click names the guard zone (ground defense / air patrol).
+        HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(
+            &mut match_state.input,
+            &match_state.sim_runtime,
+        ),
+        // VERA: the selected factories take turns being primary; with
+        // `PerFactoryQueues=yes` there is no primary factory.
+        HotkeyCommand::RotatePrimary
+            if crate::app::input::per_factory::is_enabled(&match_state.sim_runtime) => {}
+        HotkeyCommand::RotatePrimary => {
+            let mut sounds = UiSounds::default();
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::primary_rotation::hotkey_pressed(
+                input,
+                match_audio,
+                &mut bus,
+                &mut sounds,
+            );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets.audio_catalog(),
+                &mut audio.sfx_player,
+                sounds,
+            );
+        }
+        HotkeyCommand::RelationColors => {
+            let presentation = &mut match_state.match_presentation;
+            presentation.relation_colors = !presentation.relation_colors;
+            if presentation.relation_colors {
+                presentation.team_colors = false;
+            }
+            match_state.refresh_relation_colors();
+        }
+        HotkeyCommand::ToggleHdArt => {
+            if !crate::render::hd_art::pack_available() {
+                let mut sounds = UiSounds::default();
+                let mut ctx = match_state.message_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                crate::app::input::messages::post_hd_art(&mut ctx, &mut sounds, None);
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
+                    ),
+                    process_assets.audio_catalog(),
+                    &mut audio.sfx_player,
+                    sounds,
+                );
+                return;
+            }
+            let on = !crate::app::presentation::sidebar_surface::hd_art_on(settings).0;
+            settings.show_hd_art(on);
+            crate::app::persistence::options::persist_options_profile(config, settings);
+            let mut sounds = UiSounds::default();
+            let mut ctx = match_state.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_hd_art(&mut ctx, &mut sounds, Some(on));
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets.audio_catalog(),
+                &mut audio.sfx_player,
+                sounds,
+            );
+            log::info!("HD art: {}", if on { "on" } else { "off" });
+        }
+        HotkeyCommand::TeamColours => {
+            let presentation = &mut match_state.match_presentation;
+            presentation.team_colors = !presentation.team_colors;
+            if presentation.team_colors {
+                presentation.relation_colors = false;
+            }
+            match_state.refresh_relation_colors();
+            let recoloured = match_state
+                .match_presentation
+                .relation_color_map
+                .as_ref()
+                .map_or(0, |map| {
+                    let plain = &match_state.match_presentation.house_color_map;
+                    map.iter()
+                        .filter(|(owner, color)| plain.get(*owner) != Some(*color))
+                        .count()
+                });
+            log::info!(
+                "VERA team colours {}: {recoloured} house(s) recoloured",
+                if match_state.match_presentation.team_colors {
+                    "on"
+                } else {
+                    "off"
+                }
+            );
+        }
+    }
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        process_assets.audio_catalog(),
+        &mut audio.sfx_player,
+        sounds,
+    );
+}
+
+/// The Performance Stats boxes follow the panel the keys showed or hid.
+fn follow_performance_stats(
+    frontend: &mut FrontendState,
+    presentation: &mut MatchPresentationState,
+    shown: bool,
+) {
+    if let Some(dialog) = frontend.options_dialog.as_mut() {
+        dialog.sync_performance_stats(shown);
+    }
+    if let Some(page) = presentation.options_page.as_mut() {
+        page.dialog.sync_performance_stats(shown);
+    }
+    crate::app::App::shell_menu_follow_performance_stats(&mut frontend.shell_message_box, shown);
+    log::info!(
+        "Performance stats: {}",
+        if shown { "shown" } else { "hidden" }
+    );
+}
+
+/// VERA's every-screen commands (`HotkeyBindings::window_command`): from the
+/// window owner's key handling on every screen, or from a battle's hotkey
+/// dispatch for a binding on a typing key.
+pub(crate) fn run_window_command(
+    platform: &mut PlatformState,
+    performance_overlay: &mut PerformanceOverlay,
+    frontend: &mut FrontendState,
+    maps: &mut Maps,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &mut Strings,
+    options_profile: &RetailOptionsProfile,
+    command: HotkeyCommand,
+) {
+    match command {
+        HotkeyCommand::LockCursor => platform.toggle_cursor_confinement(),
+        // A capture keeps its fixed surface.
+        HotkeyCommand::FullScreen if !platform.capture.running() => {
+            let full_screen = platform.window.fullscreen().is_none();
+            crate::app::App::set_full_screen(platform, options_profile, full_screen);
+        }
+        HotkeyCommand::PerformanceStats => {
+            let shown = performance_overlay.toggle();
+            follow_performance_stats(frontend, &mut match_state.match_presentation, shown);
+        }
+        // The rows are the panel's: asking for them while it is hidden
+        // shows it.
+        HotkeyCommand::ThreadStats => {
+            let rows = performance_overlay.toggle_thread_rows();
+            if rows && !performance_overlay.is_visible() {
+                performance_overlay.set_visible(true);
+                follow_performance_stats(frontend, &mut match_state.match_presentation, true);
+            }
+            log::info!("Thread stats: {}", if rows { "shown" } else { "hidden" });
+        }
+        HotkeyCommand::StringKeys => crate::app::shell_main_menu::toggle_string_keys_view(
+            &platform.window,
+            frontend,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+        ),
+        _ => return,
+    }
+    platform.window.request_redraw();
+}
+
+/// Native command-bar IDs use the same command endpoints as keyboard input.
+/// Team right-click clears its group (6D0660); the other source actions reuse
+/// the existing input owners rather than introducing a second gameplay path.
+pub(crate) fn dispatch_command_bar(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
+    command: usize,
+    right: bool,
+) {
+    if match_state.is_input_locked() {
+        return;
+    }
+    let action = match command {
+        0..=2 => {
+            let group = command + 1;
+            if right {
+                queue_control_group_assignment(&mut match_state.sim_runtime, group, Vec::new());
+                return;
+            }
+            let mut sounds = UiSounds::default();
+            let center = {
+                let (mut ctx, gadgets, target_lines) = match_state.selection_and_gadgets_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                handle_control_group_command(
+                    &mut ctx,
+                    gadgets,
+                    target_lines,
+                    &mut sounds,
+                    group,
+                    GroupPress::CommandBar,
+                )
+            };
+            if center {
+                let (input, world) = match_state.camera_mut();
+                crate::app::input::camera::center_view_on_selection(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    input,
+                    world,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+            }
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets.audio_catalog(),
+                &mut audio.sfx_player,
+                sounds,
+            );
+            return;
+        }
+        3 => {
+            let mut sounds = UiSounds::default();
+            execute_type_select_tap(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &mut sounds,
+                settings,
+            );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets.audio_catalog(),
+                &mut audio.sfx_player,
+                sounds,
+            );
+            return;
+        }
+        4 => HotkeyCommand::DeployObject,
+        5 => {
+            match_state.input.set_queued_order_mode(OrderMode::AttackMove);
+            return;
+        }
+        6 => HotkeyCommand::GuardObject,
+        // TabClass::Action6D0742 calls Enter_Beacon_Placement_Mode731A30
+        // directly, without the key's GameMode gate.
+        7 => {
+            let mut sounds = UiSounds::default();
+            let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::beacon::enter_placement_mode(&mut ctx, gadgets, &mut sounds);
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets.audio_catalog(),
+                &mut audio.sfx_player,
+                sounds,
+            );
+            return;
+        }
+        8 => HotkeyCommand::StopObject,
+        9 => {
+            let (input, mut bus, match_audio, _) = match_state.planning_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::planning_mode::toggle(input, &mut bus, match_audio, strings, true);
+            return;
+        }
+        10 => HotkeyCommand::AllToCheer,
+        _ => return,
+    };
+    dispatch_retail_hotkey(
+        platform,
+        config,
+        renderer,
+        diag,
+        shell_art,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        persistence,
+        settings,
+        action,
+    );
+}
+
+/// Home7315A0 is shared with TAction145. The client's map query forks
+/// Dummy writes so a local H press cannot change authoritative simulation.
+fn jump_camera_to_base(
+    platform: &PlatformState,
+    renderer: &mut RendererState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+) {
+    let coord = match_state.sim_runtime.runtime().and_then(|runtime| {
+        let cells = runtime
+            .simulation
+            .resolved_terrain()
+            .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        )
+        .and_then(|rules| {
+            runtime
+                .simulation
+                .home_camera_coordinate(rules, cells.as_ref())
+        })
+    });
+    let (input, world) = match_state.camera_mut();
+    crate::app::input::camera::apply_home_camera(
+        platform,
+        renderer,
+        &frontend.screen,
+        input,
+        world,
+        rules_source,
+        shell_rules,
+        settings,
+        coord,
+    );
+}
+
+#[cfg(feature = "dev-overlays")]
+fn request_debug_frame_step(frame_step: &mut DebugFrameStep, match_state: &MatchState) {
+    crate::app::input::dispatch::request_debug_frame_step_if_paused(
+        frame_step,
+        match_state.paused(),
+    );
+}
+
+#[cfg(feature = "dev-overlays")]
+fn toggle_debug_pause(frame_pacer: &mut LocalFramePacer, match_state: &mut MatchState) {
+    let other_paused = match_state.paused_excluding_debug_pause();
+    crate::app::input::dispatch::toggle_debug_pause_flags(
+        frame_pacer,
+        &mut match_state.debug_pause,
+        other_paused,
+    );
+}
+
+/// Dev/debug hotkeys require Ctrl+Shift, a chord stock binds to no command.
+///
+/// Gated on `dev-overlays`: every arm here is a diagnostic, a sandbox cheat or
+/// a developer shortcut, and none of them is reachable from the retail UI path.
+#[cfg(feature = "dev-overlays")]
+fn handle_dev_hotkey_pressed(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    diag: &mut DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &mut PersistenceState,
+    settings: &mut RetailOptionsProfile,
+    code: winit::keyboard::KeyCode,
+) {
+    match code {
+        KeyCode::KeyM => {
+            crate::app::persistence::commands::quicksave(
+                platform,
+                renderer,
+                &frontend.screen,
+                match_state,
+                persistence,
+                settings,
+                audio,
+                diag,
+                process_assets,
+            );
+        }
+        KeyCode::KeyN => {
+            crate::app::persistence::commands::quickload(platform, persistence);
+        }
+        KeyCode::F5 => {
+            // Diagnostic shortcut shares the retail browser and modal owner.
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+            crate::app::App::open_saved_game_browser(
+                platform,
+                config,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                crate::ui::skirmish_shell::SavedSeedMode::Load,
+            );
+        }
+        // Interim order-mode arms until the stock click modifiers
+        // (Ctrl+Shift+click attack move, beacon key) are implemented.
+        KeyCode::KeyA => {
+            match_state.input.set_queued_order_mode(OrderMode::AttackMove);
+            log::info!("Order mode armed: AttackMove");
+        }
+        KeyCode::KeyB => {
+            match_state.input.set_queued_order_mode(OrderMode::Move);
+        }
+        KeyCode::KeyL => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::CellGrid,
+            );
+        }
+        KeyCode::KeyK => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::Heightmap,
+            );
+        }
+        KeyCode::F9 | KeyCode::KeyP => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::TerrainCosts,
+            );
+        }
+        KeyCode::KeyO => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::FootPath,
+            );
+        }
+        KeyCode::BracketRight => {
+            crate::app::input::dispatch::cycle_terrain_cost_speed_type(
+                &mut diag.overlays,
+                &match_state.sim_runtime,
+                true,
+            );
+        }
+        KeyCode::BracketLeft => {
+            crate::app::input::dispatch::cycle_terrain_cost_speed_type(
+                &mut diag.overlays,
+                &match_state.sim_runtime,
+                false,
+            );
+        }
+        KeyCode::F10 | KeyCode::KeyV => {
+            #[cfg(feature = "debug-tools")]
+            {
+                let live_network_present = match_state.live_network.is_some();
+                let frame_stopped = match_state.frame_stopped;
+                crate::app::debug_tools::toggle_reveal(
+                    &match_state.session,
+                    live_network_present,
+                    &mut match_state.sim_runtime,
+                    &mut match_state.match_diagnostics,
+                    frame_stopped,
+                    &mut match_state.sandbox_full_visibility,
+                );
+            }
+            #[cfg(not(feature = "debug-tools"))]
+            {
+                match_state.sandbox_full_visibility = !match_state.sandbox_full_visibility;
+                log::info!(
+                    "Fog of war: {}",
+                    if match_state.sandbox_full_visibility {
+                        "OFF (full visibility)"
+                    } else {
+                        "ON"
+                    }
+                );
+            }
+        }
+        #[cfg(feature = "debug-tools")]
+        KeyCode::KeyX => {
+            crate::app::debug_tools::toggle_inspector(&mut match_state.sim_runtime)
+        }
+        KeyCode::F8 => {
+            crate::app::input::dispatch::report_black_cell_causes(
+                match_state.match_presentation.terrain_grid.as_ref(),
+                match_state.match_presentation.tile_atlas.as_ref(),
+                &match_state.sim_runtime,
+                match_state.sandbox_full_visibility,
+            );
+        }
+        KeyCode::KeyJ => {
+            toggle_debug_pause(&mut platform.frame_pacer, match_state);
+        }
+        KeyCode::Period if match_state.paused() => {
+            request_debug_frame_step(&mut diag.frame_step, match_state);
+        }
+        KeyCode::Equal | KeyCode::NumpadAdd | KeyCode::Minus | KeyCode::NumpadSubtract
+            if crate::app::match_runtime::sim_tick::debug_speed_allowed(
+                match_state.session_mode(),
+                match_state.live_network.is_some(),
+            ) =>
+        {
+            let faster = matches!(code, KeyCode::Equal | KeyCode::NumpadAdd);
+            let speed = platform.frame_pacer.change_debug_speed(faster);
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+            let mut ctx = match_state.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_selection_navigation_text(
+                &mut ctx,
+                &format!("Debug speed {speed}x"),
+            );
+        }
+        _ => {}
+    }
+}

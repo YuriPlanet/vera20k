@@ -168,8 +168,7 @@ impl MapPictureSession {
             // The battle starts with the cursor at the battlefield's centre
             // (`loading::transitions`); it rests on the sidebar instead,
             // outside every frame's battlefield.
-            match_state.input.cursor_x = (FRAME.0 - 80) as f32;
-            match_state.input.cursor_y = (FRAME.1 - 44) as f32;
+            match_state.input.set_cursor_position((FRAME.0 - 80) as f32, (FRAME.1 - 44) as f32);
         }
         let plan = self.plan.as_ref().expect("planned above");
         let camera = plan.tiles[self.next_tile].camera;
@@ -182,10 +181,12 @@ impl MapPictureSession {
             (camera.0 as f32, camera.1 as f32),
         );
         // Only the zoom: a map picture's camera stays where it is put.
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::clamp_camera_to_playable_area(
             platform,
             renderer,
-            match_state,
+            input,
+            world,
             settings,
             width,
             height,
@@ -228,7 +229,7 @@ impl MapPictureSession {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
         let tiles = tiles(area, battlefield);
@@ -339,7 +340,7 @@ impl MapPictureSession {
         let plan = self.plan.as_mut().context("no plan for the frame")?;
         // The renderer draws the world at the rounded camera (`update_camera`).
         let input = &match_state.input;
-        let camera = (input.camera_x.round() as i32, input.camera_y.round() as i32);
+        let camera = (input.camera_x().round() as i32, input.camera_y().round() as i32);
         plan.canvas.add(
             plan.tiles[self.next_tile].fills,
             camera,

@@ -86,7 +86,7 @@ fn cursor(
     let source = PresentedWorld {
         sim,
         rules: Some(rules),
-        unit_motion: None,
+        painted_anchors: None,
         translucent_viewer: None,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };

@@ -103,7 +103,7 @@ pub(crate) fn build_sidebar_chrome_instances(
             spec,
             view,
             &presentation.power_bar_anim,
-            [match_state.input.camera_x, match_state.input.camera_y],
+            [match_state.input.camera_x(), match_state.input.camera_y()],
             presentation.radar_anim.is_none(),
         );
     }
@@ -185,7 +185,7 @@ pub(crate) fn build_command_bar_instances(
             ),
         ),
     ) {
-        let camera = [match_state.input.camera_x, match_state.input.camera_y];
+        let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
         command_bar::draw(
             &mut frame,
             &atlas.command_bar,
@@ -891,7 +891,7 @@ pub(crate) fn build_sidebar_cameo_instances(
     let mut label_overlay = Vec::new();
     let mut unavailable = Vec::new();
     let mut flash = Vec::new();
-    let co = [match_state.input.camera_x, match_state.input.camera_y];
+    let co = [match_state.input.camera_x(), match_state.input.camera_y()];
     let chrome =
         crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules);
     let gclock_frames: &[SidebarChromeEntry] =
@@ -900,7 +900,7 @@ pub(crate) fn build_sidebar_cameo_instances(
     let hovered_slot = hovered_cameo_slot(
         crate::app::input::chrome_input::hovered_cameo(&match_state.match_presentation),
         view.items.len(),
-        crate::app::input::campaign_input::is_locked(match_state),
+        match_state.is_input_locked(),
     );
     // SetSidebarTextColor72F440 writes B0FA1C, which Draw packs at 6A9A4F.
     // The layout's `[Cameos] LabelColor=`, by default the side text colour.
@@ -1069,7 +1069,7 @@ pub(crate) fn draw_observer_strip<'a>(
     pictures.begin();
     let houses = view.and_then(|view| view.observer.as_deref());
     if let (Some(houses), Some(atlas)) = (houses, current_sidebar_chrome(match_state, rules)) {
-        let co = [match_state.input.camera_x, match_state.input.camera_y];
+        let co = [match_state.input.camera_x(), match_state.input.camera_y()];
         let art = &atlas.observer_art;
         pictures.part(OBSERVER);
         for house in houses {
@@ -1164,7 +1164,7 @@ pub(crate) fn draw_cameo_labels(
     ready_tint: [f32; 3],
     huds: &mut SidebarHuds,
 ) {
-    let co = [match_state.input.camera_x, match_state.input.camera_y];
+    let co = [match_state.input.camera_x(), match_state.input.camera_y()];
     let font = bit_font;
     let height = font.cell_height();
     let cameos = SidebarPart::Cameos.name();

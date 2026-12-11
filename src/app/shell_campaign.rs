@@ -627,8 +627,7 @@ impl App {
             log::warn!("Campaign Intro/Brief lookup failed: {error:#}");
             None
         });
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
+        state.match_state.input.set_zoom_immediate(1.0);
         if let Some(movie) = movie {
             // StartScenario683AB0 stops the shell theme before Intro/Brief;
             // PlayMovie's pause/resume therefore cannot revive INTRO here.

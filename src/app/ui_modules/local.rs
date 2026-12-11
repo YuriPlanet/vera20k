@@ -956,18 +956,20 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 );
             }
             LocalEffect::Speech { event } => {
-                crate::app::input::dispatch::push_local_eva(
+                crate::app::presentation::sidebar_actions::push_local_eva(
                     &mut state.match_state.match_audio,
                     &event,
                 );
             }
             LocalEffect::Camera { cell, velocity } => {
                 if let Some(coord) = cell_coord(state, cell.0, cell.1) {
+                    let (input, world) = state.match_state.camera_mut();
                     crate::app::input::camera::apply_trigger_camera(
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &mut state.match_state,
+                        input,
+                        world,
                         &state.settings,
                         coord,
                         velocity,
@@ -980,17 +982,18 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::dispatch::queue_selection_snapshot_command(
+                let mut ctx = state.match_state.selection_ctx(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
                     &state.settings,
+                );
+                crate::app::input::dispatch::queue_selection_snapshot_command(
+                    &mut ctx,
+                    &mut sounds,
                     objects,
                     additive,
                 );
@@ -1014,7 +1017,37 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 }
             }
             LocalEffect::Message { text, rgb } => {
-                crate::app::input::messages::post_module_message(state, &text, rgb);
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let mut ctx = state.match_state.message_ctx(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                );
+                crate::app::input::messages::post_module_message(
+                    &mut ctx,
+                    &state.strings,
+                    &mut sounds,
+                    &text,
+                    rgb,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
             }
             LocalEffect::BeginPlacement { tab } => {
                 let mut sounds = UiSounds::default();
@@ -1022,7 +1055,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::dispatch::place_ready_building_for_tab(
+                crate::app::presentation::sidebar_actions::place_ready_building_for_tab(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
@@ -1060,12 +1093,10 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
         return;
     };
     for command in effects.commands {
-        if crate::app::input::commands::try_schedule_command(
-            &mut state.match_state,
-            &owner,
-            command,
-        )
-        .is_none()
+        if state
+            .match_state
+            .try_schedule_command(&owner, command)
+            .is_none()
         {
             log::debug!("ui.wasm: a module's command did not enter the command stream");
         }

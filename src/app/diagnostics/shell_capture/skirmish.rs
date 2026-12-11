@@ -370,7 +370,7 @@ fn guard(
                 |_| expected_cursor,
             )
         } else {
-            (match_state.input.cursor_x, match_state.input.cursor_y)
+            (match_state.input.cursor_x(), match_state.input.cursor_y())
         },
         expected_cursor,
         interaction_active: main_menu_dialog
@@ -643,8 +643,7 @@ impl SkirmishCapture {
     }
 
     fn set_pointer(input: &mut MatchInputState, point: (i32, i32)) {
-        input.cursor_x = point.0 as f32;
-        input.cursor_y = point.1 as f32;
+        input.set_cursor_position(point.0 as f32, point.1 as f32);
     }
 
     fn guard(
@@ -754,7 +753,6 @@ impl SkirmishCapture {
     /// the sidebar arrows and check that the wheel also moves the roster.
     fn check_replay_scroll(state: &mut AppState) -> Result<usize> {
         use crate::app::input::chrome_input::{self, ChromeRoute};
-        use crate::app::match_runtime::watching;
         use crate::app::presentation::sidebar_render::current_sidebar_view;
         use winit::event::MouseButton;
         let presentation = &state.match_state.match_presentation;
@@ -763,7 +761,7 @@ impl SkirmishCapture {
         if last == 0 {
             return Ok(0);
         }
-        let sidebar_frame = crate::app::state::sidebar_frame(
+        let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
             &state.platform,
             &state.settings,
             &state.renderer,
@@ -772,34 +770,51 @@ impl SkirmishCapture {
         );
         let arrows = [(true, view.scroll_down_button.rect), (false, view.scroll_up_button.rect)];
         let (x, y, width, height) = sidebar_frame.tactical_rect();
-        state.match_state.input.cursor_x = (x + width / 2) as f32;
-        state.match_state.input.cursor_y = (y + height / 2) as f32;
+        state.match_state.input.set_cursor_position((x + width / 2) as f32, (y + height / 2) as f32);
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        watching::mouse(
+        crate::app::input_driver::watching_mouse(
             &state.platform, &mut state.renderer, &state.frontend, &mut state.match_state,
             rules_source, &state.shell_rules, &state.settings, MouseButton::Right, true,
         );
-        ensure!(state.match_state.input.tactical_mouse.captured, "right pan did not start");
+        ensure!(state.match_state.input.tactical_mouse.is_captured(), "right pan did not start");
         for (down, rect) in arrows {
             let rect = sidebar_frame.rect_to_frame(rect);
-            state.match_state.input.cursor_x = rect.x + rect.w / 2.0;
-            state.match_state.input.cursor_y = rect.y + rect.h / 2.0;
+            state.match_state.input.set_cursor_position(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
             for step in 1..=last {
                 // Release the pan button while the first scroll arrow is
                 // held. The chrome consumes it and the camera must let go.
                 let release = if down && step == 1 { MouseButton::Right } else { MouseButton::Left };
                 for (button, pressed) in [(MouseButton::Left, true), (release, false)] {
                     ensure!(
-                        chrome_input::mouse_button(state, button, pressed) == ChromeRoute::Consumed,
+                        crate::app::in_game_dispatch::chrome_mouse_button(
+                            &mut state.platform,
+                            &state.config,
+                            &mut state.renderer,
+                            &mut state.diag,
+                            &mut state.shell_art,
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
+                            &mut state.maps,
+                            &mut state.match_state,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &mut state.strings,
+                            &mut state.audio,
+                            &mut state.persistence,
+                            &mut state.settings,
+                            button,
+                            pressed,
+                        ) == ChromeRoute::Consumed,
                         "replay sidebar did not handle the scroll arrow"
                     );
                 }
                 if release == MouseButton::Right {
                     let mouse = &mut state.match_state.input.tactical_mouse;
-                    ensure!(!mouse.captured && !mouse.right_held(), "replay camera kept a released pan");
+                    ensure!(!mouse.is_captured() && !mouse.right_held(), "replay camera kept a released pan");
                     mouse.record_viewer_button(MouseButton::Left, false);
                 }
                 let view = current_sidebar_view(&state.match_state.match_presentation)
@@ -813,7 +828,7 @@ impl SkirmishCapture {
         }
         // The pointer is over the sidebar, where a vertical wheel event
         // moves one player even when its delta spans several lines.
-        let zoom = state.match_state.input.zoom_target;
+        let zoom = state.match_state.input.zoom_target();
         for (lines, expected) in [(-3.0, 1), (0.0, 1), (1.0, 0)] {
             chrome_input::scroll_sidebar(
                 &state.platform,
@@ -835,7 +850,7 @@ impl SkirmishCapture {
                 "replay wheel skipped a player row"
             );
             ensure!(
-                state.match_state.input.zoom_target == zoom,
+                state.match_state.input.zoom_target() == zoom,
                 "replay sidebar wheel zoomed the camera"
             );
         }
@@ -849,7 +864,8 @@ impl SkirmishCapture {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         wanted: impl Fn(&crate::rules::object_type::ObjectType) -> bool,
     ) -> Option<u64> {
-        let owner = crate::app::input::commands::preferred_local_owner_name(match_state)?;
+        let owner =
+            crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)?;
         let sim = &match_state.sim_runtime.runtime()?.simulation;
         let rules = rules?;
         sim.entities()
@@ -876,7 +892,7 @@ impl SkirmishCapture {
         match_state: &mut MatchState,
         rules_source: crate::app::shell_rules::RulesSource,
         shell_rules: &crate::app::shell_rules::ShellRules,
-        strings: &Strings,
+        _strings: &Strings,
         sounds: &mut UiSounds,
         settings: &RetailOptionsProfile,
         frame: u32,
@@ -904,8 +920,9 @@ impl SkirmishCapture {
             self.phase = Phase::Scoring;
             return Ok(());
         }
-        let owner = crate::app::input::commands::preferred_local_owner_name(match_state)
-            .context("no local owner in the game")?;
+        let owner =
+            crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
+                .context("no local owner in the game")?;
         if !self.deploy_sent {
             let mcv = Self::local_entity(
                 match_state,
@@ -917,15 +934,13 @@ impl SkirmishCapture {
                 |object| object.deploys_into.is_some(),
             )
             .context("the local player has no MCV")?;
-            crate::app::input::commands::schedule_command(
+            match_state.schedule_command(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
                 sounds,
                 settings,
                 &owner,
@@ -945,15 +960,13 @@ impl SkirmishCapture {
                 |object| object.construction_yard,
             )
         {
-            crate::app::input::commands::schedule_command(
+            match_state.schedule_command(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
                 sounds,
                 settings,
                 &owner,
@@ -1557,8 +1570,7 @@ impl SkirmishCapture {
             && state.frontend.screen == GameScreen::MainMenu
         {
             // Back in the shell the pointer rests at the centre again.
-            state.match_state.input.cursor_x = EXPECTED_CURSOR_X as f32;
-            state.match_state.input.cursor_y = EXPECTED_CURSOR_Y as f32;
+            state.match_state.input.set_cursor_position(EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32);
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -1690,8 +1702,7 @@ impl SkirmishCapture {
                     .hover
                     .filter(|_| self.selected_scene.is_some() && !self.hovered)
                 {
-                    state.match_state.input.cursor_x = point.0 as f32;
-                    state.match_state.input.cursor_y = point.1 as f32;
+                    state.match_state.input.set_cursor_position(point.0 as f32, point.1 as f32);
                     App::handle_skirmish_shell_mouse_move(state);
                     self.hovered = true;
                     self.route.push(json!({"dialog": 0x102, "frame": frame,
@@ -1741,8 +1752,7 @@ impl SkirmishCapture {
                     // reaches the status line as it would before a click,
                     // then the production action runs and the pointer rests
                     // again.
-                    state.match_state.input.cursor_x = START_GAME_POINT.0 as f32;
-                    state.match_state.input.cursor_y = START_GAME_POINT.1 as f32;
+                    state.match_state.input.set_cursor_position(START_GAME_POINT.0 as f32, START_GAME_POINT.1 as f32);
                     App::handle_skirmish_shell_mouse_move(state);
                     let step = App::start_game_from_shell(
                         &state.platform.window,
@@ -1836,8 +1846,8 @@ impl SkirmishCapture {
                         self.pointer_rested = true;
                         self.route.push(json!({"dialog": 0x6b, "frame": frame,
                             "action": "pointer rests", "point": [
-                                state.match_state.input.cursor_x,
-                                state.match_state.input.cursor_y]}));
+                                state.match_state.input.cursor_x(),
+                                state.match_state.input.cursor_y()]}));
                     }
                     Some(ChooserTarget::Eject)
                         if Self::chooser_settled(&state.frontend) && !self.pointer_rested =>
@@ -2082,8 +2092,8 @@ impl SkirmishCapture {
                         self.pointer_rested = true;
                         self.route.push(json!({"dialog": 0x6b, "frame": frame,
                             "action": "pointer rests", "point": [
-                                state.match_state.input.cursor_x,
-                                state.match_state.input.cursor_y]}));
+                                state.match_state.input.cursor_x(),
+                                state.match_state.input.cursor_y()]}));
                     }
                     _ => {}
                 }
@@ -2131,8 +2141,8 @@ impl SkirmishCapture {
                     };
                     self.route.push(json!({"dialog": dialog, "frame": frame,
                         "action": "pointer rests", "point": [
-                            state.match_state.input.cursor_x,
-                            state.match_state.input.cursor_y]}));
+                            state.match_state.input.cursor_x(),
+                            state.match_state.input.cursor_y()]}));
                 }
             }
             (Phase::Starting, _)
@@ -2208,7 +2218,7 @@ impl SkirmishCapture {
                     .names[1];
                     let point = (name.x + name.w - 8, name.y + name.h / 2);
                     Self::set_pointer(&mut state.match_state.input, point);
-                    crate::app::input::dispatch::handle_cursor_moved_in_game(state);
+                    crate::app::input_driver::handle_cursor_moved_in_game(state);
                     ensure!(
                         crate::app::input::dialog_page::hovered(
                             &state.match_state.match_presentation.dialog_ui
@@ -2321,13 +2331,11 @@ impl SkirmishCapture {
             (Phase::Scoring, PresentedShell::Score) if Self::score_settled(&state.frontend) => {
                 if self.loading == Some(LoadingTarget::DefeatContinue) {
                     // Continue through the page's production handlers.
-                    state.match_state.input.cursor_x = 720.0;
-                    state.match_state.input.cursor_y = 556.0;
+                    state.match_state.input.set_cursor_position(720.0, 556.0);
                     App::handle_score_shell_mouse(state, None);
                     App::handle_score_shell_mouse(state, Some(true));
                     App::handle_score_shell_mouse(state, Some(false));
-                    state.match_state.input.cursor_x = EXPECTED_CURSOR_X as f32;
-                    state.match_state.input.cursor_y = EXPECTED_CURSOR_Y as f32;
+                    state.match_state.input.set_cursor_position(EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32);
                     ensure!(
                         state.frontend.shell_exit.is_some(),
                         "Continue did not start the 0x108 teardown slide"
@@ -2667,10 +2675,10 @@ impl SkirmishCapture {
             &state.renderer.gpu,
             &mut state.match_state.input,
         );
-        crate::app::input::dispatch::handle_cursor_moved_in_game(state);
+        crate::app::input_driver::handle_cursor_moved_in_game(state);
         self.route
             .push(json!({"frame": frame, "action": "pointer rests",
-            "point": [state.match_state.input.cursor_x, state.match_state.input.cursor_y]}));
+            "point": [state.match_state.input.cursor_x(), state.match_state.input.cursor_y()]}));
         self.menu_opened = true;
         Ok(())
     }
@@ -2906,7 +2914,7 @@ impl SkirmishCapture {
         if self.loading == Some(LoadingTarget::AfterQuit) {
             return Ok(self.phase == Phase::Quitting
                 && frontend.screen == GameScreen::MainMenu
-                && (match_state.input.cursor_x, match_state.input.cursor_y)
+                && (match_state.input.cursor_x(), match_state.input.cursor_y())
                     == (EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32)
                 && self.last_presented == Some(PresentedShell::Skirmish)
                 && self.settled(
@@ -3092,8 +3100,7 @@ mod tests {
 /// handlers; each step they return is applied at the call, as the routing
 /// applies it.
 pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
-    state.match_state.input.cursor_x = point.0 as f32;
-    state.match_state.input.cursor_y = point.1 as f32;
+    state.match_state.input.set_cursor_position(point.0 as f32, point.1 as f32);
     let mut sounds = UiSounds::default();
     let (_, step) = App::handle_choose_map_modal_mouse_down(
         &state.platform,
@@ -3162,9 +3169,9 @@ pub(super) fn press_diplomacy_tab(state: &mut AppState) -> Result<()> {
         winit::event::ElementState::Released,
     ] {
         let paused_at_event = state.match_state.paused();
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: winit::keyboard::KeyCode::Tab,
                 logical: &tab,
                 unmodified: &tab,

@@ -6,12 +6,12 @@ use super::deferred_effects::{DeferredClientEffects, DeferredEffect};
 use super::sound_dispatch::dispatch_sim_sound_events;
 use crate::app::input::messages::HudMessage;
 use crate::app::input::planning_mode::PlanningInputState;
+use crate::app::input::state::BandBoxState;
 use crate::app::presentation::building_anim::SoundPlaybackInputs;
 use crate::app::sidebar_projection::SidebarModel;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue};
 use crate::audio::sfx::SfxPlayer;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::selection::SelectionState;
 use crate::sim::world::{
     ClientWorld, FrameClient, LocalPlanningBoundary, NetworkCommandBoundary, NetworkCommandError,
     OutcomeWaitBoundary, SimSoundEvent, Simulation, SoundBoundary, TacticalRadarBoundary,
@@ -118,7 +118,7 @@ pub(crate) struct FrameClientBoundary<'a> {
     output: &'a mut SoundEventQueue,
     admit_radar: &'a mut RadarAdmission<'a>,
     tactical_radar: Option<&'a mut TacticalRadarSetter<'a>>,
-    planning: Option<(&'a mut PlanningInputState, &'a mut SelectionState)>,
+    planning: Option<(&'a mut PlanningInputState, &'a mut BandBoxState)>,
     /// [`super::session::MatchSession::latency_fudge`] as the frame began;
     /// only the frame's lifecycle outputs change it, after the frame.
     latency_fudge: i32,
@@ -230,7 +230,7 @@ impl<'a> FrameClientBoundary<'a> {
     pub(crate) fn with_planning(
         mut self,
         planning: &'a mut PlanningInputState,
-        selection: &'a mut SelectionState,
+        selection: &'a mut BandBoxState,
     ) -> Self {
         self.planning = Some((planning, selection));
         self
@@ -641,7 +641,7 @@ mod tactical_radar_tests {
             None
         };
         let mut planning = PlanningInputState::default();
-        let mut selection = SelectionState::new();
+        let mut selection = BandBoxState::new();
         let mut sounds = SoundEventQueue::new();
         planning.set_active(
             true,

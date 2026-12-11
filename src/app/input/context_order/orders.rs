@@ -8,15 +8,13 @@ use super::{
     healer_object_action_with, infantry_attack_action_with, ivan_cannot_bomb, move_click_command,
     object_click_payload, object_guard_command,
 };
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
+use crate::app::input::commands::CommandBus;
 use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::input::entity_pick::HoverTargetKindWithId;
-use crate::app::match_runtime::sim_host::SimWrite;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_audio::MatchAudioState;
+use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
+use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::strings::Strings;
 use crate::app::types::{HoverTargetKind, OrderMode};
 use crate::app::ui_sound::UiSounds;
@@ -499,7 +497,9 @@ pub(super) fn restore_selection_dispatch_order(queued: &mut [CommandEnvelope], s
 /// mission *it* resolved, not an order-wide line. If that first object resolved
 /// no order (its action mapped to a cursor-only code) nothing is spoken.
 fn emit_resolved_order_voice(
-    match_state: &mut MatchState,
+    input: &MatchInputState,
+    sim_runtime: &mut SimHost,
+    match_audio: &mut MatchAudioState,
     speaker_id: u64,
     queued: &[CommandEnvelope],
 ) {
@@ -527,7 +527,14 @@ fn emit_resolved_order_voice(
         } => Some(TargetKind::Cell(*target_rx, *target_ry)),
         _ => None,
     };
-    emit_entity_order_voice(match_state, speaker_id, voice_field, target);
+    emit_entity_order_voice(
+        input,
+        sim_runtime,
+        match_audio,
+        speaker_id,
+        voice_field,
+        target,
+    );
 }
 
 /// Play one entity's voice line for the given `Voice*` INI key.
@@ -536,39 +543,41 @@ fn emit_resolved_order_voice(
 /// entity; retail speaks the object that resolved the order, so order resolution
 /// needs to name the speaker explicitly.
 fn emit_entity_order_voice(
-    match_state: &mut MatchState,
+    input: &MatchInputState,
+    sim_runtime: &mut SimHost,
+    match_audio: &mut MatchAudioState,
     speaker_id: u64,
     voice_field: &str,
     target: Option<TargetKind>,
 ) {
     if voice_field == "VoiceDeploy" {
-        if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command)
+        if let Some(runtime) = sim_runtime.write_sim(SimWrite::Command)
             && let Some(event) = crate::app::match_runtime::sound_dispatch::deploy_order_voice_event(
                 &mut runtime.simulation,
                 &runtime.resources.rules,
                 speaker_id,
-                match_state.input.selection_voice_enabled,
+                input.selection_voice_enabled(),
             )
         {
-            match_state.match_audio.sound_events.push(event);
+            match_audio.sound_events.push(event);
         }
         return;
     }
     if voice_field == "VoiceSpecialAttack" {
-        if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command)
+        if let Some(runtime) = sim_runtime.write_sim(SimWrite::Command)
             && let Some(event) =
                 crate::app::match_runtime::sound_dispatch::default_order_voice_event(
                     &mut runtime.simulation,
                     &runtime.resources.rules,
                     speaker_id,
-                    match_state.input.selection_voice_enabled,
+                    input.selection_voice_enabled(),
                 )
         {
-            match_state.match_audio.sound_events.push(event);
+            match_audio.sound_events.push(event);
         }
         return;
     }
-    let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command) else {
+    let Some(runtime) = sim_runtime.write_sim(SimWrite::Command) else {
         return;
     };
     let Some(id) = runtime.simulation.order_voice_request(
@@ -576,7 +585,7 @@ fn emit_entity_order_voice(
         speaker_id,
         voice_field,
         target,
-        match_state.input.selection_voice_enabled,
+        input.selection_voice_enabled(),
     ) else {
         return;
     };
@@ -592,7 +601,7 @@ fn emit_entity_order_voice(
             sound_id: runtime.resources.rules.sound_name(id),
         }
     };
-    match_state.match_audio.sound_events.push(event);
+    match_audio.sound_events.push(event);
 }
 
 /// Commit a resolved context dispatch: one voice line, the queue, then its timer.
@@ -607,24 +616,21 @@ fn emit_entity_order_voice(
 /// admitted an event; an empty batch must not fall through to selection clear.
 /// Friendly click-selection and an empty selection never enter this boundary.
 /// Evidence: tools/procedural_drawing_oracle/action_lines.
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for order commit")]
 pub(super) fn finish_order(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
+    target_lines: &mut TargetLineState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     mut queued: Vec<CommandEnvelope>,
     speaker_id: Option<u64>,
     rally_announce: bool,
     clicked_cell: Option<(u16, u16)>,
 ) -> bool {
-    let planning = match_state.input.planning.active();
-    if let Some(runtime) = match_state.sim_runtime.runtime() {
+    let planning = input.planning.active();
+    if let Some(runtime) = bus.sim_runtime.runtime() {
         let proposed = !queued.is_empty();
         let sim = &runtime.simulation;
         retain_context_orders(sim, &runtime.resources.rules, &mut queued);
@@ -640,12 +646,12 @@ pub(super) fn finish_order(
             return true;
         }
     }
-    let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
+    let sim = bus.sim_runtime.runtime().map(|rt| &rt.simulation);
     let mut selected = selected_stable_ids_in_order(
         sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
+        bus.rules(),
+        input.selection_order(),
+        input.selection_order_pending(),
     );
     if let Some(sim) = sim {
         let control = sim.control_projection();
@@ -654,15 +660,10 @@ pub(super) fn finish_order(
     restore_selection_dispatch_order(&mut queued, &selected);
     let admitted = if planning {
         crate::app::input::planning_mode::queue_orders(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+            input,
+            bus,
+            match_audio,
             strings,
-            settings,
             &selected,
             queued,
             clicked_cell,
@@ -671,7 +672,7 @@ pub(super) fn finish_order(
         // The local acknowledgement reads the resolved input order before
         // encoding. Only the native record enters the gameplay queue.
         let (encoded, feedback): (Vec<_>, Vec<_>) =
-            if let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) {
+            if let Some(sim) = bus.sim_runtime.runtime().map(|rt| &rt.simulation) {
                 queued
                     .into_iter()
                     .filter_map(|envelope| {
@@ -687,7 +688,7 @@ pub(super) fn finish_order(
             };
         let mut accepted = true;
         if !encoded.is_empty() {
-            if let Some(sim) = match_state
+            if let Some(sim) = bus
                 .sim_runtime
                 .write_sim(SimWrite::Command)
                 .map(|rt| &mut rt.simulation)
@@ -697,28 +698,21 @@ pub(super) fn finish_order(
             if accepted {
                 // VERA guard zone: any manual context order (including SetRally
                 // on a guarded factory) replaces its automated guard assignment.
-                crate::app::input::guard_zone::cancel_for_commands(
-                    &mut match_state.input,
-                    &feedback,
-                );
+                crate::app::input::guard_zone::cancel_for_commands(input, &feedback);
                 if let Some(speaker_id) = speaker_id {
-                    emit_resolved_order_voice(match_state, speaker_id, &feedback);
+                    emit_resolved_order_voice(
+                        input,
+                        bus.sim_runtime,
+                        match_audio,
+                        speaker_id,
+                        &feedback,
+                    );
                 }
             }
         }
         if !accepted {
-            super::super::messages::post_command_backpressure(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                sounds,
-                settings,
-            );
+            let mut ctx = bus.message_ctx();
+            super::super::messages::post_command_backpressure(&mut ctx, sounds);
         }
         accepted
     };
@@ -729,23 +723,19 @@ pub(super) fn finish_order(
     // Sim-scale deviation: a click VERA's larger queue refuses is not
     // admitted, so it does not announce.
     if admitted && rally_announce {
-        crate::app::input::dispatch::push_local_eva(
-            &mut match_state.match_audio,
+        match_audio.push_local_eva(
             crate::app::match_runtime::eva_producers::EVA_NEW_RALLY_POINT_ESTABLISHED,
         );
     }
     //4ABF94's admitted planning route joins the same70D150 suffix at
     //4ABFAE;4ABF8E's refusal exits4AC294 without restarting this timer.
     if admitted
-        && let Some(frame) = match_state
+        && let Some(frame) = bus
             .sim_runtime
             .runtime()
             .map(|rt| rt.simulation.session().binary_frame())
     {
-        match_state
-            .match_presentation
-            .target_lines
-            .start_timer(frame);
+        target_lines.start_timer(frame);
     }
     true
 }

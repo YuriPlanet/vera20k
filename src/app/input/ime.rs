@@ -43,15 +43,19 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::AppState;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::movies_page::MoviesPage;
+#[cfg(not(target_os = "android"))]
 use crate::app::frontend::shell_art::ShellArt;
+#[cfg(not(target_os = "android"))]
 use crate::app::maps::Maps;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::Ime;
 
-pub(crate) use crate::app::state::platform::ime::{COMPOSITION_RGB, ImeState, ImeTarget};
+use crate::app::types::ImeTarget;
 
 /// The edit that takes keys now, with its rectangle in window pixels.
 /// The dialogs the key dispatch serves first leave none.
@@ -193,7 +197,7 @@ fn edit_target<R>(
             crate::app::input::messages::ime_edit_rect(
                 renderer,
                 &frontend.screen,
-                &match_state.match_presentation,
+                &match_state.messages,
             ),
         ),
         (
@@ -261,7 +265,7 @@ fn edit_target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
     if let Some(rect) = crate::app::input::messages::ime_edit_rect(
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.messages,
     ) {
         return Some((ImeTarget::InGameChat, rect));
     }
@@ -701,8 +705,10 @@ mod android {
     /// hides what it holds (a password box), and whether it is ASCII-only.
     fn seed(state: &AppState, focused: ImeTarget) -> Option<(String, usize, bool, bool)> {
         match focused {
-            ImeTarget::InGameChat => crate::app::input::messages::ime_edit_state(state)
-                .map(|(text, caret)| (text, caret, false, false)),
+            ImeTarget::InGameChat => {
+                crate::app::input::messages::ime_edit_state(&state.match_state.messages)
+                    .map(|(text, caret)| (text, caret, false, false))
+            }
             ImeTarget::Gui => {
                 let (_, edit) = gui_edit(state)?;
                 Some((edit.text, edit.caret, edit.secret, edit.byte_only))
@@ -820,7 +826,7 @@ mod android {
     /// One Backspace, through the screen's own key path.
     fn backspace(state: &mut AppState, focused: ImeTarget) {
         match focused {
-            ImeTarget::InGameChat => crate::app::input::chat::backspace(state),
+            ImeTarget::InGameChat => crate::app::input_driver::chat_backspace(state),
             ImeTarget::Gui => gui_key(state, Some(winit::keyboard::KeyCode::Backspace), None),
         }
     }
@@ -837,7 +843,7 @@ pub(crate) fn event(state: &mut AppState, event: Ime) {
                 .map_or(composition.len(), |prefix| prefix.encode_utf16().count());
             state.platform.ime.set_preedit(composition, cursor);
             if target(state).is_some_and(|(target, _)| target == ImeTarget::InGameChat) {
-                crate::app::input::chat::composition_changed(
+                crate::app::input_driver::chat_composition_changed(
                     &state.platform.ime,
                     &mut state.match_state,
                 );
@@ -856,7 +862,7 @@ pub(crate) fn event(state: &mut AppState, event: Ime) {
 /// WM_IME_CHAR's consumers: each screen's own text path.
 fn commit(state: &mut AppState, text: &str) {
     match target(state).map(|(target, _)| target) {
-        Some(ImeTarget::InGameChat) => crate::app::input::chat::commit_text(state, text),
+        Some(ImeTarget::InGameChat) => crate::app::input_driver::chat_commit_text(state, text),
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::LanLobbyChat) => crate::app::shell_lan::key_press(state, None, Some(text)),
         #[cfg(not(target_os = "android"))]

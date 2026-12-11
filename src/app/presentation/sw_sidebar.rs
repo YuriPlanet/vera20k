@@ -193,7 +193,7 @@ pub(crate) fn plan(
     // layout that moves the sidebar or the bar centres it on the battlefield,
     // and the column starts at the battlefield's corner plus the layout's
     // offset.
-    let frame = crate::app::state::sidebar_frame(
+    let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -254,7 +254,7 @@ pub(crate) fn refresh_draw_state(match_state: &mut MatchState) {
     let Some(runtime) = match_state.sim_runtime.presentation() else {
         return;
     };
-    let Some(owner_name) = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let Some(owner_name) = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
     else {
         return;
     };

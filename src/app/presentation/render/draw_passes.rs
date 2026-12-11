@@ -469,7 +469,7 @@ pub(super) fn dispatch_draw_passes(
             platform,
             renderer,
             &frontend.screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         ),
     );
@@ -1320,7 +1320,7 @@ pub(super) fn dispatch_draw_passes(
     // Original4F4480's53BAE0 gate skips tactical redraw during ChronoScreen,
     // but sidebar/UI still follow. Surface stores therefore precede chrome.
     drop(pass);
-    let bar_under = crate::app::state::sidebar_frame(
+    let bar_under = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -1440,7 +1440,7 @@ pub(super) fn dispatch_draw_passes(
         {
             let [x, y, width, height] = renderer.frame_to_composition(
                 &frontend.screen,
-                crate::app::state::sidebar_frame(
+                crate::app::presentation::sidebar_surface::sidebar_frame(
                     platform,
                     settings,
                     renderer,

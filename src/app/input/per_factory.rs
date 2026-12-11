@@ -13,14 +13,14 @@ use crate::sim::production::{self, PlayerFactorySlotView, ProductionCategory};
 use crate::ui::per_factory::{category_scope, selected_scope};
 
 /// The match's rules while they play per-factory queues.
-pub(crate) fn rules(sim: &SimHost) -> Option<&RuleSet> {
+pub fn rules(sim: &SimHost) -> Option<&RuleSet> {
     sim.runtime()
         .map(|runtime| &runtime.resources.rules)
         .filter(|rules| rules.general.per_factory_queues)
 }
 
 /// Whether the match plays per-factory queues.
-pub(crate) fn is_enabled(sim: &SimHost) -> bool {
+pub fn is_enabled(sim: &SimHost) -> bool {
     rules(sim).is_some()
 }
 
@@ -28,7 +28,7 @@ pub(crate) fn is_enabled(sim: &SimHost) -> bool {
 /// queues, offline. A network match carries only native event records, so
 /// there an order goes to any factory (ALL); the simulation reads a stock
 /// PRODUCE, SUSPEND or ABANDON so (`world_commands`).
-pub(crate) fn scoped_orders(sim: &SimHost) -> bool {
+pub fn scoped_orders(sim: &SimHost) -> bool {
     is_enabled(sim)
         && !sim.runtime().is_some_and(|runtime| {
             runtime
@@ -43,7 +43,7 @@ pub(crate) fn scoped_orders(sim: &SimHost) -> bool {
 /// frame's capture (`SidebarSimInputs::factory_slots`), which holds while the
 /// world is lent to the simulation thread, else the live world. Empty while
 /// the match plays stock factories or has no local player.
-pub(crate) fn factory_slots(sim: &SimHost) -> Vec<PlayerFactorySlotView> {
+pub fn factory_slots(sim: &SimHost) -> Vec<PlayerFactorySlotView> {
     let Some(rules) = rules(sim) else {
         return Vec::new();
     };
@@ -70,7 +70,7 @@ pub(crate) fn factory_slots(sim: &SimHost) -> Vec<PlayerFactorySlotView> {
 /// the selection ledger filtered by `is_live` (supplied by callers that hold a
 /// presentation frame, or unconditionally true when intersected with live
 /// factory slots).
-pub(crate) fn selected_ids_with_live(
+pub fn selected_ids_with_live(
     sim: &SimHost,
     input: &MatchInputState,
     is_live: impl Fn(u64) -> bool,
@@ -81,12 +81,12 @@ pub(crate) fn selected_ids_with_live(
         return crate::app::input::dispatch::selected_stable_ids_in_order(
             Some(&runtime.simulation),
             Some(&runtime.resources.rules),
-            &input.selection_order,
-            input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         );
     }
     input
-        .selection_order
+        .selection_order()
         .iter()
         .copied()
         .filter(|&id| is_live(id))
@@ -95,7 +95,7 @@ pub(crate) fn selected_ids_with_live(
 
 /// The selected factories of every kind among `slots`, sorted; empty when
 /// none is selected. The sidebar's cameos count only their products.
-pub(crate) fn selected_factories(
+pub fn selected_factories(
     sim: &SimHost,
     input: &MatchInputState,
     slots: &[PlayerFactorySlotView],
@@ -109,7 +109,7 @@ pub(crate) fn selected_factories(
 
 /// The factories an order of `category` goes to: the selected factories of
 /// that category, sorted; empty for any of them (ALL).
-pub(crate) fn command_scope(
+pub fn command_scope(
     sim: &SimHost,
     input: &MatchInputState,
     category: ProductionCategory,

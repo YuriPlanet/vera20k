@@ -45,7 +45,7 @@ pub(crate) fn build_fogged_instances(
         return ObjectLayerPass::default();
     }
     let sim = &runtime.simulation;
-    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .and_then(|owner| sim.interner().get(&owner))
     else {
         return ObjectLayerPass::default();
@@ -77,8 +77,8 @@ pub(crate) fn build_fogged_instances(
     // A saved picture far off the view puts no pixel on it: its cell passes
     // it by before its pieces are built and uploaded. DrawAll4D1890's order
     // among the rest stands.
-    let zoom = match_state.input.zoom_level;
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let zoom = match_state.input.zoom_level();
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let viewport = [
         renderer.render_width(screen) as f32 / zoom,
         renderer.render_height(screen) as f32 / zoom,

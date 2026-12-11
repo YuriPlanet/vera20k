@@ -113,9 +113,9 @@ impl AbortReturnInput {
             "pause menu requires bare Escape"
         );
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: winit::keyboard::KeyCode::Escape,
                 logical: &escape,
                 unmodified: &escape,
@@ -193,9 +193,9 @@ impl AbortReturnInput {
                 // paused Escape release reaches this existing KeyEdge owner.
                 let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
                 let paused_at_event = state.match_state.paused();
-                crate::app::input::keyboard::in_game_key_edge(
+                crate::app::input_driver::in_game_key_edge(
                     state,
-                    crate::app::input::keyboard::InGameKeyEdge {
+                    crate::app::types::InGameKeyEdge {
                         physical: winit::keyboard::KeyCode::Escape,
                         logical: &escape,
                         unmodified: &escape,
@@ -321,7 +321,7 @@ impl AbortReturnInput {
                             .pressed,
                     "the menu press changed before its presented release"
                 );
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
@@ -450,7 +450,7 @@ impl AbortReturnInput {
                 self.phase = AbortInputPhase::SurrenderOkPressed;
             }
             AbortInputPhase::SurrenderOkPressed => {
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
@@ -515,7 +515,7 @@ impl AbortReturnInput {
                 )
                 .context("B6 has no loaded geometry")?
                 .secondary_kind;
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,
@@ -610,7 +610,7 @@ impl AbortReturnInput {
                 .context("B6 has no loaded geometry")?
                 .secondary_kind
                     == AbortSecondary::Observe;
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Released,

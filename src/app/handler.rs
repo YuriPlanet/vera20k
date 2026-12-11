@@ -8,7 +8,6 @@ use super::diagnostics::state::DiagnosticsState;
 use super::frame::{FramePass, FrameRenderOutcome};
 use super::frontend::menu_page_render::FamilyPage;
 use super::frontend::state::FrontendState;
-use super::input::dispatch;
 use super::input::hotkeys::HotkeyCommand;
 use super::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use super::input::state::MatchInputState;
@@ -49,7 +48,7 @@ fn release_held_key(input: &mut MatchInputState, event: &KeyEvent) {
     if !event.state.is_pressed()
         && let PhysicalKey::Code(code) = event.physical_key
     {
-        input.keys_held.remove(&code);
+        input.release_held_key(code);
     }
 }
 
@@ -188,7 +187,7 @@ impl App {
         match_state.input.tactical_mouse.reset_on_focus_loss();
         match_state.input.selection_state.cancel_drag();
         // VERA right-click orders: a double-click cannot span a focus change.
-        match_state.input.last_selection_click = None;
+        match_state.input.clear_selection_click_chain();
         // VERA formation line: a line being drawn goes with the band box.
         match_state.input.formation_line.cancel();
         match_state.input.cancel_minimap_press();
@@ -662,8 +661,10 @@ impl App {
             }
             ScreenPage::MainMenu if left => Self::handle_main_menu_shell_mouse(state, down),
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield => match edge {
-                None => dispatch::handle_cursor_moved_in_game(state),
-                Some((button, edge)) => dispatch::handle_mouse_input(state, button, edge),
+                None => crate::app::input_driver::handle_cursor_moved_in_game(state),
+                Some((button, edge)) => {
+                    crate::app::input_driver::handle_mouse_input(state, button, edge)
+                }
             },
             _ => {}
         }
@@ -871,7 +872,7 @@ impl App {
                         );
                     }
                     Input::Button(button, edge) => {
-                        dispatch::handle_mouse_input(state, button, edge)
+                        crate::app::input_driver::handle_mouse_input(state, button, edge)
                     }
                     Input::Wheel(_) => {}
                 }
@@ -1024,22 +1025,26 @@ impl App {
             && let PhysicalKey::Code(code) = event.physical_key
             && match_state.input.planning.owns_key(code)
         {
-            crate::app::input::planning_mode::key_edge(
+            let (input, mut bus, match_audio, _) = match_state.planning_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
                 settings,
+            );
+            crate::app::input::planning_mode::key_edge(
+                input,
+                &mut bus,
+                match_audio,
+                strings,
                 crate::app::input::hotkeys::HotkeyResolution::Unhandled,
                 code,
                 event.state,
                 event.repeat,
             );
-            match_state.input.keys_held.remove(&code);
+            match_state.input.release_held_key(code);
             return true;
         }
         // VERA's every-screen keys, as the Keyboard page's VERA section
@@ -1089,7 +1094,7 @@ impl App {
             return false;
         };
         if event.state.is_pressed() && !event.repeat {
-            dispatch::run_window_command(
+            crate::app::in_game_dispatch::hotkeys::run_window_command(
                 platform,
                 &mut renderer.performance_overlay,
                 frontend,
@@ -1634,9 +1639,9 @@ impl App {
             );
         }
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: KeyCode::Escape,
                 logical: &escape,
                 unmodified: &escape,
@@ -2155,9 +2160,9 @@ impl App {
             );
         }
         let unmodified = event.key_without_modifiers();
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: code,
                 logical: &event.logical_key,
                 unmodified: &unmodified,
@@ -2220,8 +2225,8 @@ impl App {
             ScreenPage::LauncherOptions => {
                 if let Some(mut dialog) = state.frontend.options_dialog.take() {
                     let (x, y) = (
-                        state.match_state.input.cursor_x as i32,
-                        state.match_state.input.cursor_y as i32,
+                        state.match_state.input.cursor_x() as i32,
+                        state.match_state.input.cursor_y() as i32,
                     );
                     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
                         &state.platform,
@@ -2292,7 +2297,7 @@ impl App {
             }
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield
                 if !state.match_state.paused()
-                    && !crate::app::input::campaign_input::is_locked(&state.match_state) =>
+                    && !state.match_state.is_input_locked() =>
             {
                 if crate::app::presentation::super_timers::wheel(
                     &state.platform,
@@ -2313,13 +2318,16 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &state.match_state,
+                        &state.match_state.input,
+                        &state.match_state.match_presentation.sidebar_layout_spec,
                         &state.settings,
                     )
                 {
                     crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
-                } else if let Some(action) = dispatch::wheel_notch(lines) {
-                    if !dispatch::sidebar::sidebar_cameo_wheel(
+                } else if let Some(action) =
+                    crate::app::presentation::sidebar_actions::wheel_notch(lines)
+                {
+                    if !crate::app::presentation::sidebar_actions::sidebar_cameo_wheel(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
@@ -2340,7 +2348,7 @@ impl App {
                         // one row. gamemd routes the wheel message straight to
                         // the SidebarUp / SidebarDown commands and has no world
                         // zoom.
-                        dispatch::sidebar_scroll_command(
+                        crate::app::presentation::sidebar_actions::sidebar_scroll_command(
                             &state.platform,
                             &state.renderer,
                             &state.frontend.screen,
@@ -2631,8 +2639,8 @@ impl App {
 /// Camera displacement in screen pixels. The normal camera clamp runs per frame.
 #[cfg(target_os = "android")]
 fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
-    let zoom = input.zoom_level.max(0.01);
-    let position = (input.camera_x + dx / zoom, input.camera_y + dy / zoom);
+    let zoom = input.zoom_level().max(0.01);
+    let position = (input.camera_x() + dx / zoom, input.camera_y() + dy / zoom);
     crate::app::input::camera::set_camera_position(input, position);
 }
 
@@ -2975,7 +2983,7 @@ impl ApplicationHandler for App {
                     scale,
                 );
                 // The pointer is the finger's until a real mouse moves again.
-                state.match_state.input.cursor_from_touch = true;
+                state.match_state.input.set_cursor_from_touch(true);
                 #[cfg(target_os = "android")]
                 {
                     let right = output.events.iter().flatten().any(|event| {
@@ -2989,12 +2997,14 @@ impl ApplicationHandler for App {
                         )
                     });
                     let inside = crate::app::input::messages::lane_contains_window_px(
-                        state,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &state.match_state.messages,
                         touch.location.x as i32,
                         touch.location.y as i32,
                     );
                     if in_game && right && inside {
-                        crate::app::input::chat::open_touch_edit(state);
+                        crate::app::input_driver::chat_open_touch_edit(state);
                         return;
                     }
                     // Android: once the chat edit is open, a fresh tap on the
@@ -3004,7 +3014,7 @@ impl ApplicationHandler for App {
                     if in_game
                         && inside
                         && matches!(touch.phase, winit::event::TouchPhase::Started)
-                        && crate::app::input::chat::send_touch(state)
+                        && crate::app::input_driver::chat_send_touch(state)
                     {
                         return;
                     }
@@ -3022,12 +3032,18 @@ impl ApplicationHandler for App {
                     // The map follows the fingers and, where the player
                     // zooms on Android, their spread zooms it; the camera
                     // clamp keeps the view on the playable area.
+                    let blocked = state.match_state.paused()
+                        || state.match_state.is_input_locked()
+                        || state.match_state.match_presentation.in_game_menu.is_open();
+                    let (input, world) = state.match_state.camera_mut();
                     crate::app::input::camera::apply_touch_pinch(
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &mut state.match_state,
+                        input,
+                        world,
                         &state.settings,
+                        blocked,
                         pinch,
                     );
                 }
@@ -3062,8 +3078,34 @@ impl ApplicationHandler for App {
                                 self.window_event(event_loop, _id, event);
                             }
                         }
-                    } else {
-                        crate::app::mobile_hud::tapped(state);
+                    } else if crate::app::mobile_hud::tapped(state) {
+                        let mut sounds = crate::app::ui_sound::UiSounds::default();
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
+                        crate::app::in_game_dispatch::hotkeys::execute_type_select_tap(
+                            &state.platform,
+                            &state.renderer,
+                            &state.diag,
+                            &state.frontend,
+                            &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
+                            &state.strings,
+                            &mut sounds,
+                            &state.settings,
+                        );
+                        crate::app::ui_sound::play_ui_sounds(
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                &state.shell_rules,
+                                state.match_state.sim_runtime.rules(),
+                            ),
+                            state.process_assets.audio_catalog(),
+                            &mut state.audio.sfx_player,
+                            sounds,
+                        );
                     }
                 }
                 self.dispatching_touch = false;
@@ -3084,8 +3126,7 @@ impl ApplicationHandler for App {
         // view.
         let replay = state.match_state.match_diagnostics.is_replay_playback();
         let in_game = state.frontend.screen == GameScreen::InGame;
-        let watching =
-            !replay && in_game && crate::app::match_runtime::watching::active(&state.match_state);
+        let watching = !replay && in_game && state.match_state.is_watching();
         let replay_observer = replay && in_game && state.frontend.replays.playing();
         let observer_mouse = watching || replay_observer;
         if replay || watching {
@@ -3099,8 +3140,8 @@ impl ApplicationHandler for App {
                         let pressed = event.state.is_pressed();
                         // The modules' hotkeys read Shift/Ctrl/Alt from the
                         // key edges, as a player's keys do below.
-                        state.platform.modifiers.record_key_event(
-                            &mut state.match_state.input.hotkey_modifiers,
+                        state.match_state.input.record_modifier_key_event(
+                            &mut state.platform.modifiers,
                             event.physical_key,
                             &event.logical_key,
                             event.state,
@@ -3128,7 +3169,7 @@ impl ApplicationHandler for App {
                                 event_loop.exit();
                             }
                         } else if watching
-                            && crate::app::match_runtime::watching::key(
+                            && crate::app::input_driver::watching_key(
                                 &state.platform,
                                 &mut state.match_state,
                                 rules_source,
@@ -3148,9 +3189,9 @@ impl ApplicationHandler for App {
                                 | KeyCode::ArrowDown
                         ) {
                             if pressed {
-                                state.match_state.input.keys_held.insert(code);
+                                state.match_state.input.press_held_key(code);
                             } else {
-                                state.match_state.input.keys_held.remove(&code);
+                                state.match_state.input.release_held_key(code);
                             }
                         } else if pressed && !event.repeat && in_game {
                             // A key the viewer does not use goes to the
@@ -3162,7 +3203,7 @@ impl ApplicationHandler for App {
                                 &unmodified,
                                 event.location,
                             );
-                            let modifiers = state.match_state.input.hotkey_modifiers;
+                            let modifiers = state.match_state.input.hotkey_modifiers();
                             crate::app::ui_modules::key_unused(
                                 state,
                                 key,
@@ -3207,8 +3248,23 @@ impl ApplicationHandler for App {
                     ) && observer_mouse
                     {
                         if state.frontend.replays.playing()
-                            && crate::app::input::chrome_input::mouse_button(
-                                state,
+                            && crate::app::in_game_dispatch::chrome_mouse_button(
+                                &mut state.platform,
+                                &state.config,
+                                &mut state.renderer,
+                                &mut state.diag,
+                                &mut state.shell_art,
+                                &mut state.frontend,
+                                &mut state.dialogs,
+                                &state.shell_layout,
+                                &mut state.maps,
+                                &mut state.match_state,
+                                &state.shell_rules,
+                                &state.process_assets,
+                                &mut state.strings,
+                                &mut state.audio,
+                                &mut state.persistence,
+                                &mut state.settings,
                                 *button,
                                 button_state.is_pressed(),
                             ) == crate::app::input::chrome_input::ChromeRoute::Consumed
@@ -3219,7 +3275,7 @@ impl ApplicationHandler for App {
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
-                        crate::app::match_runtime::watching::mouse(
+                        crate::app::input_driver::watching_mouse(
                             &state.platform,
                             &mut state.renderer,
                             &state.frontend,
@@ -3484,8 +3540,8 @@ impl ApplicationHandler for App {
         // cards that consume command input. A release there must not stay held
         // after returning to the shell or entering another match.
         if let WindowEvent::KeyboardInput { event, .. } = &event {
-            state.platform.modifiers.record_key_event(
-                &mut state.match_state.input.hotkey_modifiers,
+            state.match_state.input.record_modifier_key_event(
+                &mut state.platform.modifiers,
                 event.physical_key,
                 &event.logical_key,
                 event.state,
@@ -3794,7 +3850,7 @@ impl ApplicationHandler for App {
                 // band again. A touch's synthetic move carries the parked
                 // cursor instead and keeps the inhibit up.
                 if !from_touch {
-                    state.match_state.input.cursor_from_touch = false;
+                    state.match_state.input.set_cursor_from_touch(false);
                 }
                 crate::app::state::set_cursor_from_window(
                     &state.platform,

@@ -839,7 +839,7 @@ fn receive(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::chat::receive_packet(
+            crate::app::input_driver::chat_receive_packet(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
@@ -847,7 +847,6 @@ fn receive(
                 &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
                 &mut sounds,
                 &state.settings,
                 &name,
@@ -872,7 +871,8 @@ fn receive(
         if let Some(taunt) = message.in_game_taunt_fields() {
             crate::app::input::taunt::receive(
                 &state.frontend.multiplayer_shell_runtime,
-                &state.match_state,
+                state.match_state.session_mode(),
+                &state.match_state.sim_runtime,
                 &state.process_assets,
                 &mut state.audio,
                 taunt.byte,

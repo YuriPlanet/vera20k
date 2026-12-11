@@ -29,7 +29,7 @@ pub(crate) fn sound_listener(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     // The listener sits at the battlefield's corner, which a layout may set
@@ -38,15 +38,16 @@ pub(crate) fn sound_listener(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     crate::audio::sfx::SpatialListener {
         tactical_width: tactical_width as i32,
         tactical_height: tactical_height as i32,
-        origin_x: match_state.input.camera_x + origin.0,
-        origin_y: match_state.input.camera_y + origin.1,
-        zoom: match_state.input.zoom_level,
+        origin_x: match_state.input.camera_x() + origin.0,
+        origin_y: match_state.input.camera_y() + origin.1,
+        zoom: match_state.input.zoom_level(),
     }
 }
 
@@ -66,7 +67,7 @@ pub(crate) fn refresh_coordinate_sound_gains(
         .sim_runtime
         .presentation()
         .map(|runtime| runtime.simulation.client_world());
-    let local_owner = preferred_local_owner_name(match_state);
+    let local_owner = preferred_local_owner_name(&match_state.sim_runtime);
     let Some(catalog) = process_assets.audio_catalog() else {
         return;
     };
@@ -423,7 +424,7 @@ pub(crate) fn update_power_bar_anim(
     wall_ms: u64,
     visits: u64,
 ) {
-    let owner_name = preferred_local_owner_name(match_state);
+    let owner_name = preferred_local_owner_name(&match_state.sim_runtime);
     let bar_height_px = power_bar_budget_px(
         platform,
         renderer,
@@ -514,19 +515,10 @@ pub(crate) fn local_has_radar(
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
-    match (
-        match_state
-            .sim_runtime
-            .presentation()
-            .map(|rt| &rt.simulation),
+    crate::app::match_runtime::tactical_queries::local_has_radar_for(
+        &match_state.sim_runtime,
         rules,
-        preferred_local_owner_name(match_state).as_deref(),
-    ) {
-        (Some(sim), Some(rules), Some(owner)) => {
-            crate::sim::radar::has_radar_for_owner(sim, rules, owner)
-        }
-        _ => false,
-    }
+    )
 }
 
 /// The client half of `RadarClass::SetTacticalMapAvailable @ 0x00656DF0`,
@@ -653,7 +645,7 @@ fn drain_sound_events_inner(
 
     let events = match_state.match_audio.sound_events.drain();
     let listener = sound_listener(platform, renderer, screen, match_state, settings);
-    let local_owner = preferred_local_owner_name(match_state);
+    let local_owner = preferred_local_owner_name(&match_state.sim_runtime);
     // The bombs' and owners' coordinates are the frame's
     // (`presentation::frame`).
     match_state
