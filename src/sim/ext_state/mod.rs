@@ -598,8 +598,8 @@ pub struct ExtModules {
     /// saved, as a save resumes at a frame boundary.
     command_serial: order_types::CommandSerial,
     /// The next trigger or modifier handle
-    /// ([`Simulation::allocate_module_handle`]); not saved, as a save
-    /// resumes at a frame boundary and a new frame starts its own handles.
+    /// ([`Simulation::allocate_module_handle`]). Not saved: a loaded match
+    /// starts past the live handles of its frame instead.
     next_module_handle: u64,
     /// Client messages waiting for `on_message` and the rate counts
     /// ([`messages`]).
@@ -1070,10 +1070,15 @@ pub(crate) fn forget_ext_module_object(ext_modules: &mut ExtModules, stable_id: 
 impl Simulation {
     /// A new trigger or modifier handle ([`MODULE_HANDLE_BIT`]): this
     /// frame's next one, and past every live handle of the frame, as the
-    /// count is not saved: a match loaded from a save made before its
-    /// first module phase runs that phase in frame 0, where the mod's INI
-    /// triggers were made. Draws no object serial. `None` once this frame
-    /// has made 65,536 handles, or from frame 2^29 on.
+    /// count is not saved. A match loaded from a save made before its first
+    /// module phase runs that phase in frame 0, where the mod's INI
+    /// triggers were made; a save also falls after the frame's pending
+    /// deletes, which run in the next frame's number and can fire `Modify`
+    /// actions. Residual: a handle drawn in the save's frame and already
+    /// gone (a refused modifier, a removed one) can be drawn again after
+    /// the load, where the match played on would draw the next. Every peer
+    /// that loads the save draws alike. Draws no object serial. `None` once
+    /// this frame has made 65,536 handles, or from frame 2^29 on.
     pub fn allocate_module_handle(&mut self) -> Option<u64> {
         let frame = u64::from(self.session.binary_frame());
         if frame >> (45 - MODULE_HANDLE_FRAME_SHIFT) != 0 {

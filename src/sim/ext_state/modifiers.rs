@@ -108,9 +108,11 @@
 //! operands are `fixed`; `Add` and `Override` operands are in the
 //! property's own unit (`fixed`, leptons or a flag).
 //!
-//! Handles share the objects' creation counter (`allocate_stable_id`), as
-//! the appendix's references ask, so a modifier handle is a kind-0
-//! reference that never names an object.
+//! Handles come from the module handle band
+//! ([`super::MODULE_HANDLE_BIT`], `Simulation::allocate_module_handle`),
+//! never from the objects' creation counter, so a modifier handle is a
+//! kind-0 reference that never names an object and adding one renumbers
+//! no object.
 //!
 //! Modifier events (appendix 4.3), bound to the target object:
 //! `ModifierStart` after a modifier is added (`value` its property, `other`

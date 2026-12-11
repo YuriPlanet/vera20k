@@ -9,9 +9,10 @@
 //! structures, so this registry keeps them, and [`super::TriggerRuntime`]
 //! saves, hashes and validates it with the rest of the trigger state.
 //!
-//! Handles are creation serials from the shared object counter
-//! (`ObjectSubstrate::allocate_stable_id`), disjoint from map trigger
-//! ordinals. The Simulation side that raises events and runs actions is
+//! Handles come from the module handle band
+//! (`ext_state::MODULE_HANDLE_BIT`, `Simulation::allocate_module_handle`),
+//! never from the objects' creation counter, and are disjoint from map
+//! trigger ordinals. The Simulation side that raises events and runs actions is
 //! `sim::ext_modules::triggers`.
 
 use std::collections::{BTreeMap, BTreeSet};

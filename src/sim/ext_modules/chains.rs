@@ -22,7 +22,11 @@
 //!
 //! Firings raised by engine events (depth 0), by module code's own
 //! `action` calls and by deferred firings themselves count against neither
-//! cap: those are bounded by the engine's own events. Chains made only of
+//! cap: those are bounded by the engine's own events. Nor does a firing of
+//! a trigger whose actions are all `Module` deliveries, at any depth, and
+//! it never waits: it runs nothing at once, so it cannot extend a chain,
+//! and a module that only watches (a bot's `Killed` trigger) must not use
+//! up the count another module's chains play by. Chains made only of
 //! stock events and stock actions on map triggers are the trigger runtime's
 //! and run as in the original game.
 //!

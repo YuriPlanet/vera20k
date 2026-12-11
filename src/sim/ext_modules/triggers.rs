@@ -758,19 +758,28 @@ impl SimExtTriggersExtra for Simulation {
         event: &ModuleEvent,
         house: Option<u32>,
     ) {
-        let Some(source) = self
+        let Some((source, delivers_only)) = self
             .trigger_runtime()
             .module_triggers()
             .get(handle)
-            .map(|trigger| trigger.source())
+            .map(|trigger| {
+                let actions = trigger.actions();
+                (
+                    trigger.source(),
+                    actions.iter().all(|action| action.kind == ACTION_MODULE),
+                )
+            })
         else {
             return;
         };
         let record = self.module_event_record(rules, source, handle, holder, event, None);
         // Past the chain caps the firing waits, with this record, for the
-        // next module phase (RFC section 5, "Chains").
+        // next module phase (RFC section 5, "Chains"). A firing that only
+        // queues records runs nothing now, so it cannot extend a chain: it
+        // neither counts nor waits, and a module that only watches leaves
+        // the chains of the others as they are.
         let frame = self.session().binary_frame();
-        if !ext_runtime_mut(self.ext_modules_mut()).chain.admit(frame) {
+        if !delivers_only && !ext_runtime_mut(self.ext_modules_mut()).chain.admit(frame) {
             self.module_triggers_mut()
                 .defer_capped(handle, holder, record);
             return;
