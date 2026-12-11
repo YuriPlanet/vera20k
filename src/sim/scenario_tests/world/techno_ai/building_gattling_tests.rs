@@ -1142,3 +1142,69 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
         "wind-down only releases"
     );
 }
+
+#[test]
+fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x7a6601);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    sim.session.game_options_mut_for_test().short_game = false;
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+
+    let cannon = sim
+        .spawn_object("YAGGUN", "Americans", 12, 12, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 4, 4, 0, rules)
+        .unwrap();
+    // Ground tank at 7 cells: past AGGattling Range=6 (1536 leptons).
+    let tank = sim
+        .spawn_object("MTNK", "Russians", 19, 12, 0, rules)
+        .unwrap();
+    // Airborne rocketeer at 10 cells horizontal and 500 leptons altitude
+    // (~2608 leptons 3D <= AAGattCann Range=12 = 3072 leptons).
+    let rocketeer = sim
+        .spawn_object("JUMPJET", "Russians", 22, 12, 0, rules)
+        .unwrap();
+    let terrain = sim.map.resolved_terrain.clone();
+    sim.substrate
+        .entities
+        .get_mut(rocketeer)
+        .unwrap()
+        .position
+        .set_height(false, 500, terrain.as_ref(), None);
+    sim.substrate.display.submit(
+        rocketeer,
+        Some(crate::sim::world::display_layers::DisplayLayer::TOP),
+    );
+
+    assert_eq!(
+        sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(tank), true),
+        FireError::Range,
+        "YAGGUN ground weapon (AGGattling, Range=6) must reject ground target at 7 cells"
+    );
+    assert!(
+        !matches!(
+            sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(rocketeer), true),
+            FireError::Range | FireError::Illegal | FireError::Cant
+        ),
+        "YAGGUN AA weapon (AAGattCann, Range=12) must admit airborne target at 10 cells (~2608 leptons 3D)"
+    );
+
+    // Move rocketeer to 12 cells horizontal + 500 leptons altitude (~3112 leptons 3D > 3072).
+    sim.substrate
+        .entities
+        .get_mut(rocketeer)
+        .unwrap()
+        .position
+        .set_rx_for_test(24);
+    assert_eq!(
+        sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(rocketeer), true),
+        FireError::Range,
+        "YAGGUN AA weapon (AAGattCann, Range=12) must reject airborne target beyond 3072 leptons 3D"
+    );
+}

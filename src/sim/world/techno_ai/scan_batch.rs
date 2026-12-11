@@ -154,9 +154,9 @@ use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::planning::PlanningState;
-use crate::sim::world::techno_ai::target_scan::direct_scan_coord;
-use crate::sim::world::techno_ai::target_scan::selected_weapon_fire_error;
-use crate::sim::world::techno_ai::target_scan::threat_scan;
+use crate::sim::world::techno_ai::target_scan::{
+    can_fire_at, direct_scan_coord, fire_error_at, select_weapon, threat_scan,
+};
 use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::fixed_math::SimFixed;
 
@@ -1156,7 +1156,20 @@ pub(super) fn take_batched_scan(
             let has_guard_range = obj.guard_range.is_some_and(|range| range.to_bits() > 0);
             let pick_moved = Some(pick_coord) != answer.pick_coord;
             let check_range = mask == ScanMission::Guard && (!has_guard_range || pick_moved);
-            let refused = match selected_weapon_fire_error(
+            let target = TargetKind::Entity(pick);
+            let weapon = select_weapon(
+                entities,
+                interner,
+                terrain_objects,
+                alliances,
+                terrain,
+                overlays,
+                session.binary_frame(),
+                rules,
+                id,
+                Some(target),
+            );
+            let err = fire_error_at(
                 occupancy,
                 entities,
                 bombs,
@@ -1173,11 +1186,42 @@ pub(super) fn take_batched_scan(
                 power_states,
                 rules,
                 id,
-                TargetKind::Entity(pick),
+                Some(target),
+                weapon,
                 check_range,
-            ) {
+            );
+            let refused = match err {
                 FireError::Illegal | FireError::Cant => true,
                 FireError::Range => check_range,
+                // Pre-T61 transient errors (`Rearm`, `Ammo`, `Cloaked`, `Busy`)
+                // return before `TechnoClass::GetFireError` reaches `T61`
+                // (`InRange`). Ask `CanFireAt` directly so a rearming or busy
+                // scanner does not accept a batched pick that moved out of
+                // weapon range.
+                FireError::Rearm | FireError::Ammo | FireError::Cloaked | FireError::Busy
+                    if check_range =>
+                {
+                    !can_fire_at(
+                        occupancy,
+                        entities,
+                        bombs,
+                        voxel_anims,
+                        interner,
+                        terrain_objects,
+                        session,
+                        fog,
+                        alliances,
+                        active_wave_links,
+                        houses,
+                        terrain,
+                        overlays,
+                        power_states,
+                        rules,
+                        id,
+                        target,
+                        weapon,
+                    )
+                }
                 _ => false,
             };
             if refused {
