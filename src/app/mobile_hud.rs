@@ -1209,20 +1209,21 @@ fn drop_aim_clicks(output: &mut crate::app::input::touch::TouchOutput) {
 
 /// The object under the cursor, when the player can see it.
 fn object_under_cursor(state: &AppState) -> Option<u64> {
-    crate::app::input::entity_pick::cursor_hover_object(
-        &state.config,
-        &state.match_state,
-        crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+    state
+        .match_state
+        .cursor_hover_object(
+            &state.config,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
             ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        ),
-    )?
-    .techno()
-    .map(|target| target.stable_id)
+        )?
+        .techno()
+        .map(|target| target.stable_id)
 }
 
 /// Draw the cameos the overlay asked for.

@@ -315,6 +315,8 @@ pub(crate) struct MatchPresentationState {
     /// Shared tooltip service (study S1) — the model is clock-injected; only
     /// `input::tooltips` reads the wall clock.
     pub(crate) tooltips: crate::ui::tooltips::TooltipService,
+    /// Last tactical tooltip text answered with the world home.
+    pub(crate) tactical_tip_cache: crate::app::input::tooltips::TacticalTipCache,
     /// The client's `BeaconManagerClass` (`0x0089C3B0`): placed and received
     /// multiplayer beacons, outside the world hash and saved games.
     pub(crate) beacons: crate::app::match_runtime::beacons::BeaconManager,

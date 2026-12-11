@@ -756,7 +756,7 @@ pub(super) fn apply_selection_action_line_policy(
 }
 
 pub(super) fn apply_selection_action_line_policy_at_frame(
-    target_lines: &mut crate::app::presentation::target_lines::TargetLineState,
+    target_lines: &mut crate::app::match_runtime::tactical_queries::TargetLineState,
     frame: u32,
     policy: SelectionActionLinePolicy,
 ) {

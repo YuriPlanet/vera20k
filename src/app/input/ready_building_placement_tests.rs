@@ -606,11 +606,12 @@ fn submit_current_building(fixture: &mut Fixture, cell: (u16, u16)) -> CommandEn
         .rules
         .object(&name)
         .map(production::category_for_object);
-    fixture.input.submit_building_placement(
-        &mut fixture.projection.model,
-        Some(preview),
-        category,
-    );
+    if let Some(product_id) = fixture
+        .input
+        .submit_building_placement(Some(preview), category)
+    {
+        fixture.projection.model.clear_ready_building(product_id);
+    }
     assert!(fixture.input.targeting_mode.is_none());
     assert!(fixture.input.building_placement_preview.is_none());
     assert!(fixture.input.building_placement_issuer().is_none());

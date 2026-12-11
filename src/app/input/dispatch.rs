@@ -1256,7 +1256,7 @@ fn tactical_left_up(
                 // gate. The ScreenSelection list belongs to band/type
                 // scope, not this pointer pick.
                 let click_order =
-                    crate::app::presentation::instances::tactical_entity_encounter_order(
+                    crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order(
                         sim,
                         crate::app::shell_rules::active_rules(
                             rules_source,
@@ -1273,9 +1273,8 @@ fn tactical_left_up(
                 };
                 if held_type_select {
                     let picked = pick_entity_at_point(
-                        crate::app::input::entity_pick::presented(
+                        match_state.presented_world(
                             config,
-                            match_state,
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
@@ -1309,9 +1308,8 @@ fn tactical_left_up(
                         ))
                     } else {
                         compute_click_selection_snapshot_with_playfield(
-                            crate::app::input::entity_pick::presented(
+                            match_state.presented_world(
                                 config,
-                                match_state,
                                 crate::app::shell_rules::active_rules(
                                     rules_source,
                                     shell_rules,
@@ -1339,9 +1337,8 @@ fn tactical_left_up(
                     held_type_select_batch = true;
                 } else {
                     queued_selection = compute_click_selection_snapshot_with_playfield(
-                        crate::app::input::entity_pick::presented(
+                        match_state.presented_world(
                             config,
-                            match_state,
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
@@ -1382,9 +1379,8 @@ fn tactical_left_up(
                 );
                 if held_type_select {
                     queued_selection = Some(compute_type_select_box_mutation_with_playfield(
-                        crate::app::input::entity_pick::presented(
+                        match_state.presented_world(
                             config,
-                            match_state,
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
@@ -1416,9 +1412,8 @@ fn tactical_left_up(
                         .as_deref()
                         .unwrap_or(screen_order.as_slice());
                     queued_selection = compute_box_selection_snapshot_with_playfield(
-                        crate::app::input::entity_pick::presented(
+                        match_state.presented_world(
                             config,
-                            match_state,
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
@@ -1532,7 +1527,7 @@ fn double_click_type_select(
         return None;
     }
     let click_order =
-        crate::app::presentation::instances::tactical_entity_encounter_order(sim, rules);
+        crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order(sim, rules);
     let screen_order = crate::app::presentation::instances::tactical_screen_entity_encounter_order(
         platform,
         renderer,
@@ -1545,7 +1540,7 @@ fn double_click_type_select(
     let fog = (!match_state.sandbox_full_visibility)
         .then_some((sim.fog(), sim.house_alliances().as_map()));
     compute_double_click_type_select_with_playfield(
-        crate::app::input::entity_pick::presented(config, match_state, rules, sim),
+        match_state.presented_world(config, rules, sim),
         &click_order,
         &screen_order,
         fog,
@@ -1714,7 +1709,7 @@ fn band_caught_drawn_object(
     };
     let z = match_state.input.zoom_level;
     crate::app::input::entity_pick::band_rect_contains_drawn_object(
-        crate::app::input::entity_pick::presented(config, match_state, rules, sim),
+        match_state.presented_world(config, rules, sim),
         encounter_order,
         min_x / z + match_state.input.camera_x,
         min_y / z + match_state.input.camera_y,

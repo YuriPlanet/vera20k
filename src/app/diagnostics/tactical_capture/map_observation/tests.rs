@@ -627,7 +627,6 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
 
     assert!(input.begin_building_placement("GAPOWR", 20, issuer));
     input.submit_building_placement(
-        &mut crate::app::sidebar_projection::SidebarModel::default(),
         None,
         Some(crate::sim::production::ProductionCategory::Building),
     );

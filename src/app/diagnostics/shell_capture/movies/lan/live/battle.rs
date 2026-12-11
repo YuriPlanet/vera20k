@@ -3343,7 +3343,7 @@ fn rally_click(
         };
         let world = crate::app::input::camera::cell_centre_world_point(x, y, cell.level);
         if crate::app::input::entity_pick::hover_object_at_point(
-            crate::app::input::entity_pick::presented(config, match_state, Some(rules), sim),
+            match_state.presented_world(config, Some(rules), sim),
             world.0,
             world.1,
             &local_owner(&match_state.session)?,
@@ -3463,7 +3463,7 @@ fn mouse_can_pick(
 ) -> Result<bool> {
     let sim = simulation(&match_state.sim_runtime)?;
     let entity = sim.entities().get(id).context("opposing GI")?;
-    let presented = crate::app::input::entity_pick::presented(config, match_state, rules, sim);
+    let presented = match_state.presented_world(config, rules, sim);
     let world = presented.screen_position(entity);
     Ok(crate::app::input::entity_pick::hover_object_at_point(
         presented,
@@ -3671,9 +3671,8 @@ pub(super) fn latency_move_with_mouse(
                             );
                             fixed_view_cursor(world, camera, zoom, viewport).is_ok()
                                 && empty_ground_point(
-                                    crate::app::input::entity_pick::presented(
+                                    state.match_state.presented_world(
                                         &state.config,
-                                        &state.match_state,
                                         rules,
                                         sim,
                                     ),
@@ -3806,7 +3805,7 @@ fn clicks_own_cell(
         crate::app::match_runtime::sim_tick::tactical_cells(sim),
     ) == cell
         && empty_ground_point(
-            crate::app::input::entity_pick::presented(config, match_state, rules, sim),
+            match_state.presented_world(config, rules, sim),
             world,
             &owner,
         )
@@ -3943,12 +3942,7 @@ pub(super) fn selected_move_with_mouse(
                 state.match_state.sim_runtime.rules(),
             );
             if empty_ground_point(
-                crate::app::input::entity_pick::presented(
-                    &state.config,
-                    &state.match_state,
-                    rules,
-                    sim,
-                ),
+                state.match_state.presented_world(&state.config, rules, sim),
                 world,
                 &local_owner(&state.match_state.session)?,
             ) {
@@ -4470,13 +4464,14 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let world = crate::app::input::entity_pick::presented(
-        &state.config,
-        &state.match_state,
-        rules,
-        simulation(&state.match_state.sim_runtime)?,
-    )
-    .screen_position(entity);
+    let world = state
+        .match_state
+        .presented_world(
+            &state.config,
+            rules,
+            simulation(&state.match_state.sim_runtime)?,
+        )
+        .screen_position(entity);
     crate::app::input::camera::center_camera_on_cell(
         &state.platform,
         &state.renderer,
@@ -4497,7 +4492,7 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
         state.match_state.sim_runtime.rules(),
     );
     Ok(crate::app::input::entity_pick::hover_object_at_point(
-        crate::app::input::entity_pick::presented(&state.config, &state.match_state, rules, sim),
+        state.match_state.presented_world(&state.config, rules, sim),
         world.0,
         world.1,
         &local_owner(&state.match_state.session)?,

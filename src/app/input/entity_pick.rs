@@ -8,9 +8,9 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::match_runtime::state::MatchState;
-use crate::app::presentation::unit_motion::UnitMotion;
-use crate::app::types::HoverTargetKind;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::match_runtime::tactical_queries;
+use crate::app::types::{HoverTargetKind, PaintedAnchors, ScreenSpan};
 use crate::map::entities::EntityCategory;
 use crate::render::locomotor_visual::HighTerrainLift;
 use crate::rules::ruleset::RuleSet;
@@ -156,8 +156,8 @@ impl PickWorld for &crate::sim::world::Simulation {
 pub(crate) struct PresentedWorld<'a> {
     pub sim: &'a crate::sim::world::Simulation,
     pub rules: Option<&'a RuleSet>,
-    pub unit_motion: Option<&'a UnitMotion>,
-    /// [`crate::app::presentation::instances::translucent_fog_viewer`].
+    pub painted_anchors: Option<&'a PaintedAnchors>,
+    /// [`crate::app::match_runtime::tactical_queries::translucent_fog_viewer_for`].
     pub translucent_viewer: Option<InternedId>,
     /// Where buildings on high terrain are drawn, and so picked
     /// ([`crate::app::config::Config::high_terrain_building_lift`]).
@@ -168,7 +168,7 @@ impl PickSource for PresentedWorld<'_> {
         self.sim.resolved_terrain()
     }
     fn painted_anchor(&self, id: u64) -> Option<[f32; 2]> {
-        self.unit_motion?.painted_anchor(id)
+        self.painted_anchors?.get(&id).copied()
     }
     fn type_invisible(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
         self.rules
@@ -193,7 +193,7 @@ impl PickSource for PresentedWorld<'_> {
     }
     fn conceals(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
         self.translucent_viewer.is_some_and(|viewer| {
-            crate::app::presentation::instances::translucent_fog_conceals(
+            tactical_queries::translucent_fog_conceals(
                 self.sim,
                 viewer,
                 entity.stable_id(),
@@ -230,19 +230,22 @@ impl PickWorld for PresentedWorld<'_> {
         self.rules
     }
 }
-pub(crate) fn presented<'a>(
+pub(crate) fn presented_for<'a>(
     config: &'a crate::app::config::Config,
-    match_state: &'a MatchState,
+    sim_runtime: &'a SimHost,
+    sandbox_full_visibility: bool,
+    painted_anchors: Option<&'a PaintedAnchors>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     sim: &'a crate::sim::world::Simulation,
 ) -> PresentedWorld<'a> {
     PresentedWorld {
         sim,
         rules,
-        unit_motion: Some(&match_state.match_presentation.unit_motion),
-        translucent_viewer: crate::app::presentation::instances::translucent_fog_viewer(
+        painted_anchors,
+        translucent_viewer: tactical_queries::translucent_fog_viewer_for(
             config,
-            match_state,
+            sandbox_full_visibility,
+            sim_runtime.local_player_owner(),
             sim,
         ),
         high_terrain: config.high_terrain_building_lift(),
@@ -301,28 +304,21 @@ pub(crate) fn hover_object_at_point(
     local_owner: &str,
     ignore_visibility: bool,
 ) -> Option<HoverObject> {
-    hover_object_in_frame(
-        source,
-        None,
-        world_x,
-        world_y,
-        local_owner,
-        ignore_visibility,
-    )
+    hover_object_with_spans(source, None, world_x, world_y, local_owner, ignore_visibility)
 }
 
-/// [`hover_object_at_point`], scoring only the objects whose span in `frame`
-/// lies near the point ([`may_pick`]), without reading the others. `frame`
-/// is captured from `source`'s world; the pick finds the same object.
-fn hover_object_in_frame(
+/// [`hover_object_at_point`], scoring only the objects whose span in
+/// `pick_spans` lies near the point ([`may_pick`]), without reading the
+/// others. `pick_spans` is captured from `source`'s world; the pick finds the
+/// same object.
+pub(crate) fn hover_object_with_spans(
     source: impl PickWorld,
-    frame: Option<&crate::app::presentation::frame::PresentationFrame>,
+    pick_spans: Option<&[(u64, ScreenSpan)]>,
     world_x: f32,
     world_y: f32,
     local_owner: &str,
     ignore_visibility: bool,
 ) -> Option<HoverObject> {
-    use crate::app::presentation::display_members::ObjectKind;
     let sim = source.simulation();
     let fog = (!ignore_visibility).then_some(sim.fog());
     let pick = |order: &mut dyn Iterator<Item = &u64>| {
@@ -336,33 +332,27 @@ fn hover_object_in_frame(
             sim.resolved_terrain(),
         )
     };
-    let picked = match frame {
-        Some(frame) => {
+    let picked = match pick_spans {
+        Some(spans) => {
             let picked = pick(
-                &mut frame
-                    .display_members(sim)
-                    .objects()
+                &mut spans
                     .iter()
-                    .filter(|member| match member.kind {
-                        ObjectKind::Record { span, .. } => {
-                            // The committed span can already be past a unit the player
-                            // still sees under the cursor. Keep native encounter order.
-                            may_pick(span, world_x, world_y)
-                                || source.painted_anchor(member.id).is_some_and(|[x, y]| {
-                                    pick_distance_sq(x - world_x, y - world_y)
-                                        < PICK_DISTANCE_THRESHOLD
-                                })
-                        }
-                        ObjectKind::Bullet | ObjectKind::Debris => false,
+                    .filter(|&&(id, span)| {
+                        // The committed span can already be past a unit the player
+                        // still sees under the cursor. Keep native encounter order.
+                        may_pick(span, world_x, world_y)
+                            || source.painted_anchor(id).is_some_and(|[x, y]| {
+                                pick_distance_sq(x - world_x, y - world_y)
+                                    < PICK_DISTANCE_THRESHOLD
+                            })
                     })
-                    .map(|member| &member.id),
+                    .map(|(id, _)| id),
             );
             // The cross-check picks again over every drawn object: debug
             // builds only.
             if cfg!(debug_assertions) {
                 let unfiltered = pick(
-                    &mut crate::app::presentation::instances::display_draw_ids(sim, source.rules())
-                        .iter(),
+                    &mut tactical_queries::display_draw_ids(sim, source.rules()).iter(),
                 );
                 assert_eq!(
                     picked, unfiltered,
@@ -371,9 +361,7 @@ fn hover_object_in_frame(
             }
             picked
         }
-        None => pick(
-            &mut crate::app::presentation::instances::display_draw_ids(sim, source.rules()).iter(),
-        ),
+        None => pick(&mut tactical_queries::display_draw_ids(sim, source.rules()).iter()),
     };
     let stable_id = match picked? {
         CellObjectMember::Entity(id) => id,
@@ -385,39 +373,8 @@ fn hover_object_in_frame(
 /// Whether an object whose span is `span` can win the pick at `x`, `y`: its
 /// pick point lies in the span, and `dx² + 0.5·dy² < 200`
 /// ([`PICK_DISTANCE_THRESHOLD`]) needs `|dx|` under 14.2 and `|dy|` under 20.
-fn may_pick(span: crate::app::presentation::display_members::ScreenSpan, x: f32, y: f32) -> bool {
+fn may_pick(span: ScreenSpan, x: f32, y: f32) -> bool {
     (span.x - x).abs() < 15.0 && y > span.top - 21.0 && y < span.bottom + 21.0
-}
-
-/// [`hover_object_at_point`] at the cursor for the local player: the one
-/// TacticalPick of a frame, whose target both the cursor's action and the
-/// hover health bar read. With the world home the frame is the home
-/// world's, so the pick asks only the objects near the cursor.
-pub(crate) fn cursor_hover_object(
-    config: &crate::app::config::Config,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-) -> Option<HoverObject> {
-    let host = &match_state.sim_runtime;
-    let sim = &host.runtime()?.simulation;
-    let frame = (!host.is_lent())
-        .then(|| match_state.match_presentation.frame(host))
-        .flatten();
-    let owner = crate::app::input::commands::preferred_local_owner_name(match_state)?;
-    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
-        &match_state.input,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
-    );
-    tactical_hover_object_at_point(
-        presented(config, match_state, rules, sim),
-        frame.as_deref(),
-        world_x,
-        world_y,
-        &owner,
-        match_state.sandbox_full_visibility,
-        crate::app::input::campaign_input::is_locked(match_state),
-    )
 }
 
 /// Live tactical hover admission, separate from raw geometric picking.
@@ -427,9 +384,9 @@ pub(crate) fn cursor_hover_object(
 /// Native Display (0x004AAEEC) sets Techno+0x431 and Techno AI (0x006F9E65)
 /// clears it. This immediate suppression does not retain that old flag until
 /// its object's next AI visit; lock/pause transition timing remains a residual.
-fn tactical_hover_object_at_point(
+pub(crate) fn tactical_hover_object_at_point(
     source: impl PickWorld,
-    frame: Option<&crate::app::presentation::frame::PresentationFrame>,
+    pick_spans: Option<&[(u64, ScreenSpan)]>,
     world_x: f32,
     world_y: f32,
     local_owner: &str,
@@ -439,9 +396,9 @@ fn tactical_hover_object_at_point(
     if input_locked {
         return None;
     }
-    hover_object_in_frame(
+    hover_object_with_spans(
         source,
-        frame,
+        pick_spans,
         world_x,
         world_y,
         local_owner,
@@ -1893,9 +1850,10 @@ mod tests {
         };
         let pick = |sim: &Simulation, id| {
             let (x, y) = point(sim, id);
+            let f = frame(sim);
             tactical_hover_object_at_point(
                 sim,
-                Some(&frame(sim)),
+                Some(f.display_members(sim).pick_spans()),
                 x,
                 y,
                 "Player",

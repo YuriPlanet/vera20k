@@ -1540,8 +1540,7 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     if let Some(voice) = voice_event {
         match_state.match_audio.sound_events.push(voice);
     } else {
-        crate::app::input::dispatch::push_local_eva(
-            &mut match_state.match_audio,
+        match_state.match_audio.push_local_eva(
             crate::app::match_runtime::eva_producers::EVA_NEW_RALLY_POINT_ESTABLISHED,
         );
     }

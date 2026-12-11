@@ -40,10 +40,11 @@ pub(crate) fn execute_command(
     {
         return;
     }
-    let has_building = match_state
-        .sim_runtime
-        .runtime()
-        .is_some_and(|runtime| super::dispatch::local_has_manageable_building(&runtime.simulation));
+    let has_building = match_state.sim_runtime.runtime().is_some_and(|runtime| {
+        crate::app::match_runtime::tactical_queries::local_has_manageable_building(
+            &runtime.simulation,
+        )
+    });
     let placement_armed = match_state.input.armed_building_type().is_some();
     if match_state
         .match_presentation

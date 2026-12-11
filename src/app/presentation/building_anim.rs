@@ -514,19 +514,10 @@ pub(crate) fn local_has_radar(
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
-    match (
-        match_state
-            .sim_runtime
-            .presentation()
-            .map(|rt| &rt.simulation),
+    crate::app::match_runtime::tactical_queries::local_has_radar_for(
+        &match_state.sim_runtime,
         rules,
-        preferred_local_owner_name(match_state).as_deref(),
-    ) {
-        (Some(sim), Some(rules), Some(owner)) => {
-            crate::sim::radar::has_radar_for_owner(sim, rules, owner)
-        }
-        _ => false,
-    }
+    )
 }
 
 /// The client half of `RadarClass::SetTacticalMapAvailable @ 0x00656DF0`,

@@ -293,7 +293,7 @@ pub(super) fn visible_object_under_point(
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation)?;
     let owner = preferred_local_owner(match_state)?;
     crate::app::input::entity_pick::hover_target_at_point(
-        crate::app::input::entity_pick::presented(config, match_state, rules, sim),
+        match_state.presented_world(config, rules, sim),
         world_x,
         world_y,
         &owner,
@@ -528,14 +528,14 @@ fn sell_wall_command_for_cell(
         return None;
     }
     let local_owner_id = sim.interner().get(local_owner)?;
-    if crate::app::presentation::instances::cell_visibility_for_local_owner(
+    if crate::app::match_runtime::tactical_queries::cell_visibility_for_local_owner(
         Some(local_owner_id),
         Some(sim.fog()),
         rx,
         ry,
         ignore_visibility,
         sim.resolved_terrain(),
-    ) != crate::app::presentation::instances::CellVisibilityState::Visible
+    ) != crate::app::match_runtime::tactical_queries::CellVisibilityState::Visible
     {
         return None;
     }
@@ -792,10 +792,9 @@ pub(crate) fn place_ready_building_at_cell(
         // saved ready product through the existing input lifecycle owner.
         // Native: cameo_order local_invalid_site_retains_then_valid_place;
         // placement_render documents the Cell draw/admission boundary.
-        crate::app::input::dispatch::push_local_eva(
-            &mut match_state.match_audio,
-            crate::app::input::sidebar_eva::EVA_CANNOT_DEPLOY_HERE,
-        );
+        match_state
+            .match_audio
+            .push_local_eva(crate::app::input::sidebar_eva::EVA_CANNOT_DEPLOY_HERE);
         return;
     }
     // LeftUp4ABC09 writes the release Cell before SetPendingFoundation4ABC41.
@@ -841,11 +840,16 @@ pub(crate) fn place_ready_building_at_cell(
     );
     // Clear placement mode immediately so the foundation preview stops following
     // the cursor after the order is issued.
-    match_state.input.submit_building_placement(
-        &mut match_state.match_presentation.sidebar_projection.model,
-        pending_preview,
-        pending_category,
-    );
+    if let Some(product_id) = match_state
+        .input
+        .submit_building_placement(pending_preview, pending_category)
+    {
+        match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .clear_ready_building(product_id);
+    }
     log::info!(
         "Ready building placement queued: owner={} type={} cell=({}, {}) execute_tick=current",
         owner,

@@ -166,7 +166,10 @@ pub(crate) fn top_up(
         shell_rules,
         match_state.sim_runtime.rules(),
     );
-    let queue = super::dispatch::local_queue_view(match_state, rules);
+    let queue = crate::app::match_runtime::tactical_queries::local_queue_view_for(
+        &match_state.sim_runtime,
+        rules,
+    );
     // Per-factory: each repeated type's factory kind, and the local factories.
     let slots = super::per_factory::factory_slots(&match_state.sim_runtime);
     let categories: Vec<(String, Option<ProductionCategory>)> = match_state

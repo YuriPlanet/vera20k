@@ -1315,6 +1315,7 @@ impl App {
                                 minimap_hud: Default::default(),
                                 added_grid_scroll: Vec::new(),
                                 tooltips: startup_tooltips,
+                                tactical_tip_cache: Default::default(),
                                 beacons: Default::default(),
                                 in_game_menu: crate::ui::pause_menu::InGameMenuState::default(),
                                 modal_latch: true,

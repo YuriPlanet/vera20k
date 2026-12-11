@@ -277,9 +277,13 @@ fn switch_view(
     show_sight(match_state);
     // No House update reports the radar of the House now followed: its
     // housing opens or closes to that House's as a change there would.
-    let available = crate::app::presentation::building_anim::local_has_radar(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+    let available = crate::app::match_runtime::tactical_queries::local_has_radar_for(
+        &match_state.sim_runtime,
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     crate::app::presentation::building_anim::set_local_tactical_radar(
         match_state,
@@ -349,7 +353,7 @@ fn show(sim: &mut Simulation, view: View) -> bool {
 #[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
-    use crate::app::presentation::observer_strip::observer_houses;
+    use crate::app::match_runtime::tactical_queries::observer_houses;
     use crate::sim::house_state::HouseState;
     use crate::sim::scenario_session::ScenarioGameMode;
 

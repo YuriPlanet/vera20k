@@ -727,8 +727,7 @@ pub(super) fn finish_order(
     // Sim-scale deviation: a click VERA's larger queue refuses is not
     // admitted, so it does not announce.
     if admitted && rally_announce {
-        crate::app::input::dispatch::push_local_eva(
-            &mut match_state.match_audio,
+        match_state.match_audio.push_local_eva(
             crate::app::match_runtime::eva_producers::EVA_NEW_RALLY_POINT_ESTABLISHED,
         );
     }

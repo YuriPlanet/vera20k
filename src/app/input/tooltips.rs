@@ -279,7 +279,7 @@ fn tactical_world_tip_text(
         sim: view.simulation(),
         rules: Some(rules),
         translucent_viewer: None,
-        unit_motion: None,
+        painted_anchors: None,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };
     tactical_world_tip_text_for_viewer(view, source, csf, world, cursor_coordinates, None)
@@ -536,29 +536,42 @@ fn tactical_tip_text(
     if input.cursor_coordinates {
         return tactical_tip_at_cursor(config, match_state, rules, strings, view);
     }
-    tactical_hover_text(
+    match_state.match_presentation.tactical_tip_cache.resolve(
         &match_state.sim_runtime,
-        &input.tactical_tip_seen,
         input.cursor_px(),
         || tactical_tip_at_cursor(config, match_state, rules, strings, view),
     )
 }
 
 /// The last tactical tip answered with the world home (`sim_host::home_answer`),
-/// in a cell because the tooltip draw asks through `&AppState`.
-pub(crate) type TacticalTipAnswer = std::cell::RefCell<((i32, i32), String)>;
+/// kept in a closed presentation owner because the tooltip draw asks through `&`.
+#[derive(Debug, Default)]
+pub(crate) struct TacticalTipCache {
+    seen: std::cell::RefCell<((i32, i32), String)>,
+}
 
-/// Display::GetTooltipText (0x004AE4F0) picks live entities. The answer
-/// published before lending the world applies only to the cursor it used.
-fn tactical_hover_text(
-    host: &crate::app::match_runtime::sim_host::SimHost,
-    kept: &TacticalTipAnswer,
-    cursor: (i32, i32),
-    resolve: impl FnOnce() -> String,
-) -> String {
-    let (at, text) =
-        crate::app::match_runtime::sim_host::home_answer(host, kept, || (cursor, resolve()));
-    if at == cursor { text } else { String::new() }
+impl TacticalTipCache {
+    /// Display::GetTooltipText (0x004AE4F0) picks live entities. The answer
+    /// published before lending the world applies only to the cursor it used.
+    pub(crate) fn resolve(
+        &self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+        cursor: (i32, i32),
+        resolve: impl FnOnce() -> String,
+    ) -> String {
+        let (at, text) = crate::app::match_runtime::sim_host::home_answer(host, &self.seen, || {
+            (cursor, resolve())
+        });
+        if at == cursor { text } else { String::new() }
+    }
+
+    pub(crate) fn store(&self, cursor: (i32, i32), text: String) {
+        *self.seen.borrow_mut() = (cursor, text);
+    }
+
+    pub(crate) fn clear(&self) {
+        self.seen.borrow_mut().1.clear();
+    }
 }
 
 fn tactical_tip_at_cursor(
@@ -574,8 +587,7 @@ fn tactical_tip_at_cursor(
         input.cursor_x,
         input.cursor_y,
     );
-    let source =
-        crate::app::input::entity_pick::presented(config, match_state, rules, view.simulation());
+    let source = match_state.presented_world(config, rules, view.simulation());
     let frame = match_state
         .match_presentation
         .frame(&match_state.sim_runtime);
@@ -620,9 +632,12 @@ pub(crate) fn answer_kept_tactical_tip(
         // Prepare during the show delay as well. It can expire while the
         // tick owns the world, before the next opportunity to pick.
         let text = tactical_tip_text(config, match_state, rules, strings);
-        *input.tactical_tip_seen.borrow_mut() = (input.cursor_px(), text);
+        match_state
+            .match_presentation
+            .tactical_tip_cache
+            .store(input.cursor_px(), text);
     } else {
-        input.tactical_tip_seen.borrow_mut().1.clear();
+        match_state.match_presentation.tactical_tip_cache.clear();
     }
 }
 

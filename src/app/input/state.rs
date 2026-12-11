@@ -188,10 +188,9 @@ pub(crate) struct MatchInputState {
     software_cursor_animation: crate::app::input::cursor::CursorAnimation,
     /// The cursor's targets and feedback as last read with the world home
     /// (`sim_host::home_answer`): both walk the live objects, which a draw
-    /// beside a lent tick may not read. Cells, like `tactical_tip_seen` and
-    /// `cursor_feedback_seen`: the asking draws hold the app state through `&`.
+    /// beside a lent tick may not read. Cells: the asking draws hold the app
+    /// state through `&`.
     pub(crate) cursor_targets_seen: std::cell::RefCell<crate::app::input::cursor::CursorTargets>,
-    pub(crate) tactical_tip_seen: super::tooltips::TacticalTipAnswer,
     pub(crate) cursor_feedback_seen:
         std::cell::RefCell<Option<crate::app::types::CursorFeedbackKind>>,
     pub(crate) camera_x: f32,
@@ -713,7 +712,6 @@ impl MatchInputState {
             shown_cursor: Default::default(),
             software_cursor_animation: crate::app::input::cursor::CursorAnimation::new(),
             cursor_targets_seen: Default::default(),
-            tactical_tip_seen: Default::default(),
             cursor_feedback_seen: Default::default(),
             minimap_press_button: None,
             minimap_drag: false,
@@ -897,21 +895,18 @@ impl MatchInputState {
 
     /// BandBoxLeftUp4ABBD7 clears the tab reference before4ABBF5..4ABC5D
     /// transfers current placement to the one saved transaction and drops
-    /// the active cursor, even if OutList is full.
+    /// the active cursor, even if OutList is full. Returns `Some(product_id)`
+    /// when a building placement was submitted so the caller can clear the
+    /// sidebar's ready-building badge (`SidebarModel::clear_ready_building`).
     pub(crate) fn submit_building_placement(
         &mut self,
-        sidebar: &mut crate::app::sidebar_projection::SidebarModel,
         pending_preview: Option<BuildingPlacementPreview>,
         category: Option<crate::sim::production::ProductionCategory>,
-    ) {
-        if let Some(crate::app::types::TargetingMode::BuildingPlacement(target)) =
-            &self.targeting_mode
-        {
-            sidebar.clear_ready_building(target.product_id());
-        }
+    ) -> Option<Option<u64>> {
         let mode = self.targeting_mode.take();
         match mode {
             Some(crate::app::types::TargetingMode::BuildingPlacement(target)) => {
+                let cleared_product = target.product_id();
                 self.building_placement_submits = (
                     self.building_placement_submits.0.wrapping_add(1),
                     Some(target.type_id().to_owned()),
@@ -922,8 +917,12 @@ impl MatchInputState {
                     retry_preview: self.building_placement_preview.take(),
                     pending_preview,
                 });
+                Some(cleared_product)
             }
-            other => self.targeting_mode = other,
+            other => {
+                self.targeting_mode = other;
+                None
+            }
         }
     }
 

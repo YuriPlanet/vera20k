@@ -11,8 +11,10 @@ use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::tactical_queries::{
+    CellVisibilityState, cell_visibility_for_local_owner,
+};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::presentation::instances::CellVisibilityState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::types::{
@@ -110,11 +112,7 @@ impl CursorTargets {
             &match_state.input.cursor_targets_seen,
             || Self {
                 selected: crate::app::input::dispatch::selected_in_order(match_state, rules),
-                hover: crate::app::input::entity_pick::cursor_hover_object(
-                    config,
-                    match_state,
-                    rules,
-                ),
+                hover: match_state.cursor_hover_object(config, rules),
             },
         )
     }
@@ -639,7 +637,7 @@ impl<'a> ActionQuery<'a> {
     /// Whether the local player sees `cell`. Over a shrouded or fogged Cell
     /// no object is offered and the Cell's What_Action answers.
     pub(crate) fn cell_visible(&self, (rx, ry): (u16, u16)) -> bool {
-        crate::app::presentation::instances::cell_visibility_for_local_owner(
+        cell_visibility_for_local_owner(
             self.viewer,
             Some(self.sim.fog()),
             rx,
@@ -1009,7 +1007,7 @@ fn empty_cell_cursor(
     best_id: Option<u64>,
     cell: (u16, u16),
     modifier: crate::app::input::context_order::OrderModifier,
-    order_mode: crate::app::presentation::render::OrderMode,
+    order_mode: crate::app::types::OrderMode,
     mouse_over: bool,
 ) -> CursorFeedbackKind {
     use crate::sim::world::MoveAction;
@@ -1063,9 +1061,9 @@ fn empty_cell_cursor(
 fn move_action_feedback(
     action: crate::sim::world::MoveAction,
     modifier: crate::app::input::context_order::OrderModifier,
-    order_mode: crate::app::presentation::render::OrderMode,
+    order_mode: crate::app::types::OrderMode,
 ) -> CursorFeedbackKind {
-    use crate::app::presentation::render::OrderMode;
+    use crate::app::types::OrderMode;
     use crate::sim::world::MoveAction;
     match (action, order_mode) {
         (MoveAction::None, _) => CursorFeedbackKind::Default,

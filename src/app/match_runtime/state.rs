@@ -222,6 +222,56 @@ impl MatchState {
         self.sim_runtime.local_player_owner()
     }
 
+    /// Tactical pick source bound to this match's last presented unit anchors
+    /// and translucent-fog viewer (`Layer::Input` takes narrow borrows).
+    pub(crate) fn presented_world<'a>(
+        &'a self,
+        config: &'a crate::app::config::Config,
+        rules: Option<&'a crate::rules::ruleset::RuleSet>,
+        sim: &'a crate::sim::world::Simulation,
+    ) -> crate::app::input::entity_pick::PresentedWorld<'a> {
+        crate::app::input::entity_pick::presented_for(
+            config,
+            &self.sim_runtime,
+            self.sandbox_full_visibility,
+            Some(self.match_presentation.unit_motion.painted_anchors()),
+            rules,
+            sim,
+        )
+    }
+
+    /// One-frame tactical pick at the cursor for the local player, using the
+    /// home frame's pre-filtered screen spans when the world is home.
+    pub(crate) fn cursor_hover_object(
+        &self,
+        config: &crate::app::config::Config,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+    ) -> Option<crate::app::input::entity_pick::HoverObject> {
+        let host = &self.sim_runtime;
+        let sim = &host.runtime()?.simulation;
+        let frame = (!host.is_lent())
+            .then(|| self.match_presentation.frame(host))
+            .flatten();
+        let spans = frame
+            .as_deref()
+            .map(|frame| frame.display_members(sim).pick_spans());
+        let owner = self.local_player_owner()?;
+        let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
+            &self.input,
+            self.input.cursor_x,
+            self.input.cursor_y,
+        );
+        crate::app::input::entity_pick::tactical_hover_object_at_point(
+            self.presented_world(config, rules, sim),
+            spans,
+            world_x,
+            world_y,
+            owner,
+            self.sandbox_full_visibility,
+            self.sim_runtime.campaign_input_locked(self.session_mode()),
+        )
+    }
+
     /// Narrow borrowed message-posting context (`Layer::Messages`) built from
     /// disjoint fields of this match state and its shell inputs.
     pub(crate) fn message_ctx<'a>(

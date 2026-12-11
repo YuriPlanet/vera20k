@@ -259,6 +259,21 @@ impl TauntClock {
     }
 }
 
+/// Where a record draws and is picked, in world screen pixels: the column
+/// from its body down to anything it draws below it. The object loop's
+/// pass-by (`instances::PassByWindow`) and the cursor pick's pre-filter
+/// (`entity_pick`) read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScreenSpan {
+    pub x: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// Last presented world-pixel anchors of interpolated mobile units, by entity
+/// stable id (`presentation::unit_motion::UnitMotion::painted_anchors`).
+pub type PaintedAnchors = crate::util::lookup_hash::LookupMap<u64, [f32; 2]>;
+
 // Cursor identity and software-cursor DTOs are render-owned (F06);
 // re-exported so app consumers keep their paths.
 pub use crate::render::cursor_atlas::{CursorId, SoftwareCursor, SoftwareCursorSequence};

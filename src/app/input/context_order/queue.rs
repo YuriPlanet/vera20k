@@ -338,9 +338,10 @@ fn queue_context_order(
         .and_then(|s| s.interner().get(&owner))
         .unwrap_or_default();
     let translucent_viewer = match_state.sim_runtime.runtime().and_then(|rt| {
-        crate::app::presentation::instances::translucent_fog_viewer(
+        crate::app::match_runtime::tactical_queries::translucent_fog_viewer_for(
             config,
-            match_state,
+            match_state.sandbox_full_visibility,
+            match_state.local_player_owner(),
             &rt.simulation,
         )
     });
@@ -375,7 +376,9 @@ fn queue_context_order(
                     crate::app::input::entity_pick::PresentedWorld {
                         sim,
                         rules: Some(&resources.rules),
-                        unit_motion: Some(&match_state.match_presentation.unit_motion),
+                        painted_anchors: Some(
+                            match_state.match_presentation.unit_motion.painted_anchors(),
+                        ),
                         translucent_viewer,
                         high_terrain: config.high_terrain_building_lift(),
                     },

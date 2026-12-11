@@ -363,18 +363,10 @@ pub(crate) fn local_queue_view(
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Vec<crate::sim::production::QueueItemView> {
-    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
-        return Vec::new();
-    };
-    match (
-        match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
+    crate::app::match_runtime::tactical_queries::local_queue_view_for(
+        &match_state.sim_runtime,
         rules,
-    ) {
-        (Some(sim), Some(rules)) => {
-            crate::sim::production::queue_view_for_owner(sim, rules, &owner)
-        }
-        _ => Vec::new(),
-    }
+    )
 }
 
 /// The interned id a type name already has in the sim (never interns).
@@ -1172,23 +1164,4 @@ fn apply_sidebar_action_inner(
     }
 }
 
-/// The Repair and Sell modes need a building the issuing seat can manage.
-pub(in crate::app::input) fn local_has_manageable_building(
-    sim: &crate::sim::world::Simulation,
-) -> bool {
-    let control = sim.control_projection();
-    let tracked_buildings = |owner| {
-        sim.houses()
-            .get(&owner)
-            .is_some_and(|house| house.tracking().buildings() > 0)
-    };
-    if sim.session().has_custom_control_grants() {
-        sim.houses()
-            .order()
-            .iter()
-            .copied()
-            .any(|owner| control.can_manage(owner) && tracked_buildings(owner))
-    } else {
-        control.local_command_house().is_some_and(tracked_buildings)
-    }
-}
+pub(in crate::app::input) use crate::app::match_runtime::tactical_queries::local_has_manageable_building;

@@ -85,6 +85,7 @@ pub mod app {
         pub mod sim_tick;
         pub mod sound_dispatch;
         pub mod startup;
+        pub mod tactical_queries;
     }
 
     pub mod shell_network_setup {
