@@ -32,8 +32,8 @@ pub(crate) fn apply_lan_receive_effects(
     }
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     if let Some(effects) = beacon {
         state.match_state.apply_beacon_effects(
@@ -67,8 +67,8 @@ pub(crate) fn apply_lan_receive_effects(
     crate::app::ui_sound::play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -418,7 +418,7 @@ pub(crate) fn post_caught_up(
             platform,
             renderer,
             diag,
-            &frontend.screen,
+            frontend.chrome.screen(),
             scroll_text,
             match_state.match_presentation.sidebar_layout_spec(),
             &match_state.match_diagnostics,
@@ -560,8 +560,8 @@ pub(crate) fn service_wait(
         || !match_state.session_mode().is_network()
         || match_state.live_network.is_none()
         || super::network_failure::pending(
-            &frontend.screen,
-            match_state.frame_stopped,
+            frontend.chrome.screen(),
+            match_state.control.frame_stopped(),
             &match_state.sim_runtime,
         )
     {
@@ -608,7 +608,7 @@ pub(crate) fn service_wait(
     match_state.network_wait.observe_live_wait(info);
     if let Some((elapsed, opening)) = match_state.network_wait.dialog_due(now) {
         let list_rect =
-            connection_list_rect(platform, renderer, &frontend.screen, match_state, settings);
+            connection_list_rect(platform, renderer, frontend.chrome.screen(), match_state, settings);
         if opening {
             network_match::open_dialog(
                 &renderer.bit_font,

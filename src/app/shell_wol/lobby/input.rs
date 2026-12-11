@@ -117,8 +117,8 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
             WolLobbyEffect::Cue(cue) => play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
@@ -157,7 +157,7 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
             }
         }
     }
-    state.frontend.shell_status_line.repaint();
+    state.frontend.chrome.status_line_mut().repaint();
 }
 
 pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {

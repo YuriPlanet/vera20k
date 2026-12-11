@@ -12,23 +12,24 @@ use super::in_game_shell::{
 };
 use super::shell_box::{BoxLook, push_skirmish_box, skirmish_parts};
 use super::{SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB};
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
-use crate::app::types::ImeState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::input::menus_state::MatchMenusState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::app::types::ImeState;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_text::ShellTextDraw;
 use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::saved_games::saved_game_layout;
@@ -89,7 +90,7 @@ fn row_cells<I>(
 /// slide blanks it), the description edit on its plain sunken plate, and
 /// the column's buttons in `buttons`' art. Without `atlas` only the texts
 /// paint.
-pub(crate) fn paint_saved_browser<I>(
+pub fn paint_saved_browser<I>(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -149,7 +150,7 @@ pub(crate) fn paint_saved_browser<I>(
 
 /// The browser's message box, when one is up: its art after `sprites`, its
 /// texts after `texts`, which give up the box's rect first.
-pub(crate) fn push_saved_browser_box<I>(
+pub fn push_saved_browser_box<I>(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -241,21 +242,21 @@ pub(super) fn seed_browser_paint<I>(
     paint
 }
 
-pub(crate) fn render_saved_game_shell<R>(
+pub fn render_saved_game_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    screen: &GameScreen,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    cursor_ctx: ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -265,18 +266,15 @@ pub(crate) fn render_saved_game_shell<R>(
             platform,
             renderer,
             shell_art,
-            frontend,
+            screen,
             shell_layout,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            sim_runtime,
+            match_presentation,
+            menus,
+            rules,
             settings,
         );
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
-        let menus = &match_state.menus;
         let crate::ui::pause_menu::InGameMenuState::SavedGame(_) = menus.in_game_menu() else {
             return Ok(());
         };
@@ -294,11 +292,7 @@ pub(crate) fn render_saved_game_shell<R>(
             bit_font,
             shell_art,
             dialogs,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            rules,
             strings,
             shell_art.skirmish_chrome(),
             &layout,
@@ -390,11 +384,7 @@ pub(crate) fn render_saved_game_shell<R>(
                 bit_font,
                 shell_art,
                 dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                rules,
                 strings,
                 browser.ui.gui(),
                 root,
@@ -415,11 +405,7 @@ pub(crate) fn render_saved_game_shell<R>(
             bit_font,
             shell_art,
             dialogs,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            rules,
             strings,
             shell_art.skirmish_chrome(),
             &layout,
@@ -434,20 +420,20 @@ pub(crate) fn render_saved_game_shell<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        screen,
+        None,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         frame,
         ShellFrameArt::Sidebar,
         overlay,
-        ShellFrameCursor::Visible,
+        ShellFrameCursor::Visible(cursor_ctx),
     )
 }

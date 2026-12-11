@@ -948,7 +948,7 @@ pub(crate) fn apply(effects: LocalEffects, ctx: &mut UiModuleCtx<'_>) {
                         }
                     }
                 };
-                ctx.match_state.match_audio.sound_events.push(
+                ctx.match_state.match_audio.sound_events_mut().push(
                     crate::audio::events::GameSoundEvent::TriggerAudio {
                         reference: crate::rules::sound_ini::SoundReference::Index(sound),
                         target,

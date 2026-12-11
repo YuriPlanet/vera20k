@@ -35,7 +35,7 @@ pub(super) fn build(
     let mut out = Vec::new();
     let mut highlights = Vec::new();
     // Tactical6D46DD calls both PlanMgr drawing passes only while active.
-    if !match_state.input.planning.active() {
+    if !match_state.input.planning().active() {
         return (out, highlights);
     }
     let Some(rt) = match_state.sim_runtime.presentation() else {
@@ -73,7 +73,7 @@ pub(super) fn build(
         rules,
         settings,
     ));
-    let highlighted = node(match_state.input.planning.highlighted_node());
+    let highlighted = node(match_state.input.planning().highlighted_node());
     let phase = stroke_phase(wall_ms);
     let color = |owner, bright| {
         stroke_rgb(

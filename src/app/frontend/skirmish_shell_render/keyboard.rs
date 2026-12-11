@@ -13,17 +13,18 @@ use super::chrome::push_slide_column;
 use super::controls::{frame_segments, group_box_geometry, push_group_or_plain_frame};
 use super::gui_paint::{ButtonArt, ComboArt, FrameArt, GuiStyle, HostRows, SideButtons};
 use super::in_game_shell::{self, InGameShellFrame, ShellFrameArt, ShellFrameOverlay};
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::frontend_owners::MainMenuOwner;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::ShellChromeOwner;
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::shell_transition::ShellSlideKind;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::input::menus_state::MatchMenusState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -36,30 +37,32 @@ use crate::ui::shell::keyboard::{
     CAPTURE_FRAME, CAPTURE_TEXT, DESCRIPTION_TEXT, KEYBOARD_PAGE, KeyboardButton, KeyboardControl,
     KeyboardParent, LABELS,
 };
+use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::time::Instant;
 
-pub(crate) fn render_keyboard_shell<R>(
+pub fn render_keyboard_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    exit_wave: Option<ShellFrameWave>,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    cursor_ctx: ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let now = Instant::now();
-    let active = frontend
-        .keyboard_dialog
-        .as_ref()
+    let active = main_menu
+        .keyboard_dialog()
         .expect("active A3 state")
         .parent
         == KeyboardParent::GameControls;
@@ -68,45 +71,35 @@ pub(crate) fn render_keyboard_shell<R>(
         in_game_shell::current_in_game_shell_layout(
             platform,
             renderer,
-            frontend,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            chrome.screen(),
+            sim_runtime,
+            match_presentation,
+            menus,
+            rules,
             settings,
         )
         .expect("active A3 frame")
     });
     let (width, height) = shell.map_or(
         (
-            renderer.window_chrome_width(&frontend.screen) as i32,
-            renderer.window_chrome_height(&frontend.screen) as i32,
+            renderer.window_chrome_width(chrome.screen()) as i32,
+            renderer.window_chrome_height(chrome.screen()) as i32,
         ),
         |shell| (shell.width, shell.height),
     );
     // The front-end page slides like its family: the teardown slide keeps
     // every child blank, and the entry slide suppresses the heading, status
     // line and Back (`0x00606800`) while the left-side controls paint.
-    let exit_wave = (!active)
-        .then(|| {
-            crate::app::frontend::shell_transition::shell_exit_wave(
-                &frontend.shell_exit,
-                ShellSlideKind::Keyboard,
-            )
-            .cloned()
-        })
-        .flatten();
+    let exit_wave = (!active).then_some(exit_wave).flatten();
     let leaving = exit_wave.is_some();
     let wave = exit_wave.or_else(|| {
         (!active)
-            .then(|| frontend.shell_first_paint_slide.clone())
+            .then(|| chrome.first_paint_slide().cloned())
             .flatten()
     });
     let sliding = wave.is_some();
     let title = if active {
-        let dialog = frontend.keyboard_dialog.as_mut().expect("active A3 state");
+        let dialog = main_menu.keyboard_dialog_mut().expect("active A3 state");
         // The heading's text is resolved as the page opens
         // (`input::keyboard::refresh_title`).
         dialog.title.start(now);
@@ -118,7 +111,7 @@ pub(crate) fn render_keyboard_shell<R>(
         (!sliding)
             .then(|| {
                 crate::app::frontend::menu_page_render::paint_shell_page_title(
-                    &mut frontend.shell_page_title,
+                    chrome.page_title_mut(),
                     &heading,
                     now,
                 )
@@ -128,18 +121,14 @@ pub(crate) fn render_keyboard_shell<R>(
     let layout = crate::app::input::keyboard::sync(
         platform,
         renderer,
-        &frontend.screen,
+        chrome.screen(),
         shell_layout,
-        &mut frontend.keyboard_dialog,
-        &match_state.sim_runtime,
-        &match_state.input,
-        &match_state.match_presentation,
-        &match_state.menus,
-        crate::app::shell_rules::active_rules(
-            rules_source,
-            shell_rules,
-            match_state.sim_runtime.rules(),
-        ),
+        main_menu.keyboard_dialog_slot_mut(),
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         strings,
         settings,
     )
@@ -147,19 +136,18 @@ pub(crate) fn render_keyboard_shell<R>(
     let status_label = if active || sliding {
         None
     } else {
-        let help = frontend
-            .keyboard_dialog
-            .as_ref()
+        let help = main_menu
+            .keyboard_dialog()
             .and_then(|dialog| crate::app::input::dialog_page::help(&dialog.ui, None))
             .map(|key| strings.label(key, ""))
             .unwrap_or_default();
         crate::app::frontend::menu_page_render::paint_shell_status_line(
-            &mut frontend.shell_status_line,
+            chrome.status_line_mut(),
             help,
             layout.footer,
         )
     };
-    let dialog = frontend.keyboard_dialog.as_ref().expect("active A3 state");
+    let dialog = main_menu.keyboard_dialog().expect("active A3 state");
     let atlas = shell_art.skirmish_chrome().expect("A3 control art");
     let wide_panel = (!active && layout.is_wide()).then(|| {
         crate::ui::skirmish_shell::compute_layout_on(layout.scale, width as u32, height as u32)
@@ -170,25 +158,19 @@ pub(crate) fn render_keyboard_shell<R>(
     // In game Back is a node on the right panel's type-2 art.
     let mut side = None;
     let mut art = if active {
-        let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome(
-            match_state.presentation_view(),
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+        let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
+            sim_runtime,
+            match_presentation,
+            rules,
         )
         .expect("active A3 side art");
         let shell = shell.expect("active A3 frame");
         side = Some(SideButtons {
             frames: sidebar.in_game_shell.buttons,
-            theme: crate::app::presentation::sidebar_render::current_sidebar_theme(
-                match_state.presentation_view(),
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+            theme: crate::app::presentation::sidebar_render::current_sidebar_theme_parts(
+                sim_runtime,
+                match_presentation,
+                rules,
             ),
             clip: RectPx::new(0, 0, width, height),
         });
@@ -196,12 +178,9 @@ pub(crate) fn render_keyboard_shell<R>(
             renderer,
             shell_art,
             shell_layout,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            sim_runtime,
+            match_presentation,
+            rules,
             sidebar,
             &shell,
         )
@@ -237,15 +216,15 @@ pub(crate) fn render_keyboard_shell<R>(
             platform,
             renderer,
             shell_art,
-            frontend,
-            movie_player,
-            movies,
+            chrome.screen(),
+            None,
             shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
+            sim_runtime,
+            input,
+            match_presentation,
+            menus,
+            rules,
             settings,
-            saved_games,
             encoder,
             destination,
             InGameShellFrame {
@@ -259,7 +238,7 @@ pub(crate) fn render_keyboard_shell<R>(
                 wide_background,
                 ..Default::default()
             },
-            in_game_shell::ShellFrameCursor::Visible,
+            in_game_shell::ShellFrameCursor::Visible(cursor_ctx),
         )?;
         platform.window.request_redraw();
         return Ok(());
@@ -348,11 +327,7 @@ pub(crate) fn render_keyboard_shell<R>(
                 bit_font,
                 shell_art,
                 dialogs,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                rules,
                 strings,
                 Some(atlas),
                 gui,
@@ -414,9 +389,9 @@ pub(crate) fn render_keyboard_shell<R>(
         ime,
         bit_font,
         shell_art,
-        frontend,
+        chrome.panel_statics_mut(),
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        rules,
         strings,
         [None, status],
         layout.scale,
@@ -432,15 +407,15 @@ pub(crate) fn render_keyboard_shell<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        chrome.screen(),
+        None,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -455,13 +430,13 @@ pub(crate) fn render_keyboard_shell<R>(
             ShellFrameArt::Launcher
         },
         overlay,
-        in_game_shell::ShellFrameCursor::Visible,
+        in_game_shell::ShellFrameCursor::Visible(cursor_ctx),
     )?;
     platform.window.request_redraw();
     Ok(())
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
 

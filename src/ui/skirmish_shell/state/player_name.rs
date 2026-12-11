@@ -11,10 +11,7 @@ use crate::skirmish_modes::{SkirmishGameMode, mode_by_id};
 use super::super::SkirmishStatics;
 use super::super::layout::{SKIRMISH_ROW_COUNT, shown_player_rows};
 use super::trackbars::SkirmishTrackbarBounds;
-use super::{
-    ChooseMapModalState, RandomMapSetupModalState, SkirmishModeSelection, SkirmishShellOpponent,
-    default_opponents,
-};
+use super::{SkirmishShellOpponent, default_opponents};
 
 pub const PLAYER_NAME_DEFAULT: &str = "Player";
 /// The status line over the player's Observer: VERA's, as gamemd's page
@@ -130,91 +127,7 @@ impl CountryMenuCatalog {
     }
 }
 
-#[derive(Debug)]
-pub struct SkirmishShellState {
-    pub country_catalog: CountryMenuCatalog,
-    /// The colours the loaded rules list for a lobby: every colour combo,
-    /// claim and random draw of the shell reads this copy.
-    pub lobby_colors: crate::rules::skirmish_colors::SkirmishColorMode,
-    pub selected_map_idx: usize,
-    pub selected_mode: SkirmishModeSelection,
-    /// The name box `0x6A0`'s text; the page's edit types into it.
-    pub player_name: String,
-    pub player_country: LaunchCountry,
-    pub player_country_random: bool,
-    /// VERA: the player picked Observer in their Side list
-    /// ([`super::SkirmishCountryChoice::Observer`]). The country above stays
-    /// what it was, for when they play again; their row claims no colour,
-    /// start or team, and the map seats one more computer row.
-    pub player_observer: bool,
-    pub player_color_index: usize,
-    pub player_color_claimed: bool,
-    pub player_start_position: LaunchStartPosition,
-    pub player_team: i32,
-    pub starting_credits: i32,
-    pub game_speed: i32,
-    pub unit_count: i32,
-    /// Credits/Unit Count slider ranges, seeded from `[MultiplayerDialogSettings]`
-    /// at lobby construction (stock-default constants until then).
-    pub trackbar_bounds: SkirmishTrackbarBounds,
-    /// Per-match option base, seeded from `[MultiplayerDialogSettings]` at lobby
-    /// construction (stock defaults until then). The launch path overrides the
-    /// fields exposed as widgets from the live state above; this base carries
-    /// the non-widget toggles (tech level, bases, shroud, …) into the match.
-    pub launch_options_base: SkirmishLaunchOptions,
-    pub short_game: bool,
-    pub super_weapons: bool,
-    pub build_off_ally: bool,
-    pub crates: bool,
-    pub mcv_redeploy: bool,
-    /// The session options VERA's Game Options box shows, which override
-    /// [`Self::launch_options_base`]'s at Start: the rules' Tech Level and
-    /// Bases, and Fog of War, Multi-Engineer and Harvester Truce off, as
-    /// SkirmishDialog's Start forces them ([`skirmish_session_options`]).
-    pub session: crate::skirmish_launch::SessionOptions,
-    /// Player rows 1.. : the retail seven, then VERA's rows up to thirty
-    /// players for maps with more starts.
-    pub opponents: Vec<SkirmishShellOpponent>,
-    /// VERA: the index in [`Self::opponents`] of the first computer row the
-    /// page shows. A map with more than eight starts scrolls its computer
-    /// rows under the player's own row; 0 on a retail map.
-    pub first_opponent: usize,
-    /// VERA's wide page is in use ([`Self::set_wide`]): it has room for the
-    /// retail eight rows only, so more players scroll.
-    pub wide: bool,
-    /// `[VERA] SkirmishPanelMap=`: the wide page has its map preview in the
-    /// right panel, not large under the player rows.
-    pub panel_map: bool,
-    pub selected_mode_allies_allowed: bool,
-    pub selected_mode_must_ally: bool,
-    /// The selected mode's class admits observers (vtable `+0xBC`), so the
-    /// player's Side list offers Observer.
-    pub selected_mode_observers_allowed: bool,
-    pub choose_map_modal: Option<ChooseMapModalState>,
-    /// The Create Random Map dialog, opened over the choose-map modal.
-    pub random_map_setup_modal: Option<RandomMapSetupModalState>,
-    /// The Load / Save / Delete browser the setup dialog opens over itself.
-    /// Sits beside the setup modal rather than inside it because it replaces
-    /// the setup dialog on screen while that dialog keeps its working options.
-    pub saved_seed_browser: Option<super::SavedSeedBrowserState>,
-    /// VERA's Setups page over the Skirmish page, its rows named by setup.
-    pub setups_browser: Option<super::SavedSeedBrowserState<String>>,
-    /// The item last picked from Quick Team Setup or Bulk Seat Actions,
-    /// which the app carries out ([`super::MenuPick`]).
-    pub menu_pick: Option<super::MenuPick>,
-    pub validation_modal: Option<crate::ui::shell::modal::ShellBox>,
-    /// VERA's Game Options box, open over the page: it takes every press
-    /// and key until OK, Enter or Esc closes it.
-    pub game_options: Option<crate::ui::skirmish_shell::game_options::GameOptionsBox>,
-    /// VERA's Superweapons page, open over Game Options: one row per
-    /// superweapon the rules carry, taken in when Back, Enter or Esc closes
-    /// it.
-    pub superweapons: Option<crate::ui::skirmish_shell::superweapons::SuperweaponBox>,
-    /// The kind-1 statics; the status line holds the hover help.
-    pub statics: SkirmishStatics,
-    /// VERA: the bot modules a computer row may pick (RFC 0001 6j).
-    pub bots: BotChoices,
-}
+use super::SkirmishShellState;
 
 /// A family dialog of the Skirmish stack. Choose Map `0x6B` hides `0x102`
 /// and the random-map dialog `0x105` hides `0x6B`; the seed browser (`0xB7`,

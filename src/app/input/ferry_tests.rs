@@ -51,24 +51,24 @@ fn a_previous_worlds_ferry_cannot_board_units_in_a_fresh_world() {
     let (old_sim, old_rules, old_owner, old_transport, _) = scene();
     let mut input = crate::app::input::state::MatchInputState::new(Default::default());
     input
-        .ferry
+        .ferry_mut()
         .add(route_for(&old_sim, &old_rules, old_owner, old_transport, (13, 2), 0).unwrap());
 
     input.reset_targeting_for_new_world();
     let (fresh, rules, owner, transport, gi) = scene();
     assert_eq!(transport, old_transport, "the new world reuses object ids");
     assert!(
-        input.ferry.check(&fresh, &rules, owner, 0).is_empty(),
+        input.ferry_mut().check(&fresh, &rules, owner, 0).is_empty(),
         "a prior match's ferry must not issue commands in the new world"
     );
 
     // A route explicitly requested in this world still boards the nearby GI.
     input
-        .ferry
+        .ferry_mut()
         .add(route_for(&fresh, &rules, owner, transport, (13, 2), 0).unwrap());
     assert!(
         input
-            .ferry
+            .ferry_mut()
             .check(&fresh, &rules, owner, 0)
             .iter()
             .any(|order| matches!(order,

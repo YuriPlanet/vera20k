@@ -104,7 +104,7 @@ pub fn saved_tactical_view(
         input.zoom_level(),
     );
     input
-        .pending_camera_scroll
+        .pending_camera_scroll()
         .saved_view(center, input.zoom_level())
 }
 
@@ -149,7 +149,7 @@ pub fn restore_tactical_view(
     // A loaded game gets a new Z buffer (`Set_View_Dimensions` from
     // `Load_Game_Content_From_Stream`), so the Z seed starts over.
     renderer.native_z_seed.reset();
-    input.pending_camera_scroll = PendingCameraScroll::default();
+    *input.pending_camera_scroll_mut() = PendingCameraScroll::default();
     let Some(saved) = saved else {
         return;
     };
@@ -210,7 +210,7 @@ fn restore_camera_input(
         zoom,
     );
     input.set_camera_position(point.0, point.1);
-    input.pending_camera_scroll.restore_saved_view(saved);
+    input.pending_camera_scroll_mut().restore_saved_view(saved);
 }
 
 impl PendingCameraScroll {
@@ -242,7 +242,7 @@ impl PendingCameraScroll {
 }
 
 pub fn reset_camera_for_new_scenario(input: &mut MatchInputState) {
-    input.pending_camera_scroll = PendingCameraScroll::default();
+    *input.pending_camera_scroll_mut() = PendingCameraScroll::default();
 }
 
 /// Tactical+C8..DC. Start and target are native absolute tactical pixels,
@@ -426,7 +426,7 @@ pub fn set_camera_position(
     point: (f32, f32),
 ) {
     input.set_camera_position(point.0, point.1);
-    input.pending_camera_scroll.clear();
+    input.pending_camera_scroll_mut().clear();
 }
 
 /// The wheel zoom's playable range, continuous between the ends. At 0.5 the
@@ -781,13 +781,13 @@ pub fn camera_input_idle(
     input: &MatchInputState,
 ) -> bool {
     input.only_planning_keys_held()
-        && input.pending_camera_scroll.is_idle()
+        && input.pending_camera_scroll().is_idle()
         && !input.minimap_press_active()
-        && !input.tactical_mouse.is_captured()
-        && !input.tactical_mouse.left_held
-        && !input.tactical_mouse.right_held
-        && !input.tactical_mouse.right_pan_engaged
-        && input.edge_scroll.coasting_direction().is_none()
+        && !input.tactical_mouse().is_captured()
+        && !input.tactical_mouse().left_held
+        && !input.tactical_mouse().right_held
+        && !input.tactical_mouse().right_pan_engaged
+        && input.edge_scroll().coasting_direction().is_none()
         && !touch_owns_pointer(input)
         && edge_scroll_intent(
             (input.cursor_x(), input.cursor_y()),
@@ -973,7 +973,7 @@ pub fn set_view_bookmark(
     slot: usize,
 ) {
     let (rx, ry) = tactical_centre_cell(platform, renderer, screen, input, world, settings);
-    input.view_bookmarks.set(slot, rx, ry);
+    input.view_bookmarks_mut().set(slot, rx, ry);
     log::info!("SetView{}: bookmark set to cell ({rx}, {ry})", slot + 1);
 }
 
@@ -992,7 +992,7 @@ pub fn recall_view_bookmark(
     settings: &RetailOptionsProfile,
     slot: usize,
 ) {
-    let Some((rx, ry)) = input.view_bookmarks.get(slot) else {
+    let Some((rx, ry)) = input.view_bookmarks().get(slot) else {
         return;
     };
     center_camera_on_cell(platform, renderer, screen, input, world, settings, rx, ry);
@@ -1023,7 +1023,7 @@ pub fn seed_view_bookmarks_from_opening_view(
 ) {
     let (rx, ry) = authored_home
         .unwrap_or_else(|| tactical_centre_cell(platform, renderer, screen, input, world, settings));
-    input.view_bookmarks.seed_all(rx, ry);
+    input.view_bookmarks_mut().seed_all(rx, ry);
 }
 
 // ---------------------------------------------------------------------------
@@ -1424,14 +1424,15 @@ fn latch_right_drag(renderer: &RendererState, screen: &GameScreen, input: &mut M
         .tactical_zoom(screen)
         .map_or(1.0, |zoom| zoom.scale());
     let cursor = (input.cursor_x(), input.cursor_y());
-    let poll = input.tactical_mouse.poll_right_drag(
+    let band_box_active = input.selection_state().is_band_box_active();
+    let poll = input.tactical_mouse_mut().poll_right_drag(
         cursor,
         system_drag_metrics_px(),
-        input.selection_state.is_band_box_active(),
+        band_box_active,
         resolution_scale,
     );
     if poll == RightDragPoll::CancelBandBox {
-        input.selection_state.cancel_drag();
+        input.selection_state_mut().cancel_drag();
     }
 }
 
@@ -1443,11 +1444,11 @@ fn right_drag_pan_request(
     input: &MatchInputState,
     world: CameraWorld<'_>,
 ) -> (f32, f32) {
-    if !input.tactical_mouse.right_pan_active() {
+    if !input.tactical_mouse().right_pan_active() {
         return (0.0, 0.0);
     }
     let (dx, dy) = right_drag_pan_step(
-        input.tactical_mouse.right_anchor,
+        input.tactical_mouse().right_anchor,
         (input.cursor_x(), input.cursor_y()),
         renderer.render_width(screen) as f32,
         renderer.render_height(screen) as f32,
@@ -1519,14 +1520,15 @@ pub fn queue_keyboard_scroll(
         movement.1 += key_distance;
     }
     if movement != (0.0, 0.0) {
-        input.edge_scroll.note_scrolled();
+        input.edge_scroll_mut().note_scrolled();
     }
     if steps != ScrollSteps::Whole {
-        movement = whole_window_pixels(&mut input.edge_scroll.key_carry, movement);
+        movement = whole_window_pixels(&mut input.edge_scroll_mut().key_carry, movement);
     }
+    let zoom = input.zoom_level();
     input
-        .pending_camera_scroll
-        .request((movement.0 / input.zoom_level(), movement.1 / input.zoom_level()));
+        .pending_camera_scroll_mut()
+        .request((movement.0 / zoom, movement.1 / zoom));
 }
 
 /// The scroll steps this pass owes (see the scroll clock above). `admitted` is
@@ -1539,17 +1541,17 @@ pub fn take_scroll_steps(
     game_frame: bool,
 ) -> ScrollSteps {
     let view_held = frames_running
-        && (input.follow_target().is_some() || input.pending_camera_scroll.focus_running());
-    let now_us = input.edge_scroll.clock_us();
+        && (input.follow_target().is_some() || input.pending_camera_scroll().focus_running());
+    let now_us = input.edge_scroll().clock_us();
     input
-        .edge_scroll
+        .edge_scroll_mut()
         .take_scroll_steps(now_us, admitted, view_held, game_frame)
 }
 
 /// Whether the mouse or the arrow keys scrolled the view in the last pass or
 /// the one before: while they do, each picture shows the view somewhere new.
 pub fn scrolling(input: &crate::app::input::state::MatchInputState) -> bool {
-    let clock = &input.edge_scroll;
+    let clock = input.edge_scroll();
     clock
         .last_scrolled
         .is_some_and(|at| clock.radar_timer().wrapping_sub(at) <= 1)
@@ -1578,7 +1580,7 @@ pub fn sample_mouse_scroll(
     let movement = match steps {
         ScrollSteps::None => return None,
         ScrollSteps::Whole => {
-            let now = input.edge_scroll.radar_timer();
+            let now = input.edge_scroll().radar_timer();
             unit_mouse_step(
                 platform,
                 renderer,
@@ -1611,7 +1613,7 @@ pub fn sample_mouse_scroll(
         }),
     };
     if movement != (0.0, 0.0) {
-        input.edge_scroll.note_scrolled();
+        input.edge_scroll_mut().note_scrolled();
     }
     if steps == ScrollSteps::Whole {
         return Some(movement);
@@ -1619,7 +1621,7 @@ pub fn sample_mouse_scroll(
     // The carry is in window pixels; the steps are in world pixels.
     let zoom = input.zoom_level();
     let whole = whole_window_pixels(
-        &mut input.edge_scroll.mouse_carry,
+        &mut input.edge_scroll_mut().mouse_carry,
         (movement.0 * zoom, movement.1 * zoom),
     );
     Some((whole.0 / zoom, whole.1 / zoom))
@@ -1640,7 +1642,7 @@ fn unit_mouse_step(
     unit: u32,
     fresh: bool,
 ) -> (f32, f32) {
-    match input.edge_scroll.mouse_step {
+    match input.edge_scroll().mouse_step {
         Some((sampled, step)) if sampled == unit && !fresh => step,
         _ => {
             let step = mouse_scroll_step(
@@ -1654,7 +1656,7 @@ fn unit_mouse_step(
                 settings,
                 unit,
             );
-            input.edge_scroll.mouse_step = Some((unit, step));
+            input.edge_scroll_mut().mouse_step = Some((unit, step));
             step
         }
     }
@@ -1713,7 +1715,7 @@ fn mouse_scroll_step(
     // the capture, so the map is frozen for the whole of a band-box or
     // right-drag gesture. The minimap-drag inhibit is VERA-internal: gamemd's
     // minimap re-centres only on press, while this flag owns the gesture here.
-    if !input.tactical_mouse.is_captured()
+    if !input.tactical_mouse().is_captured()
         && !input.minimap_press_active()
         && !touch_owns_pointer(input)
         && !world.cheat_panel_dragging
@@ -1721,7 +1723,7 @@ fn mouse_scroll_step(
         let scroll_rate = world.scroll_rate;
         let active_direction = edge_scroll_intent((input.cursor_x(), input.cursor_y()), sw as i32, sh as i32);
         let requested_direction =
-            active_direction.or_else(|| input.edge_scroll.coasting_direction());
+            active_direction.or_else(|| input.edge_scroll().coasting_direction());
         let movement_allowed = requested_direction.is_none_or(|direction| {
             camera_scroll_direction_allowed(platform, input, world, settings, direction, sw, sh)
         });
@@ -1734,14 +1736,15 @@ fn mouse_scroll_step(
             rules.general.scroll_multiplier
         });
         let cursor = input.cursor_position();
+        let right_held = input.tactical_mouse().right_held();
         let (dx, dy) = edge_scroll_step_with_context(
-            &mut input.edge_scroll,
+            input.edge_scroll_mut(),
             cursor,
             sw as i32,
             sh as i32,
             scroll_rate,
             scroll_multiplier,
-            input.tactical_mouse.right_held(),
+            right_held,
             movement_allowed,
             now,
         );
@@ -1765,7 +1768,7 @@ pub fn commit_camera_scroll(
     mouse: (f32, f32),
 ) {
     let current = (input.camera_x(), input.camera_y());
-    let mut pending = std::mem::take(&mut input.pending_camera_scroll);
+    let mut pending = std::mem::take(input.pending_camera_scroll_mut());
     let point = pending.commit(current, mouse, |point| {
         clamp_camera_point_for_state(
             platform,
@@ -1777,7 +1780,7 @@ pub fn commit_camera_scroll(
             renderer.render_height(screen) as f32,
         )
     });
-    input.pending_camera_scroll = pending;
+    *input.pending_camera_scroll_mut() = pending;
     input.set_camera_position(point.0, point.1);
 }
 
@@ -1817,7 +1820,7 @@ pub fn advance_camera_ai(
         // owner controls; a production playback host remains a separate gap.
         replay_blocked: false,
     };
-    let mut pending = std::mem::take(&mut input.pending_camera_scroll);
+    let mut pending = std::mem::take(input.pending_camera_scroll_mut());
     let point = pending.advance_ai(
         current,
         mouse,
@@ -1836,7 +1839,7 @@ pub fn advance_camera_ai(
             )
         },
     );
-    input.pending_camera_scroll = pending;
+    *input.pending_camera_scroll_mut() = pending;
     input.set_camera_position(point.0, point.1);
 }
 
@@ -1862,13 +1865,14 @@ pub fn apply_trigger_camera(
     );
     let viewport = (width as f32, height as f32);
     let current = (input.camera_x(), input.camera_y());
+    let zoom = input.zoom_level();
     if let Some(velocity) = velocity {
-        if !input.pending_camera_scroll.focus_on(
+        if !input.pending_camera_scroll_mut().focus_on(
             current,
             coord,
             velocity,
             viewport,
-            input.zoom_level(),
+            zoom,
         ) {
             log::warn!("Trigger48 rejected invalid camera velocity {velocity}");
         }
@@ -3110,7 +3114,7 @@ pub fn right_drag_pan_cursor_state(
     // (the left release clears the capture, and the right release then skips its
     // own cleanup), leaving the pan cursor suppressing every other cursor for
     // the rest of the match.
-    if !input.tactical_mouse.right_drag_owns_frame() || !input.tactical_mouse.right_pan_engaged {
+    if !input.tactical_mouse().right_drag_owns_frame() || !input.tactical_mouse().right_pan_engaged {
         return None;
     }
     let sw = renderer.render_width(screen) as f32;
@@ -3151,7 +3155,7 @@ fn blocked_mask_to_scroll_dir(mask: u8) -> Option<ScrollDir> {
 /// and a touch pan holds no button, so it cannot hold the tactical capture that
 /// freezes the band for native's right-drag pan.
 pub fn touch_owns_pointer(input: &crate::app::input::state::MatchInputState) -> bool {
-    input.cursor_from_touch() || input.touch_mapper.pan_active()
+    input.cursor_from_touch() || input.touch_mapper().pan_active()
 }
 
 /// Active edge intent plus whether the tactical clamp removes all requested
@@ -3236,7 +3240,7 @@ pub fn update_building_placement_preview(
         // The world copy beside a lent tick has no Cell heights to pick with.
         if !world.sim_runtime.is_lent()
             && let Some(cell) = centre.cell(
-                input.foundation_latch.origin().is_some(),
+                input.foundation_latch().origin().is_some(),
                 cursor_over_battlefield(
                     platform,
                     renderer,
@@ -3248,7 +3252,7 @@ pub fn update_building_placement_preview(
                 || cursor_cell(input),
             )
         {
-            input.foundation_latch.follow(cell);
+            input.foundation_latch_mut().follow(cell);
         }
         return;
     };
@@ -3302,7 +3306,7 @@ pub fn update_building_placement_preview(
             fh,
         );
     }
-    let mut latch = input.foundation_latch;
+    let mut latch = *input.foundation_latch();
     // UpdateFoundationCenter4A91B0 takes the cursor's Cell from
     // `RadarClass::Click_Cell_Calc @ 0x00653760` (`0x004A9251`): the
     // tactical ScreenPixelToCell answer this shared inverse ports.
@@ -3330,7 +3334,7 @@ pub fn update_building_placement_preview(
             sim, rules, owner, type_id, rx, ry, overlays,
         )
     });
-    input.foundation_latch = latch;
+    *input.foundation_latch_mut() = latch;
     input.set_building_placement_preview(preview);
 }
 

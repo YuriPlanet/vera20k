@@ -513,7 +513,7 @@ pub fn pointer(
     y: i32,
 ) -> (Vec<PageCue>, bool) {
     let (mut cues, mut close) = (Vec::new(), false);
-    let Some(open) = state.game_options.as_mut() else {
+    let Some(open) = state.game_options_mut() else {
         return (cues, close);
     };
     if sync(controller, open, layout).is_none() {
@@ -561,7 +561,7 @@ pub fn key(
     layout: &GameOptionsLayout,
     key: vera20k_gui::Key,
 ) -> bool {
-    let Some(open) = state.game_options.as_ref() else {
+    let Some(open) = state.game_options() else {
         return false;
     };
     if sync(controller, open, layout).is_none() {
@@ -686,10 +686,8 @@ mod tests {
 
     impl Open {
         fn new(rules: MatchRules) -> Self {
-            let state = SkirmishShellState {
-                game_options: Some(GameOptionsBox::new(rules)),
-                ..Default::default()
-            };
+            let mut state = SkirmishShellState::default();
+            state.set_game_options(Some(GameOptionsBox::new(rules)));
             Open(DialogController::default(), state)
         }
         fn at(&mut self, at: Pointer, x: i32, y: i32) -> (Vec<PageCue>, bool) {
@@ -704,7 +702,7 @@ mod tests {
             self.at(Pointer::Up, x, y).1
         }
         fn rules(&self) -> MatchRules {
-            self.1.game_options.unwrap().rules
+            self.1.game_options().unwrap().rules
         }
     }
 

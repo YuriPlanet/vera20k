@@ -17,9 +17,9 @@ use crate::util::fixed_math::SimFixed;
 #[derive(Default)]
 pub struct MatchAudioState {
     /// Sim/app sound events queued for playback this frame.
-    pub sound_events: SoundEventQueue,
+    sound_events: SoundEventQueue,
     /// Sounds the player's own automatic orders cause and this game skips.
-    pub quiet: QuietSounds,
+    quiet: QuietSounds,
 }
 
 impl MatchAudioState {
@@ -27,6 +27,26 @@ impl MatchAudioState {
     /// match installs and when the player leaves a match for the shell.
     pub fn reset_for_new_match(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn sound_events(&self) -> &SoundEventQueue {
+        &self.sound_events
+    }
+
+    pub fn sound_events_mut(&mut self) -> &mut SoundEventQueue {
+        &mut self.sound_events
+    }
+
+    pub fn quiet(&self) -> &QuietSounds {
+        &self.quiet
+    }
+
+    pub fn quiet_mut(&mut self) -> &mut QuietSounds {
+        &mut self.quiet
+    }
+
+    pub fn parts_mut(&mut self) -> (&mut SoundEventQueue, &mut QuietSounds) {
+        (&mut self.sound_events, &mut self.quiet)
     }
 
     /// Queue a local client EVA announcement for this match.

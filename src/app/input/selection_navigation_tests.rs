@@ -250,19 +250,19 @@ fn veterancy_navigation_keeps_shared_snapshot_without_pointer_expiry() {
     let history = &corpus.combatant_cleanup_histories[0];
     let (mut sim, rules) = fixture(&history.inputs, &[]);
     let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-    input.category_navigation.prepare(
+    input.category_navigation_mut().prepare(
         CategoryNavigationKind::Health,
         false,
         vec![20, 40, 50],
         vec![],
     );
     input
-        .category_navigation
+        .category_navigation_mut()
         .record_category(CategoryNavigationKind::Health, 0);
     input
-        .type_select
+        .type_select_mut()
         .finish_category_navigation(CategoryNavigationKind::Health, true);
-    input.type_select.set_across_map_for_test(true);
+    input.type_select_mut().set_across_map_for_test(true);
     sim.entity_mut_for_test(20)
         .unwrap()
         .lifecycle
@@ -275,9 +275,9 @@ fn veterancy_navigation_keeps_shared_snapshot_without_pointer_expiry() {
 
     reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
 
-    assert_eq!(input.category_navigation.candidates, [20, 40, 50]);
-    assert_eq!(input.type_select.selection_scope_view().0, "health");
-    assert!(input.type_select.across_map());
+    assert_eq!(input.category_navigation().candidates, [20, 40, 50]);
+    assert_eq!(input.type_select().selection_scope_view().0, "health");
+    assert!(input.type_select().across_map());
 }
 
 fn native_last_category(value: &serde_json::Value) -> Option<u8> {
@@ -324,17 +324,17 @@ fn assert_navigation_boundary(
         "{label}: Follow validity"
     );
     assert_eq!(
-        input.type_select.selection_scope_view().0,
+        input.type_select().selection_scope_view().0,
         boundary_mode(native).selection_scope_view().0,
         "{label}: shared navigation mode"
     );
     assert_eq!(
-        input.type_select.across_map(),
+        input.type_select().across_map(),
         native["across_map"].as_bool().unwrap(),
         "{label}: independent map byte"
     );
     let (candidates, health_category, veterancy_category) =
-        input.category_navigation.navigation_view();
+        input.category_navigation().navigation_view();
     assert_eq!(
         candidates,
         serde_json::from_value::<Vec<u64>>(native["retained_navigation"].clone()).unwrap(),
@@ -452,7 +452,7 @@ fn apply_history_selection(
         "{label}: Select admission order"
     );
     if effects.native_selection_mode_reset {
-        input.type_select.note_successful_selection_mutation(false);
+        input.type_select_mut().note_successful_selection_mutation(false);
     }
     input.replace_selection_order(effects.ordered, input.selection_order_pending());
     input.set_follow_target(effects.follow_target);
@@ -570,12 +570,12 @@ fn replay_category_history(
     let (mut sim, rules) = fixture(&history.inputs, &history.selected);
     let before = &history.steps[0]["before"];
     let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-    input.type_select = boundary_mode(before);
+    *input.type_select_mut() = boundary_mode(before);
     input.replace_selection_order(history.selected.clone(), false);
     input.set_follow_target(serde_json::from_value(before["follow"].clone()).unwrap());
     // These are supplied native inputs, including the deliberately forged
     // mode-with-category-minus-one and duplicate-pointer boundary controls.
-    input.category_navigation = CategoryNavigation {
+    *input.category_navigation_mut() = CategoryNavigation {
         candidates: serde_json::from_value(before["retained_navigation"].clone()).unwrap(),
         health_category: native_last_category(&before["health_category"]),
         veterancy_category: native_last_category(&before["veterancy_category"]),
@@ -648,11 +648,12 @@ fn replay_category_history(
                 let screen = boundary_screen_ids(&step["before"]);
                 let before_rng = sim.rng_state();
                 let selected = input.selection_order().to_vec();
+                let (cat_nav, type_select) = input.category_and_type_select_mut();
                 let result = category_selection(
                     &sim,
                     &rules,
-                    &mut input.category_navigation,
-                    &input.type_select,
+                    cat_nav,
+                    type_select,
                     kind,
                     &screen,
                     selected,
@@ -687,13 +688,13 @@ fn replay_category_history(
                     // Native7335B6/733900 and7335C1/73390B write the final
                     // category/mode only after voices and formatted feedback.
                     input
-                        .category_navigation
+                        .category_navigation_mut()
                         .record_category(kind, result.category);
                     input
-                        .type_select
+                        .type_select_mut()
                         .finish_category_navigation(kind, result.has_candidates);
                     assert_eq!(
-                        input.type_select.selection_scope_view().2,
+                        input.type_select().selection_scope_view().2,
                         None,
                         "{label}: category feedback supersedes P/T outcome"
                     );
@@ -748,7 +749,7 @@ fn replay_category_history(
                 category_steps += 1;
             }
             "combatant" => {
-                input.type_select.prepare_combatant_scope();
+                input.type_select_mut().prepare_combatant_scope();
                 let screen = boundary_screen_ids(&step["before"]);
                 let map: Vec<u64> =
                     serde_json::from_value(step["before"]["map_order"].clone()).unwrap();
@@ -759,7 +760,7 @@ fn replay_category_history(
                     &map,
                     input.selection_order(),
                     step["key_word"].as_u64().unwrap() & 0x100 == 0,
-                    input.type_select.across_map(),
+                    input.type_select().across_map(),
                 );
                 accepted_voice_requests = apply_history_selection(
                     &mut sim,
@@ -778,7 +779,7 @@ fn replay_category_history(
                     TypeSelectOutcome::Screen
                 };
                 input
-                    .type_select
+                    .type_select_mut()
                     .finish_combatant_selection(outcome, result.across_map);
             }
             "ordinary_select" | "ordinary_deselect" | "unselect_all" => {
@@ -799,7 +800,7 @@ fn replay_category_history(
                 );
             }
             "pointer_expiry" => input
-                .category_navigation
+                .category_navigation_mut()
                 .pointer_expired(step["id"].as_u64().unwrap()),
             "supply_veterancy_raw_bits" => {
                 sim.entity_mut_for_test(step["id"].as_u64().unwrap())
@@ -852,13 +853,13 @@ fn replay_category_history(
                     entity.seldom.slave.cargo().to_vec(),
                 );
             }
-            "reset_selection_mode" => input.type_select.note_successful_selection_mutation(false),
+            "reset_selection_mode" => input.type_select_mut().note_successful_selection_mutation(false),
             "object_detach_all" | "object_conceal" => {
                 // Supply the executed native lifecycle boundary, then test the
                 // shared navigation leaf and its next command. Actual Rust
                 // broadcast/frame-output/app consumption is covered separately.
                 let id = step["id"].as_u64().unwrap();
-                input.category_navigation.pointer_expired(id);
+                input.category_navigation_mut().pointer_expired(id);
                 accepted_voice_requests = apply_history_selection(
                     &mut sim,
                     &rules,
@@ -897,7 +898,7 @@ fn replay_category_history(
                 // claim; subsequent Y snapshots are derived by the actual owner.
                 input.replace_selection_order(boundary_ids(step), false);
                 input.set_follow_target(serde_json::from_value(step["follow"].clone()).unwrap());
-                input.type_select = boundary_mode(step);
+                *input.type_select_mut() = boundary_mode(step);
                 for actor in &history.inputs.actors {
                     sim.entity_mut_for_test(actor.id)
                         .unwrap()
@@ -1130,7 +1131,7 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
             let (mut sim, rules) = fixture(&history.inputs, &history.selected);
             let mut input = crate::app::input::state::MatchInputState::new(Default::default());
             input.replace_selection_order(history.selected.clone(), pending);
-            input.type_select = boundary_mode(&history.steps[0]["before"]);
+            *input.type_select_mut() = boundary_mode(&history.steps[0]["before"]);
             // Supply the executed native lifecycle boundary, not a second
             // Detach/Conceal implementation. The separate phase regression
             // executes Rust's actual Destroy owner and command transport.
@@ -1169,17 +1170,17 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
                 "{label}: consumed transport"
             );
             assert_eq!(
-                input.type_select.selection_scope_view().0,
+                input.type_select().selection_scope_view().0,
                 "combatant",
                 "{label}: Deselect/expiry retain mode1"
             );
             assert_eq!(
-                input.type_select.across_map(),
+                input.type_select().across_map(),
                 cleanup["across_map"].as_bool().unwrap(),
                 "{label}: cleanup retains map scope"
             );
             let screen: Vec<u64> = serde_json::from_value(cleanup["screen_order"].clone()).unwrap();
-            input.type_select.prepare_combatant_scope();
+            input.type_select_mut().prepare_combatant_scope();
             let result = combatant_selection(
                 &sim,
                 &rules,
@@ -1187,7 +1188,7 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
                 &native_map,
                 input.selection_order(),
                 true,
-                input.type_select.across_map(),
+                input.type_select().across_map(),
             );
             let effects = resolve_selection_mutation(
                 &sim,
@@ -1258,7 +1259,7 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
     for queued_selection in [false, true] {
         let (mut sim, rules) = fixture(&history.inputs, &[]);
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        input.type_select = boundary_mode(&history.steps[0]["before"]);
+        *input.type_select_mut() = boundary_mode(&history.steps[0]["before"]);
         input.replace_selection_order(history.selected.clone(), true);
         let actor = sim.entity_mut_for_test(20).unwrap();
         actor.lifecycle.set_in_limbo_for_test(true);
@@ -1278,8 +1279,8 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
             input.selection_order(),
             if queued_selection { vec![20] } else { vec![] }
         );
-        assert_eq!(input.type_select.selection_scope_view().0, "combatant");
-        assert!(input.type_select.across_map());
+        assert_eq!(input.type_select().selection_scope_view().0, "combatant");
+        assert!(input.type_select().across_map());
         assert_eq!(
             sim.pending_command_snapshot().len(),
             1,
@@ -1297,8 +1298,8 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
         reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
         assert!(!input.selection_order_pending());
         assert!(input.selection_order().is_empty());
-        assert_eq!(input.type_select.selection_scope_view().0, "combatant");
-        assert!(input.type_select.across_map());
+        assert_eq!(input.type_select().selection_scope_view().0, "combatant");
+        assert!(input.type_select().across_map());
     }
 }
 

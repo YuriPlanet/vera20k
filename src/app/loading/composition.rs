@@ -24,14 +24,14 @@ const START_INDICATOR_SIZE: i64 = 4;
 /// The one screen width that selects the narrow loading art. gamemd compares for
 /// equality here, not against a threshold, and the same comparison picks the
 /// narrow art size, the narrow text table and the narrow progress-row origin.
-pub(crate) const NARROW_LOADING_SCREEN_WIDTH: u32 = 640;
+pub const NARROW_LOADING_SCREEN_WIDTH: u32 = 640;
 const NARROW_ART_SIZE: [i32; 2] = [640, 480];
 const WIDE_ART_SIZE: [i32; 2] = [800, 600];
 
 /// Skirmish mode whose briefing block sits lower on the loading screen.
 
 /// Loading-art viewport size for the current screen width.
-pub(crate) const fn loading_art_viewport_size(render_width: u32) -> [i32; 2] {
+pub const fn loading_art_viewport_size(render_width: u32) -> [i32; 2] {
     if render_width == NARROW_LOADING_SCREEN_WIDTH {
         NARROW_ART_SIZE
     } else {
@@ -43,7 +43,7 @@ pub(crate) const fn loading_art_viewport_size(render_width: u32) -> [i32; 2] {
 /// the window and draws it 1:1; a window the shell family fits instead scales the
 /// authored dialog to fit it, centred, so every authored rect maps through this
 /// scale. `RETAIL_SCALE` leaves every path exactly as gamemd has it.
-pub(crate) fn loading_screen_scale(fill_window: bool, render_size: [u32; 2]) -> ShellScale {
+pub fn loading_screen_scale(fill_window: bool, render_size: [u32; 2]) -> ShellScale {
     if fill_window {
         crate::ui::shell::geom::shell_scale(render_size[0] as i32, render_size[1] as i32)
     } else {
@@ -55,7 +55,7 @@ pub(crate) fn loading_screen_scale(fill_window: bool, render_size: [u32; 2]) -> 
 /// dialog a scaled page grows into the window. Every layer's geometry — the
 /// narrow/wide art branch, the centered origin and each rect — is computed from
 /// this size first, then mapped through the scale, so the two paths cannot drift.
-pub(crate) fn loading_authored_size(render_size: [u32; 2], scale: ShellScale) -> [u32; 2] {
+pub fn loading_authored_size(render_size: [u32; 2], scale: ShellScale) -> [u32; 2] {
     if scale.is_unscaled() {
         render_size
     } else {
@@ -70,7 +70,7 @@ pub(crate) fn loading_authored_size(render_size: [u32; 2], scale: ShellScale) ->
 /// background art, the progress row and all four text layers read it back from
 /// there. Deriving all three from this one helper is what keeps them from
 /// drifting apart when the window is not exactly the art size.
-pub(crate) const fn loading_base_origin(render_size: [u32; 2]) -> [i32; 2] {
+pub const fn loading_base_origin(render_size: [u32; 2]) -> [i32; 2] {
     let [width, height] = render_size;
     let art = loading_art_viewport_size(width);
     [(width as i32 - art[0]) / 2, (height as i32 - art[1]) / 2]
@@ -78,7 +78,7 @@ pub(crate) const fn loading_base_origin(render_size: [u32; 2]) -> [i32; 2] {
 
 /// Native loading-preview destination rectangle, in `(x, y, width, height)` order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MmpbRegionRect {
+pub struct MmpbRegionRect {
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -97,14 +97,14 @@ impl MmpbRegionRect {
 
     /// The region a stretched page draws its preview into: the native rect grown
     /// by the layout's scale. Identity on the retail mapping.
-    pub(crate) fn scaled(self, scale: ShellScale) -> Self {
+    pub fn scaled(self, scale: ShellScale) -> Self {
         let rect = scale.scale_rect(RectPx::new(self.x, self.y, self.width, self.height));
         Self::new(rect.x, rect.y, rect.w, rect.h)
     }
 }
 
 /// Select the exact native width-equality branch for the loading preview.
-pub(crate) const fn mmpb_region_rect(render_width: u32) -> MmpbRegionRect {
+pub const fn mmpb_region_rect(render_width: u32) -> MmpbRegionRect {
     match render_width {
         800 => MmpbRegionRect::new(499, 379, 216, 166),
         1024 => MmpbRegionRect::new(570, 424, 300, 260),
@@ -114,14 +114,14 @@ pub(crate) const fn mmpb_region_rect(render_width: u32) -> MmpbRegionRect {
 
 /// Integer-projected playfield coordinate used by the loading marker helper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ProjectedPoint {
+pub struct ProjectedPoint {
     pub x: i32,
     pub y: i32,
 }
 
 /// Minimum and extent values in projected loading-marker coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ProjectedPlayfieldBounds {
+pub struct ProjectedPlayfieldBounds {
     pub min_x: i32,
     pub min_y: i32,
     pub extent_x: i32,
@@ -130,7 +130,7 @@ pub(crate) struct ProjectedPlayfieldBounds {
 
 /// Result of the native scale-1000 aspect fit inside an `mmpb` region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PreviewAspectFit {
+pub struct PreviewAspectFit {
     pub scale_1000: i32,
     pub width: i32,
     pub height: i32,
@@ -140,7 +140,7 @@ pub(crate) struct PreviewAspectFit {
 
 /// Colored-marker anchor before ordinary destination-surface clipping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MmpbMarkerAnchor {
+pub struct MmpbMarkerAnchor {
     pub local_x: i32,
     pub local_y: i32,
     pub screen_x: i32,
@@ -149,7 +149,7 @@ pub(crate) struct MmpbMarkerAnchor {
 
 /// App-owned participant identity; deliberately separate from waypoint order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum LoadingParticipantId {
+pub enum LoadingParticipantId {
     Local,
     Human(usize),
     Opponent(usize),
@@ -157,7 +157,7 @@ pub(crate) enum LoadingParticipantId {
 
 /// Final Rust launch ownership for one original start waypoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LoadingStartAssignment {
+pub struct LoadingStartAssignment {
     pub start_index: u32,
     pub participant: LoadingParticipantId,
     /// Launch color priority, resolved later through the existing house-ramp path.
@@ -166,7 +166,7 @@ pub(crate) struct LoadingStartAssignment {
 
 /// One `mmpb.shp` record retaining start, participant, and color identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MmpbMarkerRecord {
+pub struct MmpbMarkerRecord {
     pub start_index: u32,
     pub waypoint: Waypoint,
     pub participant: LoadingParticipantId,
@@ -176,7 +176,7 @@ pub(crate) struct MmpbMarkerRecord {
 
 /// Decorated source preview plus the exact destination fit used by rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PreparedLoadingPreview {
+pub struct PreparedLoadingPreview {
     pub image: DecodedPreview,
     pub region: MmpbRegionRect,
     pub fit: PreviewAspectFit,
@@ -184,16 +184,16 @@ pub(crate) struct PreparedLoadingPreview {
 
 /// Owned CSF labels selected from stock literals or the retained Country.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LoadingCountryTextKeys {
+pub struct LoadingCountryTextKeys {
     pub country_name: String,
     pub special_unit: String,
     pub load_brief: String,
 }
 
-pub(crate) const LOADING_TEXT_KEY: &str = "GUI:LoadingEx";
+pub const LOADING_TEXT_KEY: &str = "GUI:LoadingEx";
 
 /// Resolve the verified country-dependent key row without inventing fallback text.
-pub(crate) fn loading_country_text_keys(country: LaunchCountry) -> Option<LoadingCountryTextKeys> {
+pub fn loading_country_text_keys(country: LaunchCountry) -> Option<LoadingCountryTextKeys> {
     crate::rules::country_loading::stock_country_loading(usize::from(country.raw_index())).map(
         |row| {
             let [name, special, brief] = row.labels();
@@ -208,7 +208,7 @@ pub(crate) fn loading_country_text_keys(country: LaunchCountry) -> Option<Loadin
 
 /// Localized strings retained by the immutable loading composition.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LocalizedLoadingTextSnapshot {
+pub struct LocalizedLoadingTextSnapshot {
     pub keys: Option<LoadingCountryTextKeys>,
     pub country_name: Option<String>,
     pub special_unit: Option<String>,
@@ -229,7 +229,7 @@ impl LocalizedLoadingTextSnapshot {
 }
 
 /// Resolve the four mode-5 loading strings, omitting each independently when absent.
-pub(crate) fn localize_loading_text(
+pub fn localize_loading_text(
     csf: &CsfFile,
     country: LaunchCountry,
 ) -> LocalizedLoadingTextSnapshot {
@@ -255,7 +255,7 @@ fn localize_country_keys(
 
 /// Logical rectangles for the four verified post-marker text layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LoadingTextRects {
+pub struct LoadingTextRects {
     pub country_name: RectPx,
     pub special_unit: RectPx,
     pub load_brief: RectPx,
@@ -268,7 +268,7 @@ pub(crate) struct LoadingTextRects {
 /// branch collapses to the same values as the plain branch at exactly 640 wide.
 /// The tables are authored numbers, so a stretched page maps them through its
 /// scale after the offset, keeping the copy on the art it labels.
-pub(crate) fn loading_text_rects(
+pub fn loading_text_rects(
     render_size: [u32; 2],
     mode: &SkirmishLaunchMode,
     scale: ShellScale,
@@ -303,7 +303,7 @@ pub(crate) fn loading_text_rects(
 
 /// Explicit player-visible ordering shared by first-frame and progress repaints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LoadingCompositionLayer {
+pub enum LoadingCompositionLayer {
     Background,
     PreviewWithBlackStartIndicators,
     AssignedMmpbMarkers,
@@ -322,7 +322,7 @@ pub(crate) enum LoadingCompositionLayer {
 
 /// Immutable CPU-side input for every selected-map loading presentation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LoadingCompositionSnapshot {
+pub struct LoadingCompositionSnapshot {
     /// The mapping [`Self::text_rects`] and the preview region were placed in, so
     /// the paint path scales the art it draws beside them the same way.
     pub scale: ShellScale,
@@ -336,7 +336,7 @@ pub(crate) struct LoadingCompositionSnapshot {
 impl LoadingCompositionSnapshot {
     /// Ares553820/553B3B/553E54 use the actual retained Country label records,
     /// keeping the shared localization, special uppercase and layout owners.
-    pub(crate) fn bind_country_loading(
+    pub fn bind_country_loading(
         &mut self,
         loading: &crate::rules::country_loading::AresCountryLoading,
         csf: Option<&CsfFile>,
@@ -364,7 +364,7 @@ impl LoadingCompositionSnapshot {
 }
 
 /// Build a complete selected-map snapshot after the map's initial parse.
-pub(crate) fn build_loading_composition(
+pub fn build_loading_composition(
     map: &MapFile,
     session: &SkirmishLaunchSession,
     csf: Option<&CsfFile>,
@@ -414,7 +414,7 @@ pub(crate) fn build_loading_composition(
 /// bounds, but its waypoint table does not replace that earlier active copy.
 /// Rust's optional setup preview below is presentation fallback only; it never
 /// enters map loading or start assignment.
-pub(crate) fn build_random_map_loading_composition(
+pub fn build_random_map_loading_composition(
     session: &SkirmishLaunchSession,
     csf: Option<&CsfFile>,
     render_size: [u32; 2],
@@ -485,7 +485,7 @@ fn finish_loading_composition(
 }
 
 /// Project one signed-16-bit map cell through the verified loading coordinate path.
-pub(crate) fn project_waypoint(waypoint: Waypoint) -> ProjectedPoint {
+pub fn project_waypoint(waypoint: Waypoint) -> ProjectedPoint {
     project_cell(waypoint.rx, waypoint.ry)
 }
 
@@ -508,7 +508,7 @@ fn project_cell(rx: u16, ry: u16) -> ProjectedPoint {
 /// cell through `MapClass::IsCellInPlayfield @ 0x00578460` with mode `0`
 /// before updating its projected bounds. Size-diamond filler therefore cannot
 /// move ordinary or retained-RMG loading markers.
-pub(crate) fn projected_playfield_bounds(map: &MapFile) -> Option<ProjectedPlayfieldBounds> {
+pub fn projected_playfield_bounds(map: &MapFile) -> Option<ProjectedPlayfieldBounds> {
     let playfield = PlayfieldBounds::from_map_header(&map.header);
     let mut points = map
         .cells
@@ -540,7 +540,7 @@ pub(crate) fn projected_playfield_bounds(map: &MapFile) -> Option<ProjectedPlayf
 /// RESIDUAL: native gates the bounds with `IsCellInPlayfield` mode 1
 /// (`0x0058B953`, level and slope aware); this reuses the compositor's mode-0
 /// bounds, which can differ by a unit at the playfield's edge.
-pub(crate) fn scenario_start_staging(
+pub fn scenario_start_staging(
     map: &MapFile,
     start_waypoints: &[(u8, u16, u16)],
 ) -> crate::map::preview::ScenarioStartStaging {
@@ -586,7 +586,7 @@ pub(crate) fn scenario_start_staging(
 /// map that declares 9–30 starts, or a random map staged for more than eight
 /// players, passes its larger start-slot count (the limit Gather uses), so
 /// every start gets its marker. Ordinary maps pass 8 and play as gamemd.
-pub(crate) fn native_loading_waypoint_prefix(
+pub fn native_loading_waypoint_prefix(
     waypoints: &HashMap<u32, Waypoint>,
     slot_limit: u32,
 ) -> Vec<Waypoint> {
@@ -599,7 +599,7 @@ pub(crate) fn native_loading_waypoint_prefix(
 }
 
 /// Compute the native scale-1000 fit, rejecting invalid/zero fitted dimensions.
-pub(crate) fn aspect_fit_preview(
+pub fn aspect_fit_preview(
     region: MmpbRegionRect,
     source_width: u32,
     source_height: u32,
@@ -628,7 +628,7 @@ pub(crate) fn aspect_fit_preview(
 }
 
 /// Preserve both integer-normalization stages and native `(-3,-2)` marker offset.
-pub(crate) fn mmpb_marker_anchor(
+pub fn mmpb_marker_anchor(
     point: ProjectedPoint,
     bounds: ProjectedPlayfieldBounds,
     region: MmpbRegionRect,
@@ -656,7 +656,7 @@ pub(crate) fn mmpb_marker_anchor(
 }
 
 /// Build markers by start lookup, never by zipping participant and waypoint lists.
-pub(crate) fn build_mmpb_marker_records(
+pub fn build_mmpb_marker_records(
     prefix: &[Waypoint],
     assignments: &[LoadingStartAssignment],
     bounds: ProjectedPlayfieldBounds,
@@ -688,7 +688,7 @@ pub(crate) fn build_mmpb_marker_records(
 /// same way; at zero this is the native burn.
 ///
 /// Returns the number of indicators that wrote at least one in-bounds pixel.
-pub(crate) fn burn_black_start_indicators(
+pub fn burn_black_start_indicators(
     preview: &mut DecodedPreview,
     prefix: &[Waypoint],
     bounds: ProjectedPlayfieldBounds,
@@ -809,7 +809,7 @@ fn composition_layers(
     layers
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 

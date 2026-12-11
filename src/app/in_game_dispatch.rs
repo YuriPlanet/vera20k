@@ -93,7 +93,7 @@ pub(crate) fn tactical_mouse(
                     crate::app::input::planning_mode::refuse_press_at_cursor(
                         platform,
                         renderer,
-                        &frontend.screen,
+                        frontend.chrome.screen(),
                         input,
                         &mut bus,
                         match_audio,
@@ -113,7 +113,7 @@ pub(crate) fn tactical_mouse(
                 let press_on_hover_node = crate::app::input::planning_mode::hover_node(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     &match_state.input,
                     &match_state.sim_runtime,
                     match_state.match_presentation.sidebar_layout_spec(),
@@ -133,7 +133,7 @@ pub(crate) fn tactical_mouse(
                 // It refuses to arm at all when the shared capture byte is
                 // already held, so a left press landing mid right-drag records
                 // only the physical button. See `TacticalMouseState`.
-                if !match_state.input.tactical_mouse.begin_left_press() {
+                if !match_state.input.tactical_mouse_mut().begin_left_press() {
                     return;
                 }
                 // LeftDown 0x004AC310 has no planning test, so a drag off the
@@ -164,9 +164,9 @@ pub(crate) fn tactical_mouse(
                         match_state.match_presentation.sidebar().gadgets(),
                     )
                     // VERA ferry: the armed click names the drop spot.
-                    || match_state.input.ferry.armed()
+                    || match_state.input.ferry().armed()
                     // VERA guard zone: the armed click names the area to guard.
-                    || match_state.input.guard_zone.armed()
+                    || match_state.input.guard_zone().armed()
                 {
                     return; // suppress selection drag while a targeting / repair / sell / power / beacon mode is active
                 }
@@ -175,10 +175,8 @@ pub(crate) fn tactical_mouse(
                 if begin_formation_line(match_state, rules_source, shell_rules) {
                     return;
                 }
-                match_state
-                    .input
-                    .selection_state
-                    .begin_drag(match_state.input.cursor_x(), match_state.input.cursor_y());
+                let (cx, cy) = match_state.input.cursor_position();
+                match_state.input.selection_state_mut().begin_drag(cx, cy);
             } else {
                 // Case 0x202 gates the whole release on the same shared capture
                 // byte and does NOT test which button set it. With the byte
@@ -187,8 +185,8 @@ pub(crate) fn tactical_mouse(
                 // holding it. See `TacticalMouseState::end_left_press`.
                 // VERA formation line: the drag ends with the button,
                 // whether or not the capture below is still held.
-                let formation = match_state.input.formation_line.finish();
-                if !match_state.input.tactical_mouse.end_left_press() {
+                let formation = match_state.input.formation_line_mut().finish();
+                if !match_state.input.tactical_mouse_mut().end_left_press() {
                     return;
                 }
                 // A drawn line or block orders the group; a line too short
@@ -244,7 +242,7 @@ pub(crate) fn tactical_mouse(
                 crate::app::input::planning_mode::right_press(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     &mut match_state.input,
                     &match_state.sim_runtime,
                     match_state.match_presentation.sidebar_layout_spec(),
@@ -259,11 +257,9 @@ pub(crate) fn tactical_mouse(
                 // records the pan anchor and takes the capture, and only does
                 // that when no other button already holds it. Everything the
                 // player sees happens on the release edge.
-                if match_state.input.tactical_mouse.press_may_arm() {
-                    match_state
-                        .input
-                        .tactical_mouse
-                        .begin_right_drag((match_state.input.cursor_x(), match_state.input.cursor_y()));
+                if match_state.input.tactical_mouse().press_may_arm() {
+                    let cursor = match_state.input.cursor_position();
+                    match_state.input.tactical_mouse_mut().begin_right_drag(cursor);
                 }
             } else {
                 // 0x0069338A: PlanMgr's release 0x0063AB00 precedes the
@@ -277,7 +273,7 @@ pub(crate) fn tactical_mouse(
                         match_state.sim_runtime.rules(),
                     ),
                 );
-                if let Some(is_click) = match_state.input.tactical_mouse.end_right_press() {
+                if let Some(is_click) = match_state.input.tactical_mouse_mut().end_right_press() {
                     // Dispatch a click only when the drag threshold was never
                     // crossed. A right drag that panned the map ends silently;
                     // the selection survives it.
@@ -297,9 +293,9 @@ pub(crate) fn tactical_mouse(
                         );
                     }
                     // The native release tears the band rectangle down too.
-                    match_state.input.selection_state.cancel_drag();
+                    match_state.input.selection_state_mut().cancel_drag();
                     // VERA formation line: and a line being drawn.
-                    match_state.input.formation_line.cancel();
+                    match_state.input.formation_line_mut().cancel();
                 }
             }
         }
@@ -316,7 +312,7 @@ fn begin_formation_line(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) -> bool {
-    if !match_state.input.formation_line.key_held() {
+    if !match_state.input.formation_line().key_held() {
         return false;
     }
     let selected = crate::app::input::context_order::formation_unit_count(
@@ -340,7 +336,7 @@ fn begin_formation_line(
     let block = match_state.input.hotkey_modifiers().shift_key();
     match_state
         .input
-        .formation_line
+        .formation_line_mut()
         .begin(world, selected, block);
     true
 }
@@ -576,7 +572,7 @@ fn tactical_left_up(
                 config,
                 &mut match_state.input,
                 match_state.match_presentation.effects().unit_motion().painted_anchors(),
-                match_state.sandbox_full_visibility,
+                match_state.control.sandbox_full_visibility(),
                 &mut match_state.sim_runtime,
                 &match_state.match_diagnostics,
                 match_state.live_network.as_ref(),
@@ -664,7 +660,7 @@ fn tactical_left_up(
         crate::app::input::planning_mode::connect_at_cursor(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             input,
             &mut bus,
             sidebar_layout_spec,
@@ -715,14 +711,14 @@ fn tactical_left_up(
     // Only an active band box owns a clamped tactical endpoint.
     // A pending press is still an ordinary click at the actual
     // release point, including after sticky capture routing.
-    let release_point = if match_state.input.selection_state.is_band_box_active() {
+    let release_point = if match_state.input.selection_state().is_band_box_active() {
         clamp_tactical_drag_endpoint(
             match_state.input.cursor_x(),
             match_state.input.cursor_y(),
             crate::app::input::camera::tactical_viewport_px(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             ),
@@ -732,7 +728,7 @@ fn tactical_left_up(
     };
     let mut action: SelectAction = match_state
         .input
-        .selection_state
+        .selection_state_mut()
         .end_drag(release_point.0, release_point.1);
     let band_release = matches!(action, SelectAction::BoxSelect(..));
     if band_release {
@@ -774,7 +770,7 @@ fn tactical_left_up(
             crate::app::presentation::instances::tactical_band_preflight_entity_encounter_order(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.presentation_view(),
                 settings,
             );
@@ -783,7 +779,7 @@ fn tactical_left_up(
             &match_state.input,
             &match_state.sim_runtime,
             Some(match_state.match_presentation.effects().unit_motion().painted_anchors()),
-            match_state.sandbox_full_visibility,
+            match_state.control.sandbox_full_visibility(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -832,7 +828,7 @@ fn tactical_left_up(
     // TypeSelect modifies only actions that already resolved as
     // selection/toggle. Ground move, attack, and every other
     // context action keep their ordinary priority while T is held.
-    let type_select_held = match_state.input.type_select.held();
+    let type_select_held = match_state.input.type_select().held();
     // A resolved context dispatch consumes the click even when its receiver
     // admits no command. A release that answered Select or 0 takes the pick
     // without Shift's toggle.
@@ -883,7 +879,7 @@ fn tactical_left_up(
             && !is_alt_held(&match_state.input)
             && match_state.input.queued_order_mode() == OrderMode::Move;
         let window_point = renderer
-            .tactical_zoom(&frontend.screen)
+            .tactical_zoom(frontend.chrome.screen())
             .map_or((sx, sy), |zoom| zoom.source_to_window(sx, sy));
         let admitted = ordinary && settings.right_click_orders();
         let now = dialogs.now();
@@ -939,7 +935,7 @@ fn tactical_left_up(
             crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.presentation_view(),
                 settings,
             );
@@ -955,7 +951,7 @@ fn tactical_left_up(
         );
         let map_order = map_entity_creation_order(sim.entities());
         let held_type_select = type_select_held;
-        let scope_order = if match_state.input.type_select.across_map() {
+        let scope_order = if match_state.input.type_select().across_map() {
             map_order.as_slice()
         } else {
             screen_order.as_slice()
@@ -977,7 +973,7 @@ fn tactical_left_up(
                     );
                 let world_x: f32 = sx / match_state.input.zoom_level() + match_state.input.camera_x();
                 let world_y: f32 = sy / match_state.input.zoom_level() + match_state.input.camera_y();
-                let fog_ref = if match_state.sandbox_full_visibility {
+                let fog_ref = if match_state.control.sandbox_full_visibility() {
                     None
                 } else {
                     Some(sim.fog())
@@ -1076,7 +1072,7 @@ fn tactical_left_up(
                 }
             }
             SelectAction::BoxSelect(min_x, min_y, max_x, max_y) => {
-                let fog_ref = if match_state.sandbox_full_visibility {
+                let fog_ref = if match_state.control.sandbox_full_visibility() {
                     None
                 } else {
                     Some((sim.fog(), sim.house_alliances().as_map()))
@@ -1248,13 +1244,13 @@ fn double_click_type_select(
     let screen_order = crate::app::presentation::instances::tactical_screen_entity_encounter_order(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         match_state.presentation_view(),
         settings,
     );
     let world_x = sx / match_state.input.zoom_level() + match_state.input.camera_x();
     let world_y = sy / match_state.input.zoom_level() + match_state.input.camera_y();
-    let fog = (!match_state.sandbox_full_visibility)
+    let fog = (!match_state.control.sandbox_full_visibility())
         .then_some((sim.fog(), sim.house_alliances().as_map()));
     compute_double_click_type_select_with_playfield(
         match_state.presented_world(config, rules, sim),
@@ -1315,7 +1311,7 @@ fn cancel_armed_pointer_mode(
         return true;
     }
     // VERA ferry / guard zone: an armed click is one more mode a right click ends.
-    match_state.input.ferry.disarm() || match_state.input.guard_zone.disarm()
+    match_state.input.ferry_mut().disarm() || match_state.input.guard_zone_mut().disarm()
 }
 
 fn handle_tactical_right_click(
@@ -1446,7 +1442,7 @@ pub(crate) fn minimap_mouse(
         (MouseButton::Left, true)
             if crate::touch_hud::active()
                 && match_state.input.cursor_from_touch()
-                && match_state.input.touch_mapper.drag_active() =>
+                && match_state.input.touch_mapper().drag_active() =>
         {
             if crate::app::input::radar::begin_order_press(
                 &mut match_state.input,
@@ -1470,7 +1466,7 @@ pub(crate) fn minimap_mouse(
                 || crate::app::input::radar::minimap_beacon_armed(
                     &match_state.input,
                     &match_state.sim_runtime,
-                    match_state.sandbox_full_visibility,
+                    match_state.control.sandbox_full_visibility(),
                     match_state.match_presentation.sidebar().gadgets(),
                     crate::app::shell_rules::active_rules(
                         rules_source,
@@ -1488,7 +1484,7 @@ pub(crate) fn minimap_mouse(
             if crate::app::input::radar::begin_context_press(
                 &mut match_state.input,
                 &match_state.sim_runtime,
-                match_state.sandbox_full_visibility,
+                match_state.control.sandbox_full_visibility(),
                 match_state.match_presentation.sidebar().gadgets(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -1533,7 +1529,7 @@ pub(crate) fn minimap_mouse(
             if let Some(click) = crate::app::input::radar::finish_order_press(
                 &mut match_state.input,
                 &match_state.sim_runtime,
-                match_state.sandbox_full_visibility,
+                match_state.control.sandbox_full_visibility(),
                 match_state.match_presentation.sidebar().gadgets(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -1585,7 +1581,7 @@ pub(crate) fn minimap_mouse(
             } else if let Some(click) = crate::app::input::radar::finish_order_press(
                 &mut match_state.input,
                 &match_state.sim_runtime,
-                match_state.sandbox_full_visibility,
+                match_state.control.sandbox_full_visibility(),
                 match_state.match_presentation.sidebar().gadgets(),
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -1904,7 +1900,7 @@ pub(crate) fn chrome_mouse_button(
     pressed: bool,
 ) -> ChromeRoute {
     let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     let frontend_view = frontend.presentation_view(match_state.session_mode());
     let step = chrome_input::route_mouse_button(
         platform,
@@ -1965,8 +1961,8 @@ pub(crate) fn chrome_mouse_button(
             );
             if let Some(sound) = post_sound {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    frontend.shell_route,
-                    &frontend.screen,
+                    frontend.chrome.shell_route(),
+                    frontend.chrome.screen(),
                 );
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
@@ -2058,7 +2054,7 @@ pub(crate) fn run_button_command(
     match command {
         ButtonCommand::Bar(id) => {
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             hotkeys::dispatch_command_bar(
                 platform,
                 config,
@@ -2130,7 +2126,7 @@ pub(crate) fn apply_mobile_hud_dispatch(
     dispatch: crate::app::mobile_hud::HudDispatch,
 ) -> Option<String> {
     let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     match dispatch {
         crate::app::mobile_hud::HudDispatch::Sidebar(action) => {
             apply_sidebar_action(
@@ -2309,8 +2305,8 @@ pub(crate) fn handle_options_hotkey(
     // Only Escape reaches a hotkey while paused, and the in-game menu takes
     // Escape whenever it is open, so the only pause seen here is the debug one.
     debug_assert!(!match_state.menus.is_open());
-    if match_state.debug_pause {
-        match_state.debug_pause = false;
+    if match_state.control.debug_pause() {
+        match_state.control.set_debug_pause(false);
         platform.frame_pacer.reset_for_immediate_frame();
         log::info!("Game resumed");
     } else {

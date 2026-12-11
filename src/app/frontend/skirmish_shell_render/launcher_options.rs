@@ -6,19 +6,21 @@
 
 use super::gui_paint::{ButtonArt, GuiStyle, SideButtons, paint_gui_styled};
 use super::{chrome::*, *};
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::frontend_owners::MainMenuOwner;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::ShellChromeOwner;
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
-use crate::app::types::ImeState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::input::menus_state::MatchMenusState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::app::types::ImeState;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -27,11 +29,12 @@ use crate::ui::main_menu_dialogs::options::OptionsDialogState;
 use crate::ui::main_menu_dialogs::options::shell::{Control, LauncherOptionsLayout};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
+use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::time::Instant;
 
 /// How the page's right-hand column buttons paint ([`paint_page`]).
 #[derive(Clone, Copy)]
-pub(crate) enum ColumnArt {
+pub enum ColumnArt {
     /// Not at all: a slide's column covers them, or the box has none.
     Hidden,
     /// On the launcher panel's art, the page that shows lit (612B70
@@ -48,7 +51,7 @@ pub(crate) enum ColumnArt {
 /// 3, MNBTTN centred on the control; the right-hand column's in `column`.
 /// Captions under `covered` are left out: a box draws all its art before its
 /// text, so that text would otherwise show through the list.
-pub(crate) fn paint_page(
+pub fn paint_page(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,
@@ -110,7 +113,7 @@ pub(crate) fn paint_page(
 
 /// Options' controls on another box's art: VERA's Esc menu shows a few of
 /// them. They paint in submission order, after the box and its buttons.
-pub(crate) fn paint_options_settings(
+pub fn paint_options_settings(
     draw: &mut crate::render::shell_paint::ModalDraw,
     ime: &ImeState,
     bit_font: &BitFont,
@@ -142,7 +145,7 @@ pub(crate) fn paint_options_settings(
 
 /// Shared mode1 launcher frame,60CF00 default background and621E90 composition.
 /// Resource-specific children (such as D5 warning71C) remain with their owner.
-pub(super) fn launcher_background_instances(
+pub fn launcher_background_instances(
     atlas: &SkirmishShellChromeAtlas,
     width: u32,
     height: u32,
@@ -174,7 +177,7 @@ pub(super) fn launcher_background_instances(
 
 /// A wide page's panel and lower strip, over the background the compositor
 /// draws first ([`wide_background`]).
-pub(super) fn wide_panel_instances(
+pub fn wide_panel_instances(
     atlas: &SkirmishShellChromeAtlas,
     common: &SkirmishShellLayout,
 ) -> Vec<SpriteInstance> {
@@ -186,7 +189,7 @@ pub(super) fn wide_panel_instances(
 
 /// Wide `page`'s entry in [`super::in_game_shell::ShellFrameOverlay`], on
 /// `common`'s panel.
-pub(super) fn wide_background(
+pub fn wide_background(
     page: WidePage,
     common: &SkirmishShellLayout,
 ) -> (WidePage, [RectPx; 2]) {
@@ -208,39 +211,39 @@ fn wide_options_instances(
     out
 }
 
-pub(crate) fn render_launcher_options<R>(
+pub fn render_launcher_options(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    exit_wave: Option<ShellFrameWave>,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    cursor_ctx: ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
-    use crate::app::frontend::shell_transition::ShellSlideKind;
     let now = Instant::now();
-    let category = frontend
-        .options_dialog
-        .as_ref()
+    let category = main_menu
+        .options_dialog()
         .expect("launcher active")
         .category();
     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
         platform,
         renderer,
-        &frontend.screen,
+        chrome.screen(),
         settings,
         category,
     );
-    if let Some(dialog) = frontend.options_dialog.as_mut() {
+    if let Some(dialog) = main_menu.options_dialog_mut() {
         dialog.shell_sync(&layout);
     }
     let scale = layout.scale;
@@ -248,13 +251,8 @@ pub(crate) fn render_launcher_options<R>(
     // pumps no messages until it ends: every child stays blank. The entry
     // slide suppresses the heading, status line, monitor and column buttons
     // (`0x00606800`); the left-side controls paint.
-    let exit_wave = crate::app::frontend::shell_transition::shell_exit_wave(
-        &frontend.shell_exit,
-        ShellSlideKind::Options,
-    )
-    .cloned();
     let leaving = exit_wave.is_some();
-    let wave = exit_wave.or_else(|| frontend.shell_first_paint_slide.clone());
+    let wave = exit_wave.or_else(|| chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
     // Like the sibling family pages, the monitor shows its current frame
     // with no timer while the entry slide runs.
@@ -264,39 +262,37 @@ pub(crate) fn render_launcher_options<R>(
     let monitor_frame = if leaving {
         None
     } else {
-        frontend.shell_monitor.paint(now, frames, !sliding)
+        chrome.monitor_mut().paint(now, frames, !sliding)
     };
     let (title, status_label) = if sliding {
         (None, None)
     } else {
-        let title_text = frontend
-            .options_dialog
-            .as_ref()
+        let title_text = main_menu
+            .options_dialog()
             .expect("launcher active")
             .shell_title_text()
             .to_owned();
         let title = crate::app::frontend::menu_page_render::paint_shell_page_title(
-            &mut frontend.shell_page_title,
+            chrome.page_title_mut(),
             &title_text,
             now,
         );
-        let status_text = frontend
-            .options_dialog
-            .as_ref()
+        let status_text = main_menu
+            .options_dialog()
             .and_then(|dialog| dialog.shell_status_help())
             .map(|key| strings.text(key))
             .unwrap_or_default();
         let status = crate::app::frontend::menu_page_render::paint_shell_status_line(
-            &mut frontend.shell_status_line,
+            chrome.status_line_mut(),
             status_text,
             layout.status_help,
         );
         (title, status)
     };
-    let dialog = frontend.options_dialog.as_ref().expect("launcher active");
+    let dialog = main_menu.options_dialog().expect("launcher active");
     let atlas = shell_art.skirmish_chrome().expect("launcher atlas");
-    let width = renderer.window_chrome_width(&frontend.screen);
-    let height = renderer.window_chrome_height(&frontend.screen);
+    let width = renderer.window_chrome_width(chrome.screen());
+    let height = renderer.window_chrome_height(chrome.screen());
     let wide_panel = layout
         .is_wide()
         .then(|| crate::ui::skirmish_shell::compute_layout_on(scale, width, height));
@@ -315,11 +311,7 @@ pub(crate) fn render_launcher_options<R>(
     }
     let mut texts = Vec::new();
     if let Some(wave) = wave.as_ref() {
-        let common = crate::ui::skirmish_shell::compute_layout_on(
-            scale,
-            renderer.window_chrome_width(&frontend.screen),
-            renderer.window_chrome_height(&frontend.screen),
-        );
+        let common = crate::ui::skirmish_shell::compute_layout_on(scale, width, height);
         push_slide_column(
             &mut instances,
             atlas,
@@ -341,9 +333,9 @@ pub(crate) fn render_launcher_options<R>(
         &platform.ime,
         &renderer.bit_font,
         shell_art,
-        frontend,
+        chrome.panel_statics_mut(),
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        rules,
         strings,
         [heading, status],
         scale,
@@ -362,11 +354,7 @@ pub(crate) fn render_launcher_options<R>(
             &renderer.bit_font,
             shell_art,
             dialogs,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            rules,
             strings,
             dialog,
             scale,
@@ -383,15 +371,15 @@ pub(crate) fn render_launcher_options<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        chrome.screen(),
+        None,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         super::in_game_shell::InGameShellFrame {
@@ -408,13 +396,13 @@ pub(crate) fn render_launcher_options<R>(
                 .map(|common| wide_background(WidePage::Options, &common)),
             ..Default::default()
         },
-        super::in_game_shell::ShellFrameCursor::Visible,
+        super::in_game_shell::ShellFrameCursor::Visible(cursor_ctx),
     )?;
     platform.window.request_redraw();
     Ok(())
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use crate::ui::main_menu_dialogs::options::{Zoom, zoom_label};
 

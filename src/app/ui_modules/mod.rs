@@ -297,7 +297,7 @@ pub struct UiModules {
     /// files show them ([`paint`]).
     pictures: crate::render::ui_pictures::UiPictures,
     /// The status templates over the battlefield ([`status`]).
-    pub(crate) status: status::ModuleStatus,
+    status: status::ModuleStatus,
     /// The decorations' revision the frames' local looks were last made
     /// from ([`publish_local_looks`]).
     published_looks: Option<u64>,
@@ -334,6 +334,11 @@ impl UiModules {
     pub fn forget_art(&mut self) {
         self.art = Default::default();
         self.pictures.forget();
+    }
+
+    /// Native status families hidden by loaded module status templates.
+    pub(crate) fn status_hidden(&self) -> u8 {
+        self.status.hidden()
     }
 
     /// What a module's `ItemTooltips` on cameo grid `grid` adds to type
@@ -1188,7 +1193,7 @@ pub fn key_unused(
 /// match's start and whenever the player rebinds (game hotkeys win, RFC 10).
 pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputState) {
     if let Some(ui) = ui_modules.as_mut() {
-        ui.local.set_game_keys(input.hotkey_bindings.bound_keys());
+        ui.local.set_game_keys(input.hotkey_bindings().bound_keys());
     }
 }
 

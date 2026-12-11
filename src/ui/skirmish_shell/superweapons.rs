@@ -360,7 +360,7 @@ pub fn pointer(
     y: i32,
 ) -> (Vec<PageCue>, bool) {
     let (mut cues, mut close) = (Vec::new(), false);
-    let Some(open) = state.superweapons.as_mut() else {
+    let Some(open) = state.superweapons_mut() else {
         return (cues, close);
     };
     if sync(controller, open, layout).is_none() {
@@ -399,7 +399,7 @@ pub fn key(
     layout: &SuperweaponLayout,
     key: vera20k_gui::Key,
 ) -> bool {
-    let Some(open) = state.superweapons.as_ref() else {
+    let Some(open) = state.superweapons() else {
         return false;
     };
     if sync(controller, open, layout).is_none() {
@@ -473,10 +473,8 @@ mod tests {
         let layout = SuperweaponLayout::over(&crate::ui::skirmish_shell::compute_layout(800, 600));
         let mut page = SuperweaponPage::new(&entries(), &BTreeMap::new(), 2);
         page.set(0, 6);
-        let mut state = SkirmishShellState {
-            superweapons: Some(SuperweaponBox::new(page)),
-            ..Default::default()
-        };
+        let mut state = SkirmishShellState::default();
+        state.set_superweapons(Some(SuperweaponBox::new(page)));
         let mut controller = DialogController::default();
         let at = |state: &mut SkirmishShellState,
                   controller: &mut DialogController,
@@ -488,7 +486,7 @@ mod tests {
         at(&mut state, &mut controller, Pointer::Move, rx, ry);
         at(&mut state, &mut controller, Pointer::Down, rx, ry);
         at(&mut state, &mut controller, Pointer::Up, rx, ry);
-        let open = state.superweapons.as_ref().unwrap();
+        let open = state.superweapons().unwrap();
         assert_eq!(open.page().rows().len(), 2);
         assert!(open.page().values().is_empty());
         let (bx, by) = centre(layout.back);

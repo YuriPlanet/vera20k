@@ -133,7 +133,15 @@ impl RulesPassProcessor {
                     .read_ini(&raw, fixed_art, ObjectImageKind::Ordinary, theater);
                 // Phobos ArtImageSwap names a TechnoType's visuals from its
                 // own ART `Image=` while its flags stay on that section.
-                if art_image_swap && phobos_art_image_swap && family != RulesTypeFamily::Building {
+                // ReplaceImageAircraft (hooks 0x41CD54/0x41CE7E) runs only
+                // when `Voxel=` is set; a non-voxel aircraft keeps its rules
+                // image, unlike an Infantry or Unit, which also swaps SHP.
+                let art_image_swap_family = match family {
+                    RulesTypeFamily::Infantry | RulesTypeFamily::Vehicle => true,
+                    RulesTypeFamily::Aircraft => member.object_image.voxel(),
+                    _ => false,
+                };
+                if art_image_swap && phobos_art_image_swap && art_image_swap_family {
                     member.object_image.apply_phobos_art_image_swap(fixed_art);
                 }
                 // TechnoRead7157B5..715825 loads current Image.SHP once

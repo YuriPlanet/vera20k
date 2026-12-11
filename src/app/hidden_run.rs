@@ -126,7 +126,7 @@ impl HiddenRun {
             Self::Picture(session) => session.drive_before_render(
                 &state.platform,
                 &state.renderer,
-                &state.frontend.screen,
+                state.frontend.chrome.screen(),
                 &mut state.match_state,
                 &state.settings,
             ),

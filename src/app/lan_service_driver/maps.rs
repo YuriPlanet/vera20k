@@ -9,7 +9,7 @@ use crate::app::AppState;
 use crate::app::lan_service::LanService;
 use crate::app::lan_service::maps::{MapPumpAction, Transfers};
 use crate::app::match_protocol::maps::GeneratedMapManifest;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_network_setup as setup;
 use crate::app::shell_network_setup::maps as shared;
 use crate::map::source::TransferResource;
@@ -159,8 +159,8 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
                 // through ProcessAssets before K1/Ready acknowledges the host identity.
                 super::verify_setup_agreement(state)?;
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 setup::accept_network_map_source(
                     &state.renderer,

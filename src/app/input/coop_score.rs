@@ -30,9 +30,9 @@ pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> CoopScoreLayout {
 /// BC6 owns the result screen while its page is open.
 pub(crate) fn active(frontend: &FrontendState) -> bool {
     matches!(
-        frontend.screen,
+        frontend.chrome.screen(),
         crate::app::GameScreen::MissionResult { .. }
-    ) && frontend.coop_score_page.is_some()
+    ) && frontend.scores.coop_score_page().is_some()
 }
 
 /// BC6's page is the active dialog, its nodes on `layout` and the round:
@@ -50,7 +50,7 @@ fn sync(
     layout: &CoopScoreLayout,
 ) {
     let view = crate::app::cooperative_round::view(frontend, match_state, rules, strings);
-    let page = frontend.coop_score_page.as_ref();
+    let page = frontend.scores.coop_score_page();
     let can_continue = page.is_some_and(|page| page.model.can_continue);
     let enabled = [CONTINUE, QUIT].map(|id| (id, enabled_in(view.as_ref(), page, id)));
     let rows = page.map_or(0, |page| page.ui.chat.lines.len());
@@ -187,7 +187,7 @@ fn enabled(
     id: u16,
 ) -> bool {
     let view = crate::app::cooperative_round::view(frontend, match_state, rules, strings);
-    enabled_in(view.as_ref(), frontend.coop_score_page.as_ref(), id)
+    enabled_in(view.as_ref(), frontend.scores.coop_score_page(), id)
 }
 
 /// [`enabled`] on the round's `view`.
@@ -225,14 +225,14 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
 }
 
 pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
-    if state.frontend.coop_score_page.is_none() {
+    if state.frontend.scores.coop_score_page().is_none() {
         return;
     }
     let layout = layout(&state.renderer.gpu, state.shell_layout.wide());
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -282,7 +282,7 @@ fn pointer(
     let (x, y) = match_state.input.cursor_px();
     let event = crate::app::input::dialog_page::event_at(x, y, down);
     dialogs.on_input(event);
-    let events = App::shell_page_events(dialogs, sounds, false);
+    let events = crate::app::shell_main_menu::shell_page_events(dialogs, sounds, false);
     events.into_iter().rev().find_map(|event| match event {
         PageEvent::Activated(id) => Some(id),
         _ => None,
@@ -321,8 +321,8 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -334,7 +334,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
         &state.strings,
     )
     .is_none()
-        || state.frontend.coop_score_page.is_none()
+        || state.frontend.scores.coop_score_page().is_none()
     {
         return;
     }
@@ -342,8 +342,8 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     let controller = &state.dialogs;
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -361,8 +361,8 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     let mut sounds = UiSounds::default();
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -381,8 +381,8 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),

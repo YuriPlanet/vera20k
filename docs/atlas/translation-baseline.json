@@ -512,6 +512,11 @@
       "sourceHash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
       "translationHash": "eefbd10cf85fbabd8fb47f3a707332a15139d98786fe0d07846af40fa889cbbb"
     },
+    "de/phobos-art-image-swap.md": {
+      "source": "en/phobos-art-image-swap.md",
+      "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
+      "translationHash": "c50074ca1a911a4ec52cbfbe1081b76f5bcfaabd98ccbce5808197b5a6dc349c"
+    },
     "de/phobos-attach-effect.md": {
       "source": "en/phobos-attach-effect.md",
       "sourceHash": "82c06fbaa8b1eb1b9a58bb6bc19dacb0672c50f930dd1fe5053ccf339da508d6",
@@ -629,8 +634,8 @@
     },
     "de/phobos-projectile-gravity.md": {
       "source": "en/phobos-projectile-gravity.md",
-      "sourceHash": "44ec436c70dc179c685ff9250ba0a6b9c4faed9be7eb11c1fc2064906ef997b0",
-      "translationHash": "809c9ed35026d7e19083618e6bec1f98f63d765c28f52f47c0c7c515932383ff"
+      "sourceHash": "ad556cedb79774eeb22560369a9f5abc6de17adf517c364a47f0ee7a32aea7bd",
+      "translationHash": "7e2a0df4a2a2845c730a737389d89d45bc5475eb62b45a939978b31db991d203"
     },
     "de/phobos-prone-speed.md": {
       "source": "en/phobos-prone-speed.md",
@@ -684,8 +689,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "dcc77dd1164b33bcaa3c1c5ac6d61d02690d5430b240656c054677543e911f55",
-      "translationHash": "ca947c8b83f8890e7370ae4dace457ac79de0e3affc747ece2051e157911693d"
+      "sourceHash": "136bc0179ad9c509acde008296c0747226fb61a309c476a60f355072b19a6c76",
+      "translationHash": "12f34c4cda982b15f20d89c7453e31b9711ef8028ccaf02ad5e1aa6971912039"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1402,6 +1407,11 @@
       "sourceHash": "7168e55c692d93fe542b79ba90b24700be930e90b059641ab5f84cc3623ae379",
       "translationHash": "599dd222aff64eff96fb1ea8a2bcce3017d183e54024ba0d99db91bf85dd9732"
     },
+    "zh-CN/phobos-art-image-swap.md": {
+      "source": "en/phobos-art-image-swap.md",
+      "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
+      "translationHash": "d2c046cd6d0db22995965b1b6dc630f044761ed86684bf3ccb1454fdc26fb664"
+    },
     "zh-CN/phobos-allow-damage-on-self.md": {
       "source": "en/phobos-allow-damage-on-self.md",
       "sourceHash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
@@ -1524,8 +1534,8 @@
     },
     "zh-CN/phobos-projectile-gravity.md": {
       "source": "en/phobos-projectile-gravity.md",
-      "sourceHash": "44ec436c70dc179c685ff9250ba0a6b9c4faed9be7eb11c1fc2064906ef997b0",
-      "translationHash": "6faa1833bfcadabd56a5930b4b8207b9e9a51788bfa46989c2b1a87b330e1611"
+      "sourceHash": "ad556cedb79774eeb22560369a9f5abc6de17adf517c364a47f0ee7a32aea7bd",
+      "translationHash": "9cdaa41baabbfbcc9b57367273b7fa41d5bba02084a0cb62bd9d9a2fb0d07932"
     },
     "zh-CN/phobos-prone-speed.md": {
       "source": "en/phobos-prone-speed.md",
@@ -1579,8 +1589,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "dcc77dd1164b33bcaa3c1c5ac6d61d02690d5430b240656c054677543e911f55",
-      "translationHash": "95ce07abcfd55c14fcfd68f1c07eeba435f74a79c238d28960cf855a47da4815"
+      "sourceHash": "136bc0179ad9c509acde008296c0747226fb61a309c476a60f355072b19a6c76",
+      "translationHash": "1f24a9c8c74d7a1b72a2ac85effb7bb458f3a6b31db387c7b7b11e88b3896871"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",

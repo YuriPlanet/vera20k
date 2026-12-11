@@ -3509,7 +3509,6 @@ mod tests {
     /// Phobos `BulletClass_AI_ApplyGravity` (0x4671B9): a type `Gravity`
     /// replaces the Rules integer in flight, but a Floater shell still takes
     /// Rules x 0.5 from 0x48ACF0.
-    #[cfg(feature = "phobos")]
     #[test]
     fn phobos_type_gravity_drives_flight_except_for_a_floater() {
         use crate::util::native_x87::NativeF64Bits;
@@ -3527,6 +3526,24 @@ mod tests {
         };
         assert_eq!(fall(false), -12.0);
         assert_eq!(fall(true), -3.0);
+    }
+
+    /// A `Gravity=` the binary32 reader casts to infinity has no finite x87
+    /// representation in VERA, so every consumer keeps `[AudioVisual] Gravity=`
+    /// (and still halves it for a Floater), as `weapon_speed_tests` does for
+    /// the rules-time speed.
+    #[test]
+    fn non_finite_type_gravity_keeps_the_rules_value() {
+        use crate::util::native_x87::NativeF64Bits;
+        let infinity = Some(NativeF64Bits::from_bits(f64::INFINITY.to_bits()));
+        assert_eq!(
+            f64::from_bits(projectile_gravity(6, infinity, false).bits()),
+            6.0
+        );
+        assert_eq!(
+            f64::from_bits(projectile_gravity(6, infinity, true).bits()),
+            3.0
+        );
     }
 
     #[test]

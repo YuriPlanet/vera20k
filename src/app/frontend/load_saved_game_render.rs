@@ -6,20 +6,19 @@
 
 use anyhow::Result;
 
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state,
 };
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::{ShellChromeOwner, ShellSlideKind};
+use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::ButtonArt;
 use crate::app::frontend::skirmish_shell_render::{paint_saved_browser, push_saved_browser_box};
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
@@ -28,22 +27,23 @@ use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::slide::ShellFrameWave;
 use crate::ui::skirmish_shell::saved_seed_browser::BROWSER_DIALOG;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 /// Paint `0xB7`. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_load_saved_game_page<R>(
+pub fn render_load_saved_game_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    chrome: &mut ShellChromeOwner,
+    exit_wave: Option<&ShellFrameWave>,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    cursor_ctx: ShellCursorContext,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -63,18 +63,23 @@ pub(crate) fn render_load_saved_game_page<R>(
     );
     if let Some(browser) = saved_games.browser() {
         let heading = strings.text(browser.game_title_label().0);
-        frontend
-            .shell_page_title
+        chrome
+            .page_title_mut()
             .set_text(&heading, crate::util::time::Instant::now());
     }
+    let status_key =
+        crate::app::shell_load_saved_game::load_saved_game_status_key(saved_games.browser());
     let panel = page_panel_state(
         shell_art,
-        frontend,
+        chrome,
+        exit_wave,
         strings,
         ShellSlideKind::LoadSavedGame,
         false,
-        |_| crate::app::App::load_saved_game_status_key(saved_games.browser()),
+        status_key.as_deref(),
         layout.page.status_help,
+        None,
+        None,
     );
     let leaving = panel.leaving;
     let Some(browser) = saved_games.browser() else {
@@ -90,7 +95,7 @@ pub(crate) fn render_load_saved_game_page<R>(
     frame.wide = main_menu::wide_still_draws(
         renderer,
         shell_art,
-        frontend,
+        None,
         &layout.page,
         WidePage::LoadGame,
     );
@@ -114,7 +119,7 @@ pub(crate) fn render_load_saved_game_page<R>(
         &renderer.bit_font,
         shell_art,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        rules,
         strings,
         shell_art.skirmish_chrome(),
         &layout.browser,
@@ -129,11 +134,7 @@ pub(crate) fn render_load_saved_game_page<R>(
             &renderer.bit_font,
             shell_art,
             dialogs,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+            rules,
             strings,
             atlas,
             &layout.browser,
@@ -148,17 +149,13 @@ pub(crate) fn render_load_saved_game_page<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        chrome,
         dialogs,
-        shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        input,
+        match_presentation,
+        cursor_ctx,
+        rules,
         strings,
-        settings,
-        saved_games,
         encoder,
         destination,
         frame,

@@ -68,7 +68,7 @@ pub(super) fn forget_deleted_account(
 /// external launch (`external_launch`).
 pub(super) fn lobby_says_outdated(frontend: &mut FrontendState, external_launch: bool) {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    crate::app::updater::lobby_outdated(frontend, external_launch);
+    crate::app::updater::lobby_outdated(&mut frontend.updater, external_launch);
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     let _ = (frontend, external_launch);
 }
@@ -304,8 +304,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                     } else {
                         let rules = crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -331,8 +331,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             restore_accepted_options(state, &service);
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -397,8 +397,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             }
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         );
         poll_maps(
             &mut state.frontend,
@@ -438,8 +438,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         if service.spawned() {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             poll_spawned_exit(
                 &state.platform,
@@ -459,8 +459,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -561,7 +561,7 @@ fn show_problem_line(
     renderer: &RendererState,
 ) {
     let open = problem_chat_open(
-        frontend.shell_route,
+        frontend.chrome.shell_route(),
         frontend.multiplayer_setup.is_some(),
         quick_match::page_open(frontend.wol.as_ref()),
         frontend
@@ -612,8 +612,8 @@ pub(super) fn fail_start(state: &mut AppState, text: &str) {
         protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Idle);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),

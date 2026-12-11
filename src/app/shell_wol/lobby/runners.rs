@@ -24,7 +24,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_main_menu::ClientStep;
+use crate::app::online_steps::ClientStep;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
@@ -99,8 +99,8 @@ pub(in crate::app::shell_wol) fn open_runner(
         session.enter_network(crate::app::match_runtime::session::NetworkReturnContext::Wol);
     }
     super::leaf::free_art(&mut frontend.wol_art, crate::ui::wol_login::DIALOG);
-    frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::Wol);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     show_wait(frontend, dialogs, strings, "TXT_REQ_CHANLIST");
     request(
         frontend.wol.as_mut(),

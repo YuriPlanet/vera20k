@@ -12,12 +12,12 @@ impl WolCapture {
         frame: u32,
     ) -> Result<()> {
         ensure!(
-            state.frontend.main_menu_shell_error.is_none(),
+            state.frontend.main_menu.shell_error().is_none(),
             "WOL capture encountered the shell fallback"
         );
         if self.target.in_match()
             && self.phase == WolPhase::Loading
-            && state.frontend.screen == GameScreen::Loading
+            && *state.frontend.chrome.screen() == GameScreen::Loading
         {
             self.complete_peer_loading(&mut state.loading, &mut state.match_state.session, frame)?;
         }
@@ -33,8 +33,8 @@ impl WolCapture {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -616,8 +616,8 @@ impl WolCapture {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules(),
@@ -884,7 +884,7 @@ impl WolCapture {
             }
             WolPhase::Rejoin
                 if state.frontend.shell_exit.is_none()
-                    && state.frontend.shell_route == ShellRoute::WolLobby =>
+                    && state.frontend.chrome.shell_route() == ShellRoute::WolLobby =>
             {
                 let mut requests = self.requests(&mut state.frontend.wol, frame)?;
                 if requests.is_empty() {
@@ -940,7 +940,7 @@ impl WolCapture {
                 self.lobby_settled(state, frame)?;
             }
             WolPhase::Loading
-                if self.target.in_match() && state.frontend.screen == GameScreen::InGame =>
+                if self.target.in_match() && *state.frontend.chrome.screen() == GameScreen::InGame =>
             {
                 let sim = &state
                     .match_state
@@ -1139,7 +1139,7 @@ impl WolCapture {
                     return Ok(());
                 }
                 if self.target == WolTarget::AbortRelogin
-                    && state.frontend.shell_route == ShellRoute::Wol
+                    && state.frontend.chrome.shell_route() == ShellRoute::Wol
                     && state.frontend.shell_exit.is_none()
                 {
                     ensure!(
@@ -1155,7 +1155,7 @@ impl WolCapture {
                     self.phase = WolPhase::Custom;
                     return Ok(());
                 }
-                if state.frontend.shell_route == ShellRoute::WolLobby
+                if state.frontend.chrome.shell_route() == ShellRoute::WolLobby
                     && state.frontend.shell_exit.is_none()
                 {
                     ensure!(
@@ -1294,7 +1294,7 @@ impl WolCapture {
                     );
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         create.setting_label(create.limit),
                     );
@@ -1310,7 +1310,7 @@ impl WolCapture {
                     // Ranked game says when the lobby ranks the room's games.
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         create.ranked.context("Ranked game")?,
                     );
@@ -1343,7 +1343,7 @@ impl WolCapture {
                         player_row_rect(&state.renderer.gpu, state.frontend.wol.as_ref(), "Tanya")?;
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         row,
                     );
@@ -1389,7 +1389,7 @@ impl WolCapture {
                     );
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         card.message,
                     );
@@ -1427,7 +1427,7 @@ impl WolCapture {
                     let explained = label("VERA:SeasonHelp");
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         card.rows[season].1,
                     );
@@ -1652,8 +1652,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1679,8 +1679,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1705,8 +1705,8 @@ impl WolCapture {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen()
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules()
@@ -1755,8 +1755,8 @@ impl WolCapture {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen()
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules()
@@ -1769,8 +1769,8 @@ impl WolCapture {
                     );
                     let french = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
                         ),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
@@ -1786,8 +1786,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1884,8 +1884,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -1966,8 +1966,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2017,8 +2017,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2035,8 +2035,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2065,7 +2065,7 @@ impl WolCapture {
                         .context("Team A's box")?;
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         from,
                     );
@@ -2077,7 +2077,7 @@ impl WolCapture {
                     );
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         team_a,
                     );
@@ -2139,8 +2139,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2166,8 +2166,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2194,7 +2194,7 @@ impl WolCapture {
                     let thumb = popup.thumb().context("colour list thumb")?;
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         thumb,
                     );
@@ -2202,7 +2202,7 @@ impl WolCapture {
                     room_input::mouse(state, winit::event::MouseButton::Left, true);
                     set_window_pointer_to_rect_center(
                         &state.renderer,
-                        &state.frontend.screen,
+                        state.frontend.chrome.screen(),
                         &mut state.match_state.input,
                         popup.content(),
                     );
@@ -2225,8 +2225,8 @@ impl WolCapture {
                                 &state.match_state,
                                 crate::app::shell_rules::active_rules(
                                     crate::app::shell_rules::RulesSource::of(
-                                        state.frontend.shell_route,
-                                        &state.frontend.screen
+                                        state.frontend.chrome.shell_route(),
+                                        state.frontend.chrome.screen()
                                     ),
                                     &state.shell_rules,
                                     state.match_state.sim_runtime.rules()
@@ -2261,8 +2261,8 @@ impl WolCapture {
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen()
                                 ),
                                 &state.shell_rules,
                                 state.match_state.sim_runtime.rules()
@@ -2288,8 +2288,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2463,8 +2463,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2500,8 +2500,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),
@@ -2584,8 +2584,8 @@ impl WolCapture {
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
-                                state.frontend.shell_route,
-                                &state.frontend.screen,
+                                state.frontend.chrome.shell_route(),
+                                state.frontend.chrome.screen(),
                             ),
                             &state.shell_rules,
                             state.match_state.sim_runtime.rules(),

@@ -337,7 +337,7 @@ fn send(
                 Admitted::Refused
             };
         }
-        match_audio.quiet.expect(
+        match_audio.quiet_mut().expect(
             QuietSound::HouseEva {
                 owner,
                 event: PRIMARY_SELECTED_EVA,
@@ -359,7 +359,7 @@ pub fn hotkey_pressed(
     let Some(owner_name) = bus.local_owner() else {
         return;
     };
-    let mut rotation = std::mem::take(&mut input.primary_rotation);
+    let mut rotation = std::mem::take(input.primary_rotation_mut());
     let result = bus.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         let rules = &runtime.resources.rules;
@@ -388,7 +388,7 @@ pub fn hotkey_pressed(
         );
         rotating
     });
-    input.primary_rotation = rotation;
+    *input.primary_rotation_mut() = rotation;
     if let Some(rotating) = rotating {
         let mut ctx = bus.message_ctx();
         crate::app::input::messages::post_primary_rotation(&mut ctx, sounds, rotating);
@@ -404,13 +404,13 @@ pub fn frame_pass(
     live_network: Option<&LiveCommandSession>,
     match_audio: &mut MatchAudioState,
 ) {
-    if input.primary_rotation.groups.is_empty() {
+    if input.primary_rotation().groups.is_empty() {
         return;
     }
     let Some(owner_name) = sim_runtime.local_player_owner().map(str::to_owned) else {
         return;
     };
-    let mut rotation = std::mem::take(&mut input.primary_rotation);
+    let mut rotation = std::mem::take(input.primary_rotation_mut());
     let result = sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         let now = sim.session().tick();
@@ -434,7 +434,7 @@ pub fn frame_pass(
             now,
         );
     }
-    input.primary_rotation = rotation;
+    *input.primary_rotation_mut() = rotation;
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

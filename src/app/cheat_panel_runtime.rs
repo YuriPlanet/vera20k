@@ -156,8 +156,8 @@ fn sync_sim_and_drain(
         .is_some_and(|rt| rt.simulation.trainer_available());
     let show_panel = panel_admitted && trainer_ready;
     panel.set_admitted(show_panel);
-    if !show_panel && input.skirmish_spawn.take().is_some() {
-        input.tactical_mouse.release();
+    if !show_panel && input.skirmish_spawn_slot_mut().take().is_some() {
+        input.tactical_mouse_mut().release();
     }
 
     if show_panel && panel.has_pending_actions() {
@@ -262,7 +262,7 @@ pub(crate) fn service(
         .max(platform.window.scale_factor() as f32)
         .clamp(1.0, 2.0);
 
-    let active_spawn_prompt = input.skirmish_spawn.as_ref().map(|order| {
+    let active_spawn_prompt = input.skirmish_spawn().map(|order| {
         if let Some(target) = order.target_label() {
             format!(
                 "CLICK MAP: {}x {} -> {} (Right-click/Esc cancels)",
@@ -593,7 +593,7 @@ fn handle_input_action(
                 Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
                 None => format!("Click map to place {count}x {resolved}"),
             };
-            input.skirmish_spawn = Some(SpawnOrder::new_for_house(
+            *input.skirmish_spawn_slot_mut() = Some(SpawnOrder::new_for_house(
                 resolved,
                 count,
                 target_house,
@@ -602,8 +602,8 @@ fn handle_input_action(
             panel.set_status(status);
         }
         CheatPanelAction::CancelMapSpawn => {
-            if input.skirmish_spawn.take().is_some() {
-                input.tactical_mouse.release();
+            if input.skirmish_spawn_slot_mut().take().is_some() {
+                input.tactical_mouse_mut().release();
                 panel.set_status(tr("VERA:CheatSpawnCancelled"));
             }
         }
@@ -745,7 +745,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
                 None => format!("Click map to place {count}x {resolved}"),
             };
-            ctx.input.skirmish_spawn = Some(SpawnOrder::new_for_house(
+            *ctx.input.skirmish_spawn_slot_mut() = Some(SpawnOrder::new_for_house(
                 resolved,
                 count,
                 target_house,
@@ -798,8 +798,8 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             ctx.panel.set_status(status);
         }
         CheatPanelAction::CancelMapSpawn => {
-            if ctx.input.skirmish_spawn.take().is_some() {
-                ctx.input.tactical_mouse.release();
+            if ctx.input.skirmish_spawn_slot_mut().take().is_some() {
+                ctx.input.tactical_mouse_mut().release();
                 ctx.panel.set_status(tr("VERA:CheatSpawnCancelled"));
             }
         }
@@ -812,7 +812,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             if !ctx.spectator_map_view {
                 *ctx.sandbox_full_visibility = ctx.watching_whole_map;
             }
-            ctx.input.skirmish_spawn = None;
+            *ctx.input.skirmish_spawn_slot_mut() = None;
             ctx.panel.set_status("All cheat toggles reset to Off");
         }
     }
@@ -1291,7 +1291,7 @@ mod tests {
         assert!(!host.runtime().unwrap().simulation.trainer_modified());
 
         // Arm a map spawn, then revoke AllowCheats mid-match -> armed spawn clears immediately.
-        input.skirmish_spawn = Some(SpawnOrder::new("MTNK".to_owned(), 10));
+        *input.skirmish_spawn_slot_mut() = Some(SpawnOrder::new("MTNK".to_owned(), 10));
         profile.tick_box(
             crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
             false,
@@ -1309,6 +1309,6 @@ mod tests {
             false,
             false,
         ));
-        assert!(input.skirmish_spawn.is_none());
+        assert!(input.skirmish_spawn().is_none());
     }
 }

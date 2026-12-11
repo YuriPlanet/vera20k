@@ -11,8 +11,6 @@ use super::in_game_shell::{
     self, InGameShellFrame, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay,
 };
 use super::preview::{build_preview_surface_instance, ensure_map_preview_texture};
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
@@ -21,7 +19,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
@@ -34,7 +31,7 @@ use crate::ui::shell::geom::RectPx;
 /// SCRBK's place on the 800x600 page.
 const WIDE_SCORE_PLACE: RectPx = RectPx::new(0, 0, 632, 568);
 
-pub(crate) fn render_coop_score<R>(
+pub(crate) fn render_coop_score(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
@@ -43,21 +40,19 @@ pub(crate) fn render_coop_score<R>(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &mut Maps,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<bool> {
     // The match dropped this art when it started; nothing before BC6 need
     // have built it again.
-    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
+    if !crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
     }
@@ -81,12 +76,12 @@ pub(crate) fn render_coop_score<R>(
     let layout = crate::app::input::coop_score::layout(&renderer.gpu, shell_layout.wide());
     let scale = layout.page.scale;
     let (width, height) = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(frontend.chrome.screen()),
+        renderer.window_chrome_height(frontend.chrome.screen()),
     );
     let fills = crate::app::frontend::shell_layout::fills_window(&renderer.gpu);
     let (can_continue, map_index) = {
-        let model = &frontend.coop_score_page.as_ref().expect("view").model;
+        let model = &frontend.scores.coop_score_page().expect("view").model;
         (model.can_continue, model.map_index)
     };
     match map_index.filter(|_| can_continue) {
@@ -97,7 +92,9 @@ pub(crate) fn render_coop_score<R>(
                 config,
                 renderer,
                 shell_art,
-                frontend,
+                frontend.chrome.screen(),
+                &mut frontend.multiplayer_shell_runtime,
+                &frontend.mods,
                 maps,
                 process_assets,
                 settings,
@@ -114,7 +111,7 @@ pub(crate) fn render_coop_score<R>(
         .and_then(help_key)
         .map(|key| strings.label(key, ""))
         .unwrap_or_default();
-    let page = frontend.coop_score_page.as_ref().expect("view");
+    let page = frontend.scores.coop_score_page().expect("view");
     let model = &page.model;
     let ui = &page.ui;
     let atlas = shell_art.skirmish_chrome().expect("checked above");
@@ -136,7 +133,7 @@ pub(crate) fn render_coop_score<R>(
         &chrome_layout,
         super::draw_order::ShellDialogChromeProfile::SkirmishSetup0x102,
     );
-    let score_backdrop = frontend.campaign_score_art.as_ref().map(|scores| {
+    let score_backdrop = frontend.scores.campaign_score_art().map(|scores| {
         let (aw, ah) = if fills {
             (800, 600)
         } else {
@@ -334,19 +331,24 @@ pub(crate) fn render_coop_score<R>(
         art.extend(buttons.lane(Material::Controls).copied());
         texts.extend(buttons.texts);
     }
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     in_game_shell::render_shell_frame(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        frontend.chrome.screen(),
+        frontend.scores.campaign_score_art(),
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &match_state.sim_runtime,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        &match_state.menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -357,7 +359,7 @@ pub(crate) fn render_coop_score<R>(
         },
         ShellFrameArt::Launcher,
         overlay,
-        ShellFrameCursor::Visible,
+        ShellFrameCursor::Visible(cursor_ctx),
     )?;
     platform.window.request_redraw();
     Ok(true)

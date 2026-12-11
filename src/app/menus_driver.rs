@@ -67,7 +67,7 @@ pub(crate) fn in_game_pointer(
             let effects = crate::app::input::pause_menu::pointer(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &match_state.sim_runtime,
                 &match_state.input,
                 &mut match_state.match_presentation,
@@ -129,7 +129,7 @@ pub(crate) fn in_game_pointer(
             let outcomes = crate::app::input::abort::pointer(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &match_state.sim_runtime,
                 &match_state.input,
                 &mut match_state.match_presentation,
@@ -167,7 +167,7 @@ pub(crate) fn in_game_pointer(
             let outcomes = crate::app::input::surrender::pointer(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &match_state.input,
                 &mut match_state.match_presentation,
                 rules,
@@ -202,7 +202,7 @@ pub(crate) fn in_game_pointer(
             if crate::app::input::sound::pointer(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &match_state.sim_runtime,
                 &match_state.input,
                 &mut match_state.match_presentation,
@@ -239,14 +239,15 @@ pub(crate) fn in_game_pointer(
             let skirmish_map = (!mode.execution_topology().is_lockstep())
                 .then(|| {
                     crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(
-                        frontend, maps,
+                        &frontend.skirmish_shell_state,
+                        maps,
                     )
                 })
                 .flatten();
             let effect = crate::app::input::diplomacy::pointer(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &match_state.session,
                 &mut match_state.sim_runtime,
                 &match_state.input,
@@ -295,7 +296,7 @@ pub(crate) fn in_game_pointer(
             if crate::app::input::restate::pointer(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &match_state.sim_runtime,
                 &match_state.input,
                 &mut match_state.match_presentation,
@@ -387,7 +388,7 @@ pub(crate) fn apply_pause_menu_options_output(
         crate::app::input::pause_menu::refresh_options_page_after_language(
             match_state.match_presentation.in_game_options(),
             &mut match_state.menus,
-            frontend.shell_route,
+            frontend.chrome.shell_route(),
             strings,
         );
         if !output.refit {
@@ -518,7 +519,7 @@ pub(crate) fn apply_pause_menu_action(
                 platform,
                 renderer,
                 diag,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 scroll_text,
                 match_state.match_presentation.sidebar_layout_spec(),
                 &match_state.match_diagnostics,
@@ -770,7 +771,7 @@ pub(crate) fn open_diplomacy(
     if let Some(next) = crate::app::input::diplomacy::open_plan(
         &match_state.session,
         &match_state.sim_runtime,
-        match_state.loaded_map_source.as_ref(),
+        match_state.map_meta.source(),
         process_assets,
         strings,
         &mut match_state.menus,
@@ -820,7 +821,7 @@ pub(crate) fn activate_abort(
     if let Some(outcome) = crate::app::input::abort::activate(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         &match_state.sim_runtime,
         &match_state.match_presentation,
         &match_state.menus,
@@ -891,7 +892,7 @@ pub(crate) fn open_keyboard(
     let rules = active_rules(rules_source, shell_rules, match_state.sim_runtime.rules());
     crate::app::input::keyboard::install(
         &platform.window,
-        &mut frontend.keyboard_dialog,
+        frontend.main_menu.keyboard_dialog_slot_mut(),
         rules,
         strings,
         parent,
@@ -922,7 +923,7 @@ pub(crate) fn commit_keyboard_close(
     let Some(parent) = crate::app::input::keyboard::commit_close(
         &state.platform.window,
         &state.config,
-        &mut state.frontend.keyboard_dialog,
+        state.frontend.main_menu.keyboard_dialog_slot_mut(),
         &mut state.match_state.input,
         &mut state.match_state.ui_modules,
         &state.process_assets,
@@ -930,18 +931,19 @@ pub(crate) fn commit_keyboard_close(
     ) else {
         return;
     };
-    let rules_source = RulesSource::of(state.frontend.shell_route, &state.frontend.screen);
+    let rules_source = RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen());
     match parent {
-        KeyboardParent::Launcher => App::open_launcher_options_dialog(
-            &mut state.platform,
+        KeyboardParent::Launcher => crate::app::shell_main_menu::open_launcher_options_dialog(
+            &state.platform,
             &state.renderer,
             &mut state.shell_art,
-            &mut state.frontend,
+            &mut state.frontend.chrome,
+            &mut state.frontend.main_menu,
             &mut state.dialogs,
             &state.process_assets,
             &state.strings,
-            &mut state.audio,
-            &mut state.settings,
+            &state.audio,
+            &state.settings,
         ),
         KeyboardParent::GameControls => App::enter_in_game_menu_state(
             &mut state.platform,
@@ -966,7 +968,7 @@ pub(crate) fn commit_keyboard_close(
 
 pub(crate) fn keyboard_cursor_moved(state: &mut AppState) {
     let rules = active_rules(
-        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+        RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
@@ -974,9 +976,9 @@ pub(crate) fn keyboard_cursor_moved(state: &mut AppState) {
         &state.platform,
         &state.config,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &state.shell_layout,
-        &mut state.frontend.keyboard_dialog,
+        state.frontend.main_menu.keyboard_dialog_slot_mut(),
         &state.match_state.sim_runtime,
         &mut state.match_state.input,
         &state.match_state.match_presentation,
@@ -993,7 +995,7 @@ pub(crate) fn keyboard_cursor_moved(state: &mut AppState) {
 
 pub(crate) fn keyboard_mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     let rules = active_rules(
-        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+        RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
@@ -1001,9 +1003,9 @@ pub(crate) fn keyboard_mouse(state: &mut AppState, button: MouseButton, pressed:
         &state.platform,
         &state.config,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &state.shell_layout,
-        &mut state.frontend.keyboard_dialog,
+        state.frontend.main_menu.keyboard_dialog_slot_mut(),
         &state.match_state.sim_runtime,
         &mut state.match_state.input,
         &state.match_state.match_presentation,
@@ -1022,7 +1024,7 @@ pub(crate) fn keyboard_mouse(state: &mut AppState, button: MouseButton, pressed:
 
 pub(crate) fn keyboard_wheel(state: &mut AppState, lines: f32) {
     let rules = active_rules(
-        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+        RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
@@ -1030,9 +1032,9 @@ pub(crate) fn keyboard_wheel(state: &mut AppState, lines: f32) {
         &state.platform,
         &state.config,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &state.shell_layout,
-        &mut state.frontend.keyboard_dialog,
+        state.frontend.main_menu.keyboard_dialog_slot_mut(),
         &state.match_state.sim_runtime,
         &mut state.match_state.input,
         &state.match_state.match_presentation,
@@ -1050,14 +1052,14 @@ pub(crate) fn keyboard_wheel(state: &mut AppState, lines: f32) {
 
 pub(crate) fn keyboard_key(state: &mut AppState, event: &KeyEvent) {
     let rules = active_rules(
-        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+        RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
     if let Some(close) = crate::app::input::keyboard::key(
         &state.platform,
         &state.config,
-        &mut state.frontend.keyboard_dialog,
+        state.frontend.main_menu.keyboard_dialog_slot_mut(),
         &mut state.match_state.input,
         &mut state.match_state.ui_modules,
         rules,
@@ -1072,7 +1074,7 @@ pub(crate) fn keyboard_key(state: &mut AppState, event: &KeyEvent) {
 #[cfg(target_os = "android")]
 pub(crate) fn keyboard_cancel(state: &mut AppState) {
     let req = crate::app::input::keyboard::plan_close(
-        state.frontend.keyboard_dialog.as_ref(),
+        state.frontend.main_menu.keyboard_dialog(),
         crate::app::input::keyboard::KeyboardExit::Cancel,
     );
     apply_keyboard_close(state, req);
@@ -1091,7 +1093,7 @@ impl App {
         crate::app::shell_saved_games::saved_game_layout(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &match_state.sim_runtime,
             &match_state.match_presentation,
             &match_state.menus,
@@ -1123,7 +1125,7 @@ impl App {
         if crate::app::shell_saved_games::open_in_game_browser(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             match_state.session_mode(),
             &match_state.campaign_names,
             &match_state.sim_runtime,
@@ -1159,14 +1161,14 @@ impl App {
     #[cfg(target_os = "android")]
     pub(super) fn close_saved_game_browser(state: &mut AppState) {
         let rules = active_rules(
-            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+            RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
         let effects = crate::app::shell_saved_games::close_saved_game_browser(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.shell_layout,
             state.match_state.session_mode(),
             &state.match_state.campaign_names,
@@ -1203,7 +1205,7 @@ impl App {
         result: Result<(), crate::app::persistence::PreparedLoadError>,
     ) {
         if crate::app::shell_saved_games::finish_saved_game_load(
-            &frontend.screen,
+            frontend.chrome.screen(),
             saved_games,
             &mut match_state.menus,
             strings,
@@ -1236,14 +1238,14 @@ impl App {
         results: Vec<BrowserInputResult<PathBuf>>,
     ) {
         let rules = active_rules(
-            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+            RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
         let effects = crate::app::shell_saved_games::apply_saved_game_input(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.shell_layout,
             state.match_state.session_mode(),
             &state.match_state.campaign_names,
@@ -1262,14 +1264,14 @@ impl App {
 
     pub(crate) fn saved_game_key(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
         let rules = active_rules(
-            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+            RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
         let effects = crate::app::shell_saved_games::saved_game_key(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.shell_layout,
             state.match_state.session_mode(),
             &state.match_state.campaign_names,
@@ -1296,14 +1298,14 @@ impl App {
             saved_game_pointer(state, None);
         }
         let rules = active_rules(
-            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+            RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
         crate::app::shell_saved_games::update_in_game_browser(
             &state.platform,
             &state.renderer,
-            &state.frontend.screen,
+            state.frontend.chrome.screen(),
             &state.match_state.sim_runtime,
             &state.match_state.match_presentation,
             &mut state.match_state.menus,
@@ -1315,14 +1317,14 @@ impl App {
 
 fn saved_game_pointer(state: &mut AppState, down: Option<bool>) {
     let rules = active_rules(
-        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+        RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
     let effects = crate::app::shell_saved_games::saved_game_pointer(
         &state.platform,
         &state.renderer,
-        &state.frontend.screen,
+        state.frontend.chrome.screen(),
         &state.shell_layout,
         state.match_state.session_mode(),
         &state.match_state.campaign_names,
@@ -1346,7 +1348,7 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             SavedGameEffect::PlayCue(cue) => {
                 play_ui_sounds(
                     active_rules(
-                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
                     ),
@@ -1358,14 +1360,14 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             SavedGameEffect::SetMainMenuTitle(title) => {
                 state
                     .frontend
-                    .shell_page_title
+                    .chrome.page_title_mut()
                     .set_text(&title, crate::util::time::Instant::now());
             }
             SavedGameEffect::RefreshMainMenuHover => {
-                if state.frontend.screen == GameScreen::MainMenu {
-                    let results = App::handle_load_saved_game_mouse_move(
+                if *state.frontend.chrome.screen() == GameScreen::MainMenu {
+                    let results = crate::app::shell_load_saved_game::handle_load_saved_game_mouse_move(
                         &state.renderer.gpu,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
                         &state.shell_layout,
                         &state.match_state.input,
                         &mut state.saved_games,
@@ -1376,9 +1378,10 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             SavedGameEffect::LeaveMainMenuLoadPage => {
                 let slide = crate::app::frontend::shell_transition::ShellSlideKind::LoadSavedGame;
                 App::leave_shell_dialog(state, slide, |state| {
-                    App::commit_load_saved_game_back(
+                    crate::app::shell_load_saved_game::commit_load_saved_game_back(
                         &mut state.saved_games,
-                        &mut state.frontend,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
                         &mut state.dialogs,
                         &state.persistence.repository,
                     )
@@ -1386,7 +1389,7 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             }
             SavedGameEffect::CloseInGameToMenu => {
                 let rules_source =
-                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen);
+                    RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen());
                 App::enter_in_game_menu_state(
                     &mut state.platform,
                     &state.config,
@@ -1410,7 +1413,7 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
                 let result = crate::app::persistence::commands::save_game(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.match_state,
                     &state.persistence,
                     &state.settings,
@@ -1422,7 +1425,7 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
                 );
                 let result_msg = result.as_ref().map(|_| ()).map_err(|e| e.to_string());
                 crate::app::shell_saved_games::report_save_game_result(
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &mut state.saved_games,
                     &mut state.match_state.menus,
                     &state.strings,
@@ -1440,14 +1443,14 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
                     target_path.as_deref(),
                 );
                 let rules = active_rules(
-                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
                 let follow = crate::app::shell_saved_games::report_convert_save_result(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.shell_layout,
                     state.match_state.session_mode(),
                     &state.match_state.campaign_names,
@@ -1467,14 +1470,14 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             SavedGameEffect::DeleteSaveGame { file_name } => {
                 let result = state.persistence.repository.delete(&file_name);
                 let rules = active_rules(
-                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
                 let follow = crate::app::shell_saved_games::report_delete_save_result(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend.screen,
+                    state.frontend.chrome.screen(),
                     &state.shell_layout,
                     state.match_state.session_mode(),
                     &state.match_state.campaign_names,

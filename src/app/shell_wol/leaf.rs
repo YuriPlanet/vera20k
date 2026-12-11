@@ -224,7 +224,7 @@ pub(super) fn pointer(
     at: Pointer,
 ) -> Vec<PageEvent> {
     let events = pointer_quiet(dialogs, window, match_state, sounds, at);
-    frontend.shell_status_line.repaint();
+    frontend.chrome.status_line_mut().repaint();
     events
 }
 
@@ -246,7 +246,7 @@ pub(super) fn pointer_quiet(
             controller.on_pointer_up(x, y);
         }
     }
-    let events = App::shell_page_events(dialogs, sounds, false);
+    let events = crate::app::shell_main_menu::shell_page_events(dialogs, sounds, false);
     window.request_redraw();
     events
 }

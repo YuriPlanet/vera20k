@@ -163,7 +163,7 @@ pub struct ActiveMod {
 /// How a launch's mod choice came out; the app keeps it for the run.
 #[derive(Default)]
 pub struct Mods {
-    pub active: Option<ActiveMod>,
+    active: Option<ActiveMod>,
     /// Why the mod asked for is not in use, or did not load: shown once the
     /// main menu is at rest.
     notice: Option<String>,
@@ -182,12 +182,12 @@ pub struct Mods {
     kept: Option<String>,
     /// The Mods page's rows while it is open (`App::open_mods_page`): what
     /// `Mods` held when it opened. Its list holds the row picked.
-    pub page: Option<Vec<Listed>>,
+    page: Option<Vec<Listed>>,
     /// The page's Check Files, from its button to its last box.
-    pub files_check: Option<crate::app::mod_files::PageCheck>,
+    files_check: Option<crate::app::mod_files::PageCheck>,
     /// Android: the page's name dialog while it is up (`App::open_name_dialog`).
     #[cfg(target_os = "android")]
-    pub name_dialog: Option<NameDialog>,
+    name_dialog: Option<NameDialog>,
 }
 
 /// Android: what the Mods page's name dialog names: a new mod, or this folder
@@ -200,6 +200,45 @@ pub enum NameDialog {
 }
 
 impl Mods {
+    pub fn active(&self) -> Option<&ActiveMod> {
+        self.active.as_ref()
+    }
+
+    pub fn page(&self) -> Option<&[Listed]> {
+        self.page.as_deref()
+    }
+
+    pub fn page_mut(&mut self) -> Option<&mut Vec<Listed>> {
+        self.page.as_mut()
+    }
+
+    pub fn set_page(&mut self, page: Option<Vec<Listed>>) {
+        self.page = page;
+    }
+
+    pub fn take_files_check(&mut self) -> Option<crate::app::mod_files::PageCheck> {
+        self.files_check.take()
+    }
+
+    pub fn set_files_check(&mut self, check: Option<crate::app::mod_files::PageCheck>) {
+        self.files_check = check;
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn name_dialog(&self) -> Option<&NameDialog> {
+        self.name_dialog.as_ref()
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn take_name_dialog(&mut self) -> Option<NameDialog> {
+        self.name_dialog.take()
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn set_name_dialog(&mut self, dialog: Option<NameDialog>) {
+        self.name_dialog = dialog;
+    }
+
     /// The folder the game files and the maps are read from first.
     pub fn dir(&self) -> Option<&Path> {
         self.active.as_ref().map(|active| active.dir.path())

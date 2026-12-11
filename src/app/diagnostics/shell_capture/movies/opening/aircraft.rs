@@ -30,7 +30,7 @@ pub(super) fn observe(
     build_unit_instances(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         match_state.presentation_view(),
         rules,
         process_assets,
@@ -75,7 +75,7 @@ pub(super) fn observe(
             let pixels = raster(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &match_state.match_presentation,
                 settings,
                 &pool,
@@ -104,8 +104,8 @@ pub(super) fn observe(
             image::save_buffer(
                 &path,
                 &rgba,
-                renderer.render_width(&frontend.screen),
-                renderer.render_height(&frontend.screen),
+                renderer.render_width(frontend.chrome.screen()),
+                renderer.render_height(frontend.chrome.screen()),
                 image::ColorType::Rgba8,
             )?;
             outputs.push(

@@ -527,9 +527,9 @@ fn tactical_tip_text(
         return String::new();
     };
     // Actual Mouse vtable7E1964+68 ->693060 runs before CursorCheat too.
-    if input.tactical_mouse.is_captured()
+    if input.tactical_mouse().is_captured()
         || view.session().input_locked()
-        || input.pending_camera_scroll.blocks_tactical_tooltip()
+        || input.pending_camera_scroll().blocks_tactical_tooltip()
     {
         return String::new();
     }
@@ -617,7 +617,7 @@ pub fn answer_kept_tactical_tip(
     if *frontend.screen == GameScreen::InGame
         && !match_state.paused()
         && !frontend.keyboard_dialog_open
-        && input.cursor_visibility.is_visible()
+        && input.cursor_visibility().is_visible()
         && !input.cursor_coordinates_enabled()
         && tips.may_read_text(
             ID_TACTICAL_TIP,
@@ -870,7 +870,7 @@ fn in_game_regions(
         frontend.screen,
         match_state.match_presentation.sidebar_layout_spec(),
     );
-    let cursor = match_state.input.cursor_visibility;
+    let cursor = *match_state.input.cursor_visibility();
     let mut regions: Vec<TipRegion> = Vec::with_capacity(9 + view.items.len());
     // Experimental Left Support Powers & Superweapons bar lies over the left
     // edge of the tactical viewport, so register its slot tips (and silent

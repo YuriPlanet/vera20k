@@ -321,8 +321,8 @@ impl App {
             frontend_view,
             &mut state.match_state.presentation_mut(),
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             &state.process_assets,
@@ -337,11 +337,13 @@ impl App {
     fn drop_device_art(state: &mut AppState) {
         state.shell_art.drop_device_art();
         let frontend = &mut state.frontend;
-        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(frontend);
-        frontend.campaign_art = None;
+        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(
+            &mut frontend.main_menu,
+        );
+        frontend.campaign_shell.set_art(None);
         frontend.wol_art.clear();
-        frontend.score_art = None;
-        frontend.campaign_score_art = None;
+        frontend.scores.set_score_art(None);
+        frontend.scores.set_campaign_score_art(None);
         state.match_state.match_presentation.drop_device_art();
         if let Some(modules) = state.match_state.ui_modules.as_mut() {
             modules.forget_art();
@@ -406,8 +408,8 @@ impl App {
             &state.match_state,
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),

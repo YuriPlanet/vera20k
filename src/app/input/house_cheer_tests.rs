@@ -212,7 +212,7 @@ fn ordinary_cheer_uses_binary_frame_admission_then_the_shared_due_scheduler() {
         b"[Hotkey]\nAllToCheer=67\n",
     )));
     assert_eq!(
-        input.hotkey_bindings.resolve_event(
+        input.hotkey_bindings().resolve_event(
             &Key::Character("c".into()),
             KeyLocation::Standard,
             ModifiersState::empty(),

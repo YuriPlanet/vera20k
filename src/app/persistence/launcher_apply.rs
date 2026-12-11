@@ -95,7 +95,7 @@ pub(crate) fn dispatch_launcher_preview_event(
         // The open Options page reads its captions again once the events
         // have run.
         E::LanguageSelected(tag) => {
-            if crate::app::shell_main_menu::use_language(
+            if crate::app::shell_driver::use_language(
                 frontend,
                 maps,
                 match_state,
@@ -187,13 +187,13 @@ fn apply_box(
         // built) now, before another shell screen can paint.
         C::YrOriginalStyle => {
             let _ =
-                App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
+                crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
         C::MouseWheelZoom if !on && !crate::app::input::camera::player_zooms(settings) => {
             crate::app::input::camera::reset_view_distance(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 &mut match_state.input,
                 match_state.match_presentation.sidebar_layout_spec(),
                 settings,
@@ -210,7 +210,7 @@ fn apply_box(
         // titles follow, as on a language change.
         C::ShowStringKeys => {
             crate::i18n::set_show_string_keys(on);
-            crate::app::shell_main_menu::refresh_string_key_labels(
+            crate::app::shell_driver::refresh_string_key_labels(
                 frontend,
                 maps,
                 match_state,
@@ -395,12 +395,13 @@ pub(crate) fn dispatch_launcher_parent_result(
             );
             // Native caller blocks in A3. Our asynchronous child resumes this
             // continuation when it closes (after its teardown slide).
-            if frontend.keyboard_dialog.is_none() {
-                App::open_launcher_options_dialog(
+            if frontend.main_menu.keyboard_dialog().is_none() {
+                crate::app::shell_main_menu::open_launcher_options_dialog(
                     platform,
                     renderer,
                     shell_art,
-                    frontend,
+                    &mut frontend.chrome,
+                    &mut frontend.main_menu,
                     dialogs,
                     process_assets,
                     strings,
@@ -413,10 +414,12 @@ pub(crate) fn dispatch_launcher_parent_result(
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             persist_options_profile(config, settings);
-            App::open_mods_page(
+            crate::app::shell_mods::open_mods_page(
                 config.game_config(),
                 &renderer.gpu,
-                frontend,
+                &mut frontend.chrome,
+                &mut frontend.main_menu,
+                &mut frontend.mods,
                 dialogs,
                 shell_layout,
             );

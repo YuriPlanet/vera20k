@@ -6,7 +6,7 @@
 //! and Westwood Online use, left of the button column. gamemd's message box
 //! `0x121` has no list: its placement and caption are VERA's own.
 
-use crate::app::frontend::state::ShellMessageBoxPurpose;
+use crate::app::frontend::frontend_owners::{MainMenuOwner, ShellMessageBoxPurpose};
 use crate::render::bit_font::BitFont;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, SHELL_BASE_H, SHELL_BASE_W};
@@ -29,7 +29,7 @@ const BULLET: &str = "\u{2022} ";
 /// The change list's rows while the offer is open. Its top and scrollbar
 /// are a `List` node's in the offer box's dialog ([`sync`]).
 #[derive(Debug)]
-pub(crate) struct ReleaseNotes {
+pub struct ReleaseNotes {
     rows: Vec<Row>,
 }
 
@@ -43,7 +43,7 @@ struct Row {
 impl ReleaseNotes {
     /// A caption, then `notes` wrapped to the list's width, a bullet before
     /// each change.
-    pub(crate) fn new(font: &BitFont, notes: &[String]) -> Self {
+    pub fn new(font: &BitFont, notes: &[String]) -> Self {
         let indent = font.text_width(BULLET);
         let width = wrap_width().saturating_sub(indent);
         let mut rows = Vec::new();
@@ -75,7 +75,7 @@ impl ReleaseNotes {
 
     /// The list in the offer box's `layout` from row `top`; `None` without
     /// notes.
-    pub(crate) fn geometry(&self, layout: &BoxParts, top: usize) -> Option<ShellListGeometry> {
+    pub fn geometry(&self, layout: &BoxParts, top: usize) -> Option<ShellListGeometry> {
         if self.rows.is_empty() {
             return None;
         }
@@ -92,7 +92,7 @@ impl ReleaseNotes {
     /// row: a change's further rows hang under its text. The text runs to
     /// the list's right edge: it was wrapped narrower, so a scaled rect's
     /// rounding never wraps it again ([`crate::app::frontend::skirmish_shell_render::gui_paint::GuiStyle::indent_of`]).
-    pub(crate) fn row(&self, row: usize) -> Option<(&str, i32)> {
+    pub fn row(&self, row: usize) -> Option<(&str, i32)> {
         let row = self.rows.get(row)?;
         Some((row.text.as_str(), TEXT_INSET + row.indent))
     }
@@ -128,9 +128,9 @@ fn wrap_width() -> u32 {
 /// The open offer's change list, the box's layout and its dialog.
 fn open_list<'a>(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &'a crate::app::frontend::state::FrontendState,
+    main_menu: &'a MainMenuOwner,
 ) -> Option<(&'a ReleaseNotes, BoxParts, DialogResourceId)> {
-    let message_box = frontend.shell_message_box.as_ref()?;
+    let message_box = main_menu.shell_message_box()?;
     let shell_box = &message_box.shell_box;
     let layout = crate::app::frontend::shell_layout::shell_box_parts(gpu, shell_box);
     match &message_box.purpose {
@@ -144,15 +144,15 @@ fn open_list<'a>(
 /// The offer list's host id: past the box's 16-bit control ids, so the
 /// box's rect sync leaves its window alone and no press names it (the movie
 /// list's is `0x1_0000`, the Add Mod parts list's `0x1_0002`).
-pub(crate) const LIST_ID: i32 = 0x1_0001;
+pub const LIST_ID: i32 = 0x1_0001;
 
 /// The open offer's `List` node and its notes, if built.
-pub(crate) fn node<'a>(
+pub fn node<'a>(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &'a crate::app::frontend::state::FrontendState,
+    main_menu: &'a MainMenuOwner,
     dialogs: &crate::ui::shell::controller::DialogController,
 ) -> Option<(NodeId, &'a ReleaseNotes)> {
-    let (notes, _, dialog) = open_list(gpu, frontend)?;
+    let (notes, _, dialog) = open_list(gpu, main_menu)?;
     Some((list_node(dialogs, dialog)?, notes))
 }
 
@@ -171,12 +171,12 @@ fn list_node(
 
 /// The open offer's list as it paints: its geometry, top and the scrollbar
 /// arrow drawn pushed.
-pub(crate) fn view(
+pub fn view(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &crate::ui::shell::controller::DialogController,
 ) -> Option<(ShellListGeometry, usize, Option<ListScrollPart>)> {
-    let (notes, layout, dialog) = open_list(gpu, frontend)?;
+    let (notes, layout, dialog) = open_list(gpu, main_menu)?;
     let view = list_node(dialogs, dialog).and_then(|node| dialogs.gui().list_view(node));
     let top = view.map_or(0, |view| view.top);
     Some((
@@ -189,18 +189,18 @@ pub(crate) fn view(
 /// Builds the open offer's list in its box once, after the box's buttons
 /// (its id counts as built), and keeps it on its rect; only its scrollbar
 /// takes the pointer. The box's widgets take the press and release.
-pub(crate) fn sync(
+pub fn sync(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
 ) -> Option<NodeId> {
-    let (geometry, _, _) = view(gpu, frontend, dialogs)?;
-    let (notes, layout, dialog) = open_list(gpu, frontend)?;
+    let (geometry, _, _) = view(gpu, main_menu, dialogs)?;
+    let (notes, layout, dialog) = open_list(gpu, main_menu)?;
     let scale = layout.scale;
     let node = list_node(dialogs, dialog);
     // The rows' text goes into the list once, when it is built.
     let items = node.is_none().then(|| notes.items());
-    let shell_box = &frontend.shell_message_box.as_ref()?.shell_box;
+    let shell_box = &main_menu.shell_message_box()?.shell_box;
     let controller = dialogs;
     // The list's metrics follow the box's scale, as its paint does.
     controller.set_scale_in(dialog, scale);
@@ -230,13 +230,13 @@ pub(crate) fn sync(
 }
 
 /// The cursor drags a captured thumb and moves on or off a held arrow.
-pub(crate) fn cursor_moved(
+pub fn cursor_moved(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     input: &crate::app::input::state::MatchInputState,
 ) {
-    let Some(node) = sync(gpu, frontend, dialogs) else {
+    let Some(node) = sync(gpu, main_menu, dialogs) else {
         return;
     };
     let controller = &*dialogs;
@@ -255,13 +255,13 @@ pub(crate) fn cursor_moved(
 
 /// Three rows a wheel notch, as the other shell lists scroll. The open offer
 /// takes every wheel turn.
-pub(crate) fn wheel(
+pub fn wheel(
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     lines: f32,
 ) -> bool {
-    let Some(node) = sync(gpu, frontend, dialogs) else {
+    let Some(node) = sync(gpu, main_menu, dialogs) else {
         return false;
     };
     let controller = dialogs;
@@ -277,15 +277,15 @@ pub(crate) fn wheel(
 pub(super) fn poll_scroll(
     platform: &crate::app::PlatformState,
     gpu: &crate::render::gpu::GpuContext,
-    frontend: &crate::app::frontend::state::FrontendState,
+    main_menu: &MainMenuOwner,
     dialogs: &mut crate::ui::shell::controller::DialogController,
 ) -> Option<Instant> {
-    sync(gpu, frontend, dialogs)?;
+    sync(gpu, main_menu, dialogs)?;
     let window = &platform.window;
     dialogs.poll_then(|| window.request_redraw())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
     use super::*;
 

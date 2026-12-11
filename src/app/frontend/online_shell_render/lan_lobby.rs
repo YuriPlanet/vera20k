@@ -6,8 +6,6 @@ use super::chrome::*;
 use super::in_game_shell::{
     self, InGameShellFrame, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay,
 };
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -16,7 +14,6 @@ use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_lan::LanShellRuntime;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -101,13 +98,11 @@ fn lan_notice(
     Some(crate::ui::shell::modal::ShellBox::new(MODAL, body).button(OK, ok))
 }
 
-pub(crate) fn render_lan_lobby<R>(
+pub(crate) fn render_lan_lobby(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
@@ -115,7 +110,7 @@ pub(crate) fn render_lan_lobby<R>(
     shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
+    cursor_ctx: crate::app::frontend::shell_cursor::ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -123,8 +118,8 @@ pub(crate) fn render_lan_lobby<R>(
     // The message box on its widgets (built as it opened) before it paints.
     let notice = lan_notice(&frontend.lan, strings);
     let size = (
-        renderer.window_chrome_width(&frontend.screen) as i32,
-        renderer.window_chrome_height(&frontend.screen) as i32,
+        renderer.window_chrome_width(frontend.chrome.screen()) as i32,
+        renderer.window_chrome_height(frontend.chrome.screen()) as i32,
     );
     let notice_parts = notice
         .as_ref()
@@ -139,21 +134,21 @@ pub(crate) fn render_lan_lobby<R>(
     let layout = crate::app::shell_lan::layout(&renderer.gpu, shell_layout.wide())
         .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
-    let width = renderer.window_chrome_width(&frontend.screen);
-    let height = renderer.window_chrome_height(&frontend.screen);
+    let width = renderer.window_chrome_width(frontend.chrome.screen());
+    let height = renderer.window_chrome_height(frontend.chrome.screen());
     let exit = crate::app::frontend::shell_transition::shell_exit_wave(
         &frontend.shell_exit,
         ShellSlideKind::LanLobby,
     )
     .cloned();
     let leaving = exit.is_some();
-    let wave = exit.or_else(|| frontend.shell_first_paint_slide.clone());
+    let wave = exit.or_else(|| frontend.chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
     let heading = strings.text(crate::ui::lan_shell::PAGE.title_key);
     let title = (!sliding)
         .then(|| {
             crate::app::frontend::menu_page_render::paint_shell_page_title(
-                &mut frontend.shell_page_title,
+                frontend.chrome.page_title_mut(),
                 &heading,
                 now,
             )
@@ -165,7 +160,7 @@ pub(crate) fn render_lan_lobby<R>(
     let monitor = if leaving {
         None
     } else {
-        frontend.shell_monitor.paint(now, frames, !sliding)
+        frontend.chrome.monitor_mut().paint(now, frames, !sliding)
     };
     let status = if sliding {
         None
@@ -186,7 +181,7 @@ pub(crate) fn render_lan_lobby<R>(
                 .unwrap_or_default()
         };
         crate::app::frontend::menu_page_render::paint_shell_status_line(
-            &mut frontend.shell_status_line,
+            frontend.chrome.status_line_mut(),
             help,
             layout.page.status_help,
         )
@@ -391,19 +386,24 @@ pub(crate) fn render_lan_lobby<R>(
     if !leaving && layout.touch_send && let Some(rect) = layout.chat_send() {
         super::push_chat_send_key(&mut overlay.controls, atlas, scale, rect);
     }
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     in_game_shell::render_shell_frame(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        frontend.chrome.screen(),
+        frontend.scores.campaign_score_art(),
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        &match_state.sim_runtime,
+        &mut match_state.input,
+        &match_state.match_presentation,
+        &match_state.menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -414,7 +414,7 @@ pub(crate) fn render_lan_lobby<R>(
         },
         ShellFrameArt::Launcher,
         overlay,
-        ShellFrameCursor::Visible,
+        ShellFrameCursor::Visible(cursor_ctx),
     )?;
     platform.window.request_redraw();
     Ok(())

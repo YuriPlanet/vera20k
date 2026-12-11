@@ -116,8 +116,7 @@ pub fn selected_in_order(
     if let Some(sim) = sim
         && !input.selection_order_pending()
         && input
-            .selection_committed
-            .as_ref()
+            .selection_committed()
             .is_some_and(|committed| committed.holds(sim, rules, input.selection_order()))
     {
         debug_assert!(
@@ -296,10 +295,10 @@ pub fn reconcile_selection_order_after_sim(
     let _ = show_flash_on_selecting;
     let Some(runtime) = sim_runtime.runtime() else {
         input.clear_selection_order();
-        input.category_navigation = Default::default();
+        *input.category_navigation_mut() = Default::default();
         // RESIDUAL: native keeps the scope byte B0FE64 from one scenario
         // into the next; a new VERA match starts with an on-screen scope.
-        input.type_select.reset_scope();
+        input.type_select_mut().reset_scope();
         return;
     };
     let selected = logic_selects(outputs);
@@ -340,7 +339,7 @@ pub(super) fn reconcile_selection_order_for_sim(
         input.selection_order_pending(),
         logic_selects,
     );
-    input.selection_committed = (!pending).then(|| CommittedSelection::of(sim, rules, &order));
+    *input.selection_committed_slot_mut() = (!pending).then(|| CommittedSelection::of(sim, rules, &order));
     input.replace_selection_order(order, pending);
 }
 
@@ -429,7 +428,7 @@ pub fn apply_selection_mutation(
             current,
             ctx.input.follow_target(),
             ctx.input.armed_building_type().is_some(),
-            ctx.input.planning.active(),
+            ctx.input.planning().active(),
             &mutation,
         )
     };
@@ -466,7 +465,7 @@ pub fn apply_selection_mutation(
     // nothing but the T and P keys writes the map-scope byte B0FE64.
     if native_selection_mode_reset {
         ctx.input
-            .type_select
+            .type_select_mut()
             .note_successful_selection_mutation(false);
     }
     for id in selection_voice_recipients(
@@ -484,7 +483,7 @@ pub fn apply_selection_mutation(
         );
     }
     ctx.input.replace_selection_order(ordered.clone(), true);
-    ctx.input.guard_zone.disarm();
+    ctx.input.guard_zone_mut().disarm();
     let Some(owner) = ctx.bus.local_owner() else {
         return true;
     };
@@ -760,6 +759,6 @@ fn emit_selection_voice(
         entity_id,
         selection_voice_enabled,
     ) {
-        match_audio.sound_events.push(event);
+        match_audio.sound_events_mut().push(event);
     }
 }

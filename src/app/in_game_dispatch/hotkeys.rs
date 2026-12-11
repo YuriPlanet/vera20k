@@ -73,19 +73,19 @@ pub(crate) fn handle_type_select_key_edge(
         if !is_type_select {
             return false;
         }
-        match_state.input.type_select.press(
+        match_state.input.type_select_mut().press(
             physical_code,
             crate::util::time::Instant::now(),
             repeat,
         );
         return true;
     }
-    if !is_type_select && !match_state.input.type_select.owns_key(physical_code) {
+    if !is_type_select && !match_state.input.type_select().owns_key(physical_code) {
         return false;
     }
     let execute_tap = match_state
         .input
-        .type_select
+        .type_select_mut()
         .release(physical_code, crate::util::time::Instant::now());
     if execute_tap {
         execute_type_select_tap(
@@ -125,7 +125,7 @@ pub(crate) fn execute_type_select_tap(
     {
         return;
     }
-    match_state.input.type_select.prepare_tap_scope();
+    match_state.input.type_select_mut().prepare_tap_scope();
     let result = {
         let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
             return;
@@ -134,7 +134,7 @@ pub(crate) fn execute_type_select_tap(
             crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state.presentation_view(),
                 settings,
             );
@@ -149,7 +149,7 @@ pub(crate) fn execute_type_select_tap(
             match_state.input.selection_order(),
             match_state.input.selection_order_pending(),
         );
-        let fog = (!match_state.sandbox_full_visibility)
+        let fog = (!match_state.control.sandbox_full_visibility())
             .then_some((sim.fog(), sim.house_alliances().as_map()));
         compute_type_select_tap_with_playfield(
             sim,
@@ -164,7 +164,7 @@ pub(crate) fn execute_type_select_tap(
                 match_state.sim_runtime.rules(),
             ),
             Some(sim.interner()),
-            match_state.input.type_select.across_map(),
+            match_state.input.type_select().across_map(),
             sim.playfield_bounds().is_some(),
         )
     };
@@ -187,7 +187,7 @@ pub(crate) fn execute_type_select_tap(
     );
     match_state
         .input
-        .type_select
+        .type_select_mut()
         .finish_tap(outcome, across_map);
     let mut ctx = match_state.message_ctx(
         platform,
@@ -230,8 +230,8 @@ pub(crate) fn handle_hotkey_pressed(
     physical_code: winit::keyboard::KeyCode,
 ) {
     if crate::app::match_runtime::sim_tick::network_failure_pending(
-        &frontend.screen,
-        match_state.frame_stopped,
+        frontend.chrome.screen(),
+        match_state.control.frame_stopped(),
         &match_state.sim_runtime,
     ) {
         return;
@@ -292,7 +292,7 @@ fn handle_hotkey_pressed_inner(
     match resolution {
         HotkeyResolution::Command(command) => {
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             dispatch_retail_hotkey(
                 platform,
                 config,
@@ -316,7 +316,7 @@ fn handle_hotkey_pressed_inner(
         }
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             crate::app::menus_driver::open_diplomacy(
                 platform,
                 config,
@@ -339,8 +339,8 @@ fn handle_hotkey_pressed_inner(
         HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward) => {
             if settings.effective_six_tabs() {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    frontend.shell_route,
-                    &frontend.screen,
+                    frontend.chrome.shell_route(),
+                    frontend.chrome.screen(),
                 );
                 let mut sounds = UiSounds::default();
                 let index = unit_tab_cycle_index(match_state.presentation_view(), settings, true);
@@ -404,7 +404,7 @@ fn handle_hotkey_pressed_inner(
         }
     }
     let rules_source =
-        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
     let frontend_view = frontend.presentation_view(match_state.session_mode());
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         platform,
@@ -464,7 +464,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     match_state.presentation_view(),
                     settings,
                 )
@@ -496,7 +496,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     match_state.presentation_view(),
                     settings,
                 )
@@ -548,7 +548,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::input::camera::center_view_on_selection(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     rules_source,
@@ -749,7 +749,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::input::camera::center_camera_on_cell(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     settings,
@@ -761,7 +761,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::input::camera::update_building_placement_preview(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     rules_source,
@@ -780,7 +780,7 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::input::camera::recall_view_bookmark(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 input,
                 world,
                 rules_source,
@@ -794,7 +794,7 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::input::camera::set_view_bookmark(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 input,
                 world,
                 settings,
@@ -838,7 +838,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::input::camera::center_view_on_selection(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     rules_source,
@@ -852,7 +852,7 @@ pub(crate) fn dispatch_retail_hotkey(
         HotkeyCommand::SidebarUp => sidebar_scroll_command(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &mut match_state.presentation_mut(),
             settings,
             WheelAction::SidebarUp,
@@ -860,7 +860,7 @@ pub(crate) fn dispatch_retail_hotkey(
         HotkeyCommand::SidebarDown => sidebar_scroll_command(
             platform,
             renderer,
-            &frontend.screen,
+            frontend.chrome.screen(),
             &mut match_state.presentation_mut(),
             settings,
             WheelAction::SidebarDown,
@@ -908,7 +908,7 @@ pub(crate) fn dispatch_retail_hotkey(
             crate::app::input::camera::center_view_on_selection(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 input,
                 world,
                 rules_source,
@@ -981,7 +981,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 crate::app::presentation::instances::tactical_screen_entity_encounter_order(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     match_state.presentation_view(),
                     settings,
                 )
@@ -1209,7 +1209,7 @@ pub(crate) fn dispatch_retail_hotkey(
         HotkeyCommand::CheatPanel => {
             let facts = match_state.cheat_admission_facts();
             crate::app::cheat_panel_runtime::toggle_open(
-                &frontend.screen,
+                frontend.chrome.screen(),
                 facts,
                 match_state.cheat_panel_mut(),
                 settings,
@@ -1376,13 +1376,16 @@ fn follow_performance_stats(
     menus: &mut crate::app::input::menus_state::MatchMenusState,
     shown: bool,
 ) {
-    if let Some(dialog) = frontend.options_dialog.as_mut() {
+    if let Some(dialog) = frontend.main_menu.options_dialog_mut() {
         dialog.sync_performance_stats(shown);
     }
     if let Some(page) = menus.options_page_mut() {
         page.dialog.sync_performance_stats(shown);
     }
-    crate::app::App::shell_menu_follow_performance_stats(&mut frontend.shell_message_box, shown);
+    crate::app::shell_menu::shell_menu_follow_performance_stats(
+        frontend.main_menu.shell_message_box_mut(),
+        shown,
+    );
     log::info!(
         "Performance stats: {}",
         if shown { "shown" } else { "hidden" }
@@ -1425,7 +1428,7 @@ pub(crate) fn run_window_command(
             }
             log::info!("Thread stats: {}", if rows { "shown" } else { "hidden" });
         }
-        HotkeyCommand::StringKeys => crate::app::shell_main_menu::toggle_string_keys_view(
+        HotkeyCommand::StringKeys => crate::app::shell_driver::toggle_string_keys_view(
             &platform.window,
             frontend,
             maps,
@@ -1498,7 +1501,7 @@ pub(crate) fn dispatch_command_bar(
                 crate::app::input::camera::center_view_on_selection(
                     platform,
                     renderer,
-                    &frontend.screen,
+                    frontend.chrome.screen(),
                     input,
                     world,
                     rules_source,
@@ -1646,7 +1649,7 @@ fn jump_camera_to_base(
     crate::app::input::camera::apply_home_camera(
         platform,
         renderer,
-        &frontend.screen,
+        frontend.chrome.screen(),
         input,
         world,
         rules_source,
@@ -1669,7 +1672,7 @@ fn toggle_debug_pause(frame_pacer: &mut LocalFramePacer, match_state: &mut Match
     let other_paused = match_state.paused_excluding_debug_pause();
     crate::app::input::dispatch::toggle_debug_pause_flags(
         frame_pacer,
-        &mut match_state.debug_pause,
+        match_state.control.debug_pause_mut(),
         other_paused,
     );
 }
@@ -1702,7 +1705,7 @@ fn handle_dev_hotkey_pressed(
             crate::app::persistence::commands::quicksave(
                 platform,
                 renderer,
-                &frontend.screen,
+                frontend.chrome.screen(),
                 match_state,
                 persistence,
                 settings,
@@ -1717,7 +1720,7 @@ fn handle_dev_hotkey_pressed(
         KeyCode::F5 => {
             // Diagnostic shortcut shares the retail browser and modal owner.
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             crate::app::App::open_saved_game_browser(
                 platform,
                 config,
@@ -1788,22 +1791,23 @@ fn handle_dev_hotkey_pressed(
             #[cfg(feature = "debug-tools")]
             {
                 let live_network_present = match_state.live_network.is_some();
-                let frame_stopped = match_state.frame_stopped;
+                let frame_stopped = match_state.control.frame_stopped();
                 crate::app::debug_tools::toggle_reveal(
                     &match_state.session,
                     live_network_present,
                     &mut match_state.sim_runtime,
                     &mut match_state.match_diagnostics,
                     frame_stopped,
-                    &mut match_state.sandbox_full_visibility,
+                    match_state.control.sandbox_full_visibility_mut(),
                 );
             }
             #[cfg(not(feature = "debug-tools"))]
             {
-                match_state.sandbox_full_visibility = !match_state.sandbox_full_visibility;
+                let next = !match_state.control.sandbox_full_visibility();
+                match_state.control.set_sandbox_full_visibility(next);
                 log::info!(
                     "Fog of war: {}",
-                    if match_state.sandbox_full_visibility {
+                    if next {
                         "OFF (full visibility)"
                     } else {
                         "ON"
@@ -1820,7 +1824,7 @@ fn handle_dev_hotkey_pressed(
                 match_state.match_presentation.map_view().terrain_grid(),
                 match_state.match_presentation.atlases().tile_atlas(),
                 &match_state.sim_runtime,
-                match_state.sandbox_full_visibility,
+                match_state.control.sandbox_full_visibility(),
             );
         }
         KeyCode::KeyJ => {
@@ -1838,7 +1842,7 @@ fn handle_dev_hotkey_pressed(
             let faster = matches!(code, KeyCode::Equal | KeyCode::NumpadAdd);
             let speed = platform.frame_pacer.change_debug_speed(faster);
             let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
             let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,

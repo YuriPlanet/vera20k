@@ -71,7 +71,7 @@ pub(crate) struct AppState {
     pub(crate) maps: crate::app::maps::Maps,
     /// The full-screen movie that plays, and its caller's return.
     pub(crate) movie_player: crate::app::frontend::fullscreen_movie::MoviePlayer<
-        crate::app::shell_movies_credits::MovieReturn,
+        crate::app::shell_driver::MovieReturn,
     >,
     /// Movies & Credits' movie list and its retained row, and the credits
     /// roll.
@@ -122,7 +122,7 @@ pub(crate) fn reset_scenario_exit_runtime(
         .effects_mut()
         .reset_outcome_banner_presentation();
     match_state.network_failure = None;
-    match_state.frame_stopped = false;
+    match_state.control.set_frame_stopped(false);
     // A new world or a restored save starts without the outgoing match's
     // client modules or their nodes (`ui_modules::install` builds the
     // incoming one's).
@@ -228,7 +228,7 @@ pub(crate) fn main_menu_at_rest<R>(
         saved_games,
         exit,
     ) == InputLayer::Screen(ScreenPage::MainMenu)
-        && frontend.shell_route == ShellRoute::MainMenu
+        && frontend.chrome.shell_route() == ShellRoute::MainMenu
         && !startup.shows_splash()
         && !frontend.main_menu_dialog_open()
 }
@@ -239,10 +239,10 @@ pub(crate) fn main_menu_at_rest<R>(
 /// slide in or out; its menu slides in once it closes.
 pub(crate) fn main_menu_not_shown(frontend: &crate::app::frontend::state::FrontendState) -> bool {
     use crate::ui::game_screen::GameScreen;
-    frontend.screen == GameScreen::MainMenu
-        && frontend.shell_route == ShellRoute::MainMenu
-        && frontend.shell_slide_active_shell.is_none()
-        && frontend.main_menu_shell_error.is_none()
+    *frontend.chrome.screen() == GameScreen::MainMenu
+        && frontend.chrome.shell_route() == ShellRoute::MainMenu
+        && frontend.chrome.slide_active_shell().is_none()
+        && frontend.main_menu.shell_error().is_none()
         && frontend.quit_cascade.is_none()
         && !frontend.main_menu_dialog_open()
 }
@@ -268,18 +268,20 @@ pub(crate) fn use_software_cursor(
             platform,
             renderer,
             shell_art,
-            frontend,
-            match_state,
+            frontend.chrome.screen(),
+            &match_state.sim_runtime,
+            &match_state.match_presentation,
+            &match_state.menus,
             rules,
             settings,
         )
     };
     platform.owns_pointer()
-        && !(frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-            && frontend.main_menu_shell_error.is_some())
+        && !(*frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
+            && frontend.main_menu.shell_error().is_some())
         && (match_state.match_presentation.atlases().software_cursor().is_some()
             || (match_state.match_presentation.atlases().has_ra2_shell_cursor()
-                && (frontend.screen != crate::ui::game_screen::GameScreen::InGame
+                && (*frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame
                     || in_game_shell())))
         && (!match_state.paused()
             || in_game_shell()

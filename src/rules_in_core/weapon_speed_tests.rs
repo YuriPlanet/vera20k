@@ -211,6 +211,33 @@ fn per_projectile_gravity_drives_weapon_speed_only_while_phobos_plays() {
 }
 
 #[test]
+fn projectile_gravity_alone_turns_phobos_on() {
+    use crate::util::native_ballistics::{BallisticGravity, ballistic_launch_speed};
+    use crate::util::native_x87::NativeF64Bits;
+
+    // A mod that ships only `Gravity=` is a Phobos game: the type reader's
+    // Phobos scope records the key, so the per-projectile value must drive the
+    // speed pass without `[General] Phobos=yes` or another Phobos key.
+    let processed = RulesLayerStack::new(IniFile::from_str(
+        "[AudioVisual]\nGravity=3\n[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n\
+         [GUN]\nSpeed=1\nRange=4\nProjectile=SHELL\n\
+         [SHELL]\nROT=0\nFloater=no\nGravity=12\n",
+    ))
+    .process()
+    .unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(rules.phobos());
+    assert_eq!(
+        rules.weapon("GUN").unwrap().speed,
+        ballistic_launch_speed(
+            rules.weapon("GUN").unwrap().range_leptons,
+            BallisticGravity::Value(NativeF64Bits::from_bits(12.0f64.to_bits())),
+            false
+        )
+    );
+}
+
+#[test]
 fn type_reset_keeps_rules_gravity_but_discards_weapon_values() {
     let processed = RulesLayerStack::new(IniFile::from_str(
         "[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n[GUN]\nSpeed=40\n[AudioVisual]\nGravity=12\n",

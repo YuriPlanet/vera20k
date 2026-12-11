@@ -152,7 +152,7 @@ pub(super) fn team_starts(
     let Some(map) = view::local_map_index(frontend, maps, session) else {
         return Ok(false);
     };
-    let starts = App::map_start_cells(frontend, maps, map);
+    let starts = crate::app::shell_skirmish::map_start_cells(&frontend.skirmish_aux, maps, map);
     if starts.len() < 2 {
         return Ok(false);
     }
@@ -204,7 +204,13 @@ pub(super) fn team_starts(
             fit_picks(&teams, &people, &kept, bases)
         })
         .flatten();
-    let drive = App::map_drive_distances(game_config, maps.catalog(), process_assets, map, &starts);
+    let drive = crate::app::shell_skirmish::map_drive_distances(
+        game_config,
+        maps.catalog(),
+        process_assets,
+        map,
+        &starts,
+    );
     let given = if let Some((base_of, bases)) = shared {
         let (base_teams, fixed): (Vec<i32>, Vec<Option<usize>>) = bases.into_iter().unzip();
         let given = crate::ui::skirmish_shell::starts_by_team(

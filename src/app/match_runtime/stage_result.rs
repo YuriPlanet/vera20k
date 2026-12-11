@@ -27,9 +27,13 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         return;
     }
     let _ = super::sim_tick_driver::flush_replay_log(state);
-    App::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
-    state.frontend.screen = GameScreen::MainMenu;
-    state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
+    crate::app::shell_movies_credits::destroy_current_shell_dialog(
+        &mut state.frontend.chrome,
+        &mut state.frontend.main_menu,
+        &mut state.dialogs,
+    );
+    state.frontend.chrome.set_screen(GameScreen::MainMenu);
+    state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
     let initial = usize::from(
         outcome == HouseOutcomeKind::Victory
             && state
@@ -109,11 +113,11 @@ fn present(
             String::new()
         },
     );
-    App::open_shell_message_box(
+    crate::app::shell_main_menu::open_shell_message_box(
         window,
         renderer,
         shell_art,
-        frontend,
+        &mut frontend.main_menu,
         dialogs,
         process_assets,
         options_profile,
@@ -157,11 +161,11 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
                 String::new(),
                 String::new(),
             );
-            App::open_shell_message_box(
+            crate::app::shell_main_menu::open_shell_message_box(
                 &state.platform.window,
                 &state.renderer,
                 &mut state.shell_art,
-                &mut state.frontend,
+                &mut state.frontend.main_menu,
                 &mut state.dialogs,
                 &state.process_assets,
                 &state.settings,
@@ -326,14 +330,17 @@ fn abort(state: &mut AppState, notice: Option<&str>) {
             Signal::StageAbort,
         );
     }
-    App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
+    crate::app::shell_main_menu::close_shell_message_box_from_controller(
+        &mut state.frontend.main_menu,
+        &mut state.dialogs,
+    );
     App::return_to_main_menu(state);
     if let Some(notice) = notice {
-        App::open_shell_notice(
+        crate::app::shell_main_menu::open_shell_notice(
             &state.platform.window,
             &state.renderer,
             &mut state.shell_art,
-            &mut state.frontend,
+            &mut state.frontend.main_menu,
             &mut state.dialogs,
             &state.process_assets,
             &state.strings,
@@ -361,7 +368,10 @@ fn commit(state: &mut AppState, now_ms: u64) {
     }
     match state.match_state.session.commit_campaign_stage(now_ms) {
         Ok(StageHandoff::Lan(startup)) => {
-            App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
+            crate::app::shell_main_menu::close_shell_message_box_from_controller(
+                &mut state.frontend.main_menu,
+                &mut state.dialogs,
+            );
             App::retire_finished_scenario(state);
             crate::app::loading::pump::begin_loading(
                 state,
@@ -369,7 +379,10 @@ fn commit(state: &mut AppState, now_ms: u64) {
             );
         }
         Ok(StageHandoff::Wol) => {
-            App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
+            crate::app::shell_main_menu::close_shell_message_box_from_controller(
+                &mut state.frontend.main_menu,
+                &mut state.dialogs,
+            );
             App::retire_finished_scenario(state);
             App::resume_shell_after_match(state);
         }

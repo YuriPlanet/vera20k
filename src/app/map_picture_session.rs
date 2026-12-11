@@ -287,7 +287,7 @@ impl MapPictureSession {
         match_state: &crate::app::match_runtime::state::MatchState,
         output: &GameRenderOutput,
     ) -> Result<bool> {
-        if self.plan.is_none() || frontend.screen != GameScreen::InGame {
+        if self.plan.is_none() || *frontend.chrome.screen() != GameScreen::InGame {
             return Ok(false);
         }
         if self.settle_frames < SETTLE_FRAMES {

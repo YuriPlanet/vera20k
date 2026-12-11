@@ -688,7 +688,7 @@ pub(super) fn terrain_render_observation(
         ]
     });
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
-    let a_source = (!match_state.sandbox_full_visibility)
+    let a_source = (!match_state.control.sandbox_full_visibility())
         .then_some(presentation.atlases().shroud_buffer())
         .flatten();
     let a_center = center.and_then(|point| {

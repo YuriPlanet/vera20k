@@ -228,7 +228,7 @@ impl BandBoxState {
 
 pub struct MatchInputState {
     /// Presentation display depth; ScenarioSession owns the gameplay lock.
-    pub cursor_visibility: crate::app::input::cursor::CursorVisibility,
+    cursor_visibility: crate::app::input::cursor::CursorVisibility,
     /// The cursor the last drawn frame showed. Native's SetCursor writes are
     /// retained state, and over the sidebar only a LEFTUP dispatch writes one.
     shown_cursor: Option<crate::app::types::CursorFeedbackKind>,
@@ -248,7 +248,7 @@ pub struct MatchInputState {
     camera_x: f32,
     camera_y: f32,
     /// Camera-owned requests awaiting Tactical__AI's next single commit.
-    pub pending_camera_scroll: crate::app::input::camera::PendingCameraScroll,
+    pending_camera_scroll: crate::app::input::camera::PendingCameraScroll,
     /// Current zoom level for the game viewport. 1.0 = native pixel scale,
     /// above 1.0 = zoomed in (world appears larger), below 1.0 = zoomed out
     /// (see more map). Animated each frame toward `zoom_target`.
@@ -265,11 +265,11 @@ pub struct MatchInputState {
     /// Screen-space position of the zoom anchor (cursor position when wheel fired).
     zoom_anchor_screen: [f32; 2],
     /// Mouse edge auto-scroll ramp state (gamemd's CoastLevel and its 16 ms timer).
-    pub edge_scroll: crate::app::input::camera::EdgeScrollState,
+    edge_scroll: crate::app::input::camera::EdgeScrollState,
     /// Tactical mouse capture and right-drag pan anchor.
-    pub tactical_mouse: crate::app::input::camera::TacticalMouseState,
+    tactical_mouse: crate::app::input::camera::TacticalMouseState,
     /// The four camera bookmarks (View1..4 / SetView1..4).
-    pub view_bookmarks: crate::app::input::camera::ViewBookmarks,
+    view_bookmarks: crate::app::input::camera::ViewBookmarks,
     cursor_x: f32,
     cursor_y: f32,
     /// The match zoom `cursor_x`/`cursor_y` are in; `None` is window pixels.
@@ -285,28 +285,28 @@ pub struct MatchInputState {
     /// applies them ([`Self::track_pause`]).
     paused_at_last_event: bool,
     released_while_paused: HashSet<KeyCode>,
-    pub camera_scroll_keys: super::hotkeys::CameraScrollKeys,
-    pub hotkey_bindings: crate::app::input::hotkeys::HotkeyBindings,
+    camera_scroll_keys: super::hotkeys::CameraScrollKeys,
+    hotkey_bindings: crate::app::input::hotkeys::HotkeyBindings,
     hotkey_modifiers: ModifiersState,
     /// Local AllToCheer730F30 admission scalar84555C. The simulation owns
     /// queued events; this frame only throttles their local input producer.
     last_cheer_frame: i32,
     /// Hybrid held/tap state for the retail TypeSelect command.
-    pub type_select: crate::app::types::TypeSelectInputState,
+    type_select: crate::app::types::TypeSelectInputState,
     /// VERA formation line: its held key and the line being drawn.
-    pub formation_line: super::formation_line::FormationLineState,
+    formation_line: super::formation_line::FormationLineState,
     /// VERA formation lock: which units keep their places in a move.
-    pub formation_locks: super::formation_lock::FormationLocks,
-    pub planning: crate::app::input::planning_mode::PlanningInputState,
+    formation_locks: super::formation_lock::FormationLocks,
+    planning: crate::app::input::planning_mode::PlanningInputState,
     /// VERA ferry order: the armed drop click and the local routes.
-    pub ferry: super::ferry::FerryState,
+    ferry: super::ferry::FerryState,
     /// VERA guard zone order: the armed area click and active ground/air guards.
-    pub guard_zone: super::guard_zone::GuardZoneState,
+    guard_zone: super::guard_zone::GuardZoneState,
     /// VERA Auto Repair: the Repair orders sent and not yet seen to land.
-    pub auto_repair: super::auto_repair::AutoRepairState,
+    auto_repair: super::auto_repair::AutoRepairState,
     /// VERA primary rotation: the factory groups that take turns.
-    pub primary_rotation: super::primary_rotation::PrimaryRotationState,
-    pub category_navigation:
+    primary_rotation: super::primary_rotation::PrimaryRotationState,
+    category_navigation:
         crate::app::input::dispatch::selection_navigation::CategoryNavigation,
     /// Original CursorCheat toggle A8F7D8, consumed by tactical tooltips.
     cursor_coordinates: bool,
@@ -320,7 +320,7 @@ pub struct MatchInputState {
     /// Touch gestures translated into mouse input (Windows touchscreens). Its
     /// sticky gesture lives here, beside the other pointer bytes, so the match
     /// teardown ladder resets it with them.
-    pub touch_mapper: crate::app::input::touch::TouchMouseMapper,
+    touch_mapper: crate::app::input::touch::TouchMouseMapper,
     /// The browser touch HUD's force-fire button: the next order is given as
     /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
     touch_force_fire: bool,
@@ -330,7 +330,7 @@ pub struct MatchInputState {
     /// `CursorMoved` clears it.
     cursor_from_touch: bool,
     /// Selection drag state — tracks mouse drag for box-select.
-    pub selection_state: BandBoxState,
+    selection_state: BandBoxState,
     /// Player-side `g_CurrentObjects` order. Selection commands update this
     /// immediately; the post-sim reconciliation removes lifecycle departures.
     selection_order: Vec<u64>,
@@ -338,7 +338,7 @@ pub struct MatchInputState {
     selection_order_pending: bool,
     /// The ledger as the last frame's reconciliation committed it; the
     /// per-draw read trusts it while it holds.
-    pub selection_committed: Option<crate::app::input::dispatch::CommittedSelection>,
+    selection_committed: Option<crate::app::input::dispatch::CommittedSelection>,
     /// Existing selection paths speak by default; held TypeSelect batches
     /// temporarily suppress and restore this latch.
     selection_voice_enabled: bool,
@@ -355,7 +355,7 @@ pub struct MatchInputState {
     /// decide the pair. Only an admitted selection click writes it.
     last_selection_click: Option<(vera20k_gui::UiMs, i32, i32)>,
     /// Types the local player builds endlessly (Ctrl + left click on a cameo).
-    pub build_repeat: crate::app::input::build_repeat::BuildRepeat,
+    build_repeat: crate::app::input::build_repeat::BuildRepeat,
     /// The object the camera is following, i.e. `DisplayClass +0x11A0` behind
     /// its valid byte `+0x119C`. `None` is the cleared pair.
     follow_target: Option<u64>,
@@ -366,13 +366,13 @@ pub struct MatchInputState {
     /// Closed owner for the provider building id armed from the experimental
     /// Left Support Powers bar (`SuperWeaponPerBuilding=yes`) so firing launches
     /// and recharges that exact silo.
-    pub armed_super_weapon_building: ArmedSuperWeaponBuilding,
+    armed_super_weapon_building: ArmedSuperWeaponBuilding,
     /// An unconfirmed offline chat order temporarily owns the mouse without
     /// disturbing selected units or a ready sidebar product.
-    pub skirmish_spawn: Option<super::chat::SpawnOrder>,
+    skirmish_spawn: Option<super::chat::SpawnOrder>,
     /// Current placement preview for the armed building, if any.
     building_placement_preview: Option<crate::sim::production::BuildingPlacementPreview>,
-    pub foundation_latch: FoundationLatch,
+    foundation_latch: FoundationLatch,
     saved_building_placement: Option<SavedBuildingPlacement>,
     /// How many placements a click handed to the simulation, and the last
     /// one's type: what a client module's `PlacementEnded` reports
@@ -463,6 +463,218 @@ impl FoundationLatch {
 }
 
 impl MatchInputState {
+    pub fn cursor_visibility(&self) -> &crate::app::input::cursor::CursorVisibility {
+        &self.cursor_visibility
+    }
+
+    pub fn cursor_visibility_mut(&mut self) -> &mut crate::app::input::cursor::CursorVisibility {
+        &mut self.cursor_visibility
+    }
+
+    pub fn pending_camera_scroll(&self) -> &crate::app::input::camera::PendingCameraScroll {
+        &self.pending_camera_scroll
+    }
+
+    pub fn pending_camera_scroll_mut(
+        &mut self,
+    ) -> &mut crate::app::input::camera::PendingCameraScroll {
+        &mut self.pending_camera_scroll
+    }
+
+    pub fn edge_scroll(&self) -> &crate::app::input::camera::EdgeScrollState {
+        &self.edge_scroll
+    }
+
+    pub fn edge_scroll_mut(&mut self) -> &mut crate::app::input::camera::EdgeScrollState {
+        &mut self.edge_scroll
+    }
+
+    pub fn tactical_mouse(&self) -> &crate::app::input::camera::TacticalMouseState {
+        &self.tactical_mouse
+    }
+
+    pub fn tactical_mouse_mut(&mut self) -> &mut crate::app::input::camera::TacticalMouseState {
+        &mut self.tactical_mouse
+    }
+
+    pub fn view_bookmarks(&self) -> &crate::app::input::camera::ViewBookmarks {
+        &self.view_bookmarks
+    }
+
+    pub fn view_bookmarks_mut(&mut self) -> &mut crate::app::input::camera::ViewBookmarks {
+        &mut self.view_bookmarks
+    }
+
+    pub fn camera_scroll_keys(&self) -> &super::hotkeys::CameraScrollKeys {
+        &self.camera_scroll_keys
+    }
+
+    pub fn camera_scroll_keys_mut(&mut self) -> &mut super::hotkeys::CameraScrollKeys {
+        &mut self.camera_scroll_keys
+    }
+
+    pub fn hotkey_bindings(&self) -> &crate::app::input::hotkeys::HotkeyBindings {
+        &self.hotkey_bindings
+    }
+
+    pub fn hotkey_bindings_mut(&mut self) -> &mut crate::app::input::hotkeys::HotkeyBindings {
+        &mut self.hotkey_bindings
+    }
+
+    pub fn type_select(&self) -> &crate::app::types::TypeSelectInputState {
+        &self.type_select
+    }
+
+    pub fn type_select_mut(&mut self) -> &mut crate::app::types::TypeSelectInputState {
+        &mut self.type_select
+    }
+
+    pub fn formation_line(&self) -> &super::formation_line::FormationLineState {
+        &self.formation_line
+    }
+
+    pub fn formation_line_mut(&mut self) -> &mut super::formation_line::FormationLineState {
+        &mut self.formation_line
+    }
+
+    pub fn formation_locks(&self) -> &super::formation_lock::FormationLocks {
+        &self.formation_locks
+    }
+
+    pub fn formation_locks_mut(&mut self) -> &mut super::formation_lock::FormationLocks {
+        &mut self.formation_locks
+    }
+
+    pub fn planning(&self) -> &crate::app::input::planning_mode::PlanningInputState {
+        &self.planning
+    }
+
+    pub fn planning_mut(&mut self) -> &mut crate::app::input::planning_mode::PlanningInputState {
+        &mut self.planning
+    }
+
+    pub fn ferry(&self) -> &super::ferry::FerryState {
+        &self.ferry
+    }
+
+    pub fn ferry_mut(&mut self) -> &mut super::ferry::FerryState {
+        &mut self.ferry
+    }
+
+    pub fn guard_zone(&self) -> &super::guard_zone::GuardZoneState {
+        &self.guard_zone
+    }
+
+    pub fn guard_zone_mut(&mut self) -> &mut super::guard_zone::GuardZoneState {
+        &mut self.guard_zone
+    }
+
+    pub fn auto_repair(&self) -> &super::auto_repair::AutoRepairState {
+        &self.auto_repair
+    }
+
+    pub fn auto_repair_mut(&mut self) -> &mut super::auto_repair::AutoRepairState {
+        &mut self.auto_repair
+    }
+
+    pub fn primary_rotation(&self) -> &super::primary_rotation::PrimaryRotationState {
+        &self.primary_rotation
+    }
+
+    pub fn primary_rotation_mut(&mut self) -> &mut super::primary_rotation::PrimaryRotationState {
+        &mut self.primary_rotation
+    }
+
+    pub fn category_navigation(
+        &self,
+    ) -> &crate::app::input::dispatch::selection_navigation::CategoryNavigation {
+        &self.category_navigation
+    }
+
+    pub fn category_navigation_mut(
+        &mut self,
+    ) -> &mut crate::app::input::dispatch::selection_navigation::CategoryNavigation {
+        &mut self.category_navigation
+    }
+
+    pub fn category_and_type_select_mut(
+        &mut self,
+    ) -> (
+        &mut crate::app::input::dispatch::selection_navigation::CategoryNavigation,
+        &crate::app::types::TypeSelectInputState,
+    ) {
+        (&mut self.category_navigation, &self.type_select)
+    }
+
+    pub fn touch_mapper(&self) -> &crate::app::input::touch::TouchMouseMapper {
+        &self.touch_mapper
+    }
+
+    pub fn touch_mapper_mut(&mut self) -> &mut crate::app::input::touch::TouchMouseMapper {
+        &mut self.touch_mapper
+    }
+
+    pub fn selection_state(&self) -> &BandBoxState {
+        &self.selection_state
+    }
+
+    pub fn selection_state_mut(&mut self) -> &mut BandBoxState {
+        &mut self.selection_state
+    }
+
+    pub fn planning_and_selection_mut(
+        &mut self,
+    ) -> (
+        &mut crate::app::input::planning_mode::PlanningInputState,
+        &mut BandBoxState,
+    ) {
+        (&mut self.planning, &mut self.selection_state)
+    }
+
+    pub fn selection_committed(
+        &self,
+    ) -> Option<&crate::app::input::dispatch::CommittedSelection> {
+        self.selection_committed.as_ref()
+    }
+
+    pub fn selection_committed_slot_mut(
+        &mut self,
+    ) -> &mut Option<crate::app::input::dispatch::CommittedSelection> {
+        &mut self.selection_committed
+    }
+
+    pub fn build_repeat(&self) -> &crate::app::input::build_repeat::BuildRepeat {
+        &self.build_repeat
+    }
+
+    pub fn build_repeat_mut(&mut self) -> &mut crate::app::input::build_repeat::BuildRepeat {
+        &mut self.build_repeat
+    }
+
+    pub fn armed_super_weapon_building(&self) -> &ArmedSuperWeaponBuilding {
+        &self.armed_super_weapon_building
+    }
+
+    pub fn armed_super_weapon_building_mut(&mut self) -> &mut ArmedSuperWeaponBuilding {
+        &mut self.armed_super_weapon_building
+    }
+
+    pub fn skirmish_spawn(&self) -> Option<&super::chat::SpawnOrder> {
+        self.skirmish_spawn.as_ref()
+    }
+
+    pub fn skirmish_spawn_slot_mut(&mut self) -> &mut Option<super::chat::SpawnOrder> {
+        &mut self.skirmish_spawn
+    }
+
+    pub fn foundation_latch(&self) -> &FoundationLatch {
+        &self.foundation_latch
+    }
+
+    pub fn foundation_latch_mut(&mut self) -> &mut FoundationLatch {
+        &mut self.foundation_latch
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn seed_pending_building_placement_for_test(
         &mut self,

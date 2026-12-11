@@ -2,13 +2,13 @@
 //!
 //! Covers Choose Map and validation modal instance construction.
 
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::input::menus_state::MatchMenusState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
@@ -16,6 +16,7 @@ use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::shell_paint;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::LOWER_STRIP_H;
 use crate::ui::skirmish_shell::{ChooseMapModalLayout, RectPx, SkirmishShellLayout};
@@ -40,18 +41,18 @@ const VALIDATION_MODAL_SPRITE_DEPTHS: shell_paint::ModalDepths = shell_paint::Mo
 /// copies its existing AlternateSurface backing, overlays the selected side's
 /// PUDLGBG frame, and paints the plain left/top Static. It neither regenerates a
 /// parent shell nor draws Cancel. Executed controls: saved_game_layout.json.
-pub(crate) fn render_saved_game_loading<R>(
+pub fn render_saved_game_loading(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
+    screen: &GameScreen,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    match_presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &mut SavedGamesPage,
@@ -66,8 +67,8 @@ pub(crate) fn render_saved_game_loading<R>(
     // An in-match load paints over the match frame at its source size and
     // zooms with it; a menu load paints over the menu at the window's size.
     let frame = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(screen),
+        renderer.window_chrome_height(screen),
     );
     let restored = renderer
         .shell_surface_presenter
@@ -89,15 +90,12 @@ pub(crate) fn render_saved_game_loading<R>(
     let atlas = shell_art.skirmish_chrome().expect("loading shell chrome");
     // 559D60 shows F0 before 69BB40 clears Session+30D8. An active load thus
     // starts with its current side; a menu load starts with the neutral assets.
-    let in_match = frontend.screen == crate::ui::game_screen::GameScreen::InGame;
+    let in_match = *screen == GameScreen::InGame;
     let side = in_match.then(|| {
-        crate::app::presentation::sidebar_render::current_sidebar_theme(
-            match_state.presentation_view(),
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
+        crate::app::presentation::sidebar_render::current_sidebar_theme_parts(
+            sim_runtime,
+            match_presentation,
+            rules,
         )
     });
     let (width, height) = (frame.0 as i32, frame.1 as i32);
@@ -118,8 +116,8 @@ pub(crate) fn render_saved_game_loading<R>(
     let raster = crate::app::presentation::window_ui::shell_raster(
         platform,
         renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
+        screen,
+        match_presentation,
         settings,
         false,
     )
@@ -135,7 +133,7 @@ pub(crate) fn render_saved_game_loading<R>(
         &renderer.bit_font,
         shell_art,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        rules,
         strings,
         Some(atlas),
         tree,
@@ -148,15 +146,15 @@ pub(crate) fn render_saved_game_loading<R>(
         platform,
         renderer,
         shell_art,
-        frontend,
-        movie_player,
-        movies,
+        screen,
+        None,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        sim_runtime,
+        input,
+        match_presentation,
+        menus,
+        rules,
         settings,
-        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -173,7 +171,7 @@ pub(crate) fn render_saved_game_loading<R>(
     painted
 }
 
-pub(super) fn choose_map_background_entry(
+pub fn choose_map_background_entry(
     atlas: &SkirmishShellChromeAtlas,
     layout: &ChooseMapModalLayout,
 ) -> Option<SkirmishShellChromeEntry> {
@@ -187,7 +185,7 @@ pub(super) fn choose_map_background_entry(
     }
 }
 
-pub(super) fn shell_content_fallback_rect(layout: &SkirmishShellLayout) -> RectPx {
+pub fn shell_content_fallback_rect(layout: &SkirmishShellLayout) -> RectPx {
     let (origin_x, origin_y) = layout.shell_origin();
     let strip_h = (LOWER_STRIP_H as f32 * layout.scale.factor()).round() as i32;
     RectPx::new(
@@ -201,9 +199,9 @@ pub(super) fn shell_content_fallback_rect(layout: &SkirmishShellLayout) -> RectP
 /// VERA: how bright Choose Map draws its background art, so list text
 /// reads over it. gamemd draws it at full brightness, as the saved-seed
 /// browser on the same art still does.
-pub(super) const CHOOSE_MAP_BACKGROUND_BRIGHTNESS: f32 = 0.8;
+pub const CHOOSE_MAP_BACKGROUND_BRIGHTNESS: f32 = 0.8;
 
-pub(super) fn push_choose_map_background_instances(
+pub fn push_choose_map_background_instances(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     shell_layout: &SkirmishShellLayout,
@@ -246,7 +244,7 @@ pub(super) fn push_choose_map_background_instances(
 
 /// VERA: the darker grounds of the wide chooser's search box and lists, over
 /// the picture drawn under this batch in place of its background.
-pub(super) fn push_wide_choose_map_list_shades(
+pub fn push_wide_choose_map_list_shades(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &ChooseMapModalLayout,
@@ -256,7 +254,7 @@ pub(super) fn push_wide_choose_map_list_shades(
 }
 
 /// VERA: a wide page's darker grounds, `windows`, over its picture.
-pub(super) fn push_wide_shades(
+pub fn push_wide_shades(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     windows: &[RectPx],
@@ -275,7 +273,7 @@ pub(super) fn push_wide_shades(
 
 /// VERA: the same ground behind the wide chooser's headings and the author's
 /// name, each as wide as its words.
-pub(super) fn push_wide_choose_map_text_shades(
+pub fn push_wide_choose_map_text_shades(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     bit_font: &crate::render::bit_font::BitFont,
@@ -302,7 +300,7 @@ pub(super) fn push_wide_choose_map_text_shades(
 /// Choose Map's own art beside its widgets ([`super::text::choose_map_paint`]):
 /// while no slide runs, the preview static's outline (validate-only while
 /// one does, `0x00606800`).
-pub(super) fn push_choose_map_modal_control_instances(
+pub fn push_choose_map_modal_control_instances(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &ChooseMapModalLayout,
@@ -324,7 +322,7 @@ pub(super) fn push_choose_map_modal_control_instances(
 /// `0x0072E820`): the generic shell background and `RightPanel__Draw(0)`
 /// (`0x0072E450`: top cap, tiles with every slot shuttered by SDBTNANM frame
 /// 10, bottom cap, lower strip). The dialog behind does not show.
-pub(super) fn push_message_box_backdrop_instances(
+pub fn push_message_box_backdrop_instances(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
@@ -337,7 +335,7 @@ pub(super) fn push_message_box_backdrop_instances(
 /// The generic shell background (MNSCRNS/MNSCRNL through SHELL.PAL): the
 /// random-map dialog `0x105`'s and the empty backdrop's
 /// (`0x0072AB49..0x0072AB7E`), also selected for the RA2 skirmish skin.
-pub(super) fn generic_shell_background_entry(
+pub fn generic_shell_background_entry(
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
 ) -> Option<SkirmishShellChromeEntry> {
@@ -349,7 +347,7 @@ pub(super) fn generic_shell_background_entry(
 
 /// The offline Skirmish `0x102` backdrop selected by the atlas's shell style:
 /// YR's Cooperative setup art, or the shared RA2 MNSCRN pair.
-pub(super) fn offline_setup_background_entry(
+pub fn offline_setup_background_entry(
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
 ) -> Option<SkirmishShellChromeEntry> {
@@ -377,7 +375,7 @@ pub(super) fn offline_setup_background_entry(
         .or(atlas.setup_backgrounds[index])
 }
 
-pub(super) fn push_generic_shell_background_instances(
+pub fn push_generic_shell_background_instances(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,

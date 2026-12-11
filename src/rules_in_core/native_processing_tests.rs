@@ -334,6 +334,85 @@ fn campaign_prepass_applies_phobos_art_image_swap_when_enabled() {
 }
 
 #[test]
+fn campaign_prepass_applies_phobos_art_image_swap_to_infantry_and_vehicle_shp() {
+    let named = IniFile::from_str(
+        "[General]\nArtImageSwap=yes\n\
+         [InfantryTypes]\n0=GISWAP\n\
+         [VehicleTypes]\n0=MTNKSWAP\n\
+         [GISWAP]\nImage=GIORIG\n\
+         [MTNKSWAP]\nImage=MTNKORIG\n",
+    );
+    let art = IniFile::from_str(
+        "[GIORIG]\nImage=GIART\n\
+         [MTNKORIG]\nImage=MTNKART\n",
+    );
+    let trace = process_native_campaign_rules_prepass(
+        NativeRulesRegistryState::default(),
+        Some(&named),
+        &art,
+        &EvaRegistry::default(),
+        &crate::rules::sound_ini::SoundRegistry::default(),
+        false,
+        true,
+    )
+    .unwrap();
+    let families = &trace.registry_state().families;
+
+    let infantry = &families[&RulesTypeFamily::Infantry][0];
+    assert!(!infantry.object_image.voxel());
+    assert_eq!(
+        infantry.object_image.visual_image(),
+        "GIART",
+        "Infantry's art Image names its SHP"
+    );
+
+    let vehicle = &families[&RulesTypeFamily::Vehicle][0];
+    assert!(!vehicle.object_image.voxel());
+    assert_eq!(
+        vehicle.object_image.visual_image(),
+        "MTNKART",
+        "a non-voxel Unit uses its art Image as an SHP name"
+    );
+}
+
+#[test]
+fn campaign_prepass_art_image_swap_only_renames_voxel_aircraft() {
+    let named = IniFile::from_str(
+        "[General]\nArtImageSwap=yes\n\
+         [AircraftTypes]\n0=ORCA\n1=SHPAIR\n\
+         [ORCA]\nImage=ORCAORIG\n\
+         [SHPAIR]\nImage=SHPAIRORIG\n",
+    );
+    let art = IniFile::from_str(
+        "[ORCAORIG]\nImage=ORCAART\nVoxel=yes\n\
+         [SHPAIRORIG]\nImage=SHPAIRART\nVoxel=no\n",
+    );
+    let trace = process_native_campaign_rules_prepass(
+        NativeRulesRegistryState::default(),
+        Some(&named),
+        &art,
+        &EvaRegistry::default(),
+        &crate::rules::sound_ini::SoundRegistry::default(),
+        false,
+        true,
+    )
+    .unwrap();
+    let families = &trace.registry_state().families;
+
+    let voxel_aircraft = &families[&RulesTypeFamily::Aircraft][0];
+    assert!(voxel_aircraft.object_image.voxel());
+    assert_eq!(voxel_aircraft.object_image.visual_image(), "ORCAART");
+
+    let shp_aircraft = &families[&RulesTypeFamily::Aircraft][1];
+    assert!(!shp_aircraft.object_image.voxel());
+    assert_eq!(
+        shp_aircraft.object_image.visual_image(),
+        "SHPAIRORIG",
+        "ReplaceImageAircraft runs only for voxel Aircraft"
+    );
+}
+
+#[test]
 fn nominal_type_reader_matches_executed_physical_history() {
     use crate::rules::ruleset::RuleSet;
     let corpus = crate::test_fixture::json("tools/spatial_oracle/nominal_building_survivor.json");

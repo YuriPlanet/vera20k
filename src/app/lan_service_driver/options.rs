@@ -143,8 +143,8 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                     .accept_campaign_room(Some(room), game_speed)?;
                 super::maps::clear_campaign_transfer(&mut state.frontend, &mut state.match_state);
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 );
                 campaign_room::report_local_files(
                     &state.renderer,
@@ -225,8 +225,8 @@ fn apply_host_room(
                 log::info!("Campaign room files refused: {error:#}");
             }
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             campaign_room::report_local_files(
                 &state.renderer,
@@ -315,8 +315,8 @@ pub(super) fn receive_extended(
             if result.is_err() {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
                     ),
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
