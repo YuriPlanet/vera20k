@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -175,6 +176,8 @@ def _replace_strip_token(match: re.Match[str]) -> str:
     tok = match.group(0)
     if tok.startswith("//") or tok.startswith("/*"):
         return "\n" * tok.count("\n")
+    if tok == '"test-support"':
+        return tok
     if "\n" not in tok:
         return '""'
     return "\n".join('""' if ln.strip() else "" for ln in tok.split("\n"))
@@ -315,11 +318,13 @@ def subsystem_of(rel_path: str) -> str:
             return "app/state-and-platform"
         if top in ("rules", "rules_in_core"):
             return "rules"
+        if top in ("map", "map_in_core"):
+            return "map"
         if top in ("assets", "asset_tools"):
             return "assets"
         if top in ("headless_scenario", "play_cli", "skirmish_launch"):
             return "headless-and-cli"
-        if top in ("render", "ui", "map", "net", "util", "audio", "i18n", "architecture_guards"):
+        if top in ("render", "ui", "net", "util", "audio", "i18n", "architecture_guards"):
             return top
         return "client/entry"
     if root == "crates":
@@ -433,8 +438,12 @@ def parse_arch_ratchets(
     if outside_data_rs:
         m_panics = re.search(r"const\s+PANIC_PINS\s*:[^=]*=\s*&\[(.*?)\];", outside_data_rs, re.S)
         if m_panics:
+            body = "\n".join(
+                ln for ln in m_panics.group(1).splitlines() if not ln.lstrip().startswith("//")
+            )
             out["outside_panic_pins"] = sum(
-                int(n) for n in re.findall(r",\s*(\d+)\s*,", m_panics.group(1))
+                int(n)
+                for n in re.findall(r'\(\s*"[^"]+"\s*,\s*"[^"]+"\s*,\s*(\d+)\s*,', body)
             )
     return out
 
@@ -628,10 +637,14 @@ def _collect_repo_meta(repo_root: Path) -> dict[str, int]:
     crates = 0
     cargo_p = repo_root / "Cargo.toml"
     if cargo_p.is_file():
-        cargo_txt = cargo_p.read_text(encoding="utf-8", errors="replace")
-        m_mem = re.search(r"members\s*=\s*\[(.*?)\]", cargo_txt, re.S)
-        if m_mem:
-            crates = len(re.findall(r'"([^"]+)"', m_mem.group(1)))
+        try:
+            cargo_doc = tomllib.loads(cargo_p.read_text(encoding="utf-8", errors="replace"))
+            members = set(cargo_doc.get("workspace", {}).get("members", []))
+            if "package" in cargo_doc:
+                members.add(".")
+            crates = len(members)
+        except (OSError, tomllib.TOMLDecodeError):
+            crates = 0
 
     retail_captures = 0
     commits_total = 0
@@ -889,7 +902,11 @@ def save_ledger(path: Path, ledger: dict[str, Any]) -> None:
     ledger["daily_metrics"] = sorted(
         ledger.get("daily_metrics", []), key=lambda item: item["date"]
     )
-    path.write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(ledger, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
 def validate_subsystem_grade(entry: dict[str, Any]) -> dict[str, Any]:
@@ -1140,10 +1157,23 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
     test_str = format_compact_loc(s["test_sloc"])
     font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
 
-    # Single full-width chart: Lines of Rust (x: 62..846, y: 56..182)
+    # Single full-width chart: Lines of Rust over the last 150 calendar days (x: 62..846, y: 56..182)
     x0, x1, y0, y1 = 62.0, 846.0, 56.0, 182.0
     pw, ph = x1 - x0, y1 - y0
-    max_sloc = max([p["total_sloc"] for p in daily] + [s["total_sloc"], 100_000])
+
+    dated_pts: list[tuple[date, dict[str, Any]]] = []
+    for pt in daily:
+        try:
+            dated_pts.append((date.fromisoformat(pt["date"]), pt))
+        except (KeyError, ValueError):
+            continue
+    dated_pts.sort(key=lambda pair: pair[0])
+    if dated_pts:
+        latest_day = dated_pts[-1][0]
+        cutoff_ord = latest_day.toordinal() - 150
+        dated_pts = [(d, pt) for d, pt in dated_pts if d.toordinal() >= cutoff_ord]
+
+    max_sloc = max([pt["total_sloc"] for _, pt in dated_pts] + [s["total_sloc"], 100_000])
     step_m = 500_000
     ceil_sloc = ((int(max_sloc * 1.05) + step_m - 1) // step_m) * step_m
 
@@ -1162,11 +1192,18 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
             f'<text x="{x0 - 10:.1f}" y="{yy + 3.5:.1f}" text-anchor="end" fill="#6b7280" font-size="11">{html.escape(lbl)}</text>'
         )
 
-    if len(daily) >= 2:
+    if len(dated_pts) >= 2:
+        d_min = dated_pts[0][0]
+        d_max = dated_pts[-1][0]
+        span_days = max(1, (d_max - d_min).days)
+
+        def x_of_day(d_val: date) -> float:
+            return x0 + ((d_val - d_min).days / span_days) * pw
+
         tot_pts = []
         eng_pts = []
-        for idx, pt in enumerate(daily):
-            xx = x0 + (idx / (len(daily) - 1)) * pw
+        for d_val, pt in dated_pts:
+            xx = x_of_day(d_val)
             yt = y1 - (min(ceil_sloc, pt["total_sloc"]) / ceil_sloc) * ph
             ye = y1 - (min(ceil_sloc, pt["prod_sloc"]) / ceil_sloc) * ph
             tot_pts.append((xx, yt))
@@ -1182,25 +1219,32 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
             f'<path d="{eng_d}" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4,3" stroke-linecap="round" stroke-linejoin="round"/>'
         )
 
+        # True calendar-date month ticks placed at each YYYY-MM-01 inside [d_min, d_max].
         months_names = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        seen_ym: set[str] = set()
+        cur_y, cur_m = d_min.year, d_min.month
+        if d_min.day > 1:
+            cur_m += 1
+            if cur_m > 12:
+                cur_m = 1
+                cur_y += 1
         last_label_x = -999.0
-        for idx, pt in enumerate(daily):
-            ym = pt["date"][:7]
-            if ym not in seen_ym:
-                seen_ym.add(ym)
-                if idx == 0:
-                    continue
-                xx = x0 + (idx / (len(daily) - 1)) * pw
-                if xx - last_label_x >= 55.0:
-                    m_num = int(pt["date"].split("-")[1])
-                    chart_elems.append(
-                        f'<line x1="{xx:.1f}" y1="{y1:.1f}" x2="{xx:.1f}" y2="{y1 + 4:.1f}" stroke="#cbd5e1" stroke-width="1"/>'
-                    )
-                    chart_elems.append(
-                        f'<text x="{xx:.1f}" y="{y1 + 17:.1f}" text-anchor="middle" fill="#6b7280" font-size="11">{months_names[m_num]}</text>'
-                    )
-                    last_label_x = xx
+        while True:
+            m_start = date(cur_y, cur_m, 1)
+            if m_start > d_max:
+                break
+            xx = x_of_day(m_start)
+            if xx - last_label_x >= 55.0:
+                chart_elems.append(
+                    f'<line x1="{xx:.1f}" y1="{y1:.1f}" x2="{xx:.1f}" y2="{y1 + 4:.1f}" stroke="#cbd5e1" stroke-width="1"/>'
+                )
+                chart_elems.append(
+                    f'<text x="{xx:.1f}" y="{y1 + 17:.1f}" text-anchor="middle" fill="#6b7280" font-size="11">{months_names[cur_m]}</text>'
+                )
+                last_label_x = xx
+            cur_m += 1
+            if cur_m > 12:
+                cur_m = 1
+                cur_y += 1
 
     layer_viol = r.get("layer_exceptions")
     layer_suffix = f" · {layer_viol} layer violations" if layer_viol is not None else ""
@@ -1258,7 +1302,7 @@ def render_repo_stats_svg(payload: dict[str, Any]) -> str:
                 365.0,
                 f"{s['large_files_3000']:,}",
                 "Oversized files",
-                f"≥ 3,000 lines ({s['large_files_1500']:,} ≥ 1,500 · cap 5,000)",
+                f"≥ 3,000 lines ({s['large_files_1500']:,} ≥ 1,500 lines)",
             ),
             _stat_cell_svg(
                 314.0,
@@ -1439,7 +1483,7 @@ def build_stats_site(
 
     loc_str = f"{format_compact_loc(head_sum['total_sloc'])} LoC"
     (badges_dir / "rust-loc.svg").write_text(
-        render_badge_svg("Rust", loc_str, "#d96b27"), encoding="utf-8"
+        render_badge_svg("Rust", loc_str, "#d96b27"), encoding="utf-8", newline="\n"
     )
     if health["has_grades"]:
         health_val = f"{health['grade']} ({health['score']:.0f}/100)"
@@ -1455,6 +1499,7 @@ def build_stats_site(
             _health_badge_color(health["score"], health["has_grades"]),
         ),
         encoding="utf-8",
+        newline="\n",
     )
     (badges_dir / "tech-debt.svg").write_text(
         render_badge_svg(
@@ -1463,14 +1508,18 @@ def build_stats_site(
             _debt_badge_color(health["tech_debt_pct"], health["has_grades"]),
         ),
         encoding="utf-8",
+        newline="\n",
     )
     (out_dir / "repo-stats.svg").write_text(
         render_repo_stats_svg(payload),
         encoding="utf-8",
+        newline="\n",
     )
 
     (out_dir / "stats-data.json").write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
 
     shell_html = SHELL_TEMPLATE.read_text(encoding="utf-8")
@@ -1478,7 +1527,7 @@ def build_stats_site(
     # interact with the HTML5 script tokenizer.
     safe_json = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
     rendered_html = shell_html.replace("__VERA20K_STATS_PAYLOAD__", safe_json)
-    (out_dir / "index.html").write_text(rendered_html, encoding="utf-8")
+    (out_dir / "index.html").write_text(rendered_html, encoding="utf-8", newline="\n")
     return payload
 
 

@@ -106,9 +106,9 @@ th.num { text-align: right; }
     var hot = (s.hotspots && s.hotspots.length) ? s.hotspots[0] : null;
     var noteHtml = "";
     if (item && item.file) {
-      noteHtml = '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(item.file) + '"><code>' + esc(item.file) + '</code></a>: ' + esc(item.issue);
+      noteHtml = '<a href="' + esc('https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(item.file)) + '"><code>' + esc(item.file) + '</code></a>: ' + esc(item.issue);
     } else if (hot) {
-      noteHtml = '<a href="https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(hot.file) + '"><code>' + esc(hot.file) + '</code></a> (' + hot.raw_lines.toLocaleString("en-US") + ' lines)';
+      noteHtml = '<a href="' + esc('https://github.com/YuriPlanet/vera20k/blob/main/' + encodeURI(hot.file)) + '"><code>' + esc(hot.file) + '</code></a> (' + hot.raw_lines.toLocaleString("en-US") + ' lines)';
     }
     return '<tr>' +
       '<td>' + esc(s.id) + '</td>' +

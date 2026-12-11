@@ -71,15 +71,22 @@ mod grouped_inline_tests {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+mod test_support_helpers {
+    pub fn helper(v: Option<u32>) -> u32 {
+        v.unwrap()
+    }
+}
+
 pub fn trailing_prod() -> u32 {
     42
 }
 """
         m = code_stats.analyze_rust_bytes("src/sim/world/aircraft_move.rs", src)
         # Both production functions (before and after grouped_inline_tests, and after mod external_tests;)
-        # must stay in prod_sloc; grouped_inline_tests unwrap must NOT pollute prod_unwraps.
+        # must stay in prod_sloc; grouped_inline_tests and test-support unwraps must NOT pollute prod_unwraps.
         self.assertEqual(m.prod_sloc, 6)
-        self.assertGreaterEqual(m.test_sloc, 12)
+        self.assertGreaterEqual(m.test_sloc, 17)
         self.assertEqual(m.unsafe_blocks, 1)
         self.assertEqual(m.prod_unwraps, 1)
 
@@ -91,6 +98,7 @@ pub fn trailing_prod() -> u32 {
         self.assertEqual(code_stats.subsystem_of("src/app_instances/foo.rs"), "app/presentation")
         self.assertEqual(code_stats.subsystem_of("crates/wasm-ext/src/lib.rs"), "crates/wasm-ext")
         self.assertEqual(code_stats.subsystem_of("services/relay/src/main.rs"), "services/relay")
+        self.assertEqual(code_stats.subsystem_of("src/map_in_core/load.rs"), "map")
         self.assertEqual(code_stats.subsystem_of("tests/smoke.rs"), "sim/scenario-tests")
 
     def test_parse_arch_ratchets(self) -> None:
@@ -111,7 +119,8 @@ pub fn trailing_prod() -> u32 {
         """
         outside_rs = """
         const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
-            ("rules/a.rs", "unwrap", 12, "reason"),
+            // ("commented.rs", "unwrap", 99, "ignored"),
+            ("rules/a.rs", "unwrap", 12, "types 1, 2, 3 are admitted before match"),
             ("map/b.rs", "index", 30, "reason"),
         ];
         """
@@ -124,6 +133,50 @@ pub fn trailing_prod() -> u32 {
         self.assertEqual(r["statics_to_remove"], 4)
         self.assertEqual(r["outside_panic_pins"], 42)
 
+    def test_repo_stats_svg_clamps_150_days_and_scales_by_calendar_date(self) -> None:
+        import xml.etree.ElementTree as ET
+
+        payload = {
+            "summary": {
+                "total_sloc": 1_000_000,
+                "prod_sloc": 600_000,
+                "test_sloc": 400_000,
+                "test_share_pct": 40.0,
+                "test_fns": 5000,
+                "files": 1000,
+                "subsystems_count": 10,
+                "workspace_crates": 33,
+                "retail_captures": 867,
+                "unsafe_blocks": 50,
+                "safe_files_pct": 98.0,
+                "prod_unwraps": 100,
+                "large_files_1500": 20,
+                "large_files_3000": 5,
+                "ratchets": {
+                    "layer_exceptions": 0,
+                    "hot_knots": 100,
+                    "cold_knots": 20,
+                    "outside_panic_pins": 957,
+                },
+            },
+            "daily_metrics": [
+                # Outside 150-day window from 2026-12-11 -> must be trimmed out!
+                {"date": "2026-01-01", "prod_sloc": 10_000, "test_sloc": 5_000, "total_sloc": 15_000},
+                {"date": "2026-08-01", "prod_sloc": 200_000, "test_sloc": 100_000, "total_sloc": 300_000},
+                {"date": "2026-10-01", "prod_sloc": 400_000, "test_sloc": 200_000, "total_sloc": 600_000},
+                {"date": "2026-12-11", "prod_sloc": 600_000, "test_sloc": 400_000, "total_sloc": 1_000_000},
+            ],
+        }
+        svg = code_stats.render_repo_stats_svg(payload)
+        ET.fromstring(svg)
+        self.assertNotIn(">Feb<", svg)
+        self.assertIn(">Sep<", svg)
+        self.assertIn(">Oct<", svg)
+        self.assertIn(">Nov<", svg)
+        self.assertIn(">Dec<", svg)
+        self.assertIn("33 crates", svg)
+        self.assertIn("957", svg)
+
     def test_end_to_end_crlf_parity_first_parent_and_drifted_rollup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -131,6 +184,11 @@ pub fn trailing_prod() -> u32 {
             subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
             subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
 
+            (repo / "Cargo.toml").write_text(
+                '[package]\nname = "root-pkg"\n[workspace]\nmembers = ["src/a", "src/b"]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
             (repo / "src" / "util").mkdir(parents=True)
             lib_rs = repo / "src" / "util" / "lib.rs"
             lib_rs.write_bytes(b"pub fn clamp_val(x: i32) -> i32 { x.max(0) }\n")
@@ -227,6 +285,7 @@ pub fn trailing_prod() -> u32 {
             self.assertEqual(rc, 0)
 
             payload = code_stats.build_stats_site(repo)
+            self.assertEqual(payload["summary"]["workspace_crates"], 3)
             self.assertEqual(payload["health"]["verified_sloc_pct"], 100.0)
             self.assertEqual(payload["health"]["grade"], "A-")
             self.assertEqual(
