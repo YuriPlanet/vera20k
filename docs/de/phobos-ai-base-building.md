@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Optionaler Phobos-KI-Basisaufbau"
+lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Schlüssel für den KI-Basisaufbau
 
 Phobos `[AI]`-Schalter, die ändern, wie ein Computer-Haus seinen MCV einsetzt,
@@ -7,12 +17,12 @@ enthalten keinen davon, ein Retail-Spiel läuft also wie im Original.
 
 | Schlüssel | Standard | Wirkung |
 | --- | --- | --- |
-| `AIAutoDeployMCV=` | ja | Ein Haus mit eigener Bauzentrale lässt seinen MCV in Guard, statt ihn einzusetzen (`UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11`, überspringt `0x740A50` bei `NumConYards > 0`). |
+| `AIAutoDeployMCV=` | ja | Bei `nein` lässt ein Haus mit eigener Bauzentrale seinen MCV in Guard, statt ihn einzusetzen (`UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11`, überspringt `0x740A50` bei `NumConYards > 0`); `ja` setzt wie im Original ein. |
 | `AISetBaseCenter=` | ja | Bei `nein` setzt ein Haus mit mehr als einer Bauzentrale keine neue Mitte, führt `RefreshBuildOptionsAfterDeploy` nicht erneut aus und sammelt nicht neu (`UnitClass_TryToDeploy_AISetBaseCenter @ 0x739889`, überspringt `0x73992B` bei `NumConYards > 1`). |
-| `AIBiasSpawnCell=` | nein | Ein Haus mit mehr als einer Bauzentrale setzt die Mitte auf die lebende Bauzentrale, die seinem Spawn-Wegpunkt am nächsten liegt (`HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538`). Einzelspieler-Kampagnen ignorieren das; eine Bauzentrale weiter als 131072 im Quadrat lässt die Mitte unverändert. |
-| `AIForbidConYard=` | nein | Das Haus platziert kein Gebäude mit `ConstructionYard=yes`: Ein bereits platzierter Bauzentralen-Knoten wird bei der Suche nach einem offenen Knoten abgelehnt (`0x42EB8E`), und der Bau schlägt fehl, wobei der Knoten als platziert ohne Versuche gilt (`0x4451F8`), der Plan läuft weiter. |
-| `AINodeWallsOnly=` | nein | Ein Computer-Haus verbindet eine Mauer nur in eine Richtung, deren nächste Zelle (Ausgangszelle plus Richtungsschritt) ein Basisknoten desselben Mauer-Typs ist (`0x5885D1`, `0x5887C1`). |
-| `AICleanWallNode=` | nein | Eine Mauer ohne Gebäude mit `ProtectWithWall=yes` in den acht Nachbarzellen wird abgelehnt, ihr Mauerknoten entfernt (`0x4451F8`, Fehlerpfad `0x4454E6`). |
+| `AIBiasSpawnCell=` | nein | Bei `ja` setzt ein Haus mit mehr als einer Bauzentrale die Mitte auf die lebende Bauzentrale, die seinem Spawn-Wegpunkt am nächsten liegt (`HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538`). Einzelspieler-Kampagnen ignorieren das; eine Bauzentrale weiter als 131072 im Quadrat lässt die Mitte unverändert. |
+| `AIForbidConYard=` | nein | Bei `ja` platziert das Haus kein Gebäude mit `ConstructionYard=yes`: Ein bereits platzierter Bauzentralen-Knoten wird bei der Suche nach einem offenen Knoten abgelehnt (`0x42EB8E`), und der Bau schlägt fehl, wobei der Knoten als platziert ohne Versuche gilt (`0x4451F8`), der Plan läuft weiter. |
+| `AINodeWallsOnly=` | nein | Bei `ja` verbindet ein Computer-Haus eine Mauer nur in eine Richtung, deren nächste Zelle (Ausgangszelle plus Richtungsschritt) ein Basisknoten desselben Mauer-Typs ist (`0x5885D1`, `0x5887C1`). |
+| `AICleanWallNode=` | nein | Bei `ja` wird eine Mauer ohne Gebäude mit `ProtectWithWall=yes` in den acht Nachbarzellen abgelehnt, ihr Mauerknoten entfernt (`0x4451F8`, Fehlerpfad `0x4454E6`). |
 
 Jeder Schlüssel ist eine Phobos-Eingabe: Ein Dokument mit einem davon schaltet
 `[General] Phobos=` ein (siehe [der Phobos-Schalter](phobos.md)); weder

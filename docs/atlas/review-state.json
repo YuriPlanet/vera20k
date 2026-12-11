@@ -706,6 +706,30 @@
       "updated": "2026-12-11T08:46:15Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-ai-base-building.md": {
+      "status": "ok",
+      "note": "AI review: six [AI] keys matched to Phobos defaults, native gates and VERA tests; corrected AIAutoDeployMCV trigger in all three languages",
+      "hash": "132b51560183fc58afe31758608d25061cfcb52673ce114491a75e94cf2f5b47",
+      "updated": "2026-12-11T15:40:08Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ai-base-building.md": {
+      "status": "ok",
+      "note": "AI review: six [AI] keys matched to Phobos defaults, native gates and VERA tests; corrected AIAutoDeployMCV trigger in all three languages",
+      "hash": "6d9f48fe9a6b60f377f66bdeefaf6a43a83537ad062d2f95f97952cda092eba0",
+      "updated": "2026-12-11T15:40:08Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-ai-base-building.md": {
+      "status": "ok",
+      "note": "AI review: six [AI] keys matched to Phobos defaults, native gates and VERA tests; corrected AIAutoDeployMCV trigger in all three languages",
+      "hash": "f924f58d5fda20db8c3e43642b19bc4d23a5d5c4ec96b8c61710a558fbc7355e",
+      "updated": "2026-12-11T15:40:08Z",
+      "ai": true,
+      "human": false
     }
   }
 }
