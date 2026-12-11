@@ -42,12 +42,12 @@ pub fn release_transport(
     {
         return;
     }
-    let _ = drain_match_requests(
+    drain_match_requests(
         lan_service.as_deref_mut(),
         live_network.as_deref_mut(),
         session,
         sim_runtime,
-        fallback_local_name,
+        || fallback_local_name.to_owned(),
     );
     let now = crate::app::match_runtime::frame_pacer::frame_bucket(
         crate::app::match_runtime::frame_pacer::wall_clock_ms(),

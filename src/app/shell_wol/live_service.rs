@@ -667,23 +667,28 @@ impl Translations {
     }
 }
 
+pub enum PendingRelayAck {
+    Ready { match_id: String },
+    Resume { match_id: String, pings: Vec<i32> },
+}
+
 pub struct PendingStart {
-    pub match_id: String,
-    pub host_name: String,
-    pub transport: Option<LanUdpTransport>,
-    pub deadline: Instant,
-    pub relay_acknowledged: bool,
+    pub(crate) match_id: String,
+    pub(crate) host_name: String,
+    pub(crate) transport: Option<LanUdpTransport>,
+    pub(crate) deadline: Instant,
+    pub(crate) relay_acknowledged: bool,
     /// The lobby took this game's `relay_ready`: from then on the start
     /// waits on the other players' games.
-    pub relay_reported: bool,
-    pub probes_started: bool,
-    pub latencies_reported: bool,
+    pub(crate) relay_reported: bool,
+    pub(crate) probes_started: bool,
+    pub(crate) latencies_reported: bool,
     /// A returning player: the match started without this process, so its
     /// barriers are over and these are the timing it agreed.
-    pub resume_pings: Option<Vec<i32>>,
+    pub(crate) resume_pings: Option<Vec<i32>>,
     /// The unanswered `relay_ready` or `latency_ready`, resent within the
     /// start window when the lobby answers 429, 5xx or nothing.
-    pub report: Option<RetryingCommand>,
+    pub(crate) report: Option<RetryingCommand>,
 }
 
 #[cfg(all(test, tests_app_services))]

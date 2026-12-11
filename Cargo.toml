@@ -131,6 +131,7 @@ app-presentation-render = ["app::presentation::render"]
 root = ["web", "entry"]
 
 [package.metadata.test-groups-follow]
+app = ["vera20k-app-services"]
 app-leaf-host = ["vera20k-app-leaf"]
 app-match-host = ["vera20k-app-match"]
 

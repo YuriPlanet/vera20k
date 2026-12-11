@@ -249,16 +249,112 @@ impl LiveService {
         self.pending.as_ref()
     }
 
-    pub fn pending_mut(&mut self) -> Option<&mut PendingStart> {
-        self.pending.as_mut()
-    }
-
     pub fn take_pending(&mut self) -> Option<PendingStart> {
         self.pending.take()
     }
 
-    pub fn set_pending(&mut self, pending: Option<PendingStart>) {
-        self.pending = pending;
+    pub fn begin_pending_start(
+        &mut self,
+        match_id: String,
+        host_name: String,
+        transport: crate::net::udp::LanUdpTransport,
+        resume_pings: Option<Vec<i32>>,
+        now: Instant,
+    ) {
+        let deadline = now + self.relay_timeout;
+        self.pending = Some(PendingStart {
+            match_id,
+            host_name,
+            transport: Some(transport),
+            deadline,
+            relay_acknowledged: false,
+            relay_reported: false,
+            probes_started: false,
+            latencies_reported: false,
+            resume_pings,
+            report: None,
+        });
+    }
+
+    /// Validate `start_confirmed` against the pending admission and return
+    /// whether latency probes still need to be started.
+    pub fn start_confirmed_needs_probes(&self, match_id: &str) -> anyhow::Result<bool> {
+        let pending = self
+            .pending
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no pending match"))?;
+        anyhow::ensure!(
+            pending.match_id == match_id && pending.relay_acknowledged,
+            "unadmitted start"
+        );
+        Ok(!pending.probes_started)
+    }
+
+    /// Record that online latency probes have started for the pending match
+    /// and advance its admission deadline.
+    pub fn mark_pending_probes_started(&mut self, now: Instant) {
+        let timeout = self.relay_timeout;
+        if let Some(pending) = self.pending.as_mut() {
+            pending.probes_started = true;
+            pending.deadline = now + timeout;
+        }
+    }
+
+    /// Validate `timing_confirmed` against the pending admission.
+    pub fn validate_timing_confirmed(&self, match_id: &str) -> anyhow::Result<()> {
+        let pending = self
+            .pending
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no pending match"))?;
+        anyhow::ensure!(
+            pending.match_id == match_id && pending.latencies_reported,
+            "timing was not measured for this start"
+        );
+        Ok(())
+    }
+
+    /// Service the pending relay handshake transport and take it once ready.
+    pub fn take_ready_pending_relay(
+        &mut self,
+        now_bucket: u32,
+    ) -> Option<(crate::net::udp::LanUdpTransport, String)> {
+        let pending = self.pending.as_mut()?;
+        let transport = pending.transport.as_mut()?;
+        // Only the deadline fails admission. A receive error such as Windows'
+        // 10054 (ICMP port unreachable while the relay restarts) or a passing
+        // ENOBUFS/ENETUNREACH clears while the handshake keeps retrying.
+        transport.service(now_bucket);
+        if !transport.relay_ready() {
+            return None;
+        }
+        let transport = pending.transport.take().expect("ready pending relay");
+        Some((transport, pending.host_name.clone()))
+    }
+
+    /// Commit that the ready pending relay transport has been installed in LAN
+    /// service, returning whether this client resumes immediately or reports
+    /// `relay_ready`.
+    pub fn acknowledge_pending_relay(&mut self) -> Option<super::PendingRelayAck> {
+        let pending = self.pending.as_mut()?;
+        pending.relay_acknowledged = true;
+        let match_id = pending.match_id.clone();
+        if let Some(pings) = pending.resume_pings.take() {
+            Some(super::PendingRelayAck::Resume { match_id, pings })
+        } else {
+            Some(super::PendingRelayAck::Ready { match_id })
+        }
+    }
+
+    pub fn pending_awaiting_latencies(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.probes_started && !pending.latencies_reported)
+    }
+
+    pub fn mark_pending_latencies_reported(&mut self) -> Option<String> {
+        let pending = self.pending.as_mut()?;
+        pending.latencies_reported = true;
+        Some(pending.match_id.clone())
     }
 
     /// A fresh custom-room start (`back_to_room` without `resume_pings`) that
@@ -1071,5 +1167,19 @@ impl LiveService {
 /// `deadline` on the low 32 bits of frame_pacer::wall_clock_ms has come by
 /// `now_ms`. Windows' timeGetTime wraps this word every 49.7 days.
 fn deadline_reached(now_ms: u32, deadline: u32) -> bool {
-    now_ms.wrapping_sub(deadline) < (u32::MAX / 2)
+    now_ms.wrapping_sub(deadline) < (1u32 << 31)
+}
+
+#[cfg(all(test, tests_app_services))]
+mod tests {
+    use super::deadline_reached;
+
+    #[test]
+    fn deadline_reached_matches_wrapping_signed_delta_at_boundaries() {
+        assert!(deadline_reached(100, 100));
+        assert!(deadline_reached(100u32.wrapping_add(0x7fff_ffff), 100));
+        assert!(!deadline_reached(100u32.wrapping_add(0x8000_0000), 100));
+        assert!(!deadline_reached(99, 100));
+        assert!(deadline_reached(5, u32::MAX - 5));
+    }
 }

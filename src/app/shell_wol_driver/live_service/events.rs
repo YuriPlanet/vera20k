@@ -16,7 +16,7 @@ use crate::app::shell_wol::live_service::{LiveService, lobby_names, wire};
 use crate::app::shell_wol::{WolServiceEvent, lobby, quick_match, service_event};
 use crate::i18n::tr;
 use crate::util::time::Instant;
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -690,21 +690,12 @@ pub(super) fn apply_event(
             let id = payload["match_id"]
                 .as_str()
                 .ok_or_else(|| anyhow!("missing match"))?;
-            let relay_timeout = service.relay_timeout();
-            let pending = service
-                .pending_mut()
-                .ok_or_else(|| anyhow!("no pending match"))?;
-            ensure!(
-                pending.match_id == id && pending.relay_acknowledged,
-                "unadmitted start"
-            );
-            if !pending.probes_started {
+            if service.start_confirmed_needs_probes(id)? {
                 crate::app::lan_service::begin_online_latency_probe(
                     state.match_state.lan_service.as_mut(),
                     &state.match_state.session,
                 )?;
-                pending.probes_started = true;
-                pending.deadline = Instant::now() + relay_timeout;
+                service.mark_pending_probes_started(Instant::now());
             }
         }
         "timing_confirmed" => {
@@ -717,13 +708,7 @@ pub(super) fn apply_event(
                 ranked: bool,
             }
             let timing: TimingConfirmed = decode(payload)?;
-            let pending = service
-                .pending()
-                .ok_or_else(|| anyhow!("no pending match"))?;
-            ensure!(
-                pending.match_id == timing.match_id && pending.latencies_reported,
-                "timing was not measured for this start"
-            );
+            service.validate_timing_confirmed(&timing.match_id)?;
             let grant = decode_relay_grant(&timing.relay, &timing.match_id, service.player_id())?;
             crate::app::lan_service::renew_online_relay(
                 state.match_state.lan_service.as_mut(),

@@ -515,15 +515,16 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         state.frontend.shell_exit.is_some(),
         in_setup,
     );
-    let local_participant = state
-        .frontend
-        .multiplayer_shell_runtime
-        .local_participant();
     lan_service::announce(
         state.match_state.lan_service.as_mut(),
         state.match_state.live_network.as_mut(),
         &state.match_state.session,
-        &local_participant,
+        || {
+            state
+                .frontend
+                .multiplayer_shell_runtime
+                .local_participant()
+        },
         in_setup,
         lease_active,
         now,
@@ -1379,27 +1380,28 @@ fn receive(
                 crate::ui::multiplayer_setup::SetupFlavor::Lan,
             )
             .modern;
-            let service = state
-                .match_state
-                .lan_service
-                .as_mut()
-                .ok_or_else(closed_visit)?;
             let proof = message
                 .session_proof()?
                 .ok_or_else(|| anyhow::anyhow!("LAN acceptance has no session proof"))?;
-            if !service.accepts_join_reply(incoming.source, &proof) {
-                return Ok(());
+            {
+                let service = state
+                    .match_state
+                    .lan_service
+                    .as_ref()
+                    .ok_or_else(closed_visit)?;
+                if !service.accepts_join_reply(incoming.source, &proof) {
+                    return Ok(());
+                }
+                anyhow::ensure!(
+                    proof.version == service.build_version(),
+                    "LAN host build mismatch"
+                );
+                anyhow::ensure!(
+                    service.admission_nonce() == Some(proof.admission_nonce),
+                    "unconfirmed LAN admission"
+                );
             }
-            anyhow::ensure!(
-                proof.version == service.build_version(),
-                "LAN host build mismatch"
-            );
-            anyhow::ensure!(
-                service.admission_nonce() == Some(proof.admission_nonce),
-                "unconfirmed LAN admission"
-            );
             let host_name = message.name();
-            service.accept_join_confirmed(proof.scope, incoming.source, host_name.clone());
             let mut local = state.frontend.multiplayer_shell_runtime.local_participant();
             local.raw_slot_index = Some(u8::try_from(fields.assigned_row)?);
             local.slot =
@@ -1409,7 +1411,13 @@ fn receive(
                     && fields.country == -3,
             );
             let mut host = local.clone();
-            host.name = host_name;
+            host.name = host_name.clone();
+            let service = state
+                .match_state
+                .lan_service
+                .as_mut()
+                .ok_or_else(closed_visit)?;
+            service.accept_join_confirmed(proof.scope, incoming.source, host_name);
             let step = crate::app::shell_lan::join_accepted(
                 &mut state.frontend,
                 crate::app::shell_lan::LanJoinAcceptance {
@@ -1736,23 +1744,28 @@ fn receive_campaign_control(
 }
 
 pub(super) fn drain_match_requests(state: &mut AppState) {
-    let fallback_name = state
-        .frontend
-        .multiplayer_shell_runtime
-        .local_participant()
-        .name;
-    if let Err(error) = lan_service::drain_match_requests(
-        state.match_state.lan_service.as_mut(),
-        state.match_state.live_network.as_mut(),
-        &mut state.match_state.session,
-        &state.match_state.sim_runtime,
-        &fallback_name,
-    ) {
-        // The held loader fails its load on the same error.
+    if let Some(service) = state.match_state.lan_service.as_mut()
+        && let Err(error) = service.drain_loading_reports(&mut state.match_state.session)
+    {
+        // The held loader fails its load on the same error; cancel before
+        // draining match requests so a retiring attempt cannot send stale traffic.
         log::warn!("Loading report failed: {error:#}");
         crate::app::loading::pump::cancel_network_loading(
             state,
             &crate::i18n::tr("VERA:LoadingFailed"),
         );
     }
+    lan_service::drain_match_requests(
+        state.match_state.lan_service.as_mut(),
+        state.match_state.live_network.as_mut(),
+        &mut state.match_state.session,
+        &state.match_state.sim_runtime,
+        || {
+            state
+                .frontend
+                .multiplayer_shell_runtime
+                .local_participant()
+                .name
+        },
+    );
 }

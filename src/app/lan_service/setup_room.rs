@@ -25,12 +25,11 @@ pub fn setup_liveness_active(
         && lan_service.is_some_and(|service| service.departure.is_none())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn announce(
     mut lan_service: Option<&mut LanService>,
     mut live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,
-    local_participant: &SkirmishHumanSlot,
+    local_participant: impl FnOnce() -> SkirmishHumanSlot,
     in_setup: bool,
     lease_active: bool,
     now: u32,
@@ -47,9 +46,18 @@ pub fn announce(
         query,
         presence,
     } = service.due_broadcasts(now, host_setup);
-    let name = local_name_or(session, &local_participant.name);
+    let send_lobby_presence = presence && !lease_active && !in_setup;
+    let local = (discovery || send_lobby_presence).then(|| {
+        session
+            .network_setup()
+            .map(|launch| launch.local_player().clone())
+            .unwrap_or_else(local_participant)
+    });
     let broadcast = GlobalDestination::Broadcast { port_override: 0 };
-    if discovery && let Ok(message) = LanMessage::named(LanNamedMessage::Discovery, &name) {
+    if discovery
+        && let Some(local) = local.as_ref()
+        && let Ok(message) = LanMessage::named(LanNamedMessage::Discovery, &local.name)
+    {
         send(
             lan_service.as_deref_mut(),
             live_network.as_deref_mut(),
@@ -84,13 +92,9 @@ pub fn announce(
         {
             log::debug!("LAN setup keepalive unavailable: {error:#}");
         }
-    } else if presence && !in_setup {
-        let human = session
-            .network_setup()
-            .map(|launch| launch.local_player().clone())
-            .unwrap_or_else(|| local_participant.clone());
+    } else if send_lobby_presence && let Some(human) = local.as_ref() {
         if let Ok(message) = LanMessage::presence(
-            &name,
+            &human.name,
             human.slot.country_shell_value(human.is_observer()),
             human.slot.color_shell_value(),
         ) {

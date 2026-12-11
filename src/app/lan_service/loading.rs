@@ -334,10 +334,7 @@ impl LanService {
     /// The one drain of the session's loading reports, for the held loader
     /// and the ordinary service pass alike. A full setup FIFO keeps a report
     /// for the next pass; an error drops the rest and the caller fails the load.
-    pub(super) fn drain_loading_reports(
-        &mut self,
-        session: &mut MatchSession,
-    ) -> anyhow::Result<()> {
+    pub fn drain_loading_reports(&mut self, session: &mut MatchSession) -> anyhow::Result<()> {
         for percent in session.take_network_loading_progress_reports() {
             if !self.queue_loading_progress(session, percent)? {
                 session.report_network_loading_progress(percent);

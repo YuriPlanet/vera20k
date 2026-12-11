@@ -1781,24 +1781,22 @@ pub fn decode_campaign_control(
     Ok(Some((source, record)))
 }
 
-/// Drain pending loading reports and queued in-match / cooperative-round send
-/// requests. Returns `Err(error)` only when a loading report failed so the
-/// caller can cancel network loading.
+/// Drain queued in-match / cooperative-round send requests. Callers drain
+/// loading reports (`LanService::drain_loading_reports`) and cancel failed
+/// loading before calling this so a retiring attempt cannot send stale traffic.
 pub fn drain_match_requests(
     mut lan_service: Option<&mut LanService>,
     mut live_network: Option<&mut LiveCommandSession>,
     session: &mut MatchSession,
     sim_runtime: &SimHost,
-    fallback_local_name: &str,
-) -> anyhow::Result<()> {
+    fallback_local_name: impl FnOnce() -> String,
+) {
     use crate::app::match_runtime::session::NetworkSendRequest;
-    let mut loading_error = None;
-    if let Some(service) = lan_service.as_deref_mut()
-        && let Err(error) = service.drain_loading_reports(session)
-    {
-        loading_error = Some(error);
-    }
     let requests = session.take_network_send_requests();
+    if requests.is_empty() {
+        return;
+    }
+    let fallback_local_name = fallback_local_name();
     for request in requests {
         match request {
             NetworkSendRequest::ProposeKick { target_source } => {
@@ -1842,7 +1840,7 @@ pub fn drain_match_requests(
                 };
                 let game_name = active_game_name(lan_service.as_deref(), session).unwrap_or_default();
                 if let Ok(message) = LanMessage::in_game_chat(
-                    &local_name_or(session, fallback_local_name),
+                    &local_name_or(session, &fallback_local_name),
                     color as u32,
                     &game_name,
                     &text,
@@ -1865,7 +1863,7 @@ pub fn drain_match_requests(
                 );
                 let game_name = active_game_name(lan_service.as_deref(), session).unwrap_or_default();
                 if let Ok(message) = LanMessage::in_game_taunt(
-                    &local_name_or(session, fallback_local_name),
+                    &local_name_or(session, &fallback_local_name),
                     color as u32,
                     &game_name,
                     byte,
@@ -1881,7 +1879,7 @@ pub fn drain_match_requests(
             }
             NetworkSendRequest::Beacon(record) => {
                 if let Ok(message) = crate::net::lan_messages::ingame::BeaconMessage::new(
-                    &local_name_or(session, fallback_local_name),
+                    &local_name_or(session, &fallback_local_name),
                     record,
                 ) {
                     let peers: Vec<_> = crate::app::match_runtime::network_match::nodes(session)
@@ -1899,7 +1897,7 @@ pub fn drain_match_requests(
             }
             NetworkSendRequest::BeaconText { house, slot, text } => {
                 if let Ok(message) = LanMessage::beacon_text(
-                    &local_name_or(session, fallback_local_name),
+                    &local_name_or(session, &fallback_local_name),
                     house,
                     slot,
                     &text,
@@ -1926,16 +1924,12 @@ pub fn drain_match_requests(
                     live_network.as_deref_mut(),
                     session,
                     mode,
-                    fallback_local_name,
+                    &fallback_local_name,
                     other,
                 );
             }
         }
     }
-    if let Some(error) = loading_error {
-        return Err(error);
-    }
-    Ok(())
 }
 
 pub fn close(

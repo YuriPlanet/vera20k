@@ -22,7 +22,7 @@ use crate::app::shell_wol::live_service::match_start::{
 use crate::app::shell_wol::live_service::requests::{local_agreement, local_map_status};
 use crate::app::shell_wol::live_service::responses::{decode_relay_grant, decode_watch_grant};
 use crate::app::shell_wol::live_service::{
-    DecodedRelayGrant, LiveService, PendingStart, WatchStart, http, wire,
+    DecodedRelayGrant, LiveService, PendingRelayAck, WatchStart, http, wire,
 };
 use crate::app::shell_wol::{WolVisit, lobby};
 use crate::app::strings::Strings;
@@ -77,7 +77,7 @@ pub(super) fn enter_timed_start(
     if service.watching().is_none() && service.spawned_watch().is_none() {
         service.hold_match(Some(match_id));
     }
-    service.set_pending(None);
+    let _ = service.take_pending();
     Ok(())
 }
 
@@ -453,19 +453,13 @@ fn admit_relay_start(
         state,
         NetworkSetupEvent::VerifyStarted { pairs: true },
     )?;
-    let relay_timeout = service.relay_timeout();
-    service.set_pending(Some(PendingStart {
-        match_id: start.match_id,
-        host_name: start.host_name,
-        transport: Some(transport),
-        deadline: Instant::now() + relay_timeout,
-        relay_acknowledged: false,
-        relay_reported: false,
-        probes_started: false,
-        latencies_reported: false,
-        resume_pings: start.resume_pings,
-        report: None,
-    }));
+    service.begin_pending_start(
+        start.match_id,
+        start.host_name,
+        transport,
+        start.resume_pings,
+        Instant::now(),
+    );
     Ok(())
 }
 
@@ -676,50 +670,44 @@ pub(super) fn poll_relay(state: &mut AppState, service: &mut LiveService) -> Res
     let mut commands = Vec::new();
     // The caller fails the start first once its deadline passes
     // (`LiveService::expired_admission`).
-    let Some(pending) = service.pending_mut() else {
+    if service.pending().is_none() {
         return Ok(());
-    };
-    if let Some(transport) = pending.transport.as_mut() {
-        let now = crate::app::match_runtime::frame_pacer::frame_bucket(
-            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-        );
-        // Only the deadline fails admission. A receive error such as Windows'
-        // 10054 (ICMP port unreachable while the relay restarts) or a passing
-        // ENOBUFS/ENETUNREACH clears while the handshake keeps retrying.
-        transport.service(now);
-        if transport.relay_ready() {
-            let transport = pending.transport.take().expect("ready pending relay");
-            crate::app::lan_service::install_online_transport(
-                &mut state.match_state.lan_service,
-                state.match_state.live_network.as_ref(),
-                &mut state.match_state.session,
-                transport,
-                &pending.host_name,
-                state.platform.network_build_version().to_owned(),
-            )?;
-            pending.relay_acknowledged = true;
-            let match_id = pending.match_id.clone();
-            // A returning player, or a watcher: the match is under way.
-            if let Some(pings) = pending.resume_pings.take() {
+    }
+    let now_bucket = crate::app::match_runtime::frame_pacer::frame_bucket(
+        crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+    );
+    if let Some((transport, host_name)) = service.take_ready_pending_relay(now_bucket) {
+        crate::app::lan_service::install_online_transport(
+            &mut state.match_state.lan_service,
+            state.match_state.live_network.as_ref(),
+            &mut state.match_state.session,
+            transport,
+            &host_name,
+            state.platform.network_build_version().to_owned(),
+        )?;
+        // A returning player, or a watcher: the match is under way.
+        match service.acknowledge_pending_relay() {
+            Some(PendingRelayAck::Resume { match_id, pings }) => {
                 return enter_restored_start(state, service, match_id, &pings);
             }
-            commands.push(("relay_ready", json!({"match_id":match_id})));
+            Some(PendingRelayAck::Ready { match_id }) => {
+                commands.push(("relay_ready", json!({"match_id": match_id})));
+            }
+            None => {}
         }
     }
-    if pending.probes_started && !pending.latencies_reported {
-        if let Some(pings) = crate::app::lan_service::online_peer_round_trips(
-            state.match_state.lan_service.as_ref(),
-        ) {
-            let pings: Vec<_> = pings
-                .into_iter()
-                .map(|(source_index, round_trip_ms)| {
-                    json!({"source_index":source_index,"round_trip_ms":round_trip_ms})
-                })
-                .collect();
-            let match_id = pending.match_id.clone();
-            pending.latencies_reported = true;
-            commands.push(("latency_ready", json!({"match_id":match_id,"pings":pings})));
-        }
+    if service.pending_awaiting_latencies()
+        && let Some(pings) =
+            crate::app::lan_service::online_peer_round_trips(state.match_state.lan_service.as_ref())
+        && let Some(match_id) = service.mark_pending_latencies_reported()
+    {
+        let pings: Vec<_> = pings
+            .into_iter()
+            .map(|(source_index, round_trip_ms)| {
+                json!({"source_index":source_index,"round_trip_ms":round_trip_ms})
+            })
+            .collect();
+        commands.push(("latency_ready", json!({"match_id":match_id,"pings":pings})));
     }
     for (operation, payload) in commands {
         service.send_report(operation, payload, Instant::now());
