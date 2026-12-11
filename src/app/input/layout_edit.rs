@@ -1115,7 +1115,7 @@ fn draw_pieces(
     (boxes, sides, hud.glyphs().copied().collect())
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

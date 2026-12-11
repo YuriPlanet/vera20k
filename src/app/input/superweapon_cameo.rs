@@ -66,6 +66,6 @@ pub(crate) fn press(
     SuperWeaponClick::Target
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 #[path = "superweapon_cameo_tests.rs"]
 mod tests;

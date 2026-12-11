@@ -1090,7 +1090,7 @@ fn cell_coord(sim_runtime: &SimHost, x: u16, y: u16) -> Option<[i32; 3]> {
     runtime.simulation.trigger_cell_coord(cell)
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::sim::ext_modules::{ClientNotify, ClientSimEvent};

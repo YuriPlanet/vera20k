@@ -720,7 +720,7 @@ impl TacticalCaptureSession {
             renderer,
             software_cursor_active,
             &frontend.screen,
-            &mut match_state.presentation_mut(),
+            &mut match_state.presentation_mut_for_cursor(renderer, &frontend.screen),
             rules_source,
             shell_rules,
             settings,

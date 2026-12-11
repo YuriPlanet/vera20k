@@ -782,6 +782,9 @@ impl<'a> PresentationMatchMut<'a> {
         );
     }
 
+    /// Apply a scenario pause transition. Returns `true` when the transition
+    /// acquired the campaign input lock (so higher-layer overlays cancel any
+    /// active pointer gesture).
     #[allow(clippy::too_many_arguments, reason = "presentation coordinator forwards caller arguments")]
     pub fn apply_pause_service(
         &mut self,
@@ -796,13 +799,14 @@ impl<'a> PresentationMatchMut<'a> {
         audio: &mut crate::app::audio_runtime::AppAudioRuntime,
         settings: &RetailOptionsProfile,
         input: crate::sim::replay::ScenarioPauseInput,
-    ) {
+    ) -> bool {
         use crate::sim::scenario_session::ScenarioPauseChange;
         let change = crate::app::match_runtime::scenario_pause::apply_pause_transition(
             self.sim_runtime,
             self.match_diagnostics,
             input,
         );
+        let mut lock_acquired = false;
         match change {
             ScenarioPauseChange::NoEffect => {}
             ScenarioPauseChange::Pause {
@@ -813,6 +817,7 @@ impl<'a> PresentationMatchMut<'a> {
                 let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
                 self.enter_pause(audio, duration, outermost, now);
                 if should_lock {
+                    lock_acquired = true;
                     self.apply_lock_effect(
                         platform,
                         renderer,
@@ -850,6 +855,7 @@ impl<'a> PresentationMatchMut<'a> {
                 self.resume_pause(frontend.screen, audio, now);
             }
         }
+        lock_acquired
     }
 
     #[allow(clippy::too_many_arguments, reason = "presentation helper forwards caller arguments")]

@@ -306,8 +306,8 @@ pub fn message_lane_view(
     }
 }
 
-/// Init_Game `0x0052BA60` converts CAMEO.PAL like every palette load; the
-/// later names are VERA fallbacks for installs without it.
+/// Loads `CAMEO.PAL` first for sidebar cameo rendering, falling back to the
+/// later palette names on installs without it.
 pub fn load_sidebar_cameo_palette(
     asset_manager: &crate::assets::asset_manager::AssetManager,
 ) -> Option<crate::assets::pal_file::Palette> {

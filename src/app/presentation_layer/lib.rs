@@ -101,7 +101,7 @@ pub mod app {
     pub(crate) use presentation::render;
     pub mod radar_movie;
     pub mod sidebar_projection;
-    #[cfg(all(test, tests_app_presentation))]
+    #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
     mod sidebar_projection_tests;
     pub mod ui_modules;
 }

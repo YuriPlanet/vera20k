@@ -132,7 +132,7 @@ pub(crate) fn sync(
         restate::restate_layout,
     )?;
     let rect = |id| layout.rect(id);
-    let briefing = match_state.menus.restate_text().to_owned();
+    let briefing = match_state.menus.take_restate_text();
     DIALOG.sync(
         &mut match_state.match_presentation,
         &mut match_state.menus,
@@ -149,6 +149,7 @@ pub(crate) fn sync(
             );
         },
     );
+    match_state.menus.set_restate_text(briefing);
     Some(layout)
 }
 

@@ -20,7 +20,8 @@ path = "lib.rs"
 # Test groups: the module path prefixes each one owns; the longest prefix
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
-app-presentation = ["app"]
+app-presentation-chrome = ["app"]
+app-presentation = ["app::presentation"]
 app-presentation-instances = ["app::presentation::instances"]
 app-presentation-render = ["app::presentation::render"]
 
@@ -88,6 +89,7 @@ test-support = [
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
+tests-app-presentation-chrome = []
 tests-app-presentation = []
 tests-app-presentation-instances = []
 tests-app-presentation-render = []

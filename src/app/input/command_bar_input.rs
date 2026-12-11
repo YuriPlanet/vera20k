@@ -237,7 +237,7 @@ pub(super) fn publish(presentation: &mut MatchPresentationState, pressed: [bool;
     out.command_thumb_pressed = pressed[11];
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::ui::sidebar::command_bar::CommandBarLayout;

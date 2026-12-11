@@ -1276,7 +1276,7 @@ fn feedback_seed(house_index: usize, kind: u64, tick: u64) -> u64 {
         .wrapping_add(kind.wrapping_mul(0x0100_0000_01b3))
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
 

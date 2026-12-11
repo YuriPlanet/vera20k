@@ -138,9 +138,9 @@ fn cell_slots(entries: &[OverlayEntry]) -> BTreeSet<(u16, u16, usize)> {
         .collect()
 }
 
-/// Carries parsed native overlay flags/IDs and the current OverlayData frame;
-/// only the Ore-v-Gem display label uses the stock three-character name family.
-/// `CellClass::GetRadarColor` source selection does not consume that label.
+/// Carries parsed overlay flags/IDs and the current overlay frame; only the
+/// Ore-vs-Gem display label uses the stock three-character name family, while
+/// radar cell color selection reads the overlay metadata directly.
 pub fn build_minimap_overlay_data(
     overlays: &[OverlayEntry],
     terrain_objects: &[crate::map::overlay::TerrainObject],

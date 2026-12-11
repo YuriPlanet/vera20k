@@ -622,7 +622,9 @@ impl TacticalCaptureSession {
                             &state.platform,
                             &state.renderer,
                             frontend_view,
-                            &mut state.match_state.presentation_mut(),
+                            &mut state
+                                .match_state
+                                .presentation_mut_for_cursor(&state.renderer, &state.frontend.screen),
                             rules_source,
                             &state.shell_rules,
                             &state.strings,
@@ -850,7 +852,9 @@ impl TacticalCaptureSession {
                             &state.config,
                             &state.renderer,
                             &state.frontend.screen,
-                            &mut state.match_state.presentation_mut(),
+                            &mut state
+                                .match_state
+                                .presentation_mut_for_cursor(&state.renderer, &state.frontend.screen),
                             rules_source,
                             &state.shell_rules,
                             &state.settings,

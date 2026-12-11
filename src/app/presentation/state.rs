@@ -48,9 +48,9 @@ pub struct SelectionPresentationMut<'a> {
 
 /// Disjoint presentation borrows for the per-tick simulation frame boundary.
 pub struct TickBoundaryPresentationMut<'a> {
-    pub minimap: &'a mut Option<crate::render::radar::minimap::MinimapRenderer>,
+    pub minimap: Option<&'a mut crate::render::radar::minimap::MinimapRenderer>,
     pub has_radar: &'a mut bool,
-    pub radar_anim: &'a mut Option<crate::render::radar::anim::RadarAnimState>,
+    pub radar_anim: Option<&'a mut crate::render::radar::anim::RadarAnimState>,
     pub flying_credits: &'a mut super::flying_credits::FlyingCredits,
     pub scenario_pause: &'a mut crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
     pub sidebar_projection: &'a mut crate::app::sidebar_projection::SidebarProjectionState,
@@ -71,8 +71,8 @@ pub struct MatchPresentationState {
     tooltips: crate::ui::tooltips::TooltipService,
     /// Last tactical tooltip text answered with the world home.
     tactical_tip_cache: crate::app::input::tooltips::TacticalTipCache,
-    /// The client's `BeaconManagerClass` (`0x0089C3B0`): placed and received
-    /// multiplayer beacons, outside the world hash and saved games.
+    /// Client-local placed and received multiplayer beacons, kept outside the
+    /// simulation hash and saved games.
     beacons: crate::app::match_runtime::beacons::BeaconManager,
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).

@@ -1749,7 +1749,7 @@ pub fn press_cameo(rects: &[Rect], x: i32, y: i32, right: bool) -> Option<(usize
     Some((usize::from(id.checked_sub(ID_CAMEO_BASE)?), right))
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
 

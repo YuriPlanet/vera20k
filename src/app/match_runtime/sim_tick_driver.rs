@@ -2371,14 +2371,14 @@ fn advance_one_simulation_frame(
             _ => None,
         };
         let tick_parts = state.match_state.match_presentation.tick_boundary_parts_mut();
-        let minimap = tick_parts.minimap;
+        let mut minimap = tick_parts.minimap;
         let mut admit_radar = |request, tick, rules: &crate::rules::ruleset::RuleSet| {
             minimap
-                .as_mut()
+                .as_deref_mut()
                 .is_some_and(|minimap| minimap.admit_radar_event(request, tick, Some(rules)))
         };
         let has_radar = tick_parts.has_radar;
-        let radar_anim = tick_parts.radar_anim;
+        let mut radar_anim = tick_parts.radar_anim;
         let replay_observer = rt.simulation.session().replay_observer();
         let mut set_tactical_radar =
             |available: bool,
@@ -2386,7 +2386,7 @@ fn advance_one_simulation_frame(
              rules: &crate::rules::ruleset::RuleSet| {
                 crate::app::presentation::building_anim::set_tactical_radar(
                     has_radar,
-                    radar_anim.as_mut(),
+                    radar_anim.as_deref_mut(),
                     sfx,
                     rules,
                     available || replay_observer,

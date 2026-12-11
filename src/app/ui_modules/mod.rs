@@ -1192,7 +1192,7 @@ pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputSt
     }
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     #[test]

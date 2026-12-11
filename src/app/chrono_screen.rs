@@ -230,7 +230,7 @@ pub fn retire(
     }
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::app::audio_runtime::AppAudioRuntime;

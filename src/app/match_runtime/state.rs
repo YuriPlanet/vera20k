@@ -179,6 +179,40 @@ impl MatchState {
         }
     }
 
+    pub(crate) fn presentation_view_for_cursor(
+        &self,
+        renderer: &crate::app::renderer_state::RendererState,
+        screen: &crate::ui::game_screen::GameScreen,
+    ) -> crate::app::presentation::world::PresentationMatch<'_> {
+        let mut view = self.presentation_view();
+        view.flags.pointer_over_cheat_panel =
+            crate::app::cheat_panel_runtime::pointer_over_panel(
+                renderer,
+                screen,
+                &self.input,
+                &self.cheat_panel,
+                false,
+            );
+        view
+    }
+
+    pub(crate) fn presentation_mut_for_cursor(
+        &mut self,
+        renderer: &crate::app::renderer_state::RendererState,
+        screen: &crate::ui::game_screen::GameScreen,
+    ) -> crate::app::presentation::world::PresentationMatchMut<'_> {
+        let pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
+            renderer,
+            screen,
+            &self.input,
+            &self.cheat_panel,
+            false,
+        );
+        let mut view = self.presentation_mut();
+        view.flags.pointer_over_cheat_panel = pointer_over_cheat_panel;
+        view
+    }
+
     pub(crate) fn cheat_panel(&self) -> &crate::app::cheat_panel::CheatPanelState {
         &self.cheat_panel
     }
@@ -552,7 +586,7 @@ impl MatchState {
         input: crate::sim::replay::ScenarioPauseInput,
     ) {
         let frontend_view = frontend.presentation_view(self.session_mode());
-        self.presentation_mut().apply_pause_service(
+        let lock_acquired = self.presentation_mut().apply_pause_service(
             platform,
             renderer,
             diag,
@@ -565,6 +599,7 @@ impl MatchState {
             settings,
             input,
         );
+        cancel_cheat_panel_gesture_on_lock(&mut self.cheat_panel, lock_acquired);
     }
 
     /// Narrow borrowed command-scheduling bus (`Layer::Input`) built from
@@ -1033,16 +1068,8 @@ impl MatchState {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
-        let mut view = self.presentation_view();
-        view.flags.pointer_over_cheat_panel =
-            crate::app::cheat_panel_runtime::pointer_over_panel(
-                renderer,
-                &frontend.screen,
-                &self.input,
-                &self.cheat_panel,
-                false,
-            );
-        view.cursor_presentation_facts(platform, renderer, &frontend.screen, rules, settings)
+        self.presentation_view_for_cursor(renderer, &frontend.screen)
+            .cursor_presentation_facts(platform, renderer, &frontend.screen, rules, settings)
     }
 
     /// Read or reuse the kept cursor selection and hover targets (`sim_host::home_answer`).
@@ -1068,16 +1095,8 @@ impl MatchState {
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         targets: &crate::app::input::cursor::CursorTargets,
     ) -> Option<crate::app::types::CursorFeedbackKind> {
-        let mut view = self.presentation_view();
-        view.flags.pointer_over_cheat_panel =
-            crate::app::cheat_panel_runtime::pointer_over_panel(
-                renderer,
-                &frontend.screen,
-                &self.input,
-                &self.cheat_panel,
-                false,
-            );
-        view.current_cursor_feedback_kind(
+        self.presentation_view_for_cursor(renderer, &frontend.screen)
+            .current_cursor_feedback_kind(
             platform,
             config,
             renderer,
@@ -1651,6 +1670,42 @@ mod tests {
         );
         assert!(!(debug_pause || other_paused));
         assert_eq!(pacer.last_frame_start(1_050), None);
+    }
+
+    #[test]
+    fn pause_lock_cancels_active_cheat_panel_drag() {
+        let mut panel = crate::app::cheat_panel::CheatPanelState::new();
+        panel.set_admitted(true);
+        let chip = panel.layout().collapsed_chip;
+        let _ = panel.pointer_button(
+            chip.x + 10.0,
+            chip.y + 10.0,
+            winit::event::MouseButton::Left,
+            true,
+        );
+        assert!(panel.pointer_moved(chip.x - 40.0, chip.y + 30.0));
+        assert!(panel.is_dragging(), "chip drag must start an active drag");
+
+        super::cancel_cheat_panel_gesture_on_lock(&mut panel, false);
+        assert!(
+            panel.is_dragging(),
+            "pause without input lock must leave an active drag alone"
+        );
+
+        super::cancel_cheat_panel_gesture_on_lock(&mut panel, true);
+        assert!(
+            !panel.is_dragging(),
+            "pause acquiring input lock must cancel an active Cheat Panel drag"
+        );
+    }
+}
+
+fn cancel_cheat_panel_gesture_on_lock(
+    panel: &mut crate::app::cheat_panel::CheatPanelState,
+    lock_acquired: bool,
+) {
+    if lock_acquired {
+        panel.cancel_gesture();
     }
 }
 

@@ -4102,15 +4102,7 @@ fn render_game_with_surrender(
         settings,
     );
     let frontend_view = frontend.presentation_view(match_state.session_mode());
-    let pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
-        renderer,
-        &frontend.screen,
-        &match_state.input,
-        match_state.cheat_panel(),
-        false,
-    );
-    let mut pres_match = match_state.presentation_mut();
-    pres_match.flags.pointer_over_cheat_panel = pointer_over_cheat_panel;
+    let pres_match = match_state.presentation_mut_for_cursor(renderer, &frontend.screen);
     let mut ctx = render::GameRenderCtx {
         platform,
         config,

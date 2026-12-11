@@ -760,7 +760,7 @@ pub(crate) fn build_foot_path_overlay_instances(
     }
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
 

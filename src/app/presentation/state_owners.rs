@@ -685,11 +685,15 @@ impl RadarPresentation {
     pub(crate) fn tick_radar_parts_mut(
         &mut self,
     ) -> (
-        &mut Option<MinimapRenderer>,
+        Option<&mut MinimapRenderer>,
         &mut bool,
-        &mut Option<RadarAnimState>,
+        Option<&mut RadarAnimState>,
     ) {
-        (&mut self.minimap, &mut self.has_radar, &mut self.radar_anim)
+        (
+            self.minimap.as_mut(),
+            &mut self.has_radar,
+            self.radar_anim.as_mut(),
+        )
     }
 
     pub fn minimap(&self) -> Option<&MinimapRenderer> {

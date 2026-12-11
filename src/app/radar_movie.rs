@@ -905,7 +905,7 @@ pub fn release_saved_scenario_hold(
     }
 }
 
-#[cfg(all(test, tests_app_presentation))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
     use crate::sim::replay::{ReplayHeader, ReplayLog};
